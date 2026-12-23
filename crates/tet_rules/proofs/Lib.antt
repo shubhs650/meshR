@@ -4,13 +4,15 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Meaning
 
 from Rattle.tet_rules.crate.needs use
-    elements-all_positive-loop-tet-preserved-goal, elements-all_positive-returns-goal,
+    elements-all_positive-loop-tet-preserved-goal, elements-all_positive-returns-clause-yes-goal,
+    elements-all_positive-returns-then-d-count-clause-no-goal, elements-all_positive-returns-then-orient-le0-clause-no-goal,
     faces-are_distinct-loop-number-preserved-goal, faces-are_distinct-returns-goal, faces-are_mated-returns-goal,
     faces-fit_together-returns-goal, faces-listed-loop-t-init-goal, faces-listed-loop-t-preserved-goal,
     faces-listed-loop-tet-preserved-goal, faces-listed-returns-goal
 from Rattle.tet_rules.crate.proofs.Meaning use
-    Completes, added, below, completed, conclude, four, irreflexive, one-more, same-sign, sides-are,
+    Completes, added, below, completed, conclude, four, irreflexive, its-corners, not-negative, one-less, one-more, same-orient, same-sign, sides-are,
     turned-both
+from Rattle.exact.specs use orient, sign
 from Rattle.tet_rules.specs use AllPositive, Before, Distinct, Mated, Positive, Triangle, Turned, faces, reversed, sides
 from Rattle.core.specs.Lemmas.Auto use auto
 from Prim.Native.Nat use suc, zero
@@ -52,10 +54,42 @@ elements-all_positive-loop-tet-preserved known =
   let whole : known.loop-tet.tet-iterator ≡ tet ∷ known.borrow-next.new = grind in
   (known.loop-tet.invariant.0,
     λ others. known.loop-tet.invariant.1
-      (subst (AllPositive known.args.nodes.now) (sym whole) (one-more _ tet _ first others)))
+      (subst (AllPositive known.args.nodes.now) (sym whole) (one-more _ tet _ first others)),
+    λ all. one-less _ tet _ (subst (AllPositive known.args.nodes.now) whole (known.loop-tet.invariant.2 all)))
 
-pub elements-all_positive-returns {𝓁} : elements-all_positive-returns-goal {𝓁}
-elements-all_positive-returns known _ =
+pub elements-all_positive-returns-then-d-count-clause-no {𝓁} : elements-all_positive-returns-then-d-count-clause-no-goal {𝓁}
+elements-all_positive-returns-then-d-count-clause-no known _ all =
+  let tet = known.in-Some.field-0.now in
+  let nodes = known.args.nodes.now in
+  let whole : known.loop-tet.tet-iterator ≡ tet ∷ known.borrow-next.new = grind in
+  let is : Positive nodes tet = subst (AllPositive nodes) whole (known.loop-tet.invariant.2 all) 0 tet refl in
+  let at = its-corners nodes tet _ _ _ _ is known.element-tet.is known.element-tet-2.is known.element-tet-3.is
+        known.element-tet-4.is in
+  let count = known.loop-tet.invariant.0 in
+  let small-a = below nodes _ is.a at.0 in
+  let small-b = below nodes _ is.b at.1 in
+  let small-c = below nodes _ is.c at.2 in
+  let small-d = below nodes _ is.d at.3 in
+  grind
+
+pub elements-all_positive-returns-then-orient-le0-clause-no {𝓁} : elements-all_positive-returns-then-orient-le0-clause-no-goal {𝓁}
+elements-all_positive-returns-then-orient-le0-clause-no known _ all =
+  let tet = known.in-Some.field-0.now in
+  let nodes = known.args.nodes.now in
+  let whole : known.loop-tet.tet-iterator ≡ tet ∷ known.borrow-next.new = grind in
+  let is : Positive nodes tet = subst (AllPositive nodes) whole (known.loop-tet.invariant.2 all) 0 tet refl in
+  let at = its-corners nodes tet _ _ _ _ is known.element-tet.is known.element-tet-2.is known.element-tet-3.is
+        known.element-tet-4.is in
+  let same-a : known.element-nodes.value ≡ is.a = grind only (at.0, known.element-nodes.is) in
+  let same-b : known.element-nodes-2.value ≡ is.b = grind only (at.1, known.element-nodes-2.is) in
+  let same-c : known.element-nodes-3.value ≡ is.c = grind only (at.2, known.element-nodes-3.is) in
+  let same-d : known.element-nodes-4.value ≡ is.d = grind only (at.3, known.element-nodes-4.is) in
+  let value : known.orient.result ≡ sign (orient is.a is.b is.c is.d) =
+        known.orient.ensures.value ∙ ap sign (same-orient _ _ _ _ _ _ _ _ same-a same-b same-c same-d) in
+  not-negative _ is.positive (subst (λ s. s ≤ℤ pos 0) value known.if-orient-le0.is)
+
+pub elements-all_positive-returns-clause-yes {𝓁} : elements-all_positive-returns-clause-yes-goal {𝓁}
+elements-all_positive-returns-clause-yes known _ =
   let done : known.loop-tet.tet-iterator ≡ [] = grind in
   known.loop-tet.invariant.1 (subst (AllPositive known.args.nodes.now) (sym done) (λ t tet at. grind))
 

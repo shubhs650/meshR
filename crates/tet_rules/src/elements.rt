@@ -4,7 +4,8 @@ use exact::{Point, orient};
 
 /// Whether every element has four nodes of the mesh and positive volume.
 pub fn all_positive(nodes: &[Point], tets: &[[u32; 4]]) -> bool
-    ensures { result ≡ true → specs.AllPositive nodes.now tets.now }
+    ensures yes { result ≡ true → specs.AllPositive nodes.now tets.now }
+    ensures no { result ≡ false → ¬ (specs.AllPositive nodes.now tets.now) }
 {
     let count = nodes.len();
     for tet in tets {

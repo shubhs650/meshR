@@ -37,6 +37,35 @@ pub one-more : (nodes : List Vector) (tet : List ℕ) (rest : List (List ℕ))
 one-more nodes tet rest first others zero at found = grind
 one-more nodes tet rest first others (suc t) at found = others t at found
 
+pub not-negative : (a : ℤ) → pos 0 <ℤ a → sign a ≤ℤ pos 0 → ⊥
+not-negative (pos zero) is not = grind
+not-negative (pos (suc _)) _ not = grind
+not-negative (negsuc _) is _ = grind
+
+-- The corners that `Positive` speaks of are the ones that the element has.
+pub its-corners : (nodes : List Vector) (tet : List ℕ) (i j k l : ℕ) → (is : Positive nodes tet)
+  → get_elem? tet 0 ≡ Some i → get_elem? tet 1 ≡ Some j → get_elem? tet 2 ≡ Some k → get_elem? tet 3 ≡ Some l
+  → (get_elem? nodes i ≡ Some is.a) × (get_elem? nodes j ≡ Some is.b) × (get_elem? nodes k ≡ Some is.c)
+      × (get_elem? nodes l ≡ Some is.d)
+its-corners nodes tet i j k l is at-0 at-1 at-2 at-3 =
+  let at : (n : ℕ) → get_elem? tet n ≡ get_elem? [ is.i, is.j, is.k, is.l ] n = λ n. ap (λ t. get_elem? t n) is.is in
+  let same-i : is.i ≡ i = grind only (at 0, at-0) in
+  let same-j : is.j ≡ j = grind only (at 1, at-1) in
+  let same-k : is.k ≡ k = grind only (at 2, at-2) in
+  let same-l : is.l ≡ l = grind only (at 3, at-3) in
+  (sym (ap (get_elem? nodes) same-i) ∙ is.at-i, sym (ap (get_elem? nodes) same-j) ∙ is.at-j,
+    sym (ap (get_elem? nodes) same-k) ∙ is.at-k, sym (ap (get_elem? nodes) same-l) ∙ is.at-l)
+
+pub same-orient : (a a' b b' c c' d d' : Vector) → a ≡ a' → b ≡ b' → c ≡ c' → d ≡ d'
+  → orient a b c d ≡ orient a' b' c' d'
+same-orient a a' b b' c c' d d' is-a is-b is-c is-d =
+  ap (λ v. orient v b c d) is-a ∙ ap (λ v. orient a' v c d) is-b ∙ ap (λ v. orient a' b' v d) is-c
+    ∙ ap (λ v. orient a' b' c' v) is-d
+
+pub one-less : (nodes : List Vector) (tet : List ℕ) (rest : List (List ℕ))
+  → AllPositive nodes (tet ∷ rest) → AllPositive nodes rest
+one-less nodes tet rest all t = all (suc t)
+
 -- ---- Triangles
 
 pub back : (s t : Triangle) → Same s t → Same t s
@@ -92,7 +121,7 @@ of-map [] i s found = grind
 of-map (x ∷ xs) zero s found = (x, refl, grind)
 of-map (_ ∷ xs) (suc i) s found = of-map xs i s found
 
-pub below : (xs : List Triangle) (i : ℕ) (s : Triangle) → get_elem? xs i ≡ Some s → i < length xs
+pub below : {A : Type 0} → (xs : List A) (i : ℕ) (s : A) → get_elem? xs i ≡ Some s → i < length xs
 below [] i s found = grind
 below (_ ∷ xs) zero s found = omega
 below (_ ∷ xs) (suc i) s found = let rest = below xs i s found in omega

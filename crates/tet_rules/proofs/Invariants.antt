@@ -21,7 +21,8 @@ from std.Path use ap, subst, sym, ◌∙◌
 abbrev pub elements-all_positive {𝓁} : elements-all_positive-given {𝓁, _}
 elements-all_positive = record {
   loop-tet = λ now. (now.count ≡ length now.nodes.now)
-      × (AllPositive now.nodes.now now.tet-iterator → AllPositive now.nodes.now now.tets.now);
+      × (AllPositive now.nodes.now now.tet-iterator → AllPositive now.nodes.now now.tets.now)
+      × (AllPositive now.nodes.now now.tets.now → AllPositive now.nodes.now now.tet-iterator);
 }
 
 -- Whatever the rest turns into completes the list.
