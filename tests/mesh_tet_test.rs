@@ -107,6 +107,12 @@ fn run(name: &str, skin: Skin, geometry: &dyn Geometry, sizes: &dyn Sizes, found
     }
 
     let before = volume.clone();
+    // A little of it makes nothing worse either, when there is no time to mend it again.
+    for rounds in [[0, 0], [1, 0], [0, 1]] {
+        let mut volume = before.clone();
+        let outcome = optimise(&mut volume, Goals { rounds, ..Goals::default() });
+        assert!(outcome.worst[1] >= outcome.worst[0], "{} after {:?}: {:?}", name, rounds, outcome);
+    }
     let outcome = optimise(&mut volume, Goals::default());
     let accepted = checked(name, &volume, geometry);
     assert!(outcome.worst[1] >= outcome.worst[0], "{}: {:?}", name, outcome);

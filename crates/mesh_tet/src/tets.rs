@@ -40,8 +40,6 @@ pub struct Tets {
     border: Vec<Border>,
     made: Vec<[u32; 4]>,
     slots: Vec<u32>,
-    seen: Vec<u32>,
-    round: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -93,8 +91,6 @@ impl Tets {
             border: Vec::new(),
             made: Vec::new(),
             slots: Vec::new(),
-            seen: Vec::new(),
-            round: 0,
         }
     }
 
@@ -118,7 +114,6 @@ impl Tets {
     pub fn add_node(&mut self, point: Point) -> u32 {
         self.nodes.push(point);
         self.home.push(NONE);
-        self.seen.push(0);
         self.nodes.len() as u32 - 1
     }
 
@@ -126,7 +121,6 @@ impl Tets {
     pub fn drop_last_node(&mut self) {
         self.nodes.pop();
         self.home.pop();
-        self.seen.pop();
     }
 
     /// The corners in an order with positive volume, or none if there is no such order.
@@ -306,15 +300,6 @@ impl Tets {
         self.epoch
     }
 
-    fn next_round(&mut self) -> u32 {
-        if self.round == u32::MAX {
-            self.seen.fill(0);
-            self.round = 0;
-        }
-        self.round += 1;
-        self.round
-    }
-
     /// Walks towards the point, starting at `from`, or where the last insertion was.
     pub fn locate(&mut self, point: Point, from: Option<u32>, stops_at_walls: bool) -> Found {
         let mut tet = from.unwrap_or(self.last);
@@ -437,19 +422,12 @@ impl Tets {
                 self.border.push(Border { nodes, inside: 4 * tet + corner as u32, outside, is_wall });
             }
         }
+        // No node can be lost inside of the hole. The spheres of the tetrahedra around it would all hold the new node p, though
+        // they go through the lost one, v. With v at the origin, the sphere of one with corners e1, e2, e3 has the centre c where
+        // 2 c·e = |e|², so 2 c·e > 0 for each of the three. It holds p if |p|² < 2 c·p. But -p points into one of these
+        // tetrahedra, so it is a sum of positive parts of its e, and there 2 c·p < 0.
         if is_seen {
-            // Each node of the hole has to be on the border, or it would be lost.
-            let round = self.next_round();
-            for border in &self.border {
-                for node in border.nodes {
-                    self.seen[node as usize] = round;
-                }
-            }
-            let lost = |tet: &&u32| self.corners[**tet as usize].iter().any(|&node| self.seen[node as usize] != round);
-            match self.hole[1..].iter().find(lost) {
-                None => return true,
-                Some(&tet) => self.marks[tet as usize] = is_inside + 1,
-            }
+            return true;
         }
         // Keep what still hangs together with the first one.
         let first = self.hole[0];
@@ -755,7 +733,6 @@ impl Tets {
         self.marks.truncate(count);
         self.free.clear();
         self.last = 0;
-        self.seen.truncate(self.nodes.len());
         self.home.clear();
         self.home.resize(self.nodes.len(), NONE);
         for tet in 0..self.corners.len() {

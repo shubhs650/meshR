@@ -5,7 +5,7 @@
 use std::thread;
 
 use exact::{LIMIT, Point, in_sphere, six_volumes};
-use mesh_tet::{Tets, delaunay};
+use mesh_tet::{EDGES, Found, LARGEST_RING, Ring, Tets, best_fill, delaunay};
 use samples::Random;
 
 fn point(at: [i64; 3]) -> Point {
@@ -61,6 +61,52 @@ fn cells(tets: &Tets) -> Vec<[u32; 4]> {
     all
 }
 
+/// Flips at random, which leaves tetrahedra that aren't Delaunay any more, and then adds points. They still fill the cube, and
+/// no node is lost.
+fn check_after_flips(random: &mut Random, rounds: usize) -> [usize; 2] {
+    let (mut flips, mut added) = (0, 0);
+    for round in 0..rounds {
+        let mut tets = delaunay(&points(round % 6, 30, random)).unwrap();
+        let mut ring = Ring::default();
+        for _ in 0..300 {
+            let tet = random.below(tets.slots() as usize) as u32;
+            if tets.is_empty_slot(tet) { continue; }
+            let corners = tets.corners(tet);
+            if random.below(2) == 0 {
+                let Some((old, new)) = tets.three_for_two(tet, random.below(4)) else { continue };
+                assert!(tets.replace(&old, &new));
+            } else {
+                let [i, j, _, _] = EDGES[random.below(6)];
+                let (a, b) = (corners[i], corners[j]);
+                if !tets.ring(tet, a, b, &mut ring) || ring.nodes.len() > LARGEST_RING { continue; }
+                let allowed = |i: usize, j: usize, k: usize| {
+                    let two = Tets::over_and_under(a, b, [i, j, k].map(|place| ring.nodes[place]));
+                    if two.iter().all(|&tet| tets.is_positive(tet)) { Some(()) } else { None }
+                };
+                let mut triangles = Vec::new();
+                if best_fill(ring.nodes.len(), (), allowed, |_, _| (), |_, _| false, &mut triangles).is_none() { continue; }
+                assert!(tets.refill(a, b, &ring, &triangles));
+            }
+            flips += 1;
+        }
+        tets.check().unwrap();
+        for _ in 0..30 {
+            let point = point([0, 1, 2].map(|_| random.around(1 << 20) * (1 << [0, 10, 19][round % 3])));
+            let Found::Tet(tet) = tets.locate(point, None, false) else { panic!() };
+            if tets.corners(tet).iter().any(|&node| tets.node(node) == point) { continue; }
+            let node = tets.add_node(point);
+            // Somewhere on the border of a tetrahedron there may be no hole that works from there.
+            if !tets.dig(node, tet) { tets.drop_last_node(); continue; }
+            tets.fill(node);
+            added += 1;
+        }
+        tets.check().unwrap();
+        assert_eq!(volume(&tets), 6 * (2 * LIMIT as i128).pow(3));
+        for node in 0..tets.nodes().len() as u32 { assert!(tets.all().any(|tet| tets.corners(tet).contains(&node)), "node {} is lost", node); }
+    }
+    [flips, added]
+}
+
 fn check_all(random: &mut Random, rounds: usize) -> [usize; 6] {
     let mut made = [0; 6];
     for round in 0..rounds {
@@ -98,11 +144,12 @@ fn check_all(random: &mut Random, rounds: usize) -> [usize; 6] {
 fn main() {
     let same = [point([1, 2, 3]), point([4, 4, 4]), point([1, 2, 3])];
     assert!(matches!(delaunay(&same), Err([8, 10])));
-    let threads: Vec<_> = (0..4).map(|seed| thread::spawn(move || check_all(&mut Random(77 + seed), 180))).collect();
-    let mut made = [0; 6];
+    let threads: Vec<_> = (0..4).map(|seed| thread::spawn(move || (check_all(&mut Random(77 + seed), 180), check_after_flips(&mut Random(7 + seed), 60)))).collect();
+    let (mut made, mut flipped) = ([0; 6], [0; 2]);
     for thread in threads {
         let Ok(some) = thread.join() else { unreachable!() };
-        for k in 0..6 { made[k] += some[k]; }
+        for k in 0..6 { made[k] += some.0[k]; }
+        for k in 0..2 { flipped[k] += some.1[k]; }
     }
-    println!("delaunay: ok, tetrahedra by kind {:?}", made);
+    println!("delaunay: ok, tetrahedra by kind {:?}, and {} points added after {} flips", made, flipped[1], flipped[0]);
 }

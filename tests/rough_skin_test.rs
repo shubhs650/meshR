@@ -93,6 +93,9 @@ fn main() {
         let Ok(found) = thread.join() else { unreachable!() };
         for (what, count) in found { *all.entry(what).or_insert(0) += count; }
     }
+    for reason in ["skin-crosses", "skin-too-coarse", "skin-folds", "filled with splits"] {
+        assert!(all.keys().any(|what| what.ends_with(reason)), "no skin was {}", reason);
+    }
     println!("rough skins: ok");
     for (what, count) in all { println!("  pushed by {}: {}", what, count); }
 }
