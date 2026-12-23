@@ -1,0 +1,48 @@
+-- The integers among the rationals.
+
+from Prim.Native.Nat use ◌+◌ as ◌+ₙ◌
+from RattleFloats.Proofs.Whole use int
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring
+from RattleIntegers.Integer use
+    neg_ℤ, negative_part, negsuc, pos, positive_part, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
+from RattleIntegers.Proofs.Integer use
+    integers, negative_part-mul, negative_part-neg, positive_part-mul, positive_part-neg
+from reals.Rational.Rat use nat, neg, ℚ, ◌*◌, ◌+◌, ◌-◌
+from reals.Rational.RatLaws use nat-add, nat-mul
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+abbrev up : ℤ → ℚ
+up a = nat (positive_part a)
+
+abbrev down : ℤ → ℚ
+down a = nat (negative_part a)
+
+int_parts : (a : ℤ) → int a ≡ up a - down a
+int_parts (pos n) = ring (reify atom) unfold alike in tt
+int_parts (negsuc n) = ring (reify atom) unfold alike in tt
+
+add_parts : (a b : ℤ) → up (a +ℤ b) + down a + down b ≡ down (a +ℤ b) + up a + up b
+add_parts a b =
+    let same :
+        positive_part (a +ℤ b) +ₙ negative_part a +ₙ negative_part b
+          ≡ negative_part (a +ℤ b) +ₙ positive_part a +ₙ positive_part b = omega integers in
+    rw (← nat-add, ← nat-add, ← nat-add, ← nat-add) (ap nat same)
+
+pub int-add : (a b : ℤ) → int (a +ℤ b) ≡ int a + int b
+int-add a b =
+    rw (int_parts (a +ℤ b), int_parts a, int_parts b)
+      (lin (add_parts a b) (reify atom) unfold follows in tt)
+
+pub int-neg : (a : ℤ) → int (neg_ℤ a) ≡ neg (int a)
+int-neg a =
+    rw (int_parts (neg_ℤ a), int_parts a, positive_part-neg a, negative_part-neg a)
+      (ring (reify atom) unfold alike in tt)
+
+pub int-sub : (a b : ℤ) → int (a -ℤ b) ≡ int a - int b
+int-sub a b = int-add a (neg_ℤ b) ∙ ap (int a +◌) (int-neg b)
+
+pub int-mul : (a b : ℤ) → int (a *ℤ b) ≡ int a * int b
+int-mul a b =
+    rw (int_parts (a *ℤ b), int_parts a, int_parts b, positive_part-mul a b, negative_part-mul a b,
+      nat-add, nat-add, nat-mul, nat-mul, nat-mul, nat-mul)
+      (ring (reify atom) unfold alike in tt)

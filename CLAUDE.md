@@ -1,0 +1,51 @@
+# meshR
+
+A geometry pre-processing and finite-element meshing engine in Rattle, from first principles, for pressure vessels and
+static equipment. Read `STATUS.md` for where we are, `docs/ARCHITECTURE.md` for how it fits together.
+
+## Commands
+
+```
+tools/setup.sh            install the toolchain in /opt/rattle-toolchain (once per machine; --proofs also checks the library's proofs, 10 min)
+tools/rt test [NAME...]   build and run the tests, all at once
+tools/rt run PROGRAM ...  build and run programs/PROGRAM.rs; RELEASE=1 optimizes
+tools/rt prove [CRATE...] check proofs
+tools/rt dev CRATE        check proofs while writing them
+tools/rt gate [SEED]      proofs, tests and the sign fuzz; has to pass before every merge
+```
+
+There is no CI for Rattle. Run the gate locally, put its result in the pull request, and merge it yourself.
+
+## Rules
+
+- Never return a wrong mesh silently: the checker accepts it, or there is a named reason with a place.
+- All code is ours, from published theory. Don't read, copy, translate or link other meshers. Cite papers in
+  `docs/ALGORITHMS.md`, after looking them up.
+- Never delete, skip or weaken a test, loosen a tolerance or drop a model to get a pass.
+- What isn't built returns `not-supported`. No silent fallback.
+- No axiom, `unproved` or weaker contract without an entry in `docs/PROOF-STATUS.md`.
+- No `unsafe`, no C, C++ or Rust in the engine. Other programs only in tests.
+- Never commit benchmark files or downloaded models. Scripts fetch them, and they are used locally.
+- Every topological decision goes through `exact`. Floating point only suggests where points go.
+- `meshcheck` and `tet_rules` use `exact` and nothing else of ours.
+- For each algorithm: a page in `docs/algorithms`, then tests, then code. Simplest correct version first, and speed only
+  from a measured profile.
+- Report only what you ran, with the command and the result.
+
+## Writing code
+
+- New crate: `crates/NAME/src/lib.rs`, a line in `crates/crates.txt` after what it uses, and a `BUILD.bazel` like
+  `crates/io`'s. Crate names use `_`.
+- `.rs` for ordinary code, since it checks indices and overflow. `.rt` only for code with contracts.
+- A program or test starts with `//! crates: NAMES`, and optionally `//! build: release` on the next line.
+- Errors are `fault::Fault` with a `Reason` that never changes its meaning. A panic means a bug.
+- Results must not depend on threads or on the order of a `HashMap`.
+- A new test needs a planted bug that it notices.
+
+## Pitfalls
+
+- Rattle isn't quite Rust: see `docs/RATTLE-SUPPORT.md`. Don't guess an API. The library's source is in
+  `/opt/rattle-toolchain/rattle/rattle/library`, and its guides in `rattle/docs` and `skills/rattle` beside it.
+- `orient(a, b, c, d) > 0` is a valid element. Many texts have the opposite sign.
+- Facets and faces turn counterclockwise seen from the front, which is outside.
+- `tools/rt build` checks no proof.

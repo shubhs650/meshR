@@ -1,0 +1,82 @@
+-- The comparison with the error bound, which decides whether the sign is certain.
+
+from Prim.Native.Nat use suc, zero, ◌^◌
+from Rattle.exact.crate.proofs.Near use Near, Scale, Sized, ranged, rounding, unit
+from Rattle.exact.specs.Floats use certain, ◌⊗◌
+from Rattle.exact.specs.Tests use sign
+from RattleFloats.Ieee use Float, binary64
+from RattleFloats.Proofs.Compare use lt_iff
+from RattleFloats.Proofs.ErrorFree use canonicalize_finite
+from RattleFloats.Proofs.FloatOps use mul_val, neg_val
+from RattleFloats.Proofs.Whole use int
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleFloats.Value use HasVal, IsFinite, val
+from RattleIeee.Compare use lt
+from RattleIeee.Float use canonicalize, neg as negᶠ
+from RattleIntegers.Integer use negsuc, pos, ℤ, ◌-ℤ◌
+from RattleTriples.Tests use T
+from reals.Rational.Rat use nat, neg, ℚ, 𝟘, ◌*◌, ◌-◌, ◌≤◌, ◌<◌
+from reals.Rational.RatLaws use //_nonneg
+from std.Bool use Bool, cond, false, true
+from std.Path use refl, sym, ◌≡◌
+from std.Logic use inl, inr, ◌⊎◌
+
+-- The bound of the filter: 1152 units for each scale, times a rounded scale
+pub enough : {s : ℚ} {scale constant : Float}
+    → Scale s
+    → Near s 1 8 scale s
+    → HasVal constant (nat 1152 * unit)
+    → IsFinite (scale ⊗ constant) × (nat 1057 * (unit * s) ≤ val (scale ⊗ constant))
+enough {s} {scale} {constant} scales near (finite, value) =
+    let r = val scale * val constant in
+    let (p, q) = near.error in
+    let within : Sized (nat 1153 * (unit * s)) r =
+      rw value
+        (lin (p & scales.0) (reify atom) unfold follows in tt,
+          lin (q & scales.0) (reify atom) unfold follows in tt) in
+    let small : nat 1153 * (unit * s) ≤ nat (2 ^ 54) * s =
+      lin scales.0 (reify atom) unfold follows in tt in
+    let known =
+      mul_val binary64 scale constant near.finite finite (ranged _ s r scales small within) in
+    let least : nat 1151 * (unit * s) ≤ r =
+      rw value (lin (q & scales.0) (reify atom) unfold follows in tt) in
+    let error = rounding _ s r scales within in
+    (known.0, rw known.1 (lin (error.1 & least & scales.0) (reify atom) unfold follows in tt))
+
+sign_up : (z : ℤ) → 𝟘 < int z → sign z ≡ pos 1
+sign_up (pos zero) h = absurd (lin h (reify atom) unfold follows in tt)
+sign_up (pos (suc n)) h = refl
+sign_up (negsuc n) h = absurd (lin (h & //_nonneg (suc n) 1) (reify atom) unfold follows in tt)
+
+sign_down : (z : ℤ) → int z < 𝟘 → sign z ≡ negsuc 0
+sign_down (pos n) h = absurd (lin (h & //_nonneg n 1) (reify atom) unfold follows in tt)
+sign_down (negsuc n) h = refl
+
+decide : (above below : Bool) (z : ℤ)
+    → (T above → 𝟘 < int z)
+    → (T below → int z < 𝟘)
+    → let answer = pos (cond above 1 0) -ℤ pos (cond below 1 0) in
+      (answer ≡ pos 0) ⊎ (answer ≡ sign z)
+decide true true z _ _ = inl refl
+decide true false z up _ = inr (sym (sign_up z (up tt)))
+decide false true z _ down = inr (sym (sign_down z (down tt)))
+decide false false z _ _ = inl refl
+
+-- If the value is off by at most the error, then the answer is 0 or the sign.
+pub certain_sign : (value error : Float) (z : ℤ)
+    → IsFinite value
+    → IsFinite error
+    → Sized (val error) (val value - int z)
+    → (certain value error ≡ pos 0) ⊎ (certain value error ≡ sign z)
+unfolding certain
+certain_sign value error z p q (above, below) =
+    let (finite, negated) = neg_val error q in
+    rw (canonicalize_finite (negᶠ error) finite)
+      (decide (lt error value) (lt value (negᶠ error)) z
+        (λ h.
+          let more = (lt_iff error value q p).0 h in
+          lin (more & above) (reify atom) unfold follows in tt)
+        (λ h.
+          let less : val value < neg (val error) =
+            rw (← negated) ((lt_iff value (negᶠ error) p finite).0 h) in
+          lin (less & below) (reify atom) unfold follows in tt))

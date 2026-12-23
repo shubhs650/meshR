@@ -1,0 +1,158 @@
+//! A mesh file that a test can damage in any way it likes, which the engine's own `Mesh` wouldn't allow.
+
+use std::collections::BTreeMap;
+
+use mesh_core::Mesh;
+
+/// xorshift64*, from Vigna's paper
+pub struct Random(pub u64);
+
+impl Random {
+    pub fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    /// `count` has to be below 2^32.
+    pub fn below(&mut self, count: usize) -> usize {
+        ((self.next() >> 32) as usize * count) >> 32
+    }
+
+    /// From `-most` to `most`
+    pub fn around(&mut self, most: i64) -> i64 {
+        self.below(2 * most as usize + 1) as i64 - most
+    }
+
+    pub fn shuffled(&mut self, count: usize) -> Vec<usize> {
+        let mut all: Vec<usize> = (0..count).collect();
+        for k in (1..count).rev() {
+            all.swap(k, self.below(k + 1));
+        }
+        all
+    }
+}
+
+/// What a file holds, open to every kind of damage
+#[derive(Clone)]
+pub struct Draft {
+    pub frame: String,
+    pub nodes: Vec<[i64; 3]>,
+    /// Bodies
+    pub regions: Vec<u32>,
+    /// Region and nodes
+    pub tets: Vec<(u32, [u32; 4])>,
+    /// Face, front, back and nodes
+    pub facets: Vec<(u32, Option<u32>, Option<u32>, [u32; 3])>,
+    pub measures: Vec<String>,
+}
+
+impl Draft {
+    pub fn of(mesh: &Mesh) -> Draft {
+        let [x, y, z] = mesh.frame.origin();
+        let block = &mesh.blocks()[0];
+        let triangle = |nodes: &[u32]| [nodes[0], nodes[1], nodes[2]];
+        let tet = |nodes: &[u32]| [nodes[0], nodes[1], nodes[2], nodes[3]];
+        let text = io::native(mesh);
+        let measures = text.lines().skip_while(|line| !line.starts_with("measures")).skip(1);
+        Draft {
+            frame: format!("{:e} {:e} {:e} {:e}", x, y, z, mesh.frame.step()),
+            nodes: mesh.nodes().iter().map(|node| [node.x(), node.y(), node.z()]).collect(),
+            regions: mesh.regions.iter().map(|region| region.body).collect(),
+            tets: (0..block.len()).map(|k| (block.region(k), tet(block.nodes(k)))).collect(),
+            facets: mesh.facets.iter().map(|f| (f.face, f.front, f.back, triangle(f.corners()))).collect(),
+            measures: measures.take_while(|line| !line.starts_with("groups")).map(|line| line.to_string()).collect(),
+        }
+    }
+
+    /// Without facets and with coordinates as they are
+    pub fn plain(nodes: Vec<[i64; 3]>, tets: Vec<(u32, [u32; 4])>, bodies: u32) -> Draft {
+        let frame = "0e0 0e0 0e0 1e0".to_string();
+        Draft { frame, nodes, regions: (0..bodies).collect(), tets, facets: Vec::new(), measures: Vec::new() }
+    }
+
+    pub fn text(&self) -> String {
+        let mut out = format!("meshr-mesh 1\nframe {}\nnodes {}\n", self.frame, self.nodes.len());
+        for [x, y, z] in &self.nodes {
+            out += &format!("{} {} {}\n", x, y, z);
+        }
+        out += &format!("sections 1\nsolid\nregions {}\n", self.regions.len());
+        for body in &self.regions {
+            out += &format!("{} body {} 0 0\n", body, body);
+        }
+        out += &format!("elements tet4 {}\n", self.tets.len());
+        for (region, [a, b, c, d]) in &self.tets {
+            out += &format!("{} {} {} {} {}\n", region, a, b, c, d);
+        }
+        out += &format!("facets {}\n", self.facets.len());
+        let side = |body: Option<u32>| body.map_or("-".to_string(), |body| body.to_string());
+        for (face, front, back, [a, b, c]) in &self.facets {
+            out += &format!("{} {} {} 3 {} {} {}\n", face, side(*front), side(*back), a, b, c);
+        }
+        out += &format!("measures {}\n", self.measures.len());
+        for measure in &self.measures {
+            out += measure;
+            out += "\n";
+        }
+        out + "groups 0\nend\n"
+    }
+
+    pub fn body(&self, tet: usize) -> u32 {
+        self.regions[self.tets[tet].0 as usize]
+    }
+
+    /// The elements of each triangle, with whether its sorted nodes turn counterclockwise seen from outside the element
+    pub fn faces(&self) -> BTreeMap<[u32; 3], Vec<(usize, bool)>> {
+        let mut faces: BTreeMap<[u32; 3], Vec<(usize, bool)>> = BTreeMap::new();
+        for (number, (_, tet)) in self.tets.iter().enumerate() {
+            for left in 0..4 {
+                let mut face = [0, 1, 2].map(|k| tet[(left + 1 + k) % 4]);
+                // Leaving out one node after the other turns the rest around each time.
+                let mut is_even = left % 2 == 0;
+                for [a, b] in [[0, 1], [1, 2], [0, 1]] {
+                    if face[a] > face[b] {
+                        face.swap(a, b);
+                        is_even = !is_even;
+                    }
+                }
+                faces.entry(face).or_default().push((number, is_even));
+            }
+        }
+        faces
+    }
+
+    /// Gives it the facets that its elements call for, all on face 0, and measures that allow everything.
+    pub fn close(&mut self) {
+        self.facets.clear();
+        for ([a, b, c], owners) in self.faces() {
+            let behind = |side| owners.iter().find(|owner| owner.1 == side).map(|owner| self.body(owner.0));
+            if behind(true) != behind(false) {
+                self.facets.push((0, behind(false), behind(true), [a, b, c]));
+            }
+        }
+        self.measures = self.regions.iter().map(|body| format!("body {} 1e0 1e300", body)).collect();
+        self.measures.push("face 0 1e0 1e300".to_string());
+    }
+
+    pub fn renumbered(&self, random: &mut Random) -> Draft {
+        let mut moved = self.clone();
+        let order = random.shuffled(self.nodes.len());
+        for (old, &new) in order.iter().enumerate() {
+            moved.nodes[new] = self.nodes[old];
+        }
+        let new = |node: u32| order[node as usize] as u32;
+        // Even permutations keep an element as it is.
+        const EVEN: [[usize; 4]; 4] = [[0, 1, 2, 3], [1, 2, 0, 3], [1, 0, 3, 2], [3, 0, 2, 1]];
+        moved.tets = random.shuffled(self.tets.len()).iter().map(|&k| self.tets[k]).collect();
+        for (_, tet) in moved.tets.iter_mut() {
+            *tet = EVEN[random.below(4)].map(|k| new(tet[k]));
+        }
+        moved.facets = random.shuffled(self.facets.len()).iter().map(|&k| self.facets[k]).collect();
+        for (_, _, _, nodes) in moved.facets.iter_mut() {
+            let start = random.below(3);
+            *nodes = [0, 1, 2].map(|k| new(nodes[(start + k) % 3]));
+        }
+        moved
+    }
+}

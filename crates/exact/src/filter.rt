@@ -1,0 +1,81 @@
+//! The sign of the in-sphere determinant by floating point, where that is certain.
+//!
+//! `docs/algorithms/filter.md` derives the error bound. A NaN fails every comparison, so it counts as uncertain.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+use crate::point::Arrow;
+
+type Float = MaybeNan<f64>;
+
+/// The bound on the determinant's error, for a scale of 1: 9 * 2^-46, which is 1152 units of 2^-53.
+const ERROR: f64 = 9.0 / 70_368_744_177_664.0;
+
+#[inline]
+fn float(a: i64) -> Float
+    ensures { result ≡ specs.floats.float a }
+{
+    a.cast()
+}
+
+/// At least the size of each of the four numbers, and at least 1. A maximum would need branches.
+#[inline]
+fn reach(a: i64, b: i64, c: i64, d: i64) -> i64
+    requires { specs.AtMost (2 ^ 41) a × specs.AtMost (2 ^ 41) b × specs.AtMost (2 ^ 41) c × specs.AtMost (2 ^ 41) d }
+    ensures { result ≡ pos (specs.floats.reach a b c d) }
+{
+    a.abs() + b.abs() + c.abs() + d.abs() + 1
+}
+
+#[inline]
+fn cross(ax: Float, ay: Float, bx: Float, by: Float) -> Float
+    ensures { result ≡ specs.floats.cross ax ay bx by }
+{
+    ax * by - bx * ay
+}
+
+#[inline]
+fn joined(a: Float, bc: Float, b: Float, ac: Float, c: Float, ab: Float) -> Float
+    ensures { result ≡ specs.floats.joined a bc b ac c ab }
+{
+    a * bc - b * ac + c * ab
+}
+
+#[inline]
+fn square(x: Float, y: Float, z: Float) -> Float
+    ensures { result ≡ specs.floats.square x y z }
+{
+    x * x + y * y + z * z
+}
+
+/// 1 or -1 if `value` is certain to have that sign, and otherwise 0.
+#[inline]
+fn certain(value: Float, error: Float) -> i32
+    ensures { result ≡ specs.floats.certain value error }
+{
+    (value > error) as i32 - (value < -error) as i32
+}
+
+/// The sign of the determinant with rows `a`, `b`, `c` and `d`, each followed by its square, or 0 if that is uncertain.
+#[inline]
+pub(crate) fn lifted(a: Arrow, b: Arrow, c: Arrow, d: Arrow) -> i32
+    ensures { result ≡ pos 0 ⊎ result ≡ specs.sign (specs.lifted a b c d) }
+{
+    let (x, y, z) = (reach(a.x, b.x, c.x, d.x), reach(a.y, b.y, c.y, d.y), reach(a.z, b.z, c.z, d.z));
+    let most = float(x + y + z);
+    let scale = (most * most) * (float(z) * (float(x) * float(y)));
+
+    let (ax, ay, az) = (float(a.x), float(a.y), float(a.z));
+    let (bx, by, bz) = (float(b.x), float(b.y), float(b.z));
+    let (cx, cy, cz) = (float(c.x), float(c.y), float(c.z));
+    let (dx, dy, dz) = (float(d.x), float(d.y), float(d.z));
+    let (ab, ac, ad) = (cross(ax, ay, bx, by), cross(ax, ay, cx, cy), cross(ax, ay, dx, dy));
+    let (bc, bd, cd) = (cross(bx, by, cx, cy), cross(bx, by, dx, dy), cross(cx, cy, dx, dy));
+
+    let first = square(ax, ay, az) * joined(bz, cd, cz, bd, dz, bc);
+    let second = square(bx, by, bz) * joined(az, cd, cz, ad, dz, ac);
+    let third = square(cx, cy, cz) * joined(az, bd, bz, ad, dz, ab);
+    let fourth = square(dx, dy, dz) * joined(az, bc, bz, ac, cz, ab);
+    certain(first - second + third - fourth, scale * MaybeNan::new(ERROR))
+}

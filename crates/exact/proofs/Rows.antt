@@ -1,0 +1,147 @@
+-- The determinant's rows, and the filter's value and scale made from them.
+
+from Prim.Native.Nat use ℕ, ◌*◌ as ◌*ₙ◌, ◌^◌, ◌≤◌ as ◌≤ₙ◌
+from Rattle.exact.crate.proofs.Near use Near, Scale, near-mul
+from Rattle.exact.crate.proofs.Whole use near-cross, near-float, near-joined, near-square, near-term
+from Rattle.exact.specs use Vector, flat, volume
+from Rattle.exact.specs use square as squareℤ
+from Rattle.exact.specs.Floats use cross, float, joined, square, ◌⊗◌
+from RattleFloats.Ieee use Float
+from RattleFloats.Proofs.Whole use int
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌, ◌✕◌
+from RattleIntegers.Integer use magnitude, pos, ℤ, ◌*ℤ◌
+from reals.Rational.Rat use nat, ℚ, 𝟘, 𝟙, ◌*◌, ◌≤◌
+from reals.Rational.RatLaws use //_nonneg, nat-mul, nat_mono
+from std.Path use ◌≡◌
+
+abbrev Between : ℕ → ℚ → Type 0
+Between a s = (𝟙 ≤ s) × (s ≤ nat a)
+
+between : (a n : ℕ) → 1 ≤ₙ n → n ≤ₙ a → Between a (nat n)
+between a n low high = (nat_mono 1 n low, nat_mono n a high)
+
+between-mul : {a b : ℕ} {s t : ℚ} → Between a s → Between b t → Between (a *ₙ b) (s * t)
+between-mul {a} {b} {s} {t} (one, high) (one', high') =
+    let s₀ : 𝟘 ≤ s = lin one (reify atom) unfold follows in tt in
+    let t₀ : 𝟘 ≤ t = lin one' (reify atom) unfold follows in tt in
+    (lin (one ✕ t₀ & one') (reify atom) unfold follows in tt,
+      rw nat-mul
+        (lin (high ✕ //_nonneg b 1 & s₀ ✕ high') (reify atom) unfold follows in tt))
+
+scale_between : {a : ℕ} {s : ℚ} → Between a s → a ≤ₙ 2 ^ 800 → Scale s
+scale_between {a} (one, high) small =
+    (one, lin (high & nat_mono a (2 ^ 800) small) (reify atom) unfold follows in tt)
+
+-- Bounds of the coordinates on each axis, and one bound of them all
+pub record Frame (m x y z : ℕ) : Type 0 where
+  pub x_least : 1 ≤ₙ x
+  pub y_least : 1 ≤ₙ y
+  pub z_least : 1 ≤ₙ z
+  pub x_most : x ≤ₙ m
+  pub y_most : y ≤ₙ m
+  pub z_most : z ≤ₙ m
+  pub small : m ≤ₙ 2 ^ 46
+
+abbrev pub plane : ℕ → ℕ → ℚ
+plane x y = nat x * nat y
+
+abbrev pub all : ℕ → ℕ → ℕ → ℕ → ℚ
+all m x y z = (nat m * nat m) * (nat z * plane x y)
+
+record Scales (m x y z : ℕ) : Type 0 where
+  squares : Scale (nat m * nat m)
+  planes : Scale (plane x y)
+  volumes : Scale (nat z * plane x y)
+  whole : Scale (all m x y z)
+
+scales : {m x y z : ℕ} → Frame m x y z → Scales m x y z
+scales {m} {x} {y} {z} f =
+    let top = 2 ^ 46 in
+    let most = between top m (omega (f.x_least, f.x_most)) f.small in
+    let on_x = between top x f.x_least (omega (f.x_most, f.small)) in
+    let on_y = between top y f.y_least (omega (f.y_most, f.small)) in
+    let on_z = between top z f.z_least (omega (f.z_most, f.small)) in
+    let flat = between-mul on_x on_y in
+    let solid = between-mul on_z flat in
+    let square = between-mul most most in
+    record {
+      squares = scale_between square omega;
+      planes = scale_between flat omega;
+      volumes = scale_between solid omega;
+      whole = scale_between (between-mul square solid) omega;
+    }
+
+-- Three floats that are the coordinates of v, near them on two scales
+pub record Row (m x y z : ℕ) (fx fy fz : Float) (v : Vector) : Type 0 where
+  on_x : Near (nat x) 1 0 fx (int v.x)
+  on_y : Near (nat y) 1 0 fy (int v.y)
+  on_z : Near (nat z) 1 0 fz (int v.z)
+  of_x : Near (nat m) 1 0 fx (int v.x)
+  of_y : Near (nat m) 1 0 fy (int v.y)
+  of_z : Near (nat m) 1 0 fz (int v.z)
+
+pub row : {m x y z : ℕ} {fx fy fz : Float}
+    → Frame m x y z
+    → (v : Vector)
+    → magnitude v.x ≤ₙ x
+    → magnitude v.y ≤ₙ y
+    → magnitude v.z ≤ₙ z
+    → fx ≡ float v.x
+    → fy ≡ float v.y
+    → fz ≡ float v.z
+    → Row m x y z fx fy fz v
+row {m} {x} {y} {z} f v p q r is_x is_y is_z = record {
+  on_x = rw is_x (near-float x v.x p (omega (f.x_most, f.small)));
+  on_y = rw is_y (near-float y v.y q (omega (f.y_most, f.small)));
+  on_z = rw is_z (near-float z v.z r (omega (f.z_most, f.small)));
+  of_x = rw is_x (near-float m v.x (omega (p, f.x_most)) (omega f.small));
+  of_y = rw is_y (near-float m v.y (omega (q, f.y_most)) (omega f.small));
+  of_z = rw is_z (near-float m v.z (omega (r, f.z_most)) (omega f.small));
+}
+
+pub near-flat : {m x y z : ℕ} {ax ay az bx by bz ab : Float} {a b : Vector}
+    → Frame m x y z
+    → Row m x y z ax ay az a
+    → Row m x y z bx by bz b
+    → ab ≡ cross ax ay bx by
+    → Near (plane x y) 2 7 ab (int (flat a b))
+near-flat f a b is = rw is (near-cross (scales f).planes a.on_x a.on_y b.on_x b.on_y)
+
+pub near-product : {m x y z : ℕ} {vx vy vz ax ay az bx by bz cx cy cz ab ac bc s j t : Float}
+      {v a b c : Vector}
+    → Frame m x y z
+    → Row m x y z vx vy vz v
+    → Row m x y z ax ay az a
+    → Row m x y z bx by bz b
+    → Row m x y z cx cy cz c
+    → Near (plane x y) 2 7 bc (int (flat b c))
+    → Near (plane x y) 2 7 ac (int (flat a c))
+    → Near (plane x y) 2 7 ab (int (flat a b))
+    → s ≡ square vx vy vz
+    → j ≡ joined az bc bz ac cz ab
+    → t ≡ s ⊗ j
+    → Near (all m x y z) 18 223 t (int (squareℤ v *ℤ volume a b c))
+near-product f v a b c bc ac ab is_s is_j is_t =
+    let known = scales f in
+    rw (is_t, is_s, is_j)
+      (near-term known.whole (near-square known.squares v.of_x v.of_y v.of_z)
+        (near-joined known.volumes a.on_z bc b.on_z ac c.on_z ab))
+
+pub near-scale : {m x y z : ℕ} {fm fx fy fz s : Float}
+    → Frame m x y z
+    → fm ≡ float (pos m)
+    → fx ≡ float (pos x)
+    → fy ≡ float (pos y)
+    → fz ≡ float (pos z)
+    → s ≡ (fm ⊗ fm) ⊗ (fz ⊗ (fx ⊗ fy))
+    → Scale (all m x y z) × Near (all m x y z) 1 8 s (all m x y z)
+near-scale {m} {x} {y} {z} f is_m is_x is_y is_z is_s =
+    let known = scales f in
+    let most = near-float m (pos m) omega (omega f.small) in
+    let on_x = near-float x (pos x) omega (omega (f.x_most, f.small)) in
+    let on_y = near-float y (pos y) omega (omega (f.y_most, f.small)) in
+    let on_z = near-float z (pos z) omega (omega (f.z_most, f.small)) in
+    (known.whole,
+      rw (is_s, is_m, is_x, is_y, is_z)
+        (near-mul known.whole omega omega (near-mul known.squares omega omega most most)
+          (near-mul known.volumes omega omega on_z (near-mul known.planes omega omega on_x on_y))))

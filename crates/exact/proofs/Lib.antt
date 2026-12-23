@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Casts
+pub mod Certain
+pub mod Filter
+pub mod Meaning
+pub mod Near
+pub mod Rows
+pub mod Whole
+
+pub from Rattle.exact.crate.proofs.Filter use *
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

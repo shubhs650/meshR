@@ -1,0 +1,82 @@
+//! Whether a point is inside the sphere through four others.
+//!
+//! Each of the determinant's four terms is a square below 3 * 2^82 times a volume below 3 * 2^124. So the sum is
+//! below 36 * 2^206, which takes 212 bits with its sign.
+
+use crate::filter;
+use crate::orientation::{flat, joined, orient, times};
+use crate::point::{Arrow, Point, arrow};
+use crate::wide::Balance;
+
+#[inline]
+fn square(a: Arrow) -> i128
+    ensures value { result ≡ specs.square a }
+    ensures small { specs.AtMost (3 * 2 ^ 82) result }
+{
+    times(a.x, a.x) + times(a.y, a.y) + times(a.z, a.z)
+}
+
+/// 1 if `e` is inside the sphere through `a`, `b`, `c` and `d`, 0 if it is on the sphere, and -1 if it is outside, for
+/// a tetrahedron of positive volume. A negative one reverses the sign, and for four points in one plane the sign has
+/// no such meaning.
+pub fn in_sphere(a: Point, b: Point, c: Point, d: Point, e: Point) -> i32
+    ensures { result ≡ specs.sign (specs.in_sphere a b c d e) }
+{
+    let (a, b, c, d) = (arrow(a, e), arrow(b, e), arrow(c, e), arrow(d, e));
+    let certain = filter::lifted(a, b, c, d);
+    if certain != 0 {
+        return certain;
+    }
+    lifted(a, b, c, d)
+}
+
+/// `in_sphere` by integers alone, which is what it falls back to.
+pub fn in_sphere_exactly(a: Point, b: Point, c: Point, d: Point, e: Point) -> i32
+    ensures { result ≡ specs.sign (specs.in_sphere a b c d e) }
+{
+    lifted(arrow(a, e), arrow(b, e), arrow(c, e), arrow(d, e))
+}
+
+fn lifted(a: Arrow, b: Arrow, c: Arrow, d: Arrow) -> i32
+    ensures { result ≡ specs.sign (specs.lifted a b c d) }
+{
+    let (ab, ac, ad) = (flat(a, b), flat(a, c), flat(a, d));
+    let (bc, bd, cd) = (flat(b, c), flat(b, d), flat(c, d));
+
+    let first = Balance::zero().add(square(a), joined(b.z, cd, c.z, bd, d.z, bc));
+    let second = first.subtract(square(b), joined(a.z, cd, c.z, ad, d.z, ac));
+    let third = second.add(square(c), joined(a.z, bd, b.z, ad, d.z, ab));
+    let fourth = third.subtract(square(d), joined(a.z, bc, b.z, ac, c.z, ab));
+    fourth.sign()
+}
+
+#[inline]
+fn stronger(old: (u32, i32), new: (u32, i32)) -> (u32, i32)
+    ensures { result ≡ specs.stronger old new }
+{
+    if new.1 == 0 || old.1 != 0 && new.0 < old.0 { old } else { new }
+}
+
+/// `in_sphere`, but for the points as they are after each has moved up in the fourth dimension by its own tiny amount.
+/// A point's `rank` decides which amount: that of a higher rank outweighs all lower ones. So the answer depends on no
+/// order but the ranks', and it isn't 0 if the tetrahedron has a volume and the ranks differ.
+pub fn in_sphere_moved(points: [Point; 5], ranks: [u32; 5]) -> i32
+    ensures {
+        (a b c d e : specs.Vector) (i j k l m : ℕ)
+          → points ≡ [ a, b, c, d, e ]
+          → ranks ≡ [ i, j, k, l, m ]
+          → result ≡ specs.in_sphere_moved a b c d e i j k l m
+    }
+{
+    let [a, b, c, d, e] = points;
+    let plain = in_sphere(a, b, c, d, e);
+    if plain != 0 {
+        return plain;
+    }
+    let [i, j, k, l, m] = ranks;
+    let first = (i, orient(e, b, c, d));
+    let second = stronger(first, (j, -orient(e, a, c, d)));
+    let third = stronger(second, (k, orient(e, a, b, d)));
+    let fourth = stronger(third, (l, -orient(e, a, b, c)));
+    stronger(fourth, (m, -orient(a, b, c, d))).1
+}

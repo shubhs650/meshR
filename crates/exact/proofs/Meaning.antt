@@ -1,0 +1,155 @@
+-- That the polynomials of `specs/` mean what their names claim. No code relies on this.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.exact.crate.proofs.Casts use int-add, int-mul, int-neg
+from Rattle.exact.specs use
+    Vector, Vote, decided, in_sphere, in_sphere_moved, minus, normal, orient, sign, stronger
+from RattleFloats.Proofs.Whole use int
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌
+from RattleIntegers.Integer use eqb_ℤ, neg_ℤ, negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from reals.Rational.Rat use nat, ℚ, 𝟘, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from reals.Rational.RatLaws use nat_mono, ℚ_algebra
+from reals.Solver.Order use ≤_of_≡
+from RattleTriples.Tests use T
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+ruleset casts = (int-add, int-mul, int-neg)
+
+int-zero : (a : ℤ) → int a ≡ 𝟘 → a ≡ pos 0
+int-zero (pos zero) _ = refl
+int-zero (pos (suc n)) h =
+    absurd
+      (lin (≤_of_≡ ℚ_algebra _ _ h & nat_mono 1 (suc n) omega) (reify atom) unfold follows in tt)
+int-zero (negsuc n) h =
+    absurd
+      (lin (≤_of_≡ ℚ_algebra _ _ (sym h) & nat_mono 1 (suc n) omega) (reify atom) unfold follows
+        in tt)
+
+int-injective : (a b : ℤ) → int a ≡ int b → a ≡ b
+int-injective a b h =
+    let none : a -ℤ b ≡ pos 0 =
+      int-zero (a -ℤ b) (simp casts (rw h (ring (reify atom) unfold alike in tt))) in
+    omega (integers, none)
+
+-- ---- orient
+
+pub dot : Vector → Vector → ℤ
+dot a b = a.x *ℤ b.x +ℤ a.y *ℤ b.y +ℤ a.z *ℤ b.z
+
+-- The height of d above the plane through a, b and c, times the length of the normal there
+pub orient-is-height : (a b c d : Vector) → orient a b c d ≡ dot (normal a b c) (minus d a)
+unfolding dot
+orient-is-height a b c d =
+    int-injective _ _ (simp casts (ring (reify atom) unfold alike in tt))
+
+-- Swapping two neighbours changes the sign. Any other swap is an odd number of these.
+pub orient-swap-ab : (a b c d : Vector) → orient b a c d ≡ neg_ℤ (orient a b c d)
+orient-swap-ab a b c d = int-injective _ _ (simp casts (ring (reify atom) unfold alike in tt))
+
+pub orient-swap-bc : (a b c d : Vector) → orient a c b d ≡ neg_ℤ (orient a b c d)
+orient-swap-bc a b c d = int-injective _ _ (simp casts (ring (reify atom) unfold alike in tt))
+
+pub orient-swap-cd : (a b c d : Vector) → orient a b d c ≡ neg_ℤ (orient a b c d)
+orient-swap-cd a b c d = int-injective _ _ (simp casts (ring (reify atom) unfold alike in tt))
+
+-- ---- in_sphere
+
+pub record Centre : Type 0 where
+  pub x : ℚ
+  pub y : ℚ
+  pub z : ℚ
+
+-- The square of the distance
+abbrev pub far : Centre → Vector → ℚ
+far o p =
+    (int p.x - o.x) * (int p.x - o.x) + (int p.y - o.y) * (int p.y - o.y)
+      + (int p.z - o.z) * (int p.z - o.z)
+
+pub in_sphere-by-any-centre : (a b c d e : Vector) (o : Centre)
+    → int (in_sphere a b c d e)
+      ≡ (far o a - far o e) * int (orient e b c d) - (far o b - far o e) * int (orient e a c d)
+        + (far o c - far o e) * int (orient e a b d)
+        - (far o d - far o e) * int (orient e a b c)
+in_sphere-by-any-centre a b c d e o = simp casts (ring (reify atom) unfold alike in tt)
+
+orient-sum : (a b c d e : Vector)
+    → int (orient e b c d) - int (orient e a c d) + int (orient e a b d) - int (orient e a b c)
+      ≡ int (orient a b c d)
+orient-sum a b c d e = simp casts (ring (reify atom) unfold alike in tt)
+
+gather : (t p q r s : ℚ) → t * p - t * q + t * r - t * s ≡ t * (p - q + r - s)
+gather t p q r s = ring (reify atom) unfold alike in tt
+
+-- With a, b, c and d on a sphere, the determinant is six times the tetrahedron's volume, times what
+-- the square of e's distance from the centre lacks to the square of the radius. So for a positive
+-- volume its sign is 1 inside, 0 on the sphere and -1 outside. That a tetrahedron with a volume has
+-- such a sphere isn't proved here.
+pub in_sphere-is-power : (a b c d e : Vector) (o : Centre) (square_of_radius : ℚ)
+    → far o a ≡ square_of_radius
+    → far o b ≡ square_of_radius
+    → far o c ≡ square_of_radius
+    → far o d ≡ square_of_radius
+    → int (in_sphere a b c d e) ≡ (square_of_radius - far o e) * int (orient a b c d)
+in_sphere-is-power a b c d e o r on_a on_b on_c on_d =
+    in_sphere-by-any-centre a b c d e o
+    ∙ rw (on_a, on_b, on_c, on_d) (gather (r - far o e) _ _ _ _)
+    ∙ ap ((r - far o e) *◌) (orient-sum a b c d e)
+
+-- ---- in_sphere_moved
+
+abbrev Nonzero : ℤ → Type 0
+Nonzero a = a ≡ pos 0 → ⊥
+
+is_zero : (a : ℤ) → T (eqb_ℤ a (pos 0)) → a ≡ pos 0
+is_zero (pos zero) _ = refl
+is_zero (pos (suc n)) h = grind_qf
+is_zero (negsuc n) h = grind_qf
+
+is_nonzero : (a : ℤ) → T (not (eqb_ℤ a (pos 0))) → Nonzero a
+is_nonzero (pos zero) h _ = absurd h
+is_nonzero (pos (suc n)) _ h = omega (integers, h)
+is_nonzero (negsuc n) _ h = omega (integers, h)
+
+sign-nonzero : (a : ℤ) → Nonzero a → Nonzero (neg_ℤ (sign a))
+sign-nonzero (pos zero) h _ = h refl
+sign-nonzero (pos (suc _)) _ h = omega (integers, h)
+sign-nonzero (negsuc _) _ h = omega (integers, h)
+
+pick : (new_zero old_zero later : Bool) (old new : Vote)
+    → (T new_zero → new.1 ≡ pos 0)
+    → (T (not old_zero) → Nonzero old.1)
+    → Nonzero new.1
+    → Nonzero (cond (new_zero || (not old_zero && later)) old new).1
+pick true _ _ _ _ zero_if _ h = absurd (h (zero_if tt))
+pick false true _ _ _ _ _ h = h
+pick false false true _ _ _ old _ = old tt
+pick false false false _ _ _ _ h = h
+
+stronger-nonzero : (old new : Vote) → Nonzero new.1 → Nonzero (stronger old new).1
+stronger-nonzero old new =
+    pick (eqb_ℤ new.1 (pos 0)) (eqb_ℤ old.1 (pos 0)) (ltb new.0 old.0) old new (is_zero new.1)
+      (is_nonzero old.1)
+
+either : (zero : Bool) (a b : ℤ)
+    → Nonzero b
+    → (T (not zero) → Nonzero a)
+    → Nonzero (cond zero b a)
+either true _ _ h _ = h
+either false _ _ _ h = h tt
+
+-- A tetrahedron with a volume leaves no tie, whatever the ranks.
+pub in_sphere_moved-decides : (a b c d e : Vector) (i j k l m : ℕ)
+    → Nonzero (orient a b c d)
+    → Nonzero (in_sphere_moved a b c d e i j k l m)
+in_sphere_moved-decides a b c d e i j k l m h =
+    let plain = sign (in_sphere a b c d e) in
+    let first : Vote = (i, sign (orient e b c d)) in
+    let second = stronger first (j, neg_ℤ (sign (orient e a c d))) in
+    let third = stronger second (k, sign (orient e a b d)) in
+    let fourth = stronger third (l, neg_ℤ (sign (orient e a b c))) in
+    either (eqb_ℤ plain (pos 0)) plain (decided a b c d e i j k l m).1
+      (stronger-nonzero fourth (m, neg_ℤ (sign (orient a b c d))) (sign-nonzero _ h))
+      (is_nonzero plain)

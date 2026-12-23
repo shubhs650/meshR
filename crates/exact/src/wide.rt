@@ -1,0 +1,88 @@
+//! Sums of products that need more than 128 bits.
+
+use core::marker::Model;
+
+/// A natural number below 2^256.
+#[derive(Clone, Copy)]
+struct Wide {
+    low: u128,
+    high: u128,
+}
+
+impl Model for Wide {
+    ghost Value = { ℕ };
+    ghost Wide = { λ low high. low + high * 2 ^ 128 };
+}
+
+#[inline]
+fn product(a: u128, b: u128) -> Wide
+    ensures { result ≡ a * b }
+{
+    let (low, high) = a.carrying_mul(b, 0);
+    Wide { low, high }
+}
+
+#[inline]
+fn sum(a: Wide, b: Wide) -> Wide
+    requires { a + b < 2 ^ 256 }
+    ensures { result ≡ a + b }
+{
+    let (low, carry) = a.low.carrying_add(b.low, false);
+    let (high, _) = a.high.carrying_add(b.high, carry);
+    Wide { low, high }
+}
+
+/// The integer `plus - minus`.
+#[derive(Clone, Copy)]
+pub(crate) struct Balance {
+    plus: Wide,
+    minus: Wide,
+}
+
+impl Balance {
+    #[inline]
+    pub(crate) fn zero() -> Balance
+        ensures { result.plus ≡ 0 × result.minus ≡ 0 }
+    {
+        Balance { plus: Wide { low: 0, high: 0 }, minus: Wide { low: 0, high: 0 } }
+    }
+
+    /// This plus `a * b`.
+    #[inline]
+    pub(crate) fn add(self, a: i128, b: i128) -> Balance
+        requires { specs.AtMost (3 * 2 ^ 82) a × specs.AtMost (3 * 2 ^ 124) b × self.plus + self.minus < 2 ^ 212 }
+        ensures value { pos result.plus -ℤ pos result.minus ≡ pos self.plus -ℤ pos self.minus +ℤ a *ℤ b }
+        ensures small { result.plus + result.minus ≤ self.plus + self.minus + 9 * 2 ^ 206 }
+    {
+        let more = product(a.unsigned_abs(), b.unsigned_abs());
+        if (a < 0) == (b < 0) {
+            Balance { plus: sum(self.plus, more), minus: self.minus }
+        } else {
+            Balance { plus: self.plus, minus: sum(self.minus, more) }
+        }
+    }
+
+    /// This minus `a * b`.
+    #[inline]
+    pub(crate) fn subtract(self, a: i128, b: i128) -> Balance
+        requires { specs.AtMost (3 * 2 ^ 82) a × specs.AtMost (3 * 2 ^ 124) b × self.plus + self.minus < 2 ^ 212 }
+        ensures value { pos result.plus -ℤ pos result.minus ≡ pos self.plus -ℤ pos self.minus -ℤ a *ℤ b }
+        ensures small { result.plus + result.minus ≤ self.plus + self.minus + 9 * 2 ^ 206 }
+    {
+        self.add(a, -b)
+    }
+
+    #[inline]
+    pub(crate) fn sign(self) -> i32
+        ensures { result ≡ specs.sign (pos self.plus -ℤ pos self.minus) }
+    {
+        let (plus, minus) = (self.plus, self.minus);
+        if plus.high != minus.high {
+            if plus.high > minus.high { 1 } else { -1 }
+        } else if plus.low != minus.low {
+            if plus.low > minus.low { 1 } else { -1 }
+        } else {
+            0
+        }
+    }
+}

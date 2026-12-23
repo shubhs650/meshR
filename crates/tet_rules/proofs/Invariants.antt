@@ -1,0 +1,69 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.tet_rules.crate.given use
+    elements-all_positive-given, faces-are_distinct-given, faces-are_mated-given, faces-listed-given
+from Rattle.tet_rules.specs use AllPositive, Before, Triangle, Turned, faces, reversed
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub elements-all_positive {𝓁} : elements-all_positive-given {𝓁, _}
+elements-all_positive = record {
+  loop-tet = λ now. (now.count ≡ length now.nodes.now)
+      × (AllPositive now.nodes.now now.tet-iterator → AllPositive now.nodes.now now.tets.now)
+      × (AllPositive now.nodes.now now.tets.now → AllPositive now.nodes.now now.tet-iterator);
+}
+
+-- Whatever the rest turns into completes the list.
+abbrev pub faces-listed {𝓁} : faces-listed-given {𝓁, _}
+faces-listed = record {
+  loop-tet = λ now. (rest : List Triangle)
+      → Turned (faces now.tet-iterator) rest → Turned (faces now.tets.now) (now.list ++ rest);
+  loop-t = λ now. (rest : List Triangle)
+      → Turned (map reversed now.t-iterator) rest
+      → Turned (faces now.tets.now ++ map reversed now.outer.now) (now.list ++ rest);
+}
+
+-- The first `end` places of the order hold triangles that ascend.
+abbrev pub Ascend : List Triangle → List ℕ → ℕ → Type 0
+Ascend list order end =
+    (p q i j : ℕ) (s t : Triangle) → p < q → q < end → get_elem? order p ≡ Some i → get_elem? order q ≡ Some j
+      → get_elem? list i ≡ Some s → get_elem? list j ≡ Some t → Before s t
+
+-- The first `end` triangles have a place in the order.
+abbrev pub Placed : List ℕ → ℕ → Type 0
+Placed order end = (k : ℕ) → k < end → (r : ℕ) × (get_elem? order r ≡ Some k)
+
+abbrev pub faces-are_distinct {𝓁} : faces-are_distinct-given {𝓁, _}
+faces-are_distinct = record {
+  loop-place = λ now. (now.count ≡ length now.list.now) × (now.count ≡ length now.order.now)
+      × (now.count ≡ length now.rank.now) × (1 ≤ now.place) × Ascend now.list.now now.order.now now.place;
+  loop-place-measure = λ now. now.count - now.place;
+  loop-number = λ now. (now.count ≡ length now.list.now) × (now.count ≡ length now.order.now)
+      × (now.count ≡ length now.rank.now) × Ascend now.list.now now.order.now now.count
+      × Placed now.order.now now.number;
+  loop-number-measure = λ now. now.count - now.number;
+}
+
+abbrev pub MatedTo : ℕ → List Triangle → ℕ → Type 0
+MatedTo inner list end =
+    (i : ℕ) (t : Triangle) → i < end → get_elem? list i ≡ Some t
+      → (j : ℕ) × (get_elem? list j ≡ Some (reversed t)) × ((i < inner) ⊎ (j < inner))
+
+abbrev pub faces-are_mated {𝓁} : faces-are_mated-given {𝓁, _}
+faces-are_mated = record {
+  loop-number = λ now. (now.count ≡ length now.list.now) × (now.count ≡ length now.mate.now)
+      × MatedTo now.inner now.list.now now.number;
+  loop-number-measure = λ now. now.count - now.number;
+}

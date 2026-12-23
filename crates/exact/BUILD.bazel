@@ -1,0 +1,4 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Proved: every test returns the sign that its contract states, and is total.
+rattle_library(name = "exact")

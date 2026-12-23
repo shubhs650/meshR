@@ -1,0 +1,122 @@
+-- Floats near integers: the filter's steps, each beside the integer step that it stands for.
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌ as ◌*ₙ◌, ◌+◌ as ◌+ₙ◌, ◌^◌, ◌≤◌ as ◌≤ₙ◌
+from Rattle.exact.crate.proofs.Casts use int-add, int-mul, int-sub
+from Rattle.exact.crate.proofs.Near use Few, Near, Scale, Sized, near-add, near-mul, near-sub
+from Rattle.exact.specs.Floats use cross, float, joined, square, ◌⊕◌, ◌⊖◌, ◌⊗◌
+from RattleFloats.Ieee use Float
+from RattleFloats.Proofs.Whole use int, of_int_exact
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌
+from RattleFloats.Value use val
+from RattleIntegers.Integer use magnitude, negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
+from reals.Rational.Rat use nat, neg, ℚ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from reals.Rational.RatLaws use //_nonneg, nat_mono
+
+pub int_size : (m : ℕ) (a : ℤ) → magnitude a ≤ₙ m → Sized (nat m) (int a)
+int_size m (pos n) h =
+    (lin (nat_mono n m h) (reify atom) unfold follows in tt,
+      lin (//_nonneg n 1 & //_nonneg m 1) (reify atom) unfold follows in tt)
+int_size m (negsuc n) h =
+    (lin (//_nonneg (suc n) 1 & //_nonneg m 1) (reify atom) unfold follows in tt,
+      lin (nat_mono (suc n) m h) (reify atom) unfold follows in tt)
+
+-- An integer of at most 53 bits is exact.
+pub near-float : (m : ℕ) (a : ℤ)
+    → magnitude a ≤ₙ m
+    → m ≤ₙ 2 ^ 53
+    → Near (nat m) 1 0 (float a) (int a)
+near-float m a size small =
+    let (good, value) = of_int_exact a (omega (size, small)) in
+    let (p, q) = int_size m a size in
+    record {
+      finite = good.0;
+      size =
+        (lin p (reify atom) unfold follows in tt, lin q (reify atom) unfold follows in tt);
+      error = rw value
+        (lin (//_nonneg 0 1) (reify atom) unfold follows in tt,
+          lin (//_nonneg 0 1) (reify atom) unfold follows in tt);
+    }
+
+sum : {s : ℚ} {g h k l : ℕ} {a b : Float} {x y : ℤ}
+    → Scale s
+    → Near s g k a (int x)
+    → Near s h l b (int y)
+    → Few (g +ₙ h +ₙ 1)
+    → Few (k +ₙ l +ₙ 1)
+    → Near s (g +ₙ h) (k +ₙ l +ₙ g +ₙ h +ₙ 1) (a ⊕ b) (int (x +ℤ y))
+sum {x} {y} scale p q sizes errors = rw (int-add x y) (near-add scale sizes errors p q)
+
+difference : {s : ℚ} {g h k l : ℕ} {a b : Float} {x y : ℤ}
+    → Scale s
+    → Near s g k a (int x)
+    → Near s h l b (int y)
+    → Few (g +ₙ h +ₙ 1)
+    → Few (k +ₙ l +ₙ 1)
+    → Near s (g +ₙ h) (k +ₙ l +ₙ g +ₙ h +ₙ 1) (a ⊖ b) (int (x -ℤ y))
+difference {x} {y} scale p q sizes errors = rw (int-sub x y) (near-sub scale sizes errors p q)
+
+product : {s t : ℚ} {g h k l : ℕ} {a b : Float} {x y : ℤ}
+    → Scale (s * t)
+    → Near s g k a (int x)
+    → Near t h l b (int y)
+    → Few (g *ₙ h +ₙ 1)
+    → Few (k *ₙ l +ₙ k *ₙ l +ₙ k *ₙ h +ₙ g *ₙ l +ₙ 1)
+    → Near (s * t) (g *ₙ h) (k *ₙ h +ₙ g *ₙ l +ₙ g *ₙ h +ₙ 1) (a ⊗ b) (int (x *ℤ y))
+product {x} {y} scale p q sizes errors = rw (int-mul x y) (near-mul scale sizes errors p q)
+
+-- The numbers here are those that `docs/algorithms/filter.md` derives.
+pub near-square : {s : ℚ} {x y z : Float} {a b c : ℤ}
+    → Scale (s * s)
+    → Near s 1 0 x (int a)
+    → Near s 1 0 y (int b)
+    → Near s 1 0 z (int c)
+    → Near (s * s) 3 13 (square x y z) (int (a *ℤ a +ℤ b *ℤ b +ℤ c *ℤ c))
+unfolding square
+near-square scale p q r =
+    let two =
+      sum scale (product scale p p omega omega) (product scale q q omega omega) omega omega in
+    sum scale two (product scale r r omega omega) omega omega
+
+pub near-cross : {s t : ℚ} {ax ay bx by : Float} {a b c d : ℤ}
+    → Scale (s * t)
+    → Near s 1 0 ax (int a)
+    → Near t 1 0 ay (int b)
+    → Near s 1 0 bx (int c)
+    → Near t 1 0 by (int d)
+    → Near (s * t) 2 7 (cross ax ay bx by) (int (a *ℤ d -ℤ c *ℤ b))
+unfolding cross
+near-cross scale p q r t =
+    difference scale (product scale p t omega omega) (product scale r q omega omega) omega omega
+
+pub near-joined : {s t : ℚ} {a bc b ac c ab : Float} {x yz y xz z xy : ℤ}
+    → Scale (s * t)
+    → Near s 1 0 a (int x)
+    → Near t 2 7 bc (int yz)
+    → Near s 1 0 b (int y)
+    → Near t 2 7 ac (int xz)
+    → Near s 1 0 c (int z)
+    → Near t 2 7 ab (int xy)
+    → Near (s * t) 6 42 (joined a bc b ac c ab) (int (x *ℤ yz -ℤ y *ℤ xz +ℤ z *ℤ xy))
+unfolding joined
+near-joined scale p p' q q' r r' =
+    let two =
+      difference scale (product scale p p' omega omega) (product scale q q' omega omega) omega
+        omega in
+    sum scale two (product scale r r' omega omega) omega omega
+
+pub near-term : {s t : ℚ} {a b : Float} {x y : ℤ}
+    → Scale (s * t)
+    → Near s 3 13 a (int x)
+    → Near t 6 42 b (int y)
+    → Near (s * t) 18 223 (a ⊗ b) (int (x *ℤ y))
+near-term scale p q = product scale p q omega omega
+
+pub near-total : {s : ℚ} {a b c d : Float} {x y z w : ℤ}
+    → Scale s
+    → Near s 18 223 a (int x)
+    → Near s 18 223 b (int y)
+    → Near s 18 223 c (int z)
+    → Near s 18 223 d (int w)
+    → Near s 72 1057 (a ⊖ b ⊕ c ⊖ d) (int (x -ℤ y +ℤ z -ℤ w))
+near-total scale p q r t =
+    difference scale (sum scale (difference scale p q omega omega) r omega omega) t omega omega
