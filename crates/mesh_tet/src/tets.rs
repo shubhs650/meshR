@@ -741,7 +741,8 @@ impl Tets {
         }
     }
 
-    pub(crate) fn move_node(&mut self, node: u32, point: Point) {
+    /// Moves the node. The caller makes sure that all of its tetrahedra stay positive.
+    pub fn move_node(&mut self, node: u32, point: Point) {
         self.nodes[node as usize] = point;
     }
 }
