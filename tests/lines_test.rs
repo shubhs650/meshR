@@ -14,14 +14,17 @@ fn fields(random: &mut Random) {
     let mut place = |most: i64| [0, 1, 2].map(|_| random.around(most) as f64 / 1000.0);
     for count in [0, 1, 7, 8, 9, 100, 3000] {
         let sources: Vec<Source> = (0..count)
-            .map(|k| Source { point: place(1000), size: 0.01 + 0.3 * (k * 7919 % 1000) as f64 / 1000.0 })
+            .map(|k| {
+                let radius = if k % 3 == 0 { 0.0 } else { 0.05 * (k % 11) as f64 };
+                Source { point: place(1000), radius, size: 0.01 + 0.3 * (k * 7919 % 1000) as f64 / 1000.0 }
+            })
             .collect();
         let field = Field::new(sources.clone(), 0.4, 0.02, 0.25);
         for _ in 0..200 {
             let point = place(1500);
             let by_hand = sources
                 .iter()
-                .map(|s| s.size.max(0.02) + 0.4 * distance(s.point, point))
+                .map(|s| s.size.max(0.02) + 0.4 * (distance(s.point, point) - s.radius).max(0.0))
                 .fold(0.25, f64::min);
             // Sources that hardly matter are dropped.
             assert!((field.at(point) - by_hand).abs() <= 0.0011 * by_hand, "{} {}", field.at(point), by_hand);

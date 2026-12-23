@@ -84,7 +84,7 @@ fn frame_of(geometry: &dyn Geometry) -> Frame {
 /// Fine near a point, coarse elsewhere
 fn graded(geometry: &dyn Geometry, size: f64) -> Field {
     let spot = geometry.on_face(geometry.topology().faces.ids().last().unwrap(), [0.1, 0.2]).point;
-    Field::new(vec![Source { point: spot, size: size / 5.0 }], 0.25, 0.0, size)
+    Field::new(vec![Source { point: spot, radius: 0.0, size: size / 5.0 }], 0.25, 0.0, size)
 }
 
 /// Every shape in two places, of which this takes one in four

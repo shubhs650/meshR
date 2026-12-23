@@ -4,10 +4,11 @@ use geom_api::vector::{Vector, distance};
 
 use crate::Sizes;
 
-/// A point where elements should have a certain size
+/// Elements should have a certain size within a radius of a point, which may be 0.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Source {
     pub point: Vector,
+    pub radius: f64,
     pub size: f64,
 }
 
@@ -17,9 +18,14 @@ struct Node {
     high: Vector,
     /// The least size of a source inside
     least: f64,
+    /// The least of `size - growth * radius`, which is what a source without a radius would need to give the same far away
+    tip: f64,
 }
 
-/// At each point, the least over all sources of `size + growth * distance`, and never more than `largest`. So the size
+const NOWHERE: Node =
+    Node { low: [f64::INFINITY; 3], high: [f64::NEG_INFINITY; 3], least: f64::INFINITY, tip: f64::INFINITY };
+
+/// At each point, the least over all sources of `size + growth * (distance beyond the radius)`, and never more than `largest`. So the size
 /// changes by at most `growth` for a step of 1, whatever the sources are.
 pub struct Field {
     growth: f64,
@@ -31,6 +37,9 @@ pub struct Field {
 
 const LEAF: usize = 8;
 
+/// What makes a size smaller by less than this part doesn't matter. Many sources with nearly the same size are common.
+const CLOSE: f64 = 0.0005;
+
 impl Field {
     /// Sources whose size isn't positive are taken as `smallest`, and so are smaller ones.
     pub fn new(mut sources: Vec<Source>, growth: f64, smallest: f64, largest: f64) -> Field {
@@ -41,13 +50,12 @@ impl Field {
         let all = Field::build(sources, growth, largest);
         // What another source makes smaller anyway only costs time.
         let needed: Vec<Source> =
-            all.sources.iter().copied().filter(|source| all.at(source.point) > 0.999 * source.size).collect();
+            all.sources.iter().copied().filter(|source| all.at(source.point) > (1.0 - CLOSE) * source.size - growth * source.radius).collect();
         if needed.len() < all.sources.len() { Field::build(needed, growth, largest) } else { all }
     }
 
     fn build(sources: Vec<Source>, growth: f64, largest: f64) -> Field {
-        let nowhere = Node { low: [f64::INFINITY; 3], high: [f64::NEG_INFINITY; 3], least: f64::INFINITY };
-        let nodes = vec![nowhere; 2 * sources.len().max(1).next_power_of_two()];
+        let nodes = vec![NOWHERE; 2 * sources.len().max(1).next_power_of_two()];
         let mut field = Field { growth, largest, sources, nodes };
         let count = field.sources.len();
         if count > 0 {
@@ -58,13 +66,14 @@ impl Field {
 
     fn split(&mut self, node: usize, start: usize, end: usize) {
         let part = &mut self.sources[start..end];
-        let mut around = Node { low: [f64::INFINITY; 3], high: [f64::NEG_INFINITY; 3], least: f64::INFINITY };
+        let mut around = NOWHERE;
         for source in part.iter() {
             for k in 0..3 {
                 around.low[k] = around.low[k].min(source.point[k]);
                 around.high[k] = around.high[k].max(source.point[k]);
             }
             around.least = around.least.min(source.size);
+            around.tip = around.tip.min(source.size - self.growth * source.radius);
         }
         self.nodes[node] = around;
         if end - start <= LEAF {
@@ -88,21 +97,22 @@ impl Field {
         self.sources.is_empty()
     }
 
-    /// The least that a source of the node can give at the point
-    fn bound(&self, node: usize, point: Vector) -> f64 {
-        let Node { low, high, least } = self.nodes[node];
+    /// The least that a source of the node can give at the point, and the same without the sizes at the sources themselves
+    fn bound(&self, node: usize, point: Vector) -> [f64; 2] {
+        let Node { low, high, least, tip } = self.nodes[node];
         let mut squared = 0.0;
         for k in 0..3 {
             let away = (low[k] - point[k]).max(point[k] - high[k]).max(0.0);
             squared += away * away;
         }
-        least + self.growth * squared.sqrt()
+        let far = tip + self.growth * squared.sqrt();
+        [least.max(far), far]
     }
 
     fn search(&self, node: usize, start: usize, end: usize, point: Vector, best: &mut f64) {
         if end - start <= LEAF {
             for source in &self.sources[start..end] {
-                *best = best.min(source.size + self.growth * distance(source.point, point));
+                *best = best.min(source.size + self.growth * (distance(source.point, point) - source.radius).max(0.0));
             }
             return;
         }
@@ -110,8 +120,9 @@ impl Field {
         let (first, second) = (self.bound(2 * node, point), self.bound(2 * node + 1, point));
         let left = (2 * node, start, half, first);
         let right = (2 * node + 1, half, end, second);
-        for (node, start, end, bound) in if first <= second { [left, right] } else { [right, left] } {
-            if bound < *best {
+        // Within the radius of many sources, bounds are often equal, and the nearer box is the better guess.
+        for (node, start, end, [bound, _]) in if first <= second { [left, right] } else { [right, left] } {
+            if bound < (1.0 - CLOSE) * *best {
                 self.search(node, start, end, point, best);
             }
         }
