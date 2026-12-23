@@ -5,7 +5,8 @@
 #   tools/rt run PROGRAM [ARGS]       build it and run it
 #   tools/rt test [NAME...]           build and run every test, or those named
 #   tools/rt dev CRATE [ARGS]         check a crate's proofs, redoing only what changed; ARGS go to `.dev`
-#   tools/rt prove [CRATE...]         build the proofs of each crate that has some, or of those named
+#   tools/rt prove [CRATE...]         build the proofs of every crate of the engine and the checker, or of those named
+#   tools/rt gate [SEED]              everything that has to pass before a merge: proofs, tests and the sign fuzz
 #
 # RELEASE=1 optimizes the whole program (-O3), and so does a line `//! build: release` in it.
 set -euo pipefail
@@ -62,7 +63,7 @@ build() {
 }
 
 command="${1:-}"
-[ -n "$command" ] || { sed -n '2,11p' "$0" | cut -c3-; exit 2; }
+[ -n "$command" ] || { sed -n '2,12p' "$0" | cut -c3-; exit 2; }
 shift
 case "$command" in
 build) build "$@" ;;
@@ -90,5 +91,12 @@ prove)
     for crate in "$@"; do targets+=("//crates/$crate"); done
     [ $# -gt 0 ] || targets=(//crates/...)
     bazel build --ui_event_filters=-info --noshow_progress --show_result=0 "${targets[@]}" && echo "proved: ${targets[*]}" ;;
+gate)
+    seed="${1:-1}"
+    "$0" prove
+    "$0" test
+    RELEASE=1 build exact_fuzz
+    python3 tests/exact_fuzz.py 400000 "$seed"
+    echo "gate passed" ;;
 *) echo "no command $command" >&2; exit 2 ;;
 esac

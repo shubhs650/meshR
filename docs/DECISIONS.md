@@ -1,0 +1,31 @@
+# Decisions
+
+Newest last. Each says what was chosen, why, and what would make us think again.
+
+1. **Two dialects.** `exact` and `tet_rules` are `.rt` with contracts. Everything else is `.rs`, the Rust dialect: it
+   checks indices and overflow at run time even in builds without proofs, which plain `.rt` doesn't. So in the fast
+   unproved builds, a bug in `.rs` code panics instead of corrupting memory. Its memory safety is proved as well.
+2. **Development without Bazel.** `tools/rt` calls the compiler directly, which takes about 0.1 s, and Bazel only runs
+   proofs. The library's interface files are copied out of one Bazel build by `tools/setup.sh`.
+3. **Grid step is a power of two**, and the origin is a multiple of it. Positions are then exact in `f64`, and the
+   checker's integers are the file's numbers. Costs up to one bit of resolution.
+4. **`orient` has no filter.** The exact form takes 8 to 14 ns, less than the filtered one. `in_sphere` has one, which
+   makes it 2 to 3 times as fast (`docs/algorithms/filter.md`).
+5. **Ties by the highest rank.** In `in_sphere_moved`, each point is lifted by an amount that depends on its rank alone,
+   and the highest dominates. It needs no sorting by coordinates, so moving or scaling a model doesn't change answers.
+   Ranks must come from the model and not from the order in which threads finish.
+6. **No seams in the topology.** See the architecture. The price is that every backend handles its own periods.
+7. **Our own text format, version 1**, for the checker's input. One spelling for each number, so equal meshes give equal
+   bytes. If size matters for tens of millions of elements, a binary twin can follow. Abaqus and VTK writers come in
+   phase 1, and the checker will have to read `.inp` for "reads the written file" to hold for solver input as well.
+8. **The checker works on facets with bodies on both sides**, not on closed surfaces for each body. An interface is stated
+   once, and a cavity filled by mistake shows up as `facet-inside`.
+9. **Coincident nodes and touching bodies are refused** until the format can state ties, in phase 5.
+10. **Allowances come from the engine and are printed.** The checker can't know how coarse a mesh was meant to be. For thin
+    walls an allowance made of distance times area can exceed the wall's whole volume (187% for a 1% wall with 24
+    elements around), so the engine should state the expected difference with its sign. Phase 1.
+11. **Proved rules check hints.** Sorting is ordinary code. Its result goes to a small proved function that needs no
+    trust in it. The readable diagnosis stays beside it, since a proof says yes or no and never where.
+12. **Tests carry a second opinion.** `meshcheck_random_test` judges random meshes by pairwise clipping in fractions,
+    written apart from the checker. `tests/exact_fuzz.py` does the same for signs with Python's integers.
+13. **No code of others**, and no benchmark files in the repository. They are fetched by script and used locally.

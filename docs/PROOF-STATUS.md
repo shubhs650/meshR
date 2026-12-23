@@ -1,0 +1,35 @@
+# Proof status
+
+`tools/rt prove` checks all of this. There are no axioms, no `unproved` and no contracts weakened to pass.
+
+| Crate | Label | What is proved |
+|---|---|---|
+| `exact` | functionally proved | Each test returns the sign of the integer expression in `specs/Tests.antt`, for all points on the grid, always ends, and never overflows. The filter never changes an answer. With distinct ranks, `in_sphere_moved` isn't 0 unless a, b, c, d are flat. |
+| `tet_rules` | functionally proved | `all_positive` says yes exactly if every element has four nodes in the list and positive volume. If `fit_together` says yes, no two element faces are the same oriented triangle, each one has its reverse in another element or is an outer facet, and each outer facet is listed once and has an element behind it and none in front (`specs/Mesh.antt`). |
+| `fault`, `arena`, `mesh_core`, `geom_api`, `geom_analytic`, `io`, `meshcheck` | memory-safe | No access out of bounds, no use of freed memory. Nothing about results. |
+| `samples`, programs and tests | unproved | Only tests use them. |
+
+A label says what `tools/rt prove` establishes about the source. `tools/rt build` compiles the same source without checking
+the proofs, and trusts that they were checked.
+
+## Not proved
+
+- **The step from the checker's rules to "no two elements overlap".** `docs/algorithms/tet-check.md` argues it on paper.
+- **Parsing, body tags, interfaces, crossing triangles, the cover test and measures** in `meshcheck`. Tests cover them:
+  54 kinds of damage, 6,000 random meshes and 155,000 pairs of triangles against a second method, and 18 planted bugs.
+- **`fit_together` saying no.** A wrong no would show up as `internal-disagreement`, which refuses a good mesh and never
+  accepts a bad one.
+- **The compiler, the assembler, AnTT and the processor.** Rattle is a research preview with known miscompilations, and
+  this binary was built by a third party. `docs/RATTLE-SUPPORT.md` has the details.
+
+## Effort
+
+| Part | Code | Specs | Proofs | Runs of the prover | Time |
+|---|---|---|---|---|---|
+| `orient`, `turn`, `in_sphere`, ties | 250 lines | 85 | 14, all automatic | few | minutes |
+| The filter and what the signs mean | 99 | 47 | 897 | about 27 | about 15 min |
+| `tet_rules` | 181 | 110 | 514 | about 19 | about 10 min |
+
+Planted bugs show that the contracts have teeth: 2 in the exact tests, 9 in the filter and its lemmas and 14 in `tet_rules`
+were all refused by the build. In about five of the last 14, the build stopped at a goal whose name had changed, not at a
+false one, which shows less.

@@ -1,0 +1,83 @@
+# Architecture
+
+meshR turns geometry into a solver-ready mesh. It returns a mesh that the checker accepted, or a named reason why not.
+
+## Layers
+
+Many small crates in strict layers. A crate names only crates above it in this table, and `crates/crates.txt` holds the
+actual graph.
+
+| Layer | Crates | Role | State |
+|---|---|---|---|
+| 0 | `exact`, `arena`, `fault` | Exact sign tests, storage by index, named errors | built |
+| 1 | `geom_api` | The only way to reach geometry: topology, evaluation, projection, classification | built |
+| 1 | `geom_analytic` | Backend for simple shapes | built |
+| 1 | `geom_source` | Backend for STEP files, our own | phase 2 |
+| 2 | `prep`, `virtual_topo`, `idealise`, `assembly` | Pre-processing | phases 2, 3, 5 |
+| 3 | `size_field` | Element size and direction at any point | phase 1 |
+| 4 | `mesh_core` | Mixed mesh, adjacency, tags, node order | built |
+| 5 | `mesh_line`, `mesh_surface`, `mesh_tet`, `mesh_hex`, `mesh_mixed` | Generators | phases 1, 3, 4, 5 |
+| 6 | `optimise`, `high_order` | Quality and curved elements | phase 1 |
+| 7 | `planner` | Chooses a method for each body and records why | phase 5 |
+| 8 | `io`, `cli` | Writers, reports, command line | `io` has the native format |
+| apart | `meshcheck`, with its proved part `tet_rules` | Reads the written file and judges it | tetrahedra |
+| tests | `samples` | Meshes from a bent lattice, and drafts that a test can damage | built |
+
+Three rules keep the layers honest:
+
+- Generators reach geometry through the trait `geom_api::Geometry` and never name a backend.
+- `meshcheck` and `tet_rules` use `exact` and no other crate of the engine, not even its tables of faces. The engine
+  never uses them either, except to run the finished check in `cli`.
+- A crate that isn't there yet is a missing feature, and asking for it gives `not-supported`.
+
+## The path of a job
+
+geometry → diagnosis and repair → groups, virtual topology → plan → sizes → edges → surfaces → volumes → optimisation →
+second order → written file → `meshcheck` reads that file → report.
+
+The check runs on the bytes that were written, so a mistake in a writer counts as much as one in a mesher.
+
+## Coordinates
+
+`mesh_core::Frame` maps the model onto integers from -2^40 to 2^40. Its step is a power of two and its origin a multiple
+of the step, so that grid → `f64` is exact, and what the checker proves on integers holds for the decimal numbers in the
+file. The model takes up at most half of the grid, which leaves room around it for helper points. Rounding a point moves
+it by half a step on each axis at most, which is about 1e-12 of the model's size. `Frame::snap_distance` gives the actual
+distance, for the report.
+
+Every topological decision goes through `exact`. Floating point suggests where points go.
+
+- `orient(a, b, c, d) > 0`: d is on the side from which a, b, c turn counterclockwise. Then (a, b, c, d) is a valid
+  tetrahedron in the solvers' order. Fits in `i128`, below 3 · 2^124.
+- `in_sphere(a, b, c, d, e) > 0`: e is inside the sphere through a positive a, b, c, d. Needs 212 bits with its sign, so
+  it uses a 256-bit integer, after a filter in `f64` whose bound is proved.
+- `in_sphere_moved`: the same with one fixed rule for ties, which never answers 0 if a, b, c, d aren't flat. Many nodes on
+  one sphere or cylinder are the normal case in vessels.
+
+## Geometry
+
+`Topology` holds bodies, shells, faces, loops, edges and vertices in arenas, by typed index. A shell's use of a face says
+which side has material, so a cavity is a shell like any other and nothing is ever flood-filled. Loops keep the face on
+their left. There are no seams: a cylinder's side is a face with two loops, and a sphere one without any. Backends handle
+periods inside `on_face` and `project_to_face`, so no mesher can leave a mark along a seam.
+
+## The mesh
+
+`Mesh` has nodes on the grid, one `Block` for each shape, `Region`s (body, CAD entity, material, section) that elements
+point to, and `Facet`s: faces of elements that lie on a CAD face, with the body in front and the one behind. Shapes, not
+solver types, are stored. `shape.rs` fixes the node order, which is Abaqus's, and each writer maps it.
+
+`Measure`s carry the geometry's volumes and areas into the file, so that the checker can compare without knowing the
+geometry. `docs/FORMAT.md` defines the file.
+
+## Errors
+
+`Fault { reason, subject, place, detail }` in the engine and `Refusal` in the checker. A reason is a fixed short name such
+as `flat-element` that tests and users match on. Crates that can fail return `Result`. A panic means a bug, and it aborts
+the process without writing a mesh.
+
+## Extension points
+
+A new backend implements `Geometry`. A new format is a function from `&Mesh` in `io`. A new element family needs a row in
+`shape.rs`, a section in `meshcheck`, which refuses it as `not-supported` until then, and a mapping in each writer.
+Solvers, a graphical interface, boundary layers and adaptation are out of scope.

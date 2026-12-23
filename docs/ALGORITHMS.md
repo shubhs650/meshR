@@ -1,0 +1,49 @@
+# Algorithms
+
+One page for each, with the method, how it fails and its sources. All code is our own.
+
+| Algorithm | Note | Code | Sources |
+|---|---|---|---|
+| Signs of `orient` and `in_sphere` in integers | below | `crates/exact/src/{orientation,sphere,wide}.rt` | textbook determinants |
+| Filter for `in_sphere` | [filter.md](algorithms/filter.md) | `crates/exact/src/filter.rt` | Shewchuk 1997; Devillers and Pion 2003; Fortune and Van Wyk 1993 |
+| Ties | below | `crates/exact/src/sphere.rt` | Devillers and Teillaud 2011 |
+| Check of tetrahedral meshes | [tet-check.md](algorithms/tet-check.md) | `crates/meshcheck`, `crates/tet_rules` | our own argument |
+| Six tetrahedra in each cube, for test meshes | the comments in the code | `crates/samples/src/lib.rs` | Kuhn 1960 |
+
+## Bounds of the integer tests
+
+Coordinates are at most 2^40 in size.
+
+- Differences are at most 2^41, products of two 2^82, and 2x2 determinants 2^83.
+- `orient` is three products of a difference and such a determinant: at most 3 · 2^124 < 2^127. It fits in `i128`.
+- In `in_sphere`, a squared length is at most 3 · 2^82 and a 3x3 determinant 3 · 2^124. Four products of the two give at
+  most 36 · 2^206 < 2^212, so about 212 bits with the sign. The mission said about 211. `Wide` has 256.
+
+The proofs in `crates/exact` establish these bounds, and not only this text.
+
+## Ties in `in_sphere_moved`
+
+Lift each point off the paraboloid by its own positive amount, where the amount of a higher rank dwarfs all lower ones. If
+the five points are on one sphere, the sign is then that of the change caused by the point with the highest rank whose
+coefficient isn't 0. Each coefficient is an `orient` of the other four points, so no new arithmetic is needed. If a, b, c, d
+aren't flat, the coefficient of e isn't 0, so there is always an answer. The points themselves don't move, so the mesh has
+no artificial slivers beyond those that the tie itself leaves, and those are for optimisation to remove.
+
+Devillers and Teillaud describe perturbations of this family. Their rule ranks points by their coordinates, and ours by a
+rank that the caller gives.
+
+## Sources
+
+- J. R. Shewchuk, "Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates", Discrete &
+  Computational Geometry 18, 305-363, 1997. [doi:10.1007/PL00009321](https://www.doi.org/10.1007/PL00009321)
+- O. Devillers and S. Pion, "Efficient Exact Geometric Predicates for Delaunay Triangulations", ALENEX 2003.
+  [HAL inria-00344517](https://hal-univ-tlse3.archives-ouvertes.fr/INRIA/inria-00344517)
+- S. Fortune and C. J. Van Wyk, "Efficient Exact Arithmetic for Computational Geometry", Symposium on Computational
+  Geometry 1993, 163-172. [researchr](https://researchr.org/publication/FortuneW93)
+- O. Devillers and M. Teillaud, "Perturbations for Delaunay and weighted Delaunay 3D triangulations", Computational
+  Geometry 44(3), 160-168, 2011. [HAL inria-00560388](https://hal.archives-ouvertes.fr/inria-00560388)
+- H. W. Kuhn, "Some Combinatorial Lemmas in Topology", IBM Journal of Research and Development 4(5), 1960.
+  [researchr](https://researchr.org/publication/Kuhn60/bibtex)
+
+The records were looked up on 2026-12-23. The papers' claims were used from general knowledge and not read again, except
+that every bound we rely on is proved here.
