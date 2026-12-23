@@ -47,6 +47,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let n: usize = args[2].parse().unwrap();
     let size: f64 = args[3].parse().unwrap();
+    let angle: f64 = args.get(4).map_or(30.0, |word| word.parse().unwrap());
     let (mesh, model): (Mesh, Box<dyn Geometry>) = match args[1].as_str() {
         "block" => { let (mesh, model) = samples::block_model(n, [1.0; 3]); (mesh, Box::new(model)) }
         "cylinder" => { let (mesh, model) = samples::cylinder_model(n); (mesh, Box::new(model)) }
@@ -64,7 +65,7 @@ fn main() {
     let mut volume = fill(model.as_ref(), skin, &Uniform(size), Options::default()).unwrap_or_else(|fault| panic!("{}", fault));
     tell("refined", &volume, start.elapsed().as_secs_f64());
     let start = Instant::now();
-    let outcome = optimise::optimise(&mut volume, optimise::Goals::default());
+    let outcome = optimise::optimise(&mut volume, optimise::Goals { angle, ..Default::default() });
     tell("optimised", &volume, start.elapsed().as_secs_f64());
     println!("{:?}", outcome);
     volume.tets.check().unwrap();

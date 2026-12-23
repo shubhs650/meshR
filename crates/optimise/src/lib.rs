@@ -1,11 +1,15 @@
 //! Raises the worst tetrahedra by flips and by moving nodes inside. `docs/algorithms/optimise.md` describes the method.
 
+mod add;
 mod shape;
 mod smooth;
 mod swap;
 
 pub use shape::{quality, sines, uphill};
 
+use std::collections::BTreeSet;
+
+use exact::Point;
 use geom_api::vector::Vector;
 use mesh_tet::{Ring, Tets, Volume};
 
@@ -14,13 +18,13 @@ use mesh_tet::{Ring, Tets, Volume};
 pub struct Goals {
     /// Elements whose smallest or largest angle is closer than this to 0 or 180 degrees are worked on.
     pub angle: f64,
-    /// How often at most to go through all of them
-    pub rounds: usize,
+    /// How often to go through all of them, and then through those near one below half of that angle, at most
+    pub rounds: [usize; 2],
 }
 
 impl Default for Goals {
     fn default() -> Goals {
-        Goals { angle: 30.0, rounds: 12 }
+        Goals { angle: 30.0, rounds: [4, 12] }
     }
 }
 
@@ -29,6 +33,8 @@ impl Default for Goals {
 pub struct Outcome {
     pub swaps: usize,
     pub moves: usize,
+    /// Nodes added inside
+    pub nodes: usize,
     pub rounds: usize,
     /// The smallest sine of an angle between two faces, before and after
     pub worst: [f64; 2],
@@ -42,6 +48,9 @@ struct Work<'a> {
     ring: Ring,
     star: Vec<u32>,
     places: Vec<[Vector; 3]>,
+    /// The last round in which an element at each node changed
+    changed: Vec<u32>,
+    round: u32,
 }
 
 /// An element to work on, if it is still there
@@ -63,39 +72,59 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
         ring: Ring::default(),
         star: Vec::new(),
         places: Vec::new(),
+        changed: Vec::new(),
+        round: 1,
     };
+    work.changed = vec![1; work.tets.nodes().len()];
     let mut outcome = Outcome::default();
-    let mut bad = work.all_bad();
-    outcome.worst[0] = bad.first().map_or(work.goal, |bad| bad.quality);
+    outcome.worst[0] = work.worst();
     for node in first_inside..work.tets.nodes().len() as u32 {
         outcome.moves += work.centre(node) as usize;
     }
-    while outcome.rounds < goals.rounds {
-        bad = work.all_bad();
-        let (swaps, moves) = (outcome.swaps, outcome.moves);
+    let half = (0.5 * goals.angle).to_radians().sin();
+    while outcome.rounds < goals.rounds[0] + goals.rounds[1] {
+        let mut bad = work.all_bad();
+        if outcome.rounds >= goals.rounds[0] {
+            // Going on with all of them helps little. The worst ones deserve more, along with those next to them.
+            let is_worst = |bad: &&Bad| bad.quality < half;
+            let near: BTreeSet<u32> = bad.iter().take_while(is_worst).flat_map(|bad| bad.corners).collect();
+            bad.retain(|bad| bad.corners.iter().any(|node| near.contains(node)));
+        }
+        let done = (outcome.swaps, outcome.moves, outcome.nodes);
         for &bad in &bad {
-            if work.tets.corners(bad.tet) != bad.corners {
+            // Where nothing has changed since the last try, there is nothing to find.
+            let last = bad.corners.iter().fold(0, |last, &node| last.max(work.changed[node as usize]));
+            if last + 1 < work.round || work.tets.corners(bad.tet) != bad.corners {
                 continue;
             }
             if work.swap(bad.tet) {
                 outcome.swaps += 1;
                 continue;
             }
+            let mut has_moved = false;
             for node in bad.corners {
                 if node >= first_inside && work.smooth(node) {
                     outcome.moves += 1;
+                    has_moved = true;
                     if work.quality_of(bad.corners) >= work.goal {
                         break;
                     }
                 }
             }
+            if !has_moved && bad.quality < half && outcome.rounds >= goals.rounds[0] && work.add_node(bad.tet) {
+                outcome.nodes += 1;
+            }
         }
         outcome.rounds += 1;
-        if (outcome.swaps, outcome.moves) == (swaps, moves) {
-            break;
+        work.round += 1;
+        if (outcome.swaps, outcome.moves, outcome.nodes) == done {
+            if outcome.rounds >= goals.rounds[0] {
+                break;
+            }
+            outcome.rounds = goals.rounds[0];
         }
     }
-    outcome.worst[1] = work.all_bad().first().map_or(work.goal, |bad| bad.quality);
+    outcome.worst[1] = work.worst();
     outcome
 }
 
@@ -109,6 +138,26 @@ impl Work<'_> {
     #[inline]
     fn quality_of(&self, corners: [u32; 4]) -> f64 {
         quality(corners.map(|node| self.place(node)))
+    }
+
+    /// The nearest point of the grid
+    fn on_grid(&self, place: Vector) -> Option<(Point, Vector)> {
+        let [x, y, z] = place.map(|step| step.round());
+        // The conversion turns what isn't a number into 0, and all that is too large into something off the grid.
+        if !(x.is_finite() && y.is_finite() && z.is_finite()) {
+            return None;
+        }
+        Point::new(x as i64, y as i64, z as i64).map(|point| (point, [x, y, z]))
+    }
+
+    fn note_change(&mut self, corners: [u32; 4]) {
+        for node in corners {
+            self.changed[node as usize] = self.round;
+        }
+    }
+
+    fn worst(&self) -> f64 {
+        self.tets.all().fold(f64::INFINITY, |worst, tet| worst.min(self.quality_of(self.tets.corners(tet))))
     }
 
     /// All elements below the goal, the worst first

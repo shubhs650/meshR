@@ -50,7 +50,13 @@ impl Work<'_> {
             }
         }
         // What is chosen by rounded numbers has to hold for exact ones.
-        !new.is_empty() && new.iter().all(|&tet| self.tets.is_positive(tet)) && self.tets.replace(&old, &new)
+        if new.is_empty() || !new.iter().all(|&tet| self.tets.is_positive(tet)) || !self.tets.replace(&old, &new) {
+            return false;
+        }
+        for tet in new {
+            self.note_change(tet);
+        }
+        true
     }
 
     fn worst_of(&self, tets: &[u32]) -> f64 {

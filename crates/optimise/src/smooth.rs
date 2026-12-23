@@ -1,6 +1,6 @@
 //! Moves of nodes inside
 
-use exact::{Point, orient};
+use exact::orient;
 use geom_api::vector::{Vector, add, distance, dot, length, scale};
 
 use crate::shape::{quality, sines, uphill};
@@ -29,9 +29,7 @@ impl Work<'_> {
 
     /// Moves the node there if all of its elements are better than `least` then.
     fn try_move(&mut self, node: u32, to: Vector, least: f64) -> Option<f64> {
-        let [x, y, z] = to.map(|step| step.round() as i64);
-        let point = Point::new(x, y, z)?;
-        let place = [x as f64, y as f64, z as f64];
+        let (point, place) = self.on_grid(to)?;
         let mut worst = f64::INFINITY;
         for &[a, b, c] in &self.places {
             worst = worst.min(quality([a, b, c, place]));
@@ -48,6 +46,9 @@ impl Work<'_> {
             }
         }
         self.tets.move_node(node, point);
+        for place in 0..self.star.len() {
+            self.note_change(self.tets.corners(self.star[place]));
+        }
         Some(worst)
     }
 
