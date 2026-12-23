@@ -12,7 +12,8 @@ use crate::Random;
 pub struct Turned {
     inner: Box<dyn Geometry>,
     place: Place,
-    topology: Topology,
+    /// A test may change this.
+    pub topology: Topology,
 }
 
 impl Turned {
