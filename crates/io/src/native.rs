@@ -4,6 +4,8 @@ use std::fmt::Write;
 
 use mesh_core::{Entity, Mesh, Section};
 
+use crate::put::digits;
+
 fn entity(entity: Entity) -> (&'static str, u32) {
     match entity {
         Entity::Body(id) => ("body", id),
@@ -13,25 +15,9 @@ fn entity(entity: Entity) -> (&'static str, u32) {
     }
 }
 
-/// Appends an integer and a space. Most of a file goes through here, and `write!` takes several times as long.
+/// Appends an integer and a space.
 fn put(out: &mut String, number: i64) {
-    let mut digits = [0u8; 20];
-    let mut place = digits.len();
-    let mut left = number.unsigned_abs();
-    loop {
-        place -= 1;
-        digits[place] = b'0' + (left % 10) as u8;
-        left /= 10;
-        if left == 0 {
-            break;
-        }
-    }
-    if number < 0 {
-        out.push('-');
-    }
-    for &digit in &digits[place..] {
-        out.push(digit as char);
-    }
+    digits(out, number);
     out.push(' ');
 }
 

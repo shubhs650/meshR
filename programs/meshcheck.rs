@@ -1,10 +1,11 @@
 //! crates: meshcheck
-//! Checks a mesh file: `meshcheck FILE`. It exits with 0 if the file is valid, 1 if not, and 2 if it can't be read.
+//! Checks a mesh file: `meshcheck FILE [INPUT]`. With INPUT, that has to be an Abaqus input file with the same mesh.
+//! It exits with 0 if all is valid, 1 if not, and 2 if it can't be read.
 
 use std::io::Read;
 use std::process::ExitCode;
 
-use meshcheck::{Accepted, Kind, check};
+use meshcheck::{Accepted, Kind, check, check_with_abaqus};
 
 fn report(accepted: &Accepted) {
     println!("valid");
@@ -38,21 +39,39 @@ fn report(accepted: &Accepted) {
     }
 }
 
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().collect();
-    let [_, path] = &args[..] else {
-        eprintln!("usage: meshcheck FILE");
-        return ExitCode::from(2);
-    };
+fn read(path: &str) -> Result<Vec<u8>, ExitCode> {
     let mut text = Vec::new();
-    let read = std::fs::File::open(path).and_then(|mut file| file.read_to_end(&mut text));
-    if let Err(error) = read {
-        eprintln!("{}: {}", path, error);
-        return ExitCode::from(2);
+    match std::fs::File::open(path).and_then(|mut file| file.read_to_end(&mut text)) {
+        Ok(_) => Ok(text),
+        Err(error) => {
+            eprintln!("{}: {}", path, error);
+            Err(ExitCode::from(2))
+        }
     }
-    match check(&text) {
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(code) | Err(code) => code,
+    }
+}
+
+fn run() -> Result<ExitCode, ExitCode> {
+    let args: Vec<String> = std::env::args().collect();
+    let found = match &args[..] {
+        [_, path] => check(&read(path)?),
+        [_, path, input] => check_with_abaqus(&read(path)?, &read(input)?),
+        _ => {
+            eprintln!("usage: meshcheck FILE [INPUT]");
+            return Err(ExitCode::from(2));
+        }
+    };
+    Ok(match found {
         Ok(accepted) => {
             report(&accepted);
+            if args.len() == 3 {
+                println!("the input file has the same mesh");
+            }
             ExitCode::SUCCESS
         }
         Err(refusals) => {
@@ -62,5 +81,5 @@ fn main() -> ExitCode {
             }
             ExitCode::from(1)
         }
-    }
+    })
 }

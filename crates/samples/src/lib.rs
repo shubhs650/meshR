@@ -360,3 +360,43 @@ pub fn longest(mesh: &Mesh) -> f64 {
     most
 }
 
+/// One element of each of these solid shapes, side by side, with a CAD face for each of its faces. All middles are halfway.
+pub fn one_of_each(shapes: &[Shape]) -> Mesh {
+    // A cube of 8 steps, of which the other shapes take a part
+    let corners = |shape: Shape| -> &'static [[i64; 3]] {
+        match shape.corners() {
+            4 => &[[0, 0, 0], [8, 0, 0], [0, 8, 0], [0, 0, 8]],
+            5 => &[[0, 0, 0], [8, 0, 0], [8, 8, 0], [0, 8, 0], [4, 4, 8]],
+            6 => &[[0, 0, 0], [8, 0, 0], [0, 8, 0], [0, 0, 8], [8, 0, 8], [0, 8, 8]],
+            _ => &[[0, 0, 0], [8, 0, 0], [8, 8, 0], [0, 8, 0], [0, 0, 8], [8, 0, 8], [8, 8, 8], [0, 8, 8]],
+        }
+    };
+    let frame = Frame::around([-1024.0; 3], [1024.0; 3]).expect("the box is fine");
+    let mut mesh = Mesh::new(frame);
+    let section = mesh.add_section(Section::Solid);
+    let mut face = 0;
+    for (number, &shape) in shapes.iter().enumerate() {
+        let places: Vec<[i64; 3]> = corners(shape).iter().map(|&[x, y, z]| [x + 16 * number as i64, y, z]).collect();
+        let mut nodes = Vec::new();
+        let mut add = |[x, y, z]: [i64; 3]| nodes.push(mesh.add_node(frame.snap([x, y, z].map(|at| at as f64 / 8.0)).expect("it is on the grid")));
+        places.iter().for_each(|&place| add(place));
+        if shape.is_second_order() {
+            for &[a, b] in shape.edges() {
+                add([0, 1, 2].map(|k| (places[a][k] + places[b][k]) / 2));
+            }
+        }
+        let body = number as u32;
+        let region = mesh.add_region(Region { body, entity: Entity::Body(body), material: 0, section });
+        mesh.add_element(shape, &nodes, region);
+        for corners in shape.faces() {
+            let at: Vec<u32> = corners.iter().map(|&corner| nodes[corner]).collect();
+            mesh.facets.push(match at[..] {
+                [a, b, c] => Facet::triangle([a, b, c], face, None, Some(body)),
+                [a, b, c, d] => Facet::quadrilateral([a, b, c, d], face, None, Some(body)),
+                _ => unreachable!("a face has three or four corners"),
+            });
+            face += 1;
+        }
+    }
+    mesh
+}

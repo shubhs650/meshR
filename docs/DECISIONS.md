@@ -36,3 +36,8 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 16. **The surface nodes of second-order meshes never move.** If an element would fold, only middle nodes inside give way, and else the
     mesh is refused. A straight edge in place of a curved one would be a silent loss of accuracy.
 17. **A side may turn by at most 60 degrees**, and 30 is the default. Beyond that, neither differences nor curved elements are reliable.
+18. **The checker compares the solver's file with the native one.** The native file has what the check needs (bodies, measures, facets), and
+    the Abaqus file has to hold exactly the same mesh. So both are covered, and the check exists once. This settles 7.
+19. **Input files have no materials.** Until a job file can state them, a file without them is honest: a solver stops, where invented
+    values would give a result.
+20. **CalculiX and VTK are in the gate**, as programs that only tests start. They are the only judges of our tables of node orders.

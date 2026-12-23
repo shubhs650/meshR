@@ -4,6 +4,7 @@
 #
 #   tools/setup.sh              what every build needs (under a minute)
 #   tools/setup.sh --proofs     also checks the library's proofs, which proved builds need (several minutes)
+#   tools/setup.sh --outside    also installs CalculiX and VTK, which only tests use (under a minute)
 #
 # RATTLE_HOME moves the toolchain. It can't be under /tmp, which Bazel hides from what it runs.
 set -euo pipefail
@@ -52,8 +53,16 @@ if [ ! -f "$home/lib/std/std.rts" ]; then
     done
 fi
 
-if [ "${1:-}" = --proofs ]; then
-    cd "$here"
-    time bazel build @rattle//library/std
-fi
+for wish in "$@"; do
+    case "$wish" in
+    --proofs)
+        cd "$here"
+        time bazel build @rattle//library/std ;;
+    --outside)
+        need ccx calculix-ccx
+        python3 -m venv "$home/outside"
+        "$home/outside/bin/pip" install --quiet --disable-pip-version-check vtk==9.7.3 ;;
+    *) echo "no option $wish" >&2; exit 2 ;;
+    esac
+done
 echo "ready: $home"

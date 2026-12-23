@@ -9,7 +9,7 @@ use crate::refusal::Refusals;
 use crate::tree::{Bounds, Tree};
 
 /// The corners of each edge, in the order in which the file has the nodes in their middles
-const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+pub(crate) const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 
 type Steps = [i64; 3];
 

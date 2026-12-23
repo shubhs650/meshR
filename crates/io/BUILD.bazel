@@ -5,6 +5,7 @@ rattle_library(
     name = "io",
     deps = [
         "//crates/exact",
+        "//crates/fault",
         "//crates/mesh_core",
         "@rattle//library/std",
     ],
