@@ -28,6 +28,8 @@ step found.
    of these triangles meet, except in the nodes that they share. A tree of boxes finds the pairs that could, and exact
    tests decide.
 5. **Cover.** In front of one facet of each piece of the boundary, no tetrahedron covers the space.
+6. **Agreement.** The proved rules below say yes too. If they don't, the reason is `internal-disagreement`, which means a
+   bug in the checker.
 
 ## Why this is enough
 
@@ -70,6 +72,35 @@ A closed segment touches a triangle if its ends aren't strictly on one side of t
 the triangle's three edges in the same sense. If all lies in one plane, the same is decided in two dimensions, after
 dropping an axis along which the normal isn't zero.
 
+## What is proved
+
+`crates/tet_rules` has steps 2 and 3 once more, as plain checks with proved contracts. `specs/Mesh.antt` there states the
+claims over plain lists, and is all that one has to read. No axiom is used.
+
+- `all_positive` says yes if and only if each element's four nodes exist and `orient` of them, the polynomial that
+  `crates/exact` is proved to compute, is above 0.
+- `fit_together` says yes only if all of this holds, where triangles are the same if they are equal up to rotation:
+  - no two different faces of elements are the same triangle, so no two elements are on one side of a face;
+  - each face of an element has its reverse among them, or is an outer facet;
+  - each outer facet is a face of an element, and its reverse is not;
+  - no outer facet is listed twice.
+
+The method treats the outside as one more cell: take the faces of all elements and the reversed outer facets, turn each
+so that its least node is first, and then all of them are different, and each one's reverse is there. Sorting isn't
+proved. The unproved `find_hints` sorts, and passes the order, its inverse and each triangle's partner as hints. The
+proved code passes over them once and checks that the order ascends strictly, that each triangle has a place in it, and
+that partners are reverses. A wrong hint can only turn a yes into a no.
+
+Not proved, and tested instead:
+
+- that the file is read as it is written, and that the outer facets are passed on with the right side in front;
+- the bodies on the two sides of a facet, and that interfaces have facets;
+- that the boundary doesn't cross itself, including the tree of boxes (4), and the cover test (5);
+- the argument in "Why this is enough", which is on paper;
+- volumes, areas and quality.
+
+The proofs are about the source. `tools/rt build` compiles the same source without them.
+
 ## What it doesn't cover
 
 - That the geometry was read or idealised correctly. The file's own volumes, areas and allowances are the reference. The
@@ -82,7 +113,7 @@ dropping an axis along which the normal isn't zero.
 ## Cost
 
 Sorting faces takes linear time by the smallest node and then in small groups. The tree takes n log n for n boundary
-triangles. Step 5 passes over all tetrahedra once for each piece, which is fine for a few pieces and slow for thousands.
+triangles. Step 6 took 0.23 s of 0.87 s for 1.3 million elements. Step 5 passes over all tetrahedra once for each piece, which is fine for a few pieces and slow for thousands.
 
 ## Sources
 
