@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use fault::Reason;
+use fault::{Reason, Subject};
 use geom_api::Geometry;
 use geom_api::vector::{Vector, distance, scale};
 use mesh_core::Mesh;
@@ -227,8 +227,11 @@ fn refused() -> usize {
     let mut random = Random(9);
     let mut always = |model: &dyn Geometry, skin: &Skin| {
         for _ in 0..100 {
-            let found = reason(model, shuffled(skin, &mut random), &Uniform(1.0), Options::default());
-            if found != Err(mesh_tet::SKIN_CROSSES) { return found; }
+            let skin = shuffled(skin, &mut random);
+            let Err(fault) = fill(model, skin.clone(), &Uniform(1.0), Options::default()) else { panic!("filled") };
+            if fault.reason != mesh_tet::SKIN_CROSSES { return Err(fault.reason); }
+            // It names a node that there is, or one that a split added.
+            assert!(matches!(fault.subject, Subject::Node(node) if node < 2000) && fault.place.is_some(), "{}", fault);
         }
         reason(model, skin.clone(), &Uniform(1.0), Options::default())
     };
@@ -310,13 +313,17 @@ fn main() {
         done.extend(some);
     }
     done.sort_by_key(|&(k, _)| k);
-    let mut elements = 0;
+    let (mut elements, mut splits, mut nodes) = (0, 0, 0);
     for (k, found) in &done {
         elements += found.elements;
+        splits += found.splits;
+        nodes += found.nodes;
         println!("  {:24} smallest angles {:5.2?}, {} elements, {} splits and {} nodes inside for {} nodes, {} even", cases[*k].0, found.angles, found.elements, found.splits, found.inner, found.nodes, found.even);
     }
     let Ok(angles) = wedges.join() else { unreachable!() };
     println!("  12 more wedges of 1 degree smallest angles {:.2?}", angles);
     assert!(angles.iter().all(|&angle| angle > 0.7));
-    println!("mesh_tet and optimise: ok, {} meshes with {} elements, {} refusals", 8 * done.len(), elements, refusals);
+    // A split changes the skin, and with it what others have made of it. Skins as good as these hardly need any.
+    assert!(1000 * splits < nodes, "{} splits for {} nodes", splits, nodes);
+    println!("mesh_tet and optimise: ok, {} meshes with {} elements, {} splits for {} nodes, {} refusals", 8 * done.len(), elements, splits, nodes, refusals);
 }

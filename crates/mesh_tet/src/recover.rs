@@ -105,19 +105,8 @@ pub(crate) fn recover(geometry: &dyn Geometry, skin: Skin) -> Result<(Skin, Tets
     Ok((work.skin, work.tets, work.numbers, work.report))
 }
 
-/// Whether the edge lies in the triangle's plane and its first node on the triangle, apart from the corners
-fn is_inside(tets: &Tets, [a, b]: [u32; 2], face: [u32; 3]) -> bool {
-    let [x, y, z] = face;
-    if face.contains(&a) || tets.sign(x, y, z, a) != 0 || tets.sign(x, y, z, b) != 0 {
-        return false;
-    }
-    let [a, x, y, z] = [a, x, y, z].map(|node| tets.node(node));
-    let axis = open_axis(x, y, z);
-    let sides = [turn(x, y, a, axis), turn(y, z, a, axis), turn(z, x, a, axis)];
-    sides.iter().all(|&side| side >= 0) || sides.iter().all(|&side| side <= 0)
-}
-
-/// The first edge of the triangles that passes through one of them or touches it
+/// The first edge of the triangles that passes through one of them or touches it. An edge that lies inside of a triangle
+/// isn't found, but then others that lead there are, as the skin is closed.
 fn find_crossing(tets: &Tets, triangles: &[Triangle]) -> Option<([u32; 2], [u32; 3])> {
     let nodes_of = |triangle: &Triangle| triangle.nodes.map(|node| node + BOX);
     let range = |nodes: &[u32], axis: fn(Point) -> i64| {
@@ -146,7 +135,7 @@ fn find_crossing(tets: &Tets, triangles: &[Triangle]) -> Option<([u32; 2], [u32;
                 let ([low, high], [start, end]) = (range(&edge, axis), range(&face, axis));
                 end < low || high < start
             };
-            if end >= low && !is_apart(Point::y) && !is_apart(Point::z) && (touches(tets, edge, face) || is_inside(tets, edge, face)) {
+            if end >= low && !is_apart(Point::y) && !is_apart(Point::z) && touches(tets, edge, face) {
                 return Some((edge, face));
             }
         }
