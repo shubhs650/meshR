@@ -13,7 +13,7 @@ use geom_api::vector::{cross, distance, dot, length, scale, sub};
 use geom_api::Geometry;
 use mesh_core::{Entity, Facet, Frame, Measure, Mesh, Neighbours, Region, Section, Shape, Side};
 
-pub use draft::{Draft, Random};
+pub use draft::{Draft, EDGES, Random};
 pub use flat::Flat;
 pub use shapes::{Sample, shapes};
 pub use skins::{shuffled, skin_of};

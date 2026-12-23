@@ -34,6 +34,9 @@ impl Random {
     }
 }
 
+/// Which corners each middle node lies between
+pub const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+
 /// What a file holds, open to every kind of damage
 #[derive(Clone)]
 pub struct Draft {
@@ -43,6 +46,8 @@ pub struct Draft {
     pub regions: Vec<u32>,
     /// Region and nodes
     pub tets: Vec<(u32, [u32; 4])>,
+    /// The nodes in the middle of the edges of each, or nothing for a mesh of first order
+    pub middles: Vec<[u32; 6]>,
     /// Face, front, back and nodes
     pub facets: Vec<(u32, Option<u32>, Option<u32>, [u32; 3])>,
     pub measures: Vec<String>,
@@ -61,6 +66,10 @@ impl Draft {
             nodes: mesh.nodes().iter().map(|node| [node.x(), node.y(), node.z()]).collect(),
             regions: mesh.regions.iter().map(|region| region.body).collect(),
             tets: (0..block.len()).map(|k| (block.region(k), tet(block.nodes(k)))).collect(),
+            middles: match block.shape() {
+                mesh_core::Shape::Tet10 => (0..block.len()).map(|k| [4, 5, 6, 7, 8, 9].map(|m| block.nodes(k)[m])).collect(),
+                _ => Vec::new(),
+            },
             facets: mesh.facets.iter().map(|f| (f.face, f.front, f.back, triangle(f.corners()))).collect(),
             measures: measures.take_while(|line| !line.starts_with("groups")).map(|line| line.to_string()).collect(),
         }
@@ -69,7 +78,7 @@ impl Draft {
     /// Without facets and with coordinates as they are
     pub fn plain(nodes: Vec<[i64; 3]>, tets: Vec<(u32, [u32; 4])>, bodies: u32) -> Draft {
         let frame = "0e0 0e0 0e0 1e0".to_string();
-        Draft { frame, nodes, regions: (0..bodies).collect(), tets, facets: Vec::new(), measures: Vec::new() }
+        Draft { frame, nodes, regions: (0..bodies).collect(), tets, middles: Vec::new(), facets: Vec::new(), measures: Vec::new() }
     }
 
     pub fn text(&self) -> String {
@@ -81,9 +90,13 @@ impl Draft {
         for body in &self.regions {
             out += &format!("{} body {} 0 0\n", body, body);
         }
-        out += &format!("elements tet4 {}\n", self.tets.len());
-        for (region, [a, b, c, d]) in &self.tets {
-            out += &format!("{} {} {} {} {}\n", region, a, b, c, d);
+        out += &format!("elements {} {}\n", if self.middles.is_empty() { "tet4" } else { "tet10" }, self.tets.len());
+        for (number, (region, [a, b, c, d])) in self.tets.iter().enumerate() {
+            out += &format!("{} {} {} {} {}", region, a, b, c, d);
+            for middle in self.middles.get(number).iter().flat_map(|all| all.iter()) {
+                out += &format!(" {}", middle);
+            }
+            out += "\n";
         }
         out += &format!("facets {}\n", self.facets.len());
         let side = |body: Option<u32>| body.map_or("-".to_string(), |body| body.to_string());
@@ -135,6 +148,26 @@ impl Draft {
         self.measures.push("face 0 1e0 0e0 1e300".to_string());
     }
 
+    /// With nodes in the middles of straight edges, on a grid that is four times as fine
+    pub fn raised(&self) -> Draft {
+        let mut raised = self.clone();
+        for node in raised.nodes.iter_mut().flatten() {
+            *node *= 4;
+        }
+        let mut known = BTreeMap::new();
+        for (_, tet) in &self.tets {
+            raised.middles.push(EDGES.map(|[a, b]| {
+                let (a, b) = (tet[a].min(tet[b]), tet[a].max(tet[b]));
+                *known.entry((a, b)).or_insert_with(|| {
+                    let (p, q) = (raised.nodes[a as usize], raised.nodes[b as usize]);
+                    raised.nodes.push([0, 1, 2].map(|k| (p[k] + q[k]) / 2));
+                    raised.nodes.len() as u32 - 1
+                })
+            }));
+        }
+        raised
+    }
+
     pub fn renumbered(&self, random: &mut Random) -> Draft {
         let mut moved = self.clone();
         let order = random.shuffled(self.nodes.len());
@@ -144,9 +177,18 @@ impl Draft {
         let new = |node: u32| order[node as usize] as u32;
         // Even permutations keep an element as it is.
         const EVEN: [[usize; 4]; 4] = [[0, 1, 2, 3], [1, 2, 0, 3], [1, 0, 3, 2], [3, 0, 2, 1]];
-        moved.tets = random.shuffled(self.tets.len()).iter().map(|&k| self.tets[k]).collect();
-        for (_, tet) in moved.tets.iter_mut() {
-            *tet = EVEN[random.below(4)].map(|k| new(tet[k]));
+        let order = random.shuffled(self.tets.len());
+        moved.tets = order.iter().map(|&k| self.tets[k]).collect();
+        moved.middles.clear();
+        for (place, (_, tet)) in moved.tets.iter_mut().enumerate() {
+            let turned = EVEN[random.below(4)];
+            *tet = turned.map(|k| new(tet[k]));
+            if let Some(middles) = self.middles.get(order[place]) {
+                moved.middles.push(EDGES.map(|[a, b]| {
+                    let (a, b) = (turned[a], turned[b]);
+                    new(middles[EDGES.iter().position(|edge| *edge == [a, b] || *edge == [b, a]).unwrap()])
+                }));
+            }
         }
         moved.facets = random.shuffled(self.facets.len()).iter().map(|&k| self.facets[k]).collect();
         for (_, _, _, nodes) in moved.facets.iter_mut() {

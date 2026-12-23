@@ -2,6 +2,7 @@
 
 use exact::six_volumes;
 
+use crate::curved::Curved;
 use crate::file::{File, Kind, Measure};
 use crate::refusal::{Refusals, one};
 
@@ -18,27 +19,36 @@ pub struct Compared {
 }
 
 /// Each body has a volume within its allowance, and each face an area.
-pub(crate) fn check_measures(file: &File) -> Result<Vec<Compared>, Refusals> {
+pub(crate) fn check_measures(file: &File, curved: Option<&(Curved, Vec<f64>)>) -> Result<Vec<Compared>, Refusals> {
     let bodies = file.bodies();
+    // How many parts of the sums make one cubic step
+    let part = if curved.is_some() { 720.0 } else { 6.0 };
     let mut volumes = vec![0i128; bodies.len()];
     for (number, tet) in file.tets.iter().enumerate() {
         let [a, b, c, d] = tet.map(|node| file.nodes[node as usize]);
         let place = bodies.binary_search(&file.body(number)).expect("every region's body is listed");
-        // They don't overlap and fit in a cube of side 2^41, so six volumes stay below 6 * 2^123.
-        volumes[place] += six_volumes(a, b, c, d);
+        // They don't overlap. Straight ones fit in a cube of side 2^41, so six volumes stay below 6 * 2^123. Curved ones were
+        // found to fit in a cube of side 2^39, so 720 volumes stay below 720 * 2^117.
+        volumes[place] += match curved {
+            Some((elements, _)) => elements.volumes[number],
+            None => six_volumes(a, b, c, d),
+        };
     }
     let mut faces: Vec<u32> = file.facets.iter().map(|facet| facet.face).collect();
     faces.sort_unstable();
     faces.dedup();
     let mut areas = vec![0.0; faces.len()];
-    for facet in &file.facets {
-        areas[faces.binary_search(&facet.face).expect("every face is listed")] += area(file, facet.nodes);
+    for (number, facet) in file.facets.iter().enumerate() {
+        areas[faces.binary_search(&facet.face).expect("every face is listed")] += match curved {
+            Some((_, facets)) => facets[number] * file.step * file.step,
+            None => area(file, facet.nodes),
+        };
     }
 
     let cube = file.step * file.step * file.step;
     let mut compared = Vec::new();
     for (&entity, &volume) in bodies.iter().zip(&volumes) {
-        compared.push((Kind::Body, entity, volume as f64 / 6.0 * cube));
+        compared.push((Kind::Body, entity, volume as f64 / part * cube));
     }
     for (&entity, &area) in faces.iter().zip(&areas) {
         compared.push((Kind::Face, entity, area));

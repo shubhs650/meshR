@@ -159,7 +159,8 @@ fn broken_meshes_are_refused() -> usize {
     add("a section that isn't there", "no-such-section", text.replacen("0 body 0 0 0", "0 body 0 0 1", 1));
     add("a group of a missing face", "no-such-entity", text.replacen("groups 0", "groups 1\nload\n1 face 77", 1));
     add("more after the end", "trailing-data", format!("{}end\n", text));
-    add("a second-order element", "not-supported", text.replacen("tet4", "tet10", 1));
+    add("a hexahedron", "not-supported", text.replacen("tet4", "hex8", 1));
+    add("two kinds of elements", "not-supported", text.replacen("facets", "elements tet10 0\nfacets", 1));
     add("a shell section", "not-supported", text.replacen("\nsolid", "\nshell 1e0 0e0", 1));
     add("no elements", "no-elements", damaged(&block, &|d| d.tets.clear()));
 

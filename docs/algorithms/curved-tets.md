@@ -1,0 +1,93 @@
+# Curved tetrahedra with ten nodes
+
+Code: `crates/meshcheck/src/{curved,apart}.rs` for the checker and `crates/high_order` for the engine. They share no code.
+
+An element has a corner node at each corner and a middle node on each edge, and maps the tetrahedron onto a curved one by
+
+`F(l) = sum over i, j of l_i l_j C_ij`, with `C_ii = x_i` and `C_ij = 2 m_ij - (x_i + x_j) / 2`
+
+where `l` are the four barycentric coordinates and the control points `C_ij` are symmetric. The same holds for a facet, with
+three corners. Our code uses `D = 2 C`, which is an integer: `D_ii = 2 x_i` and `D_ij = 4 m_ij - x_i - x_j`.
+
+## The checker
+
+A second-order file passes if all of this holds:
+
+1. **Straight version.** With straight edges, the corners make a valid mesh by all steps of [tet-check.md](tet-check.md).
+2. **Middles.** All elements at an edge have the same middle node there, and a middle node belongs to one edge and is no corner.
+   So the curved faces of neighbours are the same surface.
+3. **Whole elements.** The determinant of F's derivative is positive everywhere in each element.
+4. **Boundary.** The curved outer facets meet only in the nodes and edges that they share, and so they do on the whole way
+   from straight to curved.
+
+### Whole elements
+
+The derivative of F along coordinate k is `sum over j of l_j E_kj`, with `E_kj = D_kj - D_0j`. So the determinant is a cubic
+polynomial in `l`, and
+
+`J(l) = sum over j, k, m of l_j l_k l_m det(E_1j, E_2k, E_3m)`
+
+Collect equal products of `l`: 20 sums, one for each way to pick three of four corners with repetition. Each product is positive
+inside the element, so if all 20 sums are positive, so is J everywhere. This is the bound of George and Borouchaki, and of Johnen,
+Remacle and Geuzaine, who write it with Bernstein polynomials. It is a sufficient test and no sampling: an element that fails it may
+still be good, and is refused as `element-not-shown-valid`. At a corner, the sum is the determinant itself, so there a failure is an
+`inverted-element`.
+
+Every component of `D` has to be at most 2^39, which is half of the grid, or the file is refused as `curve-off-grid`. The engine takes a
+grid with enough room. Then `E` is at most 2^40, a determinant at most 6 · 2^120, and a sum of six of them at most 2^125.2, which fits
+in `i128`.
+
+The volume is the integral of J: `sum of (a! S_a) / 720` over the 20 sums S_a, where a! is 6, 2 or 1 for three, two or no equal corners.
+
+### Boundary
+
+Let P and Q be two curved facets. A number t moves the middles from straight (0) to curved (1), and every control point moves on a
+line. Three tests show that P and Q are apart for all t at once. Each looks for a direction n in floating point, and then checks it
+in exact integers. The search goes to the point nearest to 0 in the hull of all vectors that n has to face, as Gilbert, Johnson and
+Keerthi do for distances.
+
+| Shared | Shown |
+|---|---|
+| nothing | n separates the control points: `n · (p - q) > 0` for all pairs, for t = 0 and t = 1. A facet lies in the hull of its control points |
+| a corner v | `n · (p - v) > 0` and `n · (v - q) > 0` for all other control points. All of P but v is in front of a plane through v, and all of Q behind |
+| the edge vw | the union of both is one to one, see below |
+
+If the test fails, both facets are cut in four, whose control points are again integers when multiplied by 4, and each pair of parts
+is tested, with the points and edges that they share. After six rounds or 4000 tests, the file is refused as `facets-not-shown-apart`.
+Thin curved walls need some rounds: an element that turns by 30 degrees bulges by more than a wall of 1% of the radius.
+
+**Two facets at an edge.** Put v at (0, 0) and w at (1, 0) of a plane, the third corner of P at (1/2, 1/2) and that of Q at
+(1/2, -1/2). F maps this rhombus D onto P and Q together. Its derivative is linear in each half, so it is always a mean of the six
+matrices A at the corners of the halves. Take a 2 by 3 matrix N, such that the symmetric part of `N A` is positive definite for all
+six, for t = 0 and t = 1. For different points x and y of D and e = y - x, `e · N (F(y) - F(x))` is the integral of `e · N A e` along the
+segment between them, which stays in D, as D is convex. So it is positive, and F(x) isn't F(y). N undoes the
+mean of the six, after a projection along the direction between the two facets.
+
+A facet that is alone is the same case with three matrices. If it has to be cut, its parts are tested in pairs too.
+
+### Why this is enough
+
+Let M be the straight mesh, valid by step 1, and F_t the map that moves its middles by t.
+
+- By step 4, F_t is one to one on the boundary of M for every t. So the boundary moves without ever crossing itself, and the regions that
+  it encloses, and how they are nested, stay the same. For M, step 1 showed that the winding number of the boundary is 0 or 1 around
+  every point that isn't on it. So this also holds for F_1.
+- Around a point p that is on no face of a curved element, the winding number of the boundary is the sum over all elements of the number
+  of times that each covers p, since faces inside cancel by step 2, and each covering counts +1, as J is positive by step 3.
+- So p is covered at most once. If two elements overlapped, or one covered a part of space twice, then by step 3 a whole small region
+  would be covered twice, and some of its points are on no face.
+
+So the elements are one to one, and their interiors are disjoint.
+
+### What is not proved
+
+All of this is tested, and the argument is on paper. `docs/PROOF-STATUS.md` says so. The proved rules of `tet_rules` still run, on the
+straight version.
+
+### What it doesn't cover
+
+- **Middle nodes near the CAD entity.** The file doesn't hold the geometry. The engine checks it, see below. Volumes and areas of the
+  curved elements are compared with the geometry as for straight ones.
+- **Areas** are integrated numerically, with 64 points for each facet. That is accurate to a hundred-thousandth, unless a facet is nearly
+  creased. Volumes are exact.
+- Elements that are good and fail a sufficient test. They are refused, with their place.

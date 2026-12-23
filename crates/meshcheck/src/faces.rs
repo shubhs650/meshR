@@ -35,7 +35,7 @@ fn at(file: &File, node: u32) -> exact::Point {
 pub(crate) fn check_nodes(file: &File) -> Result<(), Refusals> {
     let mut found = Refusals::new();
     let mut is_used = vec![false; file.nodes.len()];
-    for &node in file.tets.iter().flatten() {
+    for &node in file.tets.iter().flatten().chain(file.middles.iter().flatten()) {
         is_used[node as usize] = true;
     }
     for (node, &is_used) in is_used.iter().enumerate() {
