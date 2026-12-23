@@ -24,7 +24,8 @@ pub struct Wishes {
     pub smallest: f64,
     /// How much the size may grow for each unit of distance
     pub growth: f64,
-    /// How far a curve or a surface may turn along an edge, in degrees
+    /// How far a curve or a surface may turn along an edge, in degrees, up to 60. Triangles over longer chords would no longer
+    /// look along the surface.
     pub turn: f64,
     /// Elements across a wall, or 0 to leave walls alone
     pub through: f64,
@@ -51,7 +52,7 @@ impl Wishes {
             ("size", self.size, is_size(self.size)),
             ("smallest", self.smallest, self.smallest >= 0.0 && self.smallest <= self.size),
             ("growth", self.growth, self.growth > 0.0 && self.growth.is_finite()),
-            ("turn", self.turn, self.turn > 0.0 && self.turn <= 90.0),
+            ("turn", self.turn, self.turn > 0.0 && self.turn <= 60.0),
             ("through", self.through, self.through >= 0.0 && self.through.is_finite()),
             ("across", self.across, self.across >= 0.0 && self.across.is_finite()),
         ];

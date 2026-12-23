@@ -104,50 +104,10 @@ fn add_facets(mesh: &mut Mesh, face: &dyn Fn([[f64; 3]; 3]) -> u32) {
     mesh.facets = facets;
 }
 
-/// Adds what the geometry says of volumes and areas. The allowances follow from how far the facets are from the faces
-/// and how much they turn away from them.
+/// Adds what the geometry says of volumes and areas, and what flat facets make of them.
 fn add_measures(mesh: &mut Mesh, model: &dyn Geometry) {
-    let faces = model.topology().faces.len();
-    let (mut away, mut turned) = (vec![0.0f64; faces], vec![0.0f64; faces]);
-    for facet in mesh.facets.iter() {
-        let ids: Vec<Id<_>> = model.topology().faces.ids().collect();
-        let id = ids[facet.face as usize];
-        let [a, b, c] = [0, 1, 2].map(|k| mesh.position(facet.corners()[k]));
-        let normal = cross(sub(b, a), sub(c, a));
-        let normal = scale(normal, 1.0 / length(normal));
-        for weights in [[1.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [1.0, 0.0, 0.0]] {
-            let total: f64 = weights.iter().sum();
-            let at = [0, 1, 2].map(|k| (a[k] * weights[0] + b[k] * weights[1] + c[k] * weights[2]) / total);
-            let on = model.project_to_face(id, at);
-            away[facet.face as usize] = away[facet.face as usize].max(on.distance);
-            let cosine = dot(model.on_face(id, on.uv).normal, normal).abs();
-            turned[facet.face as usize] = turned[facet.face as usize].max(1.0 - cosine);
-        }
-    }
-    let rounding = 1e-9;
-    for body in model.topology().bodies.ids() {
-        let value = model.volume(body).value;
-        let mut allowance = rounding * value;
-        for face in model.topology().faces.ids() {
-            if model.topology().sides(face).contains(&Some(body)) {
-                allowance += 1.1 * away[face.index()] * model.area(face).value;
-            }
-        }
-        mesh.measures.push(Measure { entity: Entity::Body(body.number()), value, allowance });
-    }
-    // A flat face loses what lies between its curved edges and their chords, which are the next face's chords too.
-    let gap = away.iter().fold(0.0f64, |most, &away| most.max(away));
-    for face in model.topology().faces.ids() {
-        let value = model.area(face).value;
-        let around: f64 = model.topology().faces[face]
-            .loops
-            .iter()
-            .flat_map(|each| each.edges.iter())
-            .map(|entry| model.length(entry.edge).value)
-            .sum();
-        let allowance = (rounding + 1.5 * turned[face.index()]) * value + 1.1 * gap * around;
-        mesh.measures.push(Measure { entity: Entity::Face(face.number()), value, allowance });
-    }
+    let skin = skin_of(mesh, model);
+    mesh.measures = skin.measures(model, &skin.middles(model).unwrap());
 }
 
 /// The face whose surface lies closest to all three corners.

@@ -97,11 +97,14 @@ impl Facet {
     }
 }
 
-/// A volume, area or length that the geometry states, and how far the mesh's may be from it.
+/// A volume, area or length that the geometry states, and what the mesh should have instead.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Measure {
     pub entity: Entity,
     pub value: f64,
+    /// What the mesh has more than the geometry, because its elements are flat where that is curved
+    pub difference: f64,
+    /// How far the mesh may be from `value + difference`
     pub allowance: f64,
 }
 

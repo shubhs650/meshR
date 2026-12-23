@@ -50,10 +50,16 @@ pub fn skin_of(mesh: &Mesh, geometry: &dyn Geometry) -> Skin {
             if known == facet.face {
                 continue;
             }
-            // Between two faces: on the edge that is closest to its middle
+            // Between two faces: on the edge that both ends are on, and if there are two, that is closest to its middle
             let middle = skin.middle(one, other);
-            let away = |edge| geometry.project_to_edge(edge, middle).distance;
-            let edge = topology.edges.ids().min_by(|&p, &q| away(p).total_cmp(&away(q))).unwrap();
+            let away = |edge, at| geometry.project_to_edge(edge, at).distance;
+            let has = |edge| [one, other].iter().all(|&node| away(edge, skin.position(node)) < close);
+            let edge = topology
+                .edges
+                .ids()
+                .filter(|&edge| has(edge))
+                .min_by(|&p, &q| away(p, middle).total_cmp(&away(q, middle)))
+                .unwrap();
             let at = |node| geometry.project_to_edge(edge, skin.position(node)).t;
             let mut step = at(other) - at(one);
             if let Some(period) = geometry.edge_range(edge).period {

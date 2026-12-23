@@ -7,7 +7,7 @@ Code: `crates/survey`, which gives a `Sizes` for all generators, and `crates/siz
 | Wish | Meaning | Default |
 |---|---|---|
 | `size` | the largest edge | none, it has to be given |
-| `turn` | how far a curve or surface may turn along an edge, in degrees | 30 |
+| `turn` | how far a curve or surface may turn along an edge, in degrees, up to 60 | 30 |
 | `through` | elements across a wall, by its thickness; 0 to leave walls alone | 1 |
 | `across` | elements between two loops, or two far sides of one, on a face | 1 |
 | `growth` | how much the size may grow for each unit of distance | 0.3 |

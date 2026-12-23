@@ -57,7 +57,7 @@ pub fn native(mesh: &Mesh) -> String {
 
 fn write(mesh: &Mesh, out: &mut String) -> std::fmt::Result {
     let [x, y, z] = mesh.frame.origin();
-    writeln!(out, "meshr-mesh 1\nframe {:e} {:e} {:e} {:e}", x, y, z, mesh.frame.step())?;
+    writeln!(out, "meshr-mesh 2\nframe {:e} {:e} {:e} {:e}", x, y, z, mesh.frame.step())?;
 
     writeln!(out, "nodes {}", mesh.nodes().len())?;
     for node in mesh.nodes() {
@@ -113,7 +113,7 @@ fn write(mesh: &Mesh, out: &mut String) -> std::fmt::Result {
     writeln!(out, "measures {}", mesh.measures.len())?;
     for measure in mesh.measures.iter() {
         let (kind, id) = entity(measure.entity);
-        writeln!(out, "{} {} {:e} {:e}", kind, id, measure.value, measure.allowance)?;
+        writeln!(out, "{} {} {:e} {:e} {:e}", kind, id, measure.value, measure.difference, measure.allowance)?;
     }
 
     writeln!(out, "groups {}", mesh.groups.len())?;

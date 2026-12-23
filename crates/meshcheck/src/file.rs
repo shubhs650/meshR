@@ -42,6 +42,8 @@ pub struct Measure {
     pub kind: Kind,
     pub entity: u32,
     pub value: f64,
+    /// What the mesh should have more than that
+    pub difference: f64,
     pub allowance: f64,
 }
 
@@ -239,8 +241,8 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
         return Err(one("bad-header", "this is no native mesh file: it doesn't start with `meshr-mesh`".to_string()));
     }
     let version = from.item();
-    if version != b"1" {
-        return Err(from.wrong("bad-header", version, "version 1"));
+    if version != b"2" {
+        return Err(from.wrong("bad-header", version, "version 2"));
     }
 
     from.word("frame")?;
@@ -339,12 +341,13 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
     let mut measures = Vec::with_capacity(count);
     for _ in 0..count {
         let (kind, entity) = (from.kind()?, from.tag()?);
-        let [value, allowance] = from.floats::<2>()?;
-        if value <= 0.0 || allowance < 0.0 {
-            let detail = format!("{} {} is said to measure {} give or take {}", kind.name(), entity, value, allowance);
+        let [value, difference, allowance] = from.floats::<3>()?;
+        if value <= 0.0 || value + difference <= 0.0 || allowance < 0.0 {
+            let stated = format!("{:+} for flat elements, give or take {}", difference, allowance);
+            let detail = format!("{} {} is said to measure {} {}", kind.name(), entity, value, stated);
             return Err(one("bad-measure", detail));
         }
-        measures.push(Measure { kind, entity, value, allowance });
+        measures.push(Measure { kind, entity, value, difference, allowance });
     }
 
     from.word("groups")?;

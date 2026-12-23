@@ -15,11 +15,12 @@ fn report(accepted: &Accepted) {
     println!("boundary pieces {}", accepted.pieces);
     for compared in &accepted.measures {
         let what = if compared.kind == Kind::Body { "volume" } else { "area" };
-        let off = 100.0 * (compared.of_mesh / compared.of_geometry - 1.0);
-        let allowed = 100.0 * compared.allowance / compared.of_geometry;
+        let part = |of: f64| 100.0 * of / compared.of_geometry;
+        let off = part(compared.of_mesh - compared.of_geometry);
         println!(
-            "{} {} {} {} against {}: {:+.6}% off, {:.6}% allowed",
-            what, compared.kind.name(), compared.entity, compared.of_mesh, compared.of_geometry, off, allowed
+            "{} {} {} {} against {}: {:+.6}% off, {:+.6}% expected for flat elements, give or take {:.6}%",
+            what, compared.kind.name(), compared.entity, compared.of_mesh, compared.of_geometry, off,
+            part(compared.difference), part(compared.allowance)
         );
     }
     let quality = &accepted.quality;

@@ -73,7 +73,7 @@ impl Draft {
     }
 
     pub fn text(&self) -> String {
-        let mut out = format!("meshr-mesh 1\nframe {}\nnodes {}\n", self.frame, self.nodes.len());
+        let mut out = format!("meshr-mesh 2\nframe {}\nnodes {}\n", self.frame, self.nodes.len());
         for [x, y, z] in &self.nodes {
             out += &format!("{} {} {}\n", x, y, z);
         }
@@ -131,8 +131,8 @@ impl Draft {
                 self.facets.push((0, behind(false), behind(true), [a, b, c]));
             }
         }
-        self.measures = self.regions.iter().map(|body| format!("body {} 1e0 1e300", body)).collect();
-        self.measures.push("face 0 1e0 1e300".to_string());
+        self.measures = self.regions.iter().map(|body| format!("body {} 1e0 0e0 1e300", body)).collect();
+        self.measures.push("face 0 1e0 0e0 1e300".to_string());
     }
 
     pub fn renumbered(&self, random: &mut Random) -> Draft {

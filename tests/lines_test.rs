@@ -81,6 +81,7 @@ fn edges() {
                 if name != "coarse" {
                     let rounding = 0.6 / segments.len() as f64;
                     assert!((size / wanted - 1.0).abs() < 0.04 + rounding, "{}: {} for {}", name, size, wanted);
+                    assert!(size / wanted < 1.04 * 4.0 / 3.0, "{}: {} for {}", name, size, wanted);
                 }
             }
             let true_length = model.length(edge).value;
@@ -90,6 +91,13 @@ fn edges() {
         // Each vertex has one node.
         let vertices = skin.spots.iter().filter(|spot| matches!(spot, skin::Spot::Vertex(_))).count();
         assert_eq!(vertices, model.topology().vertices.len());
+    }
+    // An edge of 1.42 sizes gets two segments, since one would be too long by more than a third.
+    for edge in model.topology().edges.ids().filter(|&edge| model.topology().edges[edge].ends.is_some()) {
+        let length = model.length(edge).value;
+        for (sizes, count) in [(1.3, 1), (1.42, 2), (2.4, 2), (2.6, 3)] {
+            assert_eq!(cut(&model, &Uniform(length / sizes), edge).unwrap().len(), count + 1);
+        }
     }
     let refused = model.topology().edges.ids().filter(|&edge| cut(&model, &Broken, edge).is_err()).count();
     assert!(refused > 5);

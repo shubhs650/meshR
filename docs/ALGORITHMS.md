@@ -9,6 +9,9 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Ties | below | `crates/exact/src/sphere.rt` | Devillers and Teillaud 2011 |
 | Holes and nozzles in simple shapes | [analytic-cuts.md](algorithms/analytic-cuts.md) | `crates/geom_analytic/src/{cuts,curve}.rs` | our own formulas; Trefethen and Weideman 2014 |
 | Check of tetrahedral meshes | [tet-check.md](algorithms/tet-check.md) | `crates/meshcheck`, `crates/tet_rules` | our own argument |
+| Sizes that a model needs | [sizes.md](algorithms/sizes.md) | `crates/{survey,size_field,mesh_line}` | see the note |
+| Triangles on trimmed faces | [surface-mesh.md](algorithms/surface-mesh.md) | `crates/mesh_surface` | see the note |
+| What flat elements make of volumes and areas | [measures.md](algorithms/measures.md) | `crates/skin/src/middles.rs` | Richardson 1910 |
 | Tetrahedra inside a skin | [tet-mesh.md](algorithms/tet-mesh.md) | `crates/mesh_tet` | Bowyer 1981; Watson 1981; George, Hecht and Saltel 1991; Shewchuk 1998 |
 | Better tetrahedra | [optimise.md](algorithms/optimise.md) | `crates/optimise` | Freitag and Ollivier-Gooch 1997; Shewchuk 2002; Klingner and Shewchuk 2007 |
 | Six tetrahedra in each cube, for test meshes | the comments in the code | `crates/samples/src/lib.rs` | Kuhn 1960 |

@@ -3,6 +3,10 @@
 //! Each node knows which part of the geometry it lies on, so that either can put a new node on the true curve or surface.
 //! Two faces that share an edge share its nodes, and the same holds for edges and vertices.
 
+mod middles;
+
+pub use middles::Middles;
+
 use arena::Id;
 use exact::Point;
 use fault::{Fault, INTERNAL, Subject};

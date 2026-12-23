@@ -75,7 +75,7 @@ fn good_meshes_pass(random: &mut Random) -> usize {
             }
             turned.measures = draft.measures.iter().map(|m| {
                 let words: Vec<&str> = m.split(' ').collect();
-                format!("{} {} {} 1e300", words[0], words[1], words[2])
+                format!("{} {} {} 0e0 1e300", words[0], words[1], words[2])
             }).collect();
             assert_eq!(reason(&turned.text()), "valid", "{} turned", name);
             count += 1;
@@ -146,7 +146,7 @@ fn broken_meshes_are_refused() -> usize {
     // The file
     add("another kind of file", "bad-header", text.replacen("meshr-mesh", "solid", 1));
     add("an empty file", "bad-header", String::new());
-    add("a later version", "bad-header", text.replacen("meshr-mesh 1", "meshr-mesh 2", 1));
+    add("a later version", "bad-header", text.replacen("meshr-mesh 2", "meshr-mesh 3", 1));
     add("a count beyond the file", "truncated", text.replacen(&line("nodes"), "nodes 4000000000", 1));
     add("a count that is too high", "bad-number", text.replacen(&line("nodes"), "nodes 28", 1));
     add("a count that is too low", "bad-structure", text.replacen(&line("nodes"), "nodes 26", 1));
@@ -271,20 +271,22 @@ fn broken_meshes_are_refused() -> usize {
     let mut same = twice(&block, &small);
     same.regions = vec![0, 0];
     same.close();
-    same.measures = vec!["body 0 1e0 1e300".to_string(), "face 0 1e0 1e300".to_string()];
+    same.measures = vec!["body 0 1e0 0e0 1e300".to_string(), "face 0 1e0 0e0 1e300".to_string()];
     add("a part of a body that is there twice", "overlapping-elements", same.text());
 
     // Measures
     let of_body = block.measures.iter().position(|m| m.starts_with("body")).unwrap();
     let of_face = block.measures.iter().position(|m| m.starts_with("face 2")).unwrap();
-    add("too much volume", "wrong-volume", damaged(&block, &|d| d.measures[of_body] = "body 0 9.985e-1 1e-3".to_string()));
-    add("too little area", "wrong-area", damaged(&block, &|d| d.measures[of_face] = "face 2 1.0015e0 1e-3".to_string()));
+    add("too much volume", "wrong-volume", damaged(&block, &|d| d.measures[of_body] = "body 0 9.985e-1 0e0 1e-3".to_string()));
+    add("too little area", "wrong-area", damaged(&block, &|d| d.measures[of_face] = "face 2 1.0015e0 0e0 1e-3".to_string()));
+    add("less volume than flat elements explain", "wrong-volume", damaged(&block, &|d| d.measures[of_body] = "body 0 1e0 -2e-3 1e-3".to_string()));
+    add("a difference that leaves nothing", "bad-measure", damaged(&block, &|d| d.measures[of_body] = "body 0 1e0 -1e0 1e300".to_string()));
     add("no volume to compare with", "missing-measure", damaged(&block, &|d| { d.measures.remove(of_body); }));
     add("a volume twice", "duplicate-measure", damaged(&block, &|d| { let again = d.measures[of_body].clone(); d.measures.push(again); }));
-    add("a missing body", "missing-entity", damaged(&block, &|d| d.measures.push("body 1 1e0 1e300".to_string())));
-    add("a missing face", "missing-entity", damaged(&block, &|d| d.measures.push("face 6 1e0 1e300".to_string())));
-    add("a negative allowance", "bad-measure", damaged(&block, &|d| d.measures[0] = "body 0 1e0 -1e0".to_string()));
-    add("an area that isn't a number", "bad-number", damaged(&block, &|d| d.measures[0] = "body 0 NaN 1e0".to_string()));
+    add("a missing body", "missing-entity", damaged(&block, &|d| d.measures.push("body 1 1e0 0e0 1e300".to_string())));
+    add("a missing face", "missing-entity", damaged(&block, &|d| d.measures.push("face 6 1e0 0e0 1e300".to_string())));
+    add("a negative allowance", "bad-measure", damaged(&block, &|d| d.measures[0] = "body 0 1e0 0e0 -1e0".to_string()));
+    add("an area that isn't a number", "bad-number", damaged(&block, &|d| d.measures[0] = "body 0 NaN 0e0 1e0".to_string()));
 
     let mut wrong = 0;
     for (what, expected, text) in &kinds {
@@ -295,8 +297,10 @@ fn broken_meshes_are_refused() -> usize {
         }
     }
     assert_eq!(wrong, 0);
-    let close = damaged(&block, &|d| d.measures[of_body] = "body 0 9.995e-1 1e-3".to_string());
+    let close = damaged(&block, &|d| d.measures[of_body] = "body 0 9.995e-1 0e0 1e-3".to_string());
     assert_eq!(reason(&close), "valid");
+    let explained = damaged(&block, &|d| d.measures[of_body] = "body 0 1.5e0 -5e-1 1e-3".to_string());
+    assert_eq!(reason(&explained), "valid");
 
     // Whatever line a file stops after, or in the middle of, it is refused.
     let two = two.text();

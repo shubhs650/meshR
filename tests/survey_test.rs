@@ -157,7 +157,7 @@ fn wrong_wishes() -> usize {
         Wishes { smallest: 1.0, ..good.clone() },
         Wishes { growth: 0.0, ..good.clone() },
         Wishes { turn: 0.0, ..good.clone() },
-        Wishes { turn: 120.0, ..good.clone() },
+        Wishes { turn: 61.0, ..good.clone() },
         Wishes { through: -1.0, ..good.clone() },
         Wishes { across: f64::NAN, ..good.clone() },
         Wishes { faces: vec![(face, -0.1)], ..good.clone() },

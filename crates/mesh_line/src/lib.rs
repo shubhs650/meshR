@@ -76,7 +76,8 @@ pub fn cut(geometry: &dyn Geometry, sizes: &dyn Sizes, edge: Id<Edge>) -> Result
             return Err(Fault::new(BAD_SIZE, Subject::Edge(edge.number()), detail));
         }
     }
-    let count = (sum.round() as usize).max(if is_closed { 3 } else { 1 });
+    // The nearest number, but never segments more than a third longer than wanted: a single one could be half as long again.
+    let count = (sum.round() as usize).max((0.75 * sum).ceil() as usize).max(if is_closed { 3 } else { 1 });
     let mut parameters = Vec::with_capacity(count + 1);
     let mut place = 0;
     for k in 0..=count {
