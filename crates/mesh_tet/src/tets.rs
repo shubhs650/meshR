@@ -529,7 +529,7 @@ impl Tets {
     }
 
     /// Exchanges some tetrahedra for others that fill the same space. The caller has made sure of their volumes. Returns
-    /// false and changes nothing if the faces don't match or a wall would be lost.
+    /// false and changes nothing if the faces don't match or a wall would be lost. A node inside may be left without any.
     pub fn replace(&mut self, old: &[u32], new: &[[u32; 4]]) -> bool {
         let key = |mut nodes: [u32; 3]| {
             nodes.sort_unstable();
@@ -576,6 +576,9 @@ impl Tets {
 
         let tag = self.tags[old[0] as usize];
         for &tet in old {
+            for node in self.corners[tet as usize] {
+                self.home[node as usize] = NONE;
+            }
             self.drop_slot(tet);
         }
         let mut slots = std::mem::take(&mut self.slots);

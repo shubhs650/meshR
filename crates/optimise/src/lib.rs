@@ -33,8 +33,8 @@ impl Default for Goals {
 pub struct Outcome {
     pub swaps: usize,
     pub moves: usize,
-    /// Nodes added inside
-    pub nodes: usize,
+    /// Nodes added inside, and taken away
+    pub nodes: [usize; 2],
     pub rounds: usize,
     /// The smallest sine of an angle between two faces, before and after
     pub worst: [f64; 2],
@@ -115,14 +115,18 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
                     }
                 }
             }
-            if !has_moved && bad.quality < half && outcome.rounds >= goals.rounds[0] && work.add_node(bad.tet) {
-                outcome.nodes += 1;
+            if !has_moved && bad.quality < half && outcome.rounds >= goals.rounds[0] {
+                if work.drop_node(bad.tet) {
+                    outcome.nodes[1] += 1;
+                } else if work.add_node(bad.tet) {
+                    outcome.nodes[0] += 1;
+                }
             }
         }
         outcome.rounds += 1;
         work.round += 1;
         if (outcome.swaps, outcome.moves, outcome.nodes) == done {
-            if outcome.rounds >= goals.rounds[0] {
+            if outcome.rounds > goals.rounds[0] {
                 break;
             }
             outcome.rounds = goals.rounds[0];

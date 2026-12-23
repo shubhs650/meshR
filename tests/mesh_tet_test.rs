@@ -1,4 +1,4 @@
-//! crates: arena exact fault geom_api geom_analytic size_field mesh_core skin mesh_tet optimise samples io meshcheck
+//! crates: fault geom_api geom_analytic size_field mesh_core skin mesh_tet optimise samples io meshcheck
 //! build: release
 //! The skins of sample meshes, filled with tetrahedra of several sizes and improved. Each step passes the checker, wherever
 //! the model is and however its skin is numbered. What can't be filled is refused with its reason.
@@ -42,10 +42,9 @@ impl Sizes for Graded {
     }
 }
 
-/// The least smallest angle after `optimise` and how many nodes recovery took
-#[derive(Clone, Copy)]
+/// The smallest angle of each mesh after `optimise`, and how many nodes recovery took
 struct Found {
-    angle: f64,
+    angles: Vec<f64>,
     elements: usize,
     splits: usize,
     inner: usize,
@@ -99,7 +98,7 @@ fn run(name: &str, skin: Skin, geometry: &dyn Geometry, sizes: &dyn Sizes, found
     // The checker sees the same as the outcome says.
     let angle = accepted.quality.smallest_angle.value.min(180.0 - accepted.quality.largest_angle.value);
     assert!((angle.to_radians().sin() - outcome.worst[1]).abs() < 1e-9, "{}: {} and {:?}", name, angle, outcome);
-    found.angle = found.angle.min(angle);
+    found.angles.push(angle);
     found.elements += accepted.elements;
 }
 
@@ -132,13 +131,13 @@ fn cases() -> Vec<Case> {
 }
 
 fn run_case((name, size, make): &Case, random: &mut Random) -> Found {
-    let mut found = Found { angle: 90.0, elements: 0, splits: 0, inner: 0, nodes: 0, even: 0 };
+    let mut found = Found { angles: Vec::new(), elements: 0, splits: 0, inner: 0, nodes: 0, even: 0 };
     let (mesh, model) = make();
     run(name, skin_of(&mesh, model.as_ref()), model.as_ref(), &Uniform(*size), &mut found);
     for round in 0..3 {
         let place = any_place(random);
         let (mesh, model) = make();
-        let model = Turned::new(Boxed(model), place);
+        let model = Turned::new(model, place);
         let mesh = mesh_at(&mesh, &model, &place);
         let skin = shuffled(&skin_of(&mesh, &model), random);
         let corner = skin.position(random.below(skin.nodes.len()) as u32);
@@ -150,24 +149,6 @@ fn run_case((name, size, make): &Case, random: &mut Random) -> Found {
         }
     }
     found
-}
-
-/// So that a box of a geometry is one, too.
-struct Boxed(Box<dyn Geometry>);
-
-impl Geometry for Boxed {
-    fn topology(&self) -> &geom_api::Topology { self.0.topology() }
-    fn bounds(&self) -> [Vector; 2] { self.0.bounds() }
-    fn face_range(&self, face: arena::Id<geom_api::Face>) -> [geom_api::Range; 2] { self.0.face_range(face) }
-    fn on_face(&self, face: arena::Id<geom_api::Face>, uv: [f64; 2]) -> geom_api::SurfacePoint { self.0.on_face(face, uv) }
-    fn project_to_face(&self, face: arena::Id<geom_api::Face>, point: Vector) -> geom_api::OnSurface { self.0.project_to_face(face, point) }
-    fn edge_range(&self, edge: arena::Id<geom_api::Edge>) -> geom_api::Range { self.0.edge_range(edge) }
-    fn on_edge(&self, edge: arena::Id<geom_api::Edge>, t: f64) -> geom_api::CurvePoint { self.0.on_edge(edge, t) }
-    fn project_to_edge(&self, edge: arena::Id<geom_api::Edge>, point: Vector) -> geom_api::OnCurve { self.0.project_to_edge(edge, point) }
-    fn classify(&self, body: arena::Id<geom_api::Body>, point: Vector, tolerance: f64) -> geom_api::Where { self.0.classify(body, point, tolerance) }
-    fn volume(&self, body: arena::Id<geom_api::Body>) -> geom_api::Extent { self.0.volume(body) }
-    fn area(&self, face: arena::Id<geom_api::Face>) -> geom_api::Extent { self.0.area(face) }
-    fn length(&self, edge: arena::Id<geom_api::Edge>) -> geom_api::Extent { self.0.length(edge) }
 }
 
 /// Eight corners of a box, and its faces counterclockwise seen from outside
@@ -277,7 +258,7 @@ fn main() {
     let mut elements = 0;
     for (k, found) in &done {
         elements += found.elements;
-        println!("  {:24} smallest angle {:5.2}, {} elements, {} splits and {} nodes inside for {} nodes, {} even", cases[*k].0, found.angle, found.elements, found.splits, found.inner, found.nodes, found.even);
+        println!("  {:24} smallest angles {:5.2?}, {} elements, {} splits and {} nodes inside for {} nodes, {} even", cases[*k].0, found.angles, found.elements, found.splits, found.inner, found.nodes, found.even);
     }
     println!("mesh_tet and optimise: ok, {} meshes with {} elements, {} refusals", 8 * done.len(), elements, refusals);
 }

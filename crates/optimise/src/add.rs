@@ -1,4 +1,4 @@
-//! New nodes inside, where nothing else helps
+//! Nodes that come and go inside, where nothing else helps
 
 use geom_api::vector::{add, between, scale};
 use mesh_tet::EDGES;
@@ -9,7 +9,9 @@ impl Work<'_> {
     /// Takes away one of the element's edges and fills the space around it with elements at a new node.
     pub(crate) fn add_node(&mut self, tet: u32) -> bool {
         let corners = self.tets.corners(tet);
-        let mut best = self.quality_of(corners) + 0.05;
+        // This makes more elements, so it has to be worth it: twice as good, or 3 degrees better.
+        let old = self.quality_of(corners);
+        let mut best = old + old.clamp(1e-3, 0.05);
         let mut found = None;
         for [i, j, _, _] in EDGES {
             let (a, b) = (corners[i], corners[j]);
@@ -47,6 +49,49 @@ impl Work<'_> {
             self.note_change(tet);
         }
         self.smooth(node);
+        true
+    }
+
+    /// Takes a node of the element away by moving it onto one of the others, if this makes the worst element around it better.
+    pub(crate) fn drop_node(&mut self, tet: u32) -> bool {
+        let corners = self.tets.corners(tet);
+        let mut best_gain = 0.01;
+        let mut found = None;
+        let first_inside = self.first_inside;
+        for node in corners.into_iter().filter(|&node| node >= first_inside) {
+            let worst = self.look_around(node);
+            for onto in corners.into_iter().filter(|&onto| onto != node) {
+                let place = self.place(onto);
+                let mut least = f64::INFINITY;
+                for (&tet, &[a, b, c]) in self.star.iter().zip(&self.places) {
+                    if self.tets.place_of(tet, onto).is_none() {
+                        least = least.min(crate::quality([a, b, c, place]));
+                        if least <= worst + best_gain {
+                            break;
+                        }
+                    }
+                }
+                if least > worst + best_gain && least.is_finite() {
+                    best_gain = least - worst;
+                    found = Some((node, onto));
+                }
+            }
+        }
+        let Some((node, onto)) = found else { return false };
+        self.look_around(node);
+        let new: Vec<[u32; 4]> = self
+            .star
+            .iter()
+            .filter(|&&tet| self.tets.place_of(tet, onto).is_none())
+            .map(|&tet| self.tets.corners(tet).map(|corner| if corner == node { onto } else { corner }))
+            .collect();
+        // What is chosen by rounded numbers has to hold for exact ones.
+        if !new.iter().all(|&tet| self.tets.is_positive(tet)) || !self.tets.replace(&self.star, &new) {
+            return false;
+        }
+        for tet in new {
+            self.note_change(tet);
+        }
         true
     }
 

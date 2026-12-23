@@ -11,7 +11,7 @@ const STEPS: usize = 6;
 
 impl Work<'_> {
     /// Lists the faces across from the node, and returns the worst quality of its elements.
-    fn look_around(&mut self, node: u32) -> f64 {
+    pub(crate) fn look_around(&mut self, node: u32) -> f64 {
         let mut star = std::mem::take(&mut self.star);
         self.tets.around_node(node, &mut star);
         self.places.clear();

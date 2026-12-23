@@ -9,14 +9,14 @@ use mesh_core::{Frame, Mesh};
 use crate::Random;
 
 /// Its home is `place`, whose axes have to be right angles apart.
-pub struct Turned<G: Geometry> {
-    inner: G,
+pub struct Turned {
+    inner: Box<dyn Geometry>,
     place: Place,
     topology: Topology,
 }
 
-impl<G: Geometry> Turned<G> {
-    pub fn new(inner: G, place: Place) -> Turned<G> {
+impl Turned {
+    pub fn new(inner: Box<dyn Geometry>, place: Place) -> Turned {
         let mut topology = inner.topology().clone();
         for vertex in inner.topology().vertices.ids() {
             topology.vertices[vertex].point = place.point(topology.vertices[vertex].point);
@@ -46,7 +46,7 @@ pub fn mesh_at(mesh: &Mesh, geometry: &dyn Geometry, place: &Place) -> Mesh {
     other
 }
 
-impl<G: Geometry> Geometry for Turned<G> {
+impl Geometry for Turned {
     fn topology(&self) -> &Topology {
         &self.topology
     }
