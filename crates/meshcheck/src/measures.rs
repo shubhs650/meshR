@@ -1,0 +1,83 @@
+//! Volumes and areas against what the file says that the geometry has.
+
+use exact::six_volumes;
+
+use crate::file::{File, Kind};
+use crate::refusal::{Refusals, one};
+
+/// A volume or an area
+#[derive(Clone, Debug, PartialEq)]
+pub struct Compared {
+    pub kind: Kind,
+    pub entity: u32,
+    pub of_mesh: f64,
+    pub of_geometry: f64,
+    pub allowance: f64,
+}
+
+/// Each body has a volume within its allowance, and each face an area.
+pub(crate) fn check_measures(file: &File) -> Result<Vec<Compared>, Refusals> {
+    let bodies = file.bodies();
+    let mut volumes = vec![0i128; bodies.len()];
+    for (number, tet) in file.tets.iter().enumerate() {
+        let [a, b, c, d] = tet.map(|node| file.nodes[node as usize]);
+        let place = bodies.binary_search(&file.body(number)).expect("every region's body is listed");
+        // They don't overlap and fit in a cube of side 2^41, so six volumes stay below 6 * 2^123.
+        volumes[place] += six_volumes(a, b, c, d);
+    }
+    let mut faces: Vec<u32> = file.facets.iter().map(|facet| facet.face).collect();
+    faces.sort_unstable();
+    faces.dedup();
+    let mut areas = vec![0.0; faces.len()];
+    for facet in &file.facets {
+        areas[faces.binary_search(&facet.face).expect("every face is listed")] += area(file, facet.nodes);
+    }
+
+    let cube = file.step * file.step * file.step;
+    let mut compared = Vec::new();
+    for (&entity, &volume) in bodies.iter().zip(&volumes) {
+        compared.push((Kind::Body, entity, volume as f64 / 6.0 * cube));
+    }
+    for (&entity, &area) in faces.iter().zip(&areas) {
+        compared.push((Kind::Face, entity, area));
+    }
+
+    let mut found = Refusals::new();
+    let mut is_met = vec![false; file.measures.len()];
+    let mut all = Vec::new();
+    for (kind, entity, of_mesh) in compared {
+        let mut stated = file.measures.iter().enumerate().filter(|(_, m)| m.kind == kind && m.entity == entity);
+        let Some((number, measure)) = stated.next() else {
+            found.add("missing-measure", None, || format!("the file doesn't say how large {} {} is", kind.name(), entity));
+            continue;
+        };
+        if stated.next().is_some() {
+            return Err(one("duplicate-measure", format!("{} {} is measured twice", kind.name(), entity)));
+        }
+        is_met[number] = true;
+        let (of_geometry, allowance) = (measure.value, measure.allowance);
+        if !((of_mesh - of_geometry).abs() <= allowance) {
+            let reason = if kind == Kind::Body { "wrong-volume" } else { "wrong-area" };
+            found.add(reason, None, || {
+                format!("{} {} has {} in the mesh and {} in the geometry, give or take {}", kind.name(), entity, of_mesh, of_geometry, allowance)
+            });
+        }
+        all.push(Compared { kind, entity, of_mesh, of_geometry, allowance });
+    }
+    for (measure, is_met) in file.measures.iter().zip(is_met) {
+        if !is_met {
+            let reason = if matches!(measure.kind, Kind::Body | Kind::Face) { "missing-entity" } else { "not-supported" };
+            found.add(reason, None, || format!("{} {} has a measure and no elements", measure.kind.name(), measure.entity));
+        }
+    }
+    found.finish()?;
+    Ok(all)
+}
+
+fn area(file: &File, nodes: [u32; 3]) -> f64 {
+    let [a, b, c] = nodes.map(|node| file.nodes[node as usize]);
+    let along = |to: exact::Point| [to.x() - a.x(), to.y() - a.y(), to.z() - a.z()].map(|steps| steps as f64 * file.step);
+    let (u, v) = (along(b), along(c));
+    let [x, y, z] = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    0.5 * (x * x + y * y + z * z).sqrt()
+}

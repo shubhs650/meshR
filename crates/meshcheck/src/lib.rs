@@ -1,0 +1,52 @@
+//! Decides whether a mesh file is valid. `docs/algorithms/tet-check.md` says what that means and why the steps are enough.
+//!
+//! This crate shares the exact sign tests with the engine and nothing else, so that a mistake in the engine's tables or
+//! its adjacency can't hide here as well. Keep it that way.
+
+mod cover;
+mod crossing;
+mod faces;
+mod file;
+mod measures;
+mod quality;
+mod refusal;
+mod tree;
+
+pub use crossing::{Triangle, meet};
+pub use file::{File, Kind};
+pub use measures::Compared;
+pub use quality::{Extreme, Quality};
+pub use refusal::{Refusal, Refusals};
+
+/// What a valid file holds.
+pub struct Accepted {
+    pub nodes: usize,
+    pub elements: usize,
+    pub facets: usize,
+    pub bodies: usize,
+    /// Pieces of the outer surface: one for each body and one more for each cavity, if no two touch
+    pub pieces: usize,
+    pub measures: Vec<Compared>,
+    pub quality: Quality,
+}
+
+/// Checks the text of a file. What it refuses comes from the first step that found anything.
+pub fn check(text: &[u8]) -> Result<Accepted, Refusals> {
+    let file = file::read(text)?;
+    faces::check_elements(&file)?;
+    faces::check_nodes(&file)?;
+    faces::check_faces(&file)?;
+    let pieces = faces::boundary_pieces(&file)?;
+    crossing::check_boundary(&file)?;
+    cover::check_cover(&file, &pieces)?;
+    let measures = measures::check_measures(&file)?;
+    Ok(Accepted {
+        nodes: file.nodes.len(),
+        elements: file.tets.len(),
+        facets: file.facets.len(),
+        bodies: file.bodies().len(),
+        pieces: pieces.len(),
+        measures,
+        quality: quality::measure(&file),
+    })
+}

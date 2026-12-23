@@ -7,7 +7,7 @@
 #   tools/rt dev CRATE [ARGS]         check a crate's proofs, redoing only what changed; ARGS go to `.dev`
 #   tools/rt prove [CRATE...]         build the proofs of each crate that has some, or of those named
 #
-# RELEASE=1 optimizes the whole program (-O3).
+# RELEASE=1 optimizes the whole program (-O3), and so does a line `//! build: release` in it.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -49,14 +49,14 @@ build() {
     output="${2:-build/$program}"
     mkdir -p "$(dirname "$output")"
     local level=()
-    [ "${RELEASE:-}" = 1 ] && level=(-O3 --whole-program)
+    if [ "${RELEASE:-}" = 1 ] || grep -q '^//! build: release$' "$file"; then level=(-O3 --whole-program); fi
     local crates=() name
     for name in $library; do crates+=("$name=$home/lib/$name/$name.rti"); done
     mapfile -t -O "${#crates[@]}" crates < <(graph "$deps")
     local named="core,std"
     for name in $deps; do named="$named,$name"; done
-    "$compiler" build --unproved --crate-name "$program" --output "$output" "${level[@]}" \
-        --library-crates "${library// /,}" "${crates[@]}" "$program=$file,$named" 2>&1 |
+    "$compiler" build --unproved --crate-name "${program}_main" --output "$output" "${level[@]}" \
+        --library-crates "${library// /,}" "${crates[@]}" "${program}_main=$file,$named" 2>&1 |
         { grep -v 'this build checks no proof' || true; }
     [ "${PIPESTATUS[0]}" = 0 ]
 }
@@ -73,12 +73,14 @@ run)
 test)
     names=("$@")
     [ $# -gt 0 ] || mapfile -t names < <(ls tests/*.rs | xargs -n1 basename | sed 's/\.rs$//')
-    failed=()
-    for name in "${names[@]}"; do
-        build "$name" || { failed+=("$name (build)"); continue; }
-        "build/$name" || failed+=("$name (exit $?)")
-    done
-    [ ${#failed[@]} = 0 ] || { printf 'FAILED: %s\n' "${failed[@]}"; exit 1; }
+    mkdir -p build
+    # All at once, up to one for each processor. Each one's output is kept together.
+    printf '%s\n' "${names[@]}" | xargs -P "$(nproc)" -I{} bash -c '
+        out="$("$0" build "$1" 2>&1 && "build/$1" 2>&1)"
+        code=$?
+        [ $code = 0 ] || out="$out"$'"'\\n'"'"FAILED: $1 (exit $code)"
+        printf "%s\n" "$out"
+        exit $code' "$0" {} || { echo "some tests FAILED"; exit 1; }
     echo "all ${#names[@]} test programs passed" ;;
 dev)
     crate="$1"; shift

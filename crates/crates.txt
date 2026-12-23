@@ -6,3 +6,8 @@ arena
 mesh_core exact fault
 geom_api fault arena
 geom_analytic fault arena geom_api
+io exact mesh_core
+# Separate from the engine: it may use exact and nothing else of ours.
+meshcheck exact
+# Not part of the engine: only tests use it.
+samples arena geom_api geom_analytic mesh_core io

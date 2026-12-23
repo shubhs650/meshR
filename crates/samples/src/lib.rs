@@ -1,0 +1,316 @@
+//! Tetrahedral meshes of simple shapes, for tests alone. They come from a bent lattice, and not from the engine's
+//! generators, so a test of the checker or of a writer doesn't wait for those or inherit their mistakes.
+
+mod draft;
+
+use arena::Id;
+use geom_analytic::{Model, Place};
+use geom_api::vector::{cross, distance, dot, length, scale, sub};
+use geom_api::Geometry;
+use mesh_core::{Entity, Facet, Frame, Measure, Mesh, Neighbours, Region, Section, Shape, Side};
+
+pub use draft::{Draft, Random};
+
+type Cell = [usize; 3];
+
+/// A lattice of cubes, each cut into six tetrahedra around its diagonal, and bent into shape.
+pub struct Lattice<'a> {
+    pub cells: Cell,
+    /// Directions in which the last cell is next to the first
+    pub closed: [bool; 3],
+    /// The body of each cell, or none for a hole
+    pub body: &'a dyn Fn(Cell) -> Option<u32>,
+    /// Where a corner goes. Its coordinates count cells.
+    pub place: &'a dyn Fn([f64; 3]) -> [f64; 3],
+}
+
+/// The orders in which a path from corner to corner can take the three axes, and whether each is even.
+const PATHS: [([usize; 3], bool); 6] = [
+    ([0, 1, 2], true),
+    ([1, 2, 0], true),
+    ([2, 0, 1], true),
+    ([0, 2, 1], false),
+    ([2, 1, 0], false),
+    ([1, 0, 2], false),
+];
+
+impl Lattice<'_> {
+    /// Without facets and measures. `bounds` has to hold every corner.
+    fn mesh(&self, bounds: [[f64; 3]; 2]) -> Mesh {
+        let mut mesh = Mesh::new(Frame::around(bounds[0], bounds[1]).unwrap());
+        let section = mesh.add_section(Section::Solid);
+        let sizes = [0, 1, 2].map(|k| self.cells[k] + if self.closed[k] { 0 } else { 1 });
+        let mut nodes = vec![u32::MAX; sizes[0] * sizes[1] * sizes[2]];
+        for i in 0..self.cells[0] {
+            for j in 0..self.cells[1] {
+                for k in 0..self.cells[2] {
+                    let Some(body) = (self.body)([i, j, k]) else { continue };
+                    let region = mesh.add_region(Region { body, entity: Entity::Body(body), material: body, section });
+                    for (path, is_even) in PATHS {
+                        let mut corner = [i, j, k];
+                        let mut tet = [0u32; 4];
+                        for step in 0..4 {
+                            if step > 0 {
+                                corner[path[step - 1]] += 1;
+                            }
+                            let wrapped = [0, 1, 2].map(|k| corner[k] % sizes[k]);
+                            let place = (wrapped[0] * sizes[1] + wrapped[1]) * sizes[2] + wrapped[2];
+                            if nodes[place] == u32::MAX {
+                                let point = mesh.frame.snap((self.place)(wrapped.map(|c| c as f64))).unwrap();
+                                nodes[place] = mesh.add_node(point);
+                            }
+                            tet[step] = nodes[place];
+                        }
+                        if !is_even {
+                            tet.swap(0, 1);
+                        }
+                        mesh.add_element(Shape::Tet4, &tet, region);
+                    }
+                }
+            }
+        }
+        mesh
+    }
+}
+
+fn body_of(mesh: &Mesh, element: u32) -> u32 {
+    mesh.regions[mesh.blocks()[0].region(element as usize) as usize].body
+}
+
+/// Adds a facet wherever a tetrahedron meets the outside or another body. `face` names the CAD face from the corners.
+fn add_facets(mesh: &mut Mesh, face: &dyn Fn([[f64; 3]; 3]) -> u32) {
+    let near = Neighbours::of(mesh);
+    let mut facets = Vec::new();
+    for element in 0..mesh.blocks()[0].len() as u32 {
+        let body = body_of(mesh, element);
+        for (number, corners) in Shape::Tet4.faces().iter().enumerate() {
+            let front = near.across(Side { element, face: number as u8 }).map(|side| body_of(mesh, side.element));
+            if front == Some(body) || front.is_some_and(|other| other < body) {
+                continue;
+            }
+            let nodes = mesh.blocks()[0].nodes(element as usize);
+            let triangle = [nodes[corners[0]], nodes[corners[1]], nodes[corners[2]]];
+            facets.push(Facet::triangle(triangle, face(triangle.map(|node| mesh.position(node))), front, Some(body)));
+        }
+    }
+    mesh.facets = facets;
+}
+
+/// Adds what the geometry says of volumes and areas. The allowances follow from how far the facets are from the faces
+/// and how much they turn away from them.
+fn add_measures(mesh: &mut Mesh, model: &Model) {
+    let faces = model.topology().faces.len();
+    let (mut away, mut turned) = (vec![0.0f64; faces], vec![0.0f64; faces]);
+    for facet in mesh.facets.iter() {
+        let ids: Vec<Id<_>> = model.topology().faces.ids().collect();
+        let id = ids[facet.face as usize];
+        let [a, b, c] = [0, 1, 2].map(|k| mesh.position(facet.corners()[k]));
+        let normal = cross(sub(b, a), sub(c, a));
+        let normal = scale(normal, 1.0 / length(normal));
+        for weights in [[1.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [1.0, 0.0, 0.0]] {
+            let total: f64 = weights.iter().sum();
+            let at = [0, 1, 2].map(|k| (a[k] * weights[0] + b[k] * weights[1] + c[k] * weights[2]) / total);
+            let on = model.project_to_face(id, at);
+            away[facet.face as usize] = away[facet.face as usize].max(on.distance);
+            let cosine = dot(model.on_face(id, on.uv).normal, normal).abs();
+            turned[facet.face as usize] = turned[facet.face as usize].max(1.0 - cosine);
+        }
+    }
+    let rounding = 1e-9;
+    for body in model.topology().bodies.ids() {
+        let value = model.volume(body).value;
+        let mut allowance = rounding * value;
+        for face in model.topology().faces.ids() {
+            if model.topology().sides(face).contains(&Some(body)) {
+                allowance += 1.1 * away[face.index()] * model.area(face).value;
+            }
+        }
+        mesh.measures.push(Measure { entity: Entity::Body(body.number()), value, allowance });
+    }
+    // A flat face loses what lies between its curved edges and their chords, which are the next face's chords too.
+    let gap = away.iter().fold(0.0f64, |most, &away| most.max(away));
+    for face in model.topology().faces.ids() {
+        let value = model.area(face).value;
+        let around: f64 = model.topology().faces[face]
+            .loops
+            .iter()
+            .flat_map(|each| each.edges.iter())
+            .map(|entry| model.length(entry.edge).value)
+            .sum();
+        let allowance = (rounding + 1.5 * turned[face.index()]) * value + 1.1 * gap * around;
+        mesh.measures.push(Measure { entity: Entity::Face(face.number()), value, allowance });
+    }
+}
+
+/// The face whose surface lies closest to all three corners.
+fn nearest_face(model: &Model, corners: [[f64; 3]; 3]) -> u32 {
+    let (mut best, mut least) = (0, f64::INFINITY);
+    for face in model.topology().faces.ids() {
+        let away = corners.map(|corner| model.project_to_face(face, corner).distance);
+        let away = away[0].max(away[1]).max(away[2]);
+        if away < least {
+            (best, least) = (face.number(), away);
+        }
+    }
+    best
+}
+
+fn finish(lattice: &Lattice<'_>, model: &Model) -> Mesh {
+    let mut mesh = lattice.mesh(model.bounds());
+    add_facets(&mut mesh, &|corners| nearest_face(model, corners));
+    add_measures(&mut mesh, model);
+    mesh
+}
+
+/// Moves the square from -1 to 1 onto the disc of radius 1: each square ring becomes a circle.
+fn to_disc(x: f64, y: f64) -> [f64; 2] {
+    let (most, size) = (x.abs().max(y.abs()), (x * x + y * y).sqrt());
+    if size == 0.0 { [0.0, 0.0] } else { [x * most / size, y * most / size] }
+}
+
+fn to_ball(at: [f64; 3]) -> [f64; 3] {
+    let size = length(at);
+    if size == 0.0 { at } else { scale(at, at[0].abs().max(at[1].abs()).max(at[2].abs()) / size) }
+}
+
+/// `n` cells along each side.
+pub fn block(n: usize, size: [f64; 3]) -> Mesh {
+    let mut model = Model::new();
+    let part = model.block("block", Place::HOME, size).unwrap();
+    model.add_body("block", part);
+    let place = |at: [f64; 3]| [0, 1, 2].map(|k| at[k] * size[k] / n as f64);
+    finish(&Lattice { cells: [n; 3], closed: [false; 3], body: &|_| Some(0), place: &place }, &model)
+}
+
+/// A cube of side 3 with a closed cubic cavity of side 1.
+pub fn hollow_block(n: usize) -> Mesh {
+    let mut model = Model::new();
+    let whole = model.block("block", Place::HOME, [3.0; 3]).unwrap();
+    let hole = model.block("hole", Place::at([1.0; 3]), [1.0; 3]).unwrap();
+    let part = model.hollow(whole, hole).unwrap();
+    model.add_body("block", part);
+    let body = |cell: Cell| if cell.iter().all(|&c| n <= c && c < 2 * n) { None } else { Some(0) };
+    let place = |at: [f64; 3]| at.map(|c| c / n as f64);
+    finish(&Lattice { cells: [3 * n; 3], closed: [false; 3], body: &body, place: &place }, &model)
+}
+
+/// A cylinder of radius 1 and height 2.
+pub fn cylinder(n: usize) -> Mesh {
+    let mut model = Model::new();
+    let part = model.cylinder("cylinder", Place::HOME, 1.0, 2.0).unwrap();
+    model.add_body("cylinder", part);
+    let place = |at: [f64; 3]| {
+        let [x, y] = to_disc(at[0] / n as f64 - 1.0, at[1] / n as f64 - 1.0);
+        [x, y, at[2] / n as f64]
+    };
+    finish(&Lattice { cells: [2 * n; 3], closed: [false; 3], body: &|_| Some(0), place: &place }, &model)
+}
+
+pub fn ball(n: usize) -> Mesh {
+    let mut model = Model::new();
+    let part = model.ball("ball", Place::HOME, 1.0).unwrap();
+    model.add_body("ball", part);
+    let place = |at: [f64; 3]| to_ball(at.map(|c| c / n as f64 - 1.0));
+    finish(&Lattice { cells: [2 * n; 3], closed: [false; 3], body: &|_| Some(0), place: &place }, &model)
+}
+
+/// A ball of radius 1 with a cavity of radius `inner`, and `layers` cells through its wall.
+pub fn hollow_ball(n: usize, inner: f64, layers: usize) -> Mesh {
+    let mut model = Model::new();
+    let whole = model.ball("ball", Place::HOME, 1.0).unwrap();
+    let hole = model.ball("hole", Place::HOME, inner).unwrap();
+    let part = model.hollow(whole, hole).unwrap();
+    model.add_body("ball", part);
+    let half = n + layers;
+    let body = |cell: Cell| if cell.iter().all(|&c| layers <= c && c < layers + 2 * n) { None } else { Some(0) };
+    let place = |at: [f64; 3]| {
+        let from_centre = at.map(|c| c - half as f64);
+        let ring = from_centre[0].abs().max(from_centre[1].abs()).max(from_centre[2].abs());
+        let radius = inner + (1.0 - inner) * (ring - n as f64) / layers as f64;
+        scale(from_centre, radius / length(from_centre))
+    };
+    finish(&Lattice { cells: [2 * half; 3], closed: [false; 3], body: &body, place: &place }, &model)
+}
+
+/// A tube around z of radius 1, with `cells` around, through the wall and along.
+pub fn tube(cells: Cell, inner: f64, height: f64) -> Mesh {
+    let mut model = Model::new();
+    let part = model.tube("tube", Place::HOME, inner, 1.0, height).unwrap();
+    model.add_body("tube", part);
+    let place = |at: [f64; 3]| {
+        let angle = -std::f64::consts::TAU * at[0] / cells[0] as f64;
+        let radius = inner + (1.0 - inner) * at[1] / cells[1] as f64;
+        [radius * angle.cos(), radius * angle.sin(), height * at[2] / cells[2] as f64]
+    };
+    finish(&Lattice { cells, closed: [true, false, false], body: &|_| Some(0), place: &place }, &model)
+}
+
+/// A torus with radii 2 and 0.5.
+pub fn ring(n: usize) -> Mesh {
+    let mut model = Model::new();
+    let part = model.ring("ring", Place::HOME, 2.0, 0.5).unwrap();
+    model.add_body("ring", part);
+    let place = |at: [f64; 3]| {
+        let angle = -std::f64::consts::TAU * at[0] / (8 * n) as f64;
+        let [across, up] = to_disc(at[1] / n as f64 - 1.0, at[2] / n as f64 - 1.0);
+        let radius = 2.0 + 0.5 * across;
+        [radius * angle.cos(), radius * angle.sin(), 0.5 * up]
+    };
+    finish(&Lattice { cells: [8 * n, 2 * n, 2 * n], closed: [true, false, false], body: &|_| Some(0), place: &place }, &model)
+}
+
+/// Two bodies that share a face: a unit cube, and one like it on top.
+pub fn two_blocks(n: usize) -> Mesh {
+    let body = |cell: Cell| Some(if cell[2] < n { 0 } else { 1 });
+    let place = |at: [f64; 3]| at.map(|c| c / n as f64);
+    let lattice = Lattice { cells: [n, n, 2 * n], closed: [false; 3], body: &body, place: &place };
+    let mut mesh = lattice.mesh([[0.0; 3], [1.0, 1.0, 2.0]]);
+    // Faces 0 to 5 belong to the lower cube and 6 to 11 to the upper one, by axis and then side. 5 is where they meet, so
+    // there is no 10.
+    add_facets(&mut mesh, &|corners| {
+        let upper = if corners.iter().any(|c| c[2] > 1.0) { 6 } else { 0 };
+        for axis in 0..3 {
+            for (side, at) in [0.0, 1.0].into_iter().enumerate() {
+                let at = if axis == 2 && upper > 0 { at + 1.0 } else { at };
+                if corners.iter().all(|c| c[axis] == at) {
+                    return (upper + 2 * axis + side) as u32;
+                }
+            }
+        }
+        unreachable!()
+    });
+    for body in 0..2 {
+        mesh.measures.push(Measure { entity: Entity::Body(body), value: 1.0, allowance: 1e-9 });
+    }
+    for face in 0..12 {
+        if face != 10 {
+            mesh.measures.push(Measure { entity: Entity::Face(face), value: 1.0, allowance: 1e-9 });
+        }
+    }
+    mesh
+}
+
+/// The volume of the mesh by floating point, body by body in one sum
+pub fn volume(mesh: &Mesh) -> f64 {
+    let block = &mesh.blocks()[0];
+    (0..block.len())
+        .map(|element| {
+            let [a, b, c, d] = [0, 1, 2, 3].map(|k| mesh.position(block.nodes(element)[k]));
+            dot(cross(sub(b, a), sub(c, a)), sub(d, a)) / 6.0
+        })
+        .sum()
+}
+
+/// The longest edge
+pub fn longest(mesh: &Mesh) -> f64 {
+    let block = &mesh.blocks()[0];
+    let mut most = 0.0f64;
+    for element in 0..block.len() {
+        for [a, b] in Shape::Tet4.edges() {
+            let nodes = block.nodes(element);
+            most = most.max(distance(mesh.position(nodes[*a]), mesh.position(nodes[*b])));
+        }
+    }
+    most
+}
+
