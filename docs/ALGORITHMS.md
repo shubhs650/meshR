@@ -7,6 +7,7 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Signs of `orient` and `in_sphere` in integers | below | `crates/exact/src/{orientation,sphere,wide}.rt` | textbook determinants |
 | Filter for `in_sphere` | [filter.md](algorithms/filter.md) | `crates/exact/src/filter.rt` | Shewchuk 1997; Devillers and Pion 2003; Fortune and Van Wyk 1993 |
 | Ties | below | `crates/exact/src/sphere.rt` | Devillers and Teillaud 2011 |
+| Holes and nozzles in simple shapes | [analytic-cuts.md](algorithms/analytic-cuts.md) | `crates/geom_analytic/src/{cuts,curve}.rs` | our own formulas; Trefethen and Weideman 2014 |
 | Check of tetrahedral meshes | [tet-check.md](algorithms/tet-check.md) | `crates/meshcheck`, `crates/tet_rules` | our own argument |
 | Six tetrahedra in each cube, for test meshes | the comments in the code | `crates/samples/src/lib.rs` | Kuhn 1960 |
 

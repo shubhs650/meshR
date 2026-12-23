@@ -12,26 +12,26 @@ use crate::curve::Curve;
 use crate::solid::Solid;
 use crate::surface::Surface;
 
-/// A cavity that isn't well inside its solid.
+/// A cavity, a hole or a nozzle that isn't well inside the part in which it is made, or that reaches another one.
 pub const NOT_WITHIN: Reason = Reason("not-within");
 
 #[derive(Clone, Debug)]
 pub(crate) struct FaceShape {
     pub surface: Surface,
     pub range: [Range; 2],
-    pub area: f64,
+    pub area: Extent,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct EdgeShape {
     pub curve: Curve,
-    pub length: f64,
+    pub length: Extent,
 }
 
 #[derive(Clone, Debug)]
 struct BodyShape {
     solid: Solid,
-    volume: f64,
+    volume: Extent,
 }
 
 /// Faces that bound a solid and don't belong to a body yet.
@@ -39,7 +39,7 @@ struct BodyShape {
 pub struct Part {
     pub(crate) shells: Vec<Vec<FaceUse>>,
     pub(crate) solid: Solid,
-    pub(crate) volume: f64,
+    pub(crate) volume: Extent,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -51,11 +51,27 @@ pub struct Model {
 }
 
 /// How many units in the last place a closed formula's result may be off, generously
-const FORMULA: f64 = 16.0 * f64::EPSILON;
+pub(crate) const FORMULA: f64 = 16.0 * f64::EPSILON;
+
+/// What a closed formula gave
+pub(crate) fn formula(value: f64) -> Extent {
+    Extent { value, error: value.abs() * FORMULA }
+}
+
+/// `a + sign * b`
+pub(crate) fn combined(a: Extent, sign: f64, b: Extent) -> Extent {
+    let value = a.value + sign * b.value;
+    Extent { value, error: a.error + b.error + value.abs() * f64::EPSILON }
+}
 
 impl Model {
     pub fn new() -> Model {
         Model::default()
+    }
+
+    /// The first face with this name, which has the part's name in front, as in `flange.top`.
+    pub fn face(&self, name: &str) -> Option<Id<Face>> {
+        self.topology.faces.ids().find(|&face| self.topology.faces[face].name == name)
     }
 
     pub fn add_body(&mut self, name: &str, part: Part) -> Id<Body> {
@@ -86,7 +102,7 @@ impl Model {
         Ok(Part {
             shells,
             solid: Solid::Without(Box::new(whole.solid), Box::new(hole.solid)),
-            volume: whole.volume - hole.volume,
+            volume: combined(whole.volume, -1.0, hole.volume),
         })
     }
 
@@ -181,17 +197,14 @@ impl Geometry for Model {
     }
 
     fn volume(&self, body: Id<Body>) -> Extent {
-        let value = self.bodies[body.index()].volume;
-        Extent { value, error: value * FORMULA }
+        self.bodies[body.index()].volume
     }
 
     fn area(&self, face: Id<Face>) -> Extent {
-        let value = self.faces[face.index()].area;
-        Extent { value, error: value * FORMULA }
+        self.faces[face.index()].area
     }
 
     fn length(&self, edge: Id<Edge>) -> Extent {
-        let value = self.edges[edge.index()].length;
-        Extent { value, error: value * FORMULA }
+        self.edges[edge.index()].length
     }
 }

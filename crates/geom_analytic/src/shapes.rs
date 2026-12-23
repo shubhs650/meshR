@@ -8,12 +8,12 @@ use geom_api::vector::{Vector, distance, scale, sub};
 use geom_api::{Edge, EdgeUse, Face, FaceUse, Loop, Range, Vertex};
 
 use crate::curve::Curve;
-use crate::model::{EdgeShape, FaceShape, Model, Part};
+use crate::model::{EdgeShape, FaceShape, Model, Part, combined, formula};
 use crate::place::Place;
 use crate::solid::Solid;
 use crate::surface::{Kind, Surface, full_turn};
 
-fn check(name: &str, sizes: &[f64]) -> Result<(), Fault> {
+pub(crate) fn check(name: &str, sizes: &[f64]) -> Result<(), Fault> {
     for &size in sizes {
         if !(size > 0.0 && size.is_finite()) {
             let detail = format!("{} can't have a size of {}", name, size);
@@ -23,15 +23,15 @@ fn check(name: &str, sizes: &[f64]) -> Result<(), Fault> {
     Ok(())
 }
 
-fn flat_range(low: f64, high: f64) -> Range {
+pub(crate) fn flat_range(low: f64, high: f64) -> Range {
     Range { low, high, period: None }
 }
 
-fn ring(edge: Id<Edge>, is_forward: bool) -> Loop {
+pub(crate) fn ring(edge: Id<Edge>, is_forward: bool) -> Loop {
     Loop { edges: vec![EdgeUse { edge, is_forward }] }
 }
 
-fn outward(face: Id<Face>) -> FaceUse {
+pub(crate) fn outward(face: Id<Face>) -> FaceUse {
     FaceUse { face, is_outward: true }
 }
 
@@ -40,17 +40,17 @@ impl Model {
         self.topology.vertices.push(Vertex { name, point })
     }
 
-    fn add_edge(&mut self, name: String, ends: Option<[Id<Vertex>; 2]>, shape: EdgeShape) -> Id<Edge> {
+    pub(crate) fn add_edge(&mut self, name: String, ends: Option<[Id<Vertex>; 2]>, shape: EdgeShape) -> Id<Edge> {
         self.edges.push(shape);
         self.topology.edges.push(Edge { name, ends })
     }
 
-    fn add_circle(&mut self, name: String, place: Place, radius: f64) -> Id<Edge> {
-        let shape = EdgeShape { curve: Curve::Circle { place, radius }, length: TAU * radius };
+    pub(crate) fn add_circle(&mut self, name: String, place: Place, radius: f64) -> Id<Edge> {
+        let shape = EdgeShape { curve: Curve::Circle { place, radius }, length: formula(TAU * radius) };
         self.add_edge(name, None, shape)
     }
 
-    fn add_face(&mut self, name: String, loops: Vec<Loop>, points: Vec<Id<Vertex>>, shape: FaceShape) -> Id<Face> {
+    pub(crate) fn add_face(&mut self, name: String, loops: Vec<Loop>, points: Vec<Id<Vertex>>, shape: FaceShape) -> Id<Face> {
         self.faces.push(shape);
         self.topology.faces.push(Face { name, loops, points })
     }
@@ -76,7 +76,7 @@ impl Model {
                 let length = distance(start, end);
                 let curve = Curve::Segment { start, direction: scale(sub(end, start), 1.0 / length), length: size[axis] };
                 let title = format!("{}.edge{}{}", name, ["x", "y", "z"][axis], edges.len() % 4);
-                let id = self.add_edge(title, Some([corners[ends[0]], corners[ends[1]]]), EdgeShape { curve, length: size[axis] });
+                let id = self.add_edge(title, Some([corners[ends[0]], corners[ends[1]]]), EdgeShape { curve, length: formula(size[axis]) });
                 edges.push((ends, id));
             }
         }
@@ -100,23 +100,23 @@ impl Model {
                 let surface = Surface { place: Place { origin, x: axes[a], y: axes[b], z: normal }, kind: Kind::Plane };
                 let range = [flat_range(0.0, size[a]), flat_range(0.0, size[b])];
                 let title = format!("{}.{}{}", name, ["x", "y", "z"][axis], if is_high { "+" } else { "-" });
-                let shape = FaceShape { surface, range, area: size[a] * size[b] };
+                let shape = FaceShape { surface, range, area: formula(size[a] * size[b]) };
                 faces.push(outward(self.add_face(title, vec![Loop { edges: steps }], Vec::new(), shape)));
             }
         }
-        let volume = size[0] * size[1] * size[2];
+        let volume = formula(size[0] * size[1] * size[2]);
         Ok(Part { shells: vec![faces], solid: Solid::Block { place, size }, volume })
     }
 
     /// A flat face around `place`'s origin, between two circles about its normal, or within one. For each circle, an
     /// edge and whether its parameter turns counterclockwise about the normal.
-    fn disc(&mut self, name: String, place: Place, outer: (Id<Edge>, f64, bool), inner: Option<(Id<Edge>, f64, bool)>) -> Id<Face> {
+    pub(crate) fn disc(&mut self, name: String, place: Place, outer: (Id<Edge>, f64, bool), inner: Option<(Id<Edge>, f64, bool)>) -> Id<Face> {
         let (edge, radius, turns_left) = outer;
         let mut loops = vec![ring(edge, turns_left)];
-        let mut area = PI * radius * radius;
+        let mut area = formula(PI * radius * radius);
         if let Some((edge, radius, turns_left)) = inner {
             loops.push(ring(edge, !turns_left));
-            area -= PI * radius * radius;
+            area = combined(area, -1.0, formula(PI * radius * radius));
         }
         let range = [flat_range(-radius, radius), flat_range(-radius, radius)];
         self.add_face(name, loops, Vec::new(), FaceShape { surface: Surface { place, kind: Kind::Plane }, range, area })
@@ -158,13 +158,13 @@ impl Model {
             points.push(self.add_vertex(format!("{}.tip", name), top.origin));
         }
         let kind = if slope == 0.0 { Kind::Cylinder { radius: low } } else { Kind::Cone { radius: low, slope } };
-        let area = PI * (low + high) * (height * height + (high - low) * (high - low)).sqrt();
+        let area = formula(PI * (low + high) * (height * height + (high - low) * (high - low)).sqrt());
         let shape = FaceShape { surface: Surface { place, kind }, range: [full_turn(), flat_range(0.0, height)], area };
         faces.push(outward(self.add_face(format!("{}.side", name), loops, points, shape)));
         Ok(Part {
             shells: vec![faces],
             solid: Solid::Cone { place, radius: low, slope, height },
-            volume: PI / 3.0 * height * (low * low + low * high + high * high),
+            volume: formula(PI / 3.0 * height * (low * low + low * high + high * high)),
         })
     }
 
@@ -183,7 +183,7 @@ impl Model {
         let mut faces = Vec::new();
         for (k, radius) in [inner, outer].into_iter().enumerate() {
             let surface = Surface { place, kind: Kind::Cylinder { radius } };
-            let shape = FaceShape { surface, range: [full_turn(), flat_range(0.0, height)], area: TAU * radius * height };
+            let shape = FaceShape { surface, range: [full_turn(), flat_range(0.0, height)], area: formula(TAU * radius * height) };
             let title = format!("{}.{}", name, ["inside", "outside"][k]);
             let face = self.add_face(title, vec![ring(low[k], true), ring(high[k], false)], Vec::new(), shape);
             faces.push(FaceUse { face, is_outward: k == 1 });
@@ -199,7 +199,7 @@ impl Model {
         Ok(Part {
             shells: vec![faces],
             solid: Solid::Without(Box::new(Solid::Cone { place, radius: outer, slope: 0.0, height }), Box::new(hole)),
-            volume: PI * (outer - inner) * (outer + inner) * height,
+            volume: formula(PI * (outer - inner) * (outer + inner) * height),
         })
     }
 
@@ -208,13 +208,13 @@ impl Model {
         let shape = FaceShape {
             surface: Surface { place, kind: Kind::Sphere { radius } },
             range: [full_turn(), flat_range(-FRAC_PI_2, FRAC_PI_2)],
-            area: 2.0 * TAU * radius * radius,
+            area: formula(2.0 * TAU * radius * radius),
         };
         let face = self.add_face(format!("{}.sphere", name), Vec::new(), Vec::new(), shape);
         Ok(Part {
             shells: vec![vec![outward(face)]],
             solid: Solid::Ball { centre: place.origin, radius },
-            volume: 4.0 / 3.0 * PI * radius * radius * radius,
+            volume: formula(4.0 / 3.0 * PI * radius * radius * radius),
         })
     }
 
@@ -228,13 +228,13 @@ impl Model {
         let shape = FaceShape {
             surface: Surface { place, kind: Kind::Torus { major, minor } },
             range: [full_turn(), full_turn()],
-            area: TAU * major * TAU * minor,
+            area: formula(TAU * major * TAU * minor),
         };
         let face = self.add_face(format!("{}.torus", name), Vec::new(), Vec::new(), shape);
         Ok(Part {
             shells: vec![vec![outward(face)]],
             solid: Solid::Ring { place, major, minor },
-            volume: TAU * major * PI * minor * minor,
+            volume: formula(TAU * major * PI * minor * minor),
         })
     }
 }

@@ -13,6 +13,8 @@ pub enum Solid {
     Ball { centre: Vector, radius: f64 },
     Ring { place: Place, major: f64, minor: f64 },
     Without(Box<Solid>, Box<Solid>),
+    /// Two solids as one. Where they only touch, `excess` is 0, so they have to overlap.
+    With(Box<Solid>, Box<Solid>),
 }
 
 impl Solid {
@@ -39,6 +41,7 @@ impl Solid {
                 (away * away + z * z).sqrt() - minor
             }
             Solid::Without(whole, hole) => whole.excess(point).max(-hole.excess(point)),
+            Solid::With(one, other) => one.excess(point).min(other.excess(point)),
         }
     }
 }
