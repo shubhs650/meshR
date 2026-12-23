@@ -1,5 +1,7 @@
 # Plan of phase 1: lines, surfaces, tetrahedra
 
+Done on 2026-12-23. `STATUS.md` has the results.
+
 ```
 geometry ─ size_field ─ mesh_line ─ mesh_surface ─ mesh_tet ─ optimise ─ high_order ─ io ─ meshcheck
                             └────────── skin ─────────┘

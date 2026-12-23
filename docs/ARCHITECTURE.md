@@ -14,13 +14,16 @@ actual graph.
 | 1 | `geom_analytic` | Backend for simple shapes | built |
 | 1 | `geom_source` | Backend for STEP files, our own | phase 2 |
 | 2 | `prep`, `virtual_topo`, `idealise`, `assembly` | Pre-processing | phases 2, 3, 5 |
-| 3 | `size_field` | Element size and direction at any point | phase 1 |
-| 4 | `mesh_core` | Mixed mesh, adjacency, tags, node order | built |
-| 5 | `mesh_line`, `mesh_surface`, `mesh_tet`, `mesh_hex`, `mesh_mixed` | Generators | phases 1, 3, 4, 5 |
-| 6 | `optimise`, `high_order` | Quality and curved elements | phase 1 |
+| 3 | `size_field`, `survey` | The size at any point; and which sizes a model needs, from its curvature, walls and gaps | built, without directions |
+| 4 | `mesh_core`, `skin` | Mixed mesh, adjacency, tags, node order; and the triangles that surface meshing hands to volume meshing | built |
+| 5 | `mesh_line`, `mesh_surface`, `mesh_tet` | Generators of edges, triangles and tetrahedra | built |
+| 5 | `mesh_hex`, `mesh_mixed` | Generators | phases 4, 5 |
+| 6 | `optimise`, `high_order` | Quality and curved elements | built for tetrahedra |
+| 6 | `fit` | How far nodes are from the geometry | built |
+| 7 | `pipeline` | One call from a model to a mesh, with an estimate before any meshing | tetrahedra |
 | 7 | `planner` | Chooses a method for each body and records why | phase 5 |
-| 8 | `io`, `cli` | Writers, reports, command line | `io` has the native format |
-| apart | `meshcheck`, with its proved part `tet_rules` | Reads the written file and judges it | tetrahedra |
+| 8 | `io`, `cli` | Writers, reports, command line | `io` writes the native, Abaqus and VTK formats |
+| apart | `meshcheck`, with its proved part `tet_rules` | Reads the written files and judges them | tetrahedra of both orders |
 | tests | `samples` | Meshes from a bent lattice, and drafts that a test can damage | built |
 
 Three rules keep the layers honest:
@@ -35,13 +38,17 @@ Three rules keep the layers honest:
 geometry → diagnosis and repair → groups, virtual topology → plan → sizes → edges → surfaces → volumes → optimisation →
 second order → written file → `meshcheck` reads that file → report.
 
-The check runs on the bytes that were written, so a mistake in a writer counts as much as one in a mesher.
+The check runs on the bytes that were written, so a mistake in a writer counts as much as one in a mesher. For a solver's file it says
+whether that holds exactly the mesh of the native one (`docs/algorithms/writers.md`).
+
+What the checker can't know, since no file holds the geometry, `fit` checks before writing: that surface nodes are on their CAD faces.
 
 ## Coordinates
 
 `mesh_core::Frame` maps the model onto integers from -2^40 to 2^40. Its step is a power of two and its origin a multiple
 of the step, so that grid → `f64` is exact, and what the checker proves on integers holds for the decimal numbers in the
-file. The model takes up at most half of the grid, which leaves room around it for helper points. Rounding a point moves
+file. The model takes up at most half of the grid, which leaves room around it for helper points, and an eighth if its elements will be
+curved. Rounding a point moves
 it by half a step on each axis at most, which is about 1e-12 of the model's size. `Frame::snap_distance` gives the actual
 distance, for the report.
 

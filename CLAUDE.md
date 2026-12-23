@@ -11,7 +11,8 @@ tools/rt test [NAME...]   build and run the tests, all at once
 tools/rt run PROGRAM ...  build and run programs/PROGRAM.rs; RELEASE=1 optimizes
 tools/rt prove [CRATE...] check proofs
 tools/rt dev CRATE        check proofs while writing them
-tools/rt gate [SEED]      proofs, tests and the sign fuzz; has to pass before every merge
+tools/rt outside          let CalculiX and VTK read our files (tools/setup.sh --outside installs them)
+tools/rt gate [SEED]      proofs, tests, the sign fuzz and outside; has to pass before every merge
 ```
 
 There is no CI for Rattle. Run the gate locally, put its result in the pull request, and merge it yourself.
@@ -49,3 +50,5 @@ There is no CI for Rattle. Run the gate locally, put its result in the pull requ
 - `orient(a, b, c, d) > 0` is a valid element. Many texts have the opposite sign.
 - Facets and faces turn counterclockwise seen from the front, which is outside.
 - `tools/rt build` checks no proof.
+- CalculiX reads 20 characters of a number and drops the rest without a word.
+- A test that plants a bug can leave a program that never ends. Kill its whole process group.
