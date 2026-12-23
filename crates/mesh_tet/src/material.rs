@@ -4,8 +4,7 @@ use fault::{Fault, INTERNAL, Reason, Subject};
 use geom_api::Geometry;
 use skin::Skin;
 
-use crate::recover::BOX;
-use crate::tets::{NONE, Tets};
+use crate::tets::{BOX, NONE, Tets};
 
 /// Two triangles of the skin say different things about the space between them.
 pub const SIDES_DISAGREE: Reason = Reason("sides-disagree");

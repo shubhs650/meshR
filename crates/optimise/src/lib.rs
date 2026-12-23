@@ -1,6 +1,7 @@
 //! Raises the worst tetrahedra by flips and by moving nodes inside. `docs/algorithms/optimise.md` describes the method.
 
 mod add;
+mod refill;
 mod shape;
 mod smooth;
 mod swap;
@@ -53,6 +54,8 @@ struct Work<'a> {
     /// The last round in which an element at each node changed
     changed: Vec<u32>,
     round: u32,
+    /// How many tetrahedra the search for fillings may still look at. It is slow, and in thin places all elements are bad.
+    budget: u64,
 }
 
 /// An element to work on, if it is still there
@@ -67,6 +70,7 @@ struct Bad {
 /// and nodes and triangles of the skin stay as they are.
 pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
     let first_inside = volume.skin.nodes.len() as u32;
+    let count = volume.tets.count() as u64;
     let mut work = Work {
         tets: &mut volume.tets,
         first_inside,
@@ -77,6 +81,7 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
         places: Vec::new(),
         changed: Vec::new(),
         round: 1,
+        budget: 500_000 + 50 * count,
     };
     work.changed = vec![1; work.tets.nodes().len()];
     let mut outcome = Outcome::default();
@@ -116,10 +121,12 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
                 }
             }
             if !has_moved && bad.quality < half && outcome.rounds >= goals.rounds[0] {
-                if work.drop_node(bad.tet) {
+                if work.drop_node(bad.tet) || work.refill_without_node(bad.tet) {
                     outcome.nodes[1] += 1;
                 } else if work.add_node(bad.tet) {
                     outcome.nodes[0] += 1;
+                } else if work.refill(bad.tet) {
+                    outcome.swaps += 1;
                 }
             }
         }

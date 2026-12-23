@@ -60,6 +60,9 @@ pub enum Found {
     Blocked,
 }
 
+/// The nodes of the box come first.
+pub(crate) const BOX: u32 = 8;
+
 /// The tetrahedra around an edge. `nodes[i]`, `nodes[i + 1]` and the edge's two ends are the corners of `tets[i]`. They
 /// turn counterclockwise seen from the edge's second end.
 #[derive(Clone, Debug, Default)]
@@ -70,6 +73,20 @@ pub struct Ring {
 
 fn coordinates(point: Point) -> [i64; 3] {
     [point.x(), point.y(), point.z()]
+}
+
+/// Decides between nodes on one sphere. All nodes have different ranks, which depend on nothing but the node's number, but
+/// close numbers don't have close ranks. If they had, a lattice numbered in rows would get the same diagonal in all squares
+/// of a wall. Where the skin has the other one, all of them would be missing. The box's corners keep the lowest ranks in
+/// their order, as the first tetrahedra are made for that.
+#[inline]
+fn rank(node: u32) -> u32 {
+    if node < BOX {
+        return node;
+    }
+    // Each step has an inverse for numbers below 2^31, and there are fewer nodes than that.
+    let mixed = (node ^ node >> 15).wrapping_mul(0x9E37_79B1) & 0x7FFF_FFFF;
+    0x8000_0000 | mixed ^ mixed >> 13
 }
 
 impl Tets {
@@ -217,7 +234,7 @@ impl Tets {
     fn holds(&self, tet: u32, node: u32) -> bool {
         let [a, b, c, d] = self.corners[tet as usize];
         let points = [self.node(a), self.node(b), self.node(c), self.node(d), self.node(node)];
-        in_sphere_moved(points, [a, b, c, d, node]) > 0
+        in_sphere_moved(points, [a, b, c, d, node].map(rank)) > 0
     }
 
     #[inline]

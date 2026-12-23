@@ -137,6 +137,8 @@ fn cases() -> Vec<Case> {
         case("block of 6", 1.0, 15.0, || samples::block_model(1, [1.0, 2.0, 3.0])),
         case("block", 0.4, 12.0, || samples::block_model(5, [1.0, 2.0, 3.0])),
         case("cube", 0.17, 12.0, || samples::block_model(6, [1.0; 3])),
+        // Its nodes are numbered in rows, and the skin's diagonals are all the same.
+        case("cube in rows", 0.1, 15.0, || samples::block_model(15, [1.0; 3])),
         case("flat block", 0.2, 0.2, || samples::block_model(6, [1.0, 1.0, 0.03])),
         case("hollow block", 0.4, 12.0, || samples::hollow_block_model(3)),
         case("coarse cylinder", 0.6, 12.0, || samples::cylinder_model(2)),
@@ -259,8 +261,25 @@ fn refused() -> usize {
     count
 }
 
+/// In a wedge of 1 degree the skin allows elements of 1 degree, but a node inside takes half of that. So this tells whether
+/// `optimise` finds the way without one, whatever the numbers and the place. Returns the smallest angles.
+fn thin_wedges() -> Vec<f64> {
+    let mut random = Random(5);
+    let angle = |_| {
+        let place = any_place(&mut random);
+        let (mesh, model) = samples::wedge_model(5, 1.0);
+        let model = Turned::new(Box::new(model), place);
+        let skin = shuffled(&skin_of(&mesh_at(&mesh, &model, &place), &model), &mut random);
+        let mut volume = fill_skin(&model, skin).unwrap();
+        optimise(&mut volume, Goals::default());
+        checked("thin wedge", &volume, &model).quality.smallest_angle.value
+    };
+    (0..12).map(angle).collect()
+}
+
 fn main() {
     let refusals = refused();
+    let wedges = thread::spawn(thin_wedges);
     let cases = Arc::new(cases());
     let next = Arc::new(AtomicUsize::new(0));
     let threads: Vec<_> = (0..4)
@@ -287,5 +306,8 @@ fn main() {
         elements += found.elements;
         println!("  {:24} smallest angles {:5.2?}, {} elements, {} splits and {} nodes inside for {} nodes, {} even", cases[*k].0, found.angles, found.elements, found.splits, found.inner, found.nodes, found.even);
     }
+    let Ok(angles) = wedges.join() else { unreachable!() };
+    println!("  12 more wedges of 1 degree smallest angles {:.2?}", angles);
+    assert!(angles.iter().all(|&angle| angle > 0.7));
     println!("mesh_tet and optimise: ok, {} meshes with {} elements, {} refusals", 8 * done.len(), elements, refusals);
 }

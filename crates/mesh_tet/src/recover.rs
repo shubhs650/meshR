@@ -10,7 +10,7 @@ use skin::{Skin, Triangle};
 use crate::flips::{LARGEST_RING, best_fill};
 use crate::material::OPEN_SKIN;
 use crate::table::Table;
-use crate::tets::{Found, NONE, Ring, Tets};
+use crate::tets::{BOX, Found, NONE, Ring, Tets};
 
 /// Flips and new nodes on the skin don't bring back one of its edges or triangles.
 pub const NOT_RECOVERED: Reason = Reason("boundary-not-recovered");
@@ -22,8 +22,6 @@ pub const COINCIDENT: Reason = Reason("coincident-nodes");
 /// The skin's triangles are so large that a node on the true curve or surface would fold them.
 pub const TOO_COARSE: Reason = Reason("skin-too-coarse");
 
-/// The nodes of the box come first.
-pub(crate) const BOX: u32 = 8;
 
 /// What recovery had to do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
