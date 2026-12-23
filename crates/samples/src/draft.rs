@@ -15,6 +15,7 @@ impl Random {
         self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
     }
 
+    /// `count` has to be below 2^32.
     pub fn below(&mut self, count: usize) -> usize {
         ((self.next() >> 32) as usize * count) >> 32
     }

@@ -277,8 +277,8 @@ fn broken_meshes_are_refused() -> usize {
     // Measures
     let of_body = block.measures.iter().position(|m| m.starts_with("body")).unwrap();
     let of_face = block.measures.iter().position(|m| m.starts_with("face 2")).unwrap();
-    add("too much volume", "wrong-volume", damaged(&block, &|d| d.measures[of_body] = "body 0 9.9e-1 1e-3".to_string()));
-    add("too little area", "wrong-area", damaged(&block, &|d| d.measures[of_face] = "face 2 1.1e0 1e-3".to_string()));
+    add("too much volume", "wrong-volume", damaged(&block, &|d| d.measures[of_body] = "body 0 9.985e-1 1e-3".to_string()));
+    add("too little area", "wrong-area", damaged(&block, &|d| d.measures[of_face] = "face 2 1.0015e0 1e-3".to_string()));
     add("no volume to compare with", "missing-measure", damaged(&block, &|d| { d.measures.remove(of_body); }));
     add("a volume twice", "duplicate-measure", damaged(&block, &|d| { let again = d.measures[of_body].clone(); d.measures.push(again); }));
     add("a missing body", "missing-entity", damaged(&block, &|d| d.measures.push("body 1 1e0 1e300".to_string())));
@@ -295,6 +295,8 @@ fn broken_meshes_are_refused() -> usize {
         }
     }
     assert_eq!(wrong, 0);
+    let close = damaged(&block, &|d| d.measures[of_body] = "body 0 9.995e-1 1e-3".to_string());
+    assert_eq!(reason(&close), "valid");
 
     // Whatever line a file stops after, or in the middle of, it is refused.
     let two = two.text();

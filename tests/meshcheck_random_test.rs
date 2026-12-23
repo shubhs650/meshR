@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
 
 use exact::Point;
-use meshcheck::{Triangle, check, meet};
+use meshcheck::{Bounds, Tree, Triangle, check, meet};
 use samples::{Draft, Random};
 
 // The definitions again, on small coordinates, in fractions
@@ -254,11 +254,45 @@ fn random_meshes_are_judged_as_defined(random: &mut Random, rounds: usize) -> ([
     (seen, reasons)
 }
 
+/// The tree finds each pair once, and all of them.
+fn boxes_are_paired(random: &mut Random) -> usize {
+    let mut pairs = 0;
+    for count in 0..300 {
+        // From crowded to sparse, and as large as the grid
+        let (most, unit) = [(4, 1), (40, 1), (1 << 20, 1), (1 << 20, 1 << 19)][count % 4];
+        let point = |random: &mut Random| [0, 1, 2].map(|_| unit * random.around(most));
+        let boxes: Vec<Bounds> = (0..count)
+            .map(|_| {
+                let (low, size) = (point(random), point(random));
+                let high = [0, 1, 2].map(|k| low[k] + size[k].abs() / 2);
+                let points = [low, high].map(|[x, y, z]| Point::new(x, y, z).unwrap());
+                Bounds::of(&points)
+            })
+            .collect();
+        let mut found = Vec::new();
+        Tree::new(&boxes).pairs(|one, other| found.push((one, other)));
+        found.sort_unstable();
+        let apart = |a: &Bounds, b: &Bounds| (0..3).any(|k| a.high[k] < b.low[k] || b.high[k] < a.low[k]);
+        let mut expected = Vec::new();
+        for one in 0..count {
+            for other in one + 1..count {
+                if !apart(&boxes[one], &boxes[other]) {
+                    expected.push((one as u32, other as u32));
+                }
+            }
+        }
+        assert_eq!(found, expected);
+        pairs += found.len();
+    }
+    pairs
+}
+
 const THREADS: u64 = 4;
 
 fn main() {
     let work = |seed| {
         let mut random = Random(0x6d65_7368_5200_0001 + seed);
+        assert!(boxes_are_paired(&mut random) > 1000);
         (triangles_meet_as_defined(&mut random, 50_000), random_meshes_are_judged_as_defined(&mut random, 1500))
     };
     let threads: Vec<_> = (0..THREADS).map(|seed| thread::spawn(move || work(seed))).collect();

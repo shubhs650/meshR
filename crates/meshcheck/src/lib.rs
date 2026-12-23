@@ -17,6 +17,7 @@ pub use file::{File, Kind};
 pub use measures::Compared;
 pub use quality::{Extreme, Quality};
 pub use refusal::{Refusal, Refusals};
+pub use tree::{Bounds, Tree};
 
 /// What a valid file holds.
 pub struct Accepted {

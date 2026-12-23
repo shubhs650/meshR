@@ -2,8 +2,9 @@
 
 use exact::Point;
 
+/// A box along the axes
 #[derive(Clone, Copy)]
-pub(crate) struct Bounds {
+pub struct Bounds {
     pub low: [i64; 3],
     pub high: [i64; 3],
 }
@@ -40,7 +41,7 @@ impl Bounds {
 const LEAF: usize = 4;
 
 /// Boxes in an order that keeps neighbours together, under a binary tree of boxes around them
-pub(crate) struct Tree {
+pub struct Tree {
     /// The number of each box, in the tree's order
     order: Vec<u32>,
     boxes: Vec<Bounds>,
