@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Proved memory-safe. It has no contracts.
+rattle_library(
+    name = "step_file",
+    deps = [
+        "//crates/fault",
+        "@rattle//library/std",
+    ],
+)

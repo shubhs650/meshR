@@ -3,6 +3,7 @@
 exact
 fault
 arena
+step_file fault
 geom_api fault arena
 geom_analytic fault arena geom_api
 size_field arena geom_api
