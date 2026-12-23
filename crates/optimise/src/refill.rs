@@ -1,7 +1,5 @@
 //! Fills small spaces anew
 
-use mesh_tet::NONE;
-
 use crate::Work;
 
 /// A search gives up after so many tetrahedra tried.
@@ -106,11 +104,11 @@ impl Work<'_> {
         for node in self.tets.corners(tet).into_iter().filter(|&node| node >= first_inside) {
             self.look_around(node);
             let mut space = self.star.clone();
-            if self.refill_space(&space, node) {
+            if self.refill_space(&space) {
                 return true;
             }
             self.enlarge(&mut space);
-            if self.refill_space(&space, node) {
+            if self.refill_space(&space) {
                 return true;
             }
         }
@@ -122,7 +120,7 @@ impl Work<'_> {
         let mut space = vec![tet];
         for _ in 0..2 {
             self.enlarge(&mut space);
-            if self.refill_space(&space, NONE) {
+            if self.refill_space(&space) {
                 return true;
             }
         }
@@ -148,8 +146,8 @@ impl Work<'_> {
     }
 
     /// Fills the space with tetrahedra on the nodes of its border, the best that a short search finds, if all are better than
-    /// the worst one there now.
-    fn refill_space(&mut self, space: &[u32], without: u32) -> bool {
+    /// the worst one there now. Nodes inside go. They can't be the skin's, as walls are on the border.
+    fn refill_space(&mut self, space: &[u32]) -> bool {
         let mut front = Vec::new();
         for &tet in space {
             for corner in 0..4 {
@@ -161,10 +159,7 @@ impl Work<'_> {
         let mut nodes: Vec<u32> = front.iter().flatten().copied().collect();
         nodes.sort_unstable();
         nodes.dedup();
-        // Other nodes inside would be lost.
-        let is_kept = |node: &u32| *node == without || nodes.binary_search(node).is_ok();
-        let has_all = space.iter().all(|&tet| self.tets.corners(tet).iter().all(is_kept));
-        if self.budget == 0 || front.len() > LARGEST_BORDER || !has_all || nodes.binary_search(&without).is_ok() {
+        if self.budget == 0 || front.len() > LARGEST_BORDER {
             return false;
         }
         let worst = space.iter().fold(f64::INFINITY, |worst, &tet| worst.min(self.quality_of(self.tets.corners(tet))));

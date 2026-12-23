@@ -78,6 +78,7 @@ pub(crate) fn recover(geometry: &dyn Geometry, skin: Skin) -> Result<(Skin, Tets
         return Err(coincident(&skin, one, other));
     }
     let count = skin.triangles.len();
+    let triangles = skin.triangles.clone();
     let mut work = Work {
         geometry,
         names: (0..BOX).map(|_| NONE).chain(0..skin.nodes.len() as u32).collect(),
@@ -95,9 +96,62 @@ pub(crate) fn recover(geometry: &dyn Geometry, skin: Skin) -> Result<(Skin, Tets
         report: Recovery::default(),
         dice: 1,
     };
-    work.start()?;
-    work.finish()?;
+    if let Err(fault) = work.start().and_then(|()| work.finish()) {
+        // A skin that crosses itself fails in many ways. This is the one that helps.
+        let is_vague = fault.reason == NOT_RECOVERED || fault.reason == TOO_COARSE;
+        let found = if is_vague { find_crossing(&work.tets, &triangles) } else { None };
+        return Err(found.map_or(fault, |(edge, face)| work.crossing(edge, face)));
+    }
     Ok((work.skin, work.tets, work.numbers, work.report))
+}
+
+/// Whether the edge lies in the triangle's plane and its first node on the triangle, apart from the corners
+fn is_inside(tets: &Tets, [a, b]: [u32; 2], face: [u32; 3]) -> bool {
+    let [x, y, z] = face;
+    if face.contains(&a) || tets.sign(x, y, z, a) != 0 || tets.sign(x, y, z, b) != 0 {
+        return false;
+    }
+    let [a, x, y, z] = [a, x, y, z].map(|node| tets.node(node));
+    let axis = open_axis(x, y, z);
+    let sides = [turn(x, y, a, axis), turn(y, z, a, axis), turn(z, x, a, axis)];
+    sides.iter().all(|&side| side >= 0) || sides.iter().all(|&side| side <= 0)
+}
+
+/// The first edge of the triangles that passes through one of them or touches it
+fn find_crossing(tets: &Tets, triangles: &[Triangle]) -> Option<([u32; 2], [u32; 3])> {
+    let nodes_of = |triangle: &Triangle| triangle.nodes.map(|node| node + BOX);
+    let range = |nodes: &[u32], axis: fn(Point) -> i64| {
+        let all = || nodes.iter().map(|&node| axis(tets.node(node)));
+        [all().min().unwrap_or(0), all().max().unwrap_or(0)]
+    };
+    let mut faces: Vec<([i64; 2], [u32; 3])> = triangles.iter().map(nodes_of).map(|nodes| (range(&nodes, Point::x), nodes)).collect();
+    faces.sort_unstable();
+    let widest = faces.iter().map(|&([low, high], _)| high - low).max()?;
+    let mut edges: Vec<[u32; 2]> = triangles
+        .iter()
+        .map(nodes_of)
+        .flat_map(|[a, b, c]| [[a, b], [b, c], [c, a]])
+        .map(|[a, b]| [a.min(b), a.max(b)])
+        .collect();
+    edges.sort_unstable();
+    edges.dedup();
+    for edge in edges {
+        let [low, high] = range(&edge, Point::x);
+        let first = faces.partition_point(|&([start, _], _)| start < low - widest);
+        for &([start, end], face) in &faces[first..] {
+            if start > high {
+                break;
+            }
+            let is_apart = |axis: fn(Point) -> i64| {
+                let ([low, high], [start, end]) = (range(&edge, axis), range(&face, axis));
+                end < low || high < start
+            };
+            if end >= low && !is_apart(Point::y) && !is_apart(Point::z) && (touches(tets, edge, face) || is_inside(tets, edge, face)) {
+                return Some((edge, face));
+            }
+        }
+    }
+    None
 }
 
 fn coincident(skin: &Skin, one: u32, other: u32) -> Fault {

@@ -223,6 +223,15 @@ fn refused() -> usize {
     let every = |first: usize, out: bool| (first..first + 6).map(move |face| (face, out));
     let whole = [[0.0; 3], [3.0; 3]];
     let (one, all) = (Uniform(1.0), Options::default());
+    // The reason is the same for whatever numbers the nodes have.
+    let mut random = Random(9);
+    let mut always = |model: &dyn Geometry, skin: &Skin| {
+        for _ in 0..100 {
+            let found = reason(model, shuffled(skin, &mut random), &Uniform(1.0), Options::default());
+            if found != Err(mesh_tet::SKIN_CROSSES) { return found; }
+        }
+        reason(model, skin.clone(), &Uniform(1.0), Options::default())
+    };
 
     let inside = [[1.0; 3], [2.0; 3]];
     let hollow = || vec![every(0, true).chain(every(6, false)).collect::<Vec<_>>()];
@@ -252,12 +261,12 @@ fn refused() -> usize {
     expect("material outside", reason(&model, skin, &one, all), &[mesh_tet::SIDES_DISAGREE]);
     let through = [[1.0, 1.0, 2.0], [2.0, 2.0, 4.0]];
     let (model, skin) = two_boxes(whole, through, hollow());
-    expect("a cavity through the wall", reason(&model, skin, &one, all), &[mesh_tet::SKIN_CROSSES]);
+    expect("a cavity through the wall", always(&model, &skin), &[mesh_tet::SKIN_CROSSES]);
     let (model, skin) = two_boxes(whole, through, vec![every(0, true).collect(), every(6, true).collect()]);
-    expect("two bodies in one place", reason(&model, skin, &one, all), &[mesh_tet::SKIN_CROSSES]);
+    expect("two bodies in one place", always(&model, &skin), &[mesh_tet::SKIN_CROSSES]);
     // A box on another without sharing the face: its corners are on the other's face, but not among its nodes.
     let (model, skin) = two_boxes(whole, [[1.0, 1.0, 3.0], [2.0, 2.0, 4.0]], vec![every(0, true).collect(), every(6, true).collect()]);
-    expect("two bodies that touch but share nothing", reason(&model, skin, &one, all), &[mesh_tet::SKIN_CROSSES]);
+    expect("two bodies that touch but share nothing", always(&model, &skin), &[mesh_tet::SKIN_CROSSES]);
     count
 }
 
