@@ -255,7 +255,7 @@ fn refused() -> usize {
     expect("two bodies in one place", reason(&model, skin, &one, all), &[mesh_tet::SKIN_CROSSES]);
     // A box on another without sharing the face: its corners are on the other's face, but not among its nodes.
     let (model, skin) = two_boxes(whole, [[1.0, 1.0, 3.0], [2.0, 2.0, 4.0]], vec![every(0, true).collect(), every(6, true).collect()]);
-    expect("two bodies that touch but share nothing", reason(&model, skin, &one, all), &[mesh_tet::SKIN_CROSSES, mesh_tet::NOT_RECOVERED]);
+    expect("two bodies that touch but share nothing", reason(&model, skin, &one, all), &[mesh_tet::SKIN_CROSSES]);
     count
 }
 

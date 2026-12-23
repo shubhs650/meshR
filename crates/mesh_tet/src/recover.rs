@@ -3,7 +3,7 @@
 use exact::{Axis, Point, turn};
 use fault::{Fault, INTERNAL, Reason, Subject};
 use geom_api::Geometry;
-use geom_api::vector::{add, between, cross, distance, dot, scale, sub};
+use geom_api::vector::{Vector, add, between, cross, distance, dot, length, scale, sub, unit};
 use mesh_core::Frame;
 use skin::{Skin, Triangle};
 
@@ -42,6 +42,8 @@ struct SkinEdge {
     first: u32,
     segment: u32,
     is_there: bool,
+    /// Whether nodes were added beside it
+    has_company: bool,
 }
 
 struct Work<'a> {
@@ -197,7 +199,7 @@ impl Work<'_> {
             return edge;
         }
         let edge = self.edges.len() as u32;
-        self.edges.push(SkinEdge { nodes: [a.min(b), a.max(b)], first: NONE, segment: NONE, is_there: false });
+        self.edges.push(SkinEdge { nodes: [a.min(b), a.max(b)], first: NONE, segment: NONE, is_there: false, has_company: false });
         self.table.add(a, b, edge);
         edge
     }
@@ -306,6 +308,10 @@ impl Work<'_> {
                 }
                 if self.flip_in_edge(self.edges[edge as usize].nodes)? {
                     self.edges[edge as usize].is_there = true;
+                } else if self.add_beside(edge)? {
+                    self.missing_edges.push(edge);
+                } else if self.fill_beside(self.edges[edge as usize].nodes)? {
+                    self.edges[edge as usize].is_there = true;
                 } else {
                     self.split(edge)?;
                 }
@@ -345,13 +351,13 @@ impl Work<'_> {
             let faces = self.touched_faces(edge);
             let (gain, change) = match self.best_for_edge(edge, &faces)? {
                 Some(best) => best,
-                None => return self.fill_beside(edge, &faces),
+                None => return Ok(false),
             };
             // Where nothing makes it better, something else at least may open a way.
             if gain == 0 {
                 sideways += 1;
                 if sideways > SIDEWAYS {
-                    return self.fill_beside(edge, &faces);
+                    return Ok(false);
                 }
             }
             if !self.tets.replace(&change.old, &change.new) {
@@ -360,10 +366,57 @@ impl Work<'_> {
         }
     }
 
+    /// Adds a node on either side of the edge's triangles, where a good mesh would have one anyway. This takes long elements
+    /// away that lie flat on the skin and leave no room for flips. False if there is none to add, or that was done before.
+    fn add_beside(&mut self, edge: u32) -> Result<bool, Fault> {
+        let SkinEdge { nodes: [a, b], first, has_company, .. } = self.edges[edge as usize];
+        if has_company {
+            return Ok(false);
+        }
+        self.edges[edge as usize].has_company = true;
+        let mut up = [0.0; 3];
+        let mut place = first;
+        while place != NONE {
+            let [p, q, r] = self.triangle(place / 3).map(|node| self.position(node));
+            up = add(up, unit(cross(sub(q, p), sub(r, p))).unwrap_or([0.0; 3]));
+            place = self.next_use[place as usize];
+        }
+        let Some(up) = unit(up) else { return Ok(false) };
+        let (from, to) = (self.position(a), self.position(b));
+        let (middle, long) = (between(from, to, 0.5), distance(from, to));
+        let mut has_added = false;
+        for side in [1.0, -1.0] {
+            for part in [0.6, 0.3, 0.15] {
+                let height = part * long;
+                let Ok(point) = self.frame().snap(add(middle, scale(up, side * height))) else { continue };
+                let Found::Tet(home) = self.tets.locate(point, Some(self.tets.home[a as usize]), true) else { continue };
+                let place = self.frame().position(point);
+                let is_near = |work: &Work, nodes: &[u32]| {
+                    nodes.iter().any(|&node| distance(work.position(node), place) < 0.5 * height)
+                };
+                if is_near(self, &self.tets.corners(home)) {
+                    continue;
+                }
+                let node = self.tets.add_node(point);
+                if !self.tets.dig(node, home) || self.tets.border().any(|(face, _)| is_near(self, &face)) {
+                    self.tets.drop_last_node();
+                    continue;
+                }
+                self.names.push(NONE);
+                self.fill_hole(node);
+                self.report.inner += 1;
+                has_added = true;
+                break;
+            }
+        }
+        Ok(has_added)
+    }
+
     /// If one edge alone is in the way, with both ends of ours around it, fills the space on either side of ours without
     /// it. Where the nodes around don't allow that, it takes a new one, which is on no skin.
-    fn fill_beside(&mut self, [a, b]: [u32; 2], faces: &[(u32, usize)]) -> Result<bool, Fault> {
-        for &(tet, corner) in faces {
+    fn fill_beside(&mut self, [a, b]: [u32; 2]) -> Result<bool, Fault> {
+        let faces = self.touched_faces([a, b]);
+        for (tet, corner) in faces {
             let face = self.tets.face(tet, corner);
             for k in 0..3 {
                 let (p, q) = (face[k], face[(k + 1) % 3]);
@@ -414,27 +467,45 @@ impl Work<'_> {
                 return true;
             }
         }
-        // From the middle of the edge that goes away, a little towards the polygon, one can see all of the border.
-        let middle = between(self.position(p), self.position(q), 0.5);
-        let sum = polygon.iter().fold([0.0; 3], |sum, &node| add(sum, self.position(node)));
-        let centre = scale(sum, 1.0 / count as f64);
-        for part in [0.5, 0.25, 0.1, 0.03, 0.01] {
-            let Ok(point) = self.frame().snap(between(middle, centre, part)) else { continue };
-            let node = self.tets.add_node(point);
-            let cells: Vec<[u32; 4]> = (0..count)
-                .flat_map(|k| {
-                    let (u, v) = (polygon[k], polygon[(k + 1) % count]);
-                    [[p, u, v, node], [q, v, u, node]]
-                })
-                .collect();
-            if cells.iter().all(|&tet| self.tets.is_positive(tet)) {
-                self.names.push(NONE);
-                new.extend(cells);
-                return true;
+        // From the middle of the edge that goes away, a little towards the polygon, one can see all of the border. The node
+        // stays close to it, and as far from the border's faces as possible, so that others find room later.
+        let (from, to) = (self.position(p), self.position(q));
+        let edge = distance(from, to);
+        let middle = between(from, to, 0.5);
+        let places: Vec<Vector> = polygon.iter().map(|&node| self.position(node)).collect();
+        let sum = places.iter().fold([0.0; 3], |sum, &place| add(sum, place));
+        let towards = sub(scale(sum, 1.0 / count as f64), middle);
+        let up = cross(sub(to, from), sub(places[count - 1], places[0]));
+        let up = if dot(up, towards) < 0.0 { scale(up, -1.0) } else { up };
+        let mut best = (0.0, None);
+        for way in [unit(towards), unit(up)].into_iter().flatten() {
+            for part in [1.0, 0.6, 0.35, 0.2, 0.1, 0.03, 0.01] {
+                let Ok(point) = self.frame().snap(add(middle, scale(way, part * edge.min(length(towards))))) else { continue };
+                let place = self.frame().position(point);
+                let height = |[a, b, c]: [Vector; 3]| {
+                    let normal = cross(sub(b, a), sub(c, a));
+                    dot(normal, sub(place, a)) / length(normal)
+                };
+                let least = (0..count).fold(f64::INFINITY, |least, k| {
+                    let (u, v) = (places[k], places[(k + 1) % count]);
+                    least.min(height([from, u, v])).min(height([to, v, u]))
+                });
+                if least > best.0 {
+                    best = (least, Some(point));
+                }
             }
-            self.tets.drop_last_node();
         }
-        false
+        let Some(point) = best.1 else { return false };
+        let node = self.tets.add_node(point);
+        let sides = (0..count).map(|k| (polygon[k], polygon[(k + 1) % count]));
+        let cells: Vec<[u32; 4]> = sides.flat_map(|(u, v)| [[p, u, v, node], [q, v, u, node]]).collect();
+        if !cells.iter().all(|&tet| self.tets.is_positive(tet)) {
+            self.tets.drop_last_node();
+            return false;
+        }
+        self.names.push(NONE);
+        new.extend(cells);
+        true
     }
 
     fn lost(&self, [a, b]: [u32; 2], what: &str) -> Fault {
@@ -695,8 +766,23 @@ impl Work<'_> {
             }
             self.skin.add_on_face(self.geometry, face, self.skin.middle(self.name(a), self.name(b)))?
         };
-        let node = self.tets.add_node(self.skin.nodes[new as usize]);
-        self.names.push(new);
+        // One of our own nodes beside the skin may be in that very place. Then it becomes the skin's.
+        let point = self.skin.nodes[new as usize];
+        let ours = match self.tets.locate(point, Some(self.tets.home[a as usize]), false) {
+            Found::Tet(tet) => self.tets.corners(tet).into_iter().find(|&corner| self.tets.node(corner) == point),
+            Found::Blocked => None,
+        };
+        let ours = ours.filter(|&corner| corner >= BOX && self.name(corner) == NONE);
+        let node = match ours {
+            Some(node) => {
+                self.names[node as usize] = new;
+                node
+            }
+            None => {
+                self.names.push(new);
+                self.tets.add_node(point)
+            }
+        };
         self.numbers.push(node);
 
         // The triangles at the edge become two each, and are walls no longer.
@@ -751,7 +837,9 @@ impl Work<'_> {
             let two = self.edge(node, self.numbers[to as usize]);
             self.edges[two as usize].segment = self.skin.segments.len() as u32 - 1;
         }
-        self.insert(node, a)?;
+        if ours.is_none() {
+            self.insert(node, a)?;
+        }
 
         // Which edges of the new node are there
         let mut list = std::mem::take(&mut self.list);
@@ -763,10 +851,10 @@ impl Work<'_> {
         for edge in (0..self.edges.len()).rev() {
             let [p, q] = self.edges[edge].nodes;
             // The new ones are the last.
-            if q != node {
+            if p != node && q != node {
                 break;
             }
-            self.edges[edge].is_there = around.binary_search(&p).is_ok();
+            self.edges[edge].is_there = around.binary_search(&(p ^ q ^ node)).is_ok();
             if !self.edges[edge].is_there {
                 self.missing_edges.push(edge as u32);
             }
@@ -796,18 +884,21 @@ impl Work<'_> {
             return Err(self.lost([close, node], "a point of the surface is outside of the grid"));
         };
         if let Some(same) = self.tets.corners(tet).into_iter().find(|&corner| self.tets.node(corner) == point) {
-            // Another node of the skin lies on this edge or triangle. One of ours that is in the way is no fault of the skin.
-            let (reason, subject) = match self.name(same) {
-                NONE => (NOT_RECOVERED, Subject::Node(self.name(close))),
-                name => (SKIN_CROSSES, Subject::Node(name)),
-            };
-            let detail = String::from("a new node on the skin would be in the place of another node");
-            return Err(Fault::new(reason, subject, detail).at(self.position(same)));
+            // Another node of the skin lies on this edge or triangle.
+            let name = self.name(same);
+            let detail = format!("node {} of the skin lies on an edge or a triangle that doesn't have it", name);
+            return Err(Fault::new(SKIN_CROSSES, Subject::Node(name), detail).at(self.position(same)));
         }
         if !self.tets.dig(node, tet) {
             let detail = String::from("a new node on the skin lies on another part of it, or almost");
             return Err(Fault::new(NOT_RECOVERED, Subject::Node(self.name(close)), detail).at(self.position(node)));
         }
+        self.fill_hole(node);
+        Ok(())
+    }
+
+    /// Fills the hole around the node, and notes which of the skin's edges this takes away.
+    fn fill_hole(&mut self, node: u32) {
         let mut inner: Vec<u32> = Vec::new();
         for &tet in self.tets.hole() {
             let corners = self.tets.corners(tet);
@@ -839,6 +930,5 @@ impl Work<'_> {
             }
         }
         self.tets.fill(node);
-        Ok(())
     }
 }

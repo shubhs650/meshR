@@ -52,7 +52,8 @@ impl Default for Options {
 pub fn fill(geometry: &dyn Geometry, skin: Skin, sizes: &dyn Sizes, options: Options) -> Result<Volume, Fault> {
     let mut volume = fill_skin(geometry, skin)?;
     let frame = volume.skin.frame.clone();
-    refine::refine(&frame, &mut volume.tets, sizes, options.limit)?;
+    let on_skin = volume.skin.nodes.len() as u32;
+    refine::refine(&frame, &mut volume.tets, on_skin, sizes, options.limit)?;
     Ok(volume)
 }
 
