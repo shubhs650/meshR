@@ -3,9 +3,11 @@
 exact
 fault
 arena
-mesh_core exact fault
 geom_api fault arena
 geom_analytic fault arena geom_api
+size_field geom_api
+mesh_core exact fault
+skin arena exact fault geom_api mesh_core
 io exact mesh_core
 # Separate from the engine: the checker may use exact and nothing else of ours, and nothing else may use it. tet_rules
 # is its proved part.
