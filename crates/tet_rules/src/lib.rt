@@ -1,0 +1,14 @@
+//! The checker's rules for tetrahedra, proved. A yes means what the contract says, and `specs/Lib.antt` has the words
+//! that it uses. A no means nothing: it can also come from a wrong hint. The checker finds out by itself first what is
+//! wrong with a mesh, so that it can say so, and asks this crate at the end.
+//!
+//! Only the checker may use this crate, so that it stays independent of the engine.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod elements;
+mod faces;
+
+pub use elements::all_positive;
+pub use faces::{Hints, Triangle, fit_together, turned};

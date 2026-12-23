@@ -1,13 +1,15 @@
 //! Decides whether a mesh file is valid. `docs/algorithms/tet-check.md` says what that means and why the steps are enough.
 //!
 //! This crate shares the exact sign tests with the engine and nothing else, so that a mistake in the engine's tables or
-//! its adjacency can't hide here as well. Keep it that way.
+//! its adjacency can't hide here as well. Keep it that way. Its other dependency, `tet_rules`, is a part of the checker
+//! that is a crate of its own because it is proved, and the engine doesn't use it.
 
 mod cover;
 mod crossing;
 mod faces;
 mod file;
 mod measures;
+mod proved;
 mod quality;
 mod refusal;
 mod tree;
@@ -15,6 +17,7 @@ mod tree;
 pub use crossing::{Triangle, meet};
 pub use file::{File, Kind};
 pub use measures::Compared;
+pub use proved::{Found, find_hints};
 pub use quality::{Extreme, Quality};
 pub use refusal::{Refusal, Refusals};
 pub use tree::{Bounds, Tree};
@@ -40,6 +43,7 @@ pub fn check(text: &[u8]) -> Result<Accepted, Refusals> {
     let pieces = faces::boundary_pieces(&file)?;
     crossing::check_boundary(&file)?;
     cover::check_cover(&file, &pieces)?;
+    proved::check_agreement(&file)?;
     let measures = measures::check_measures(&file)?;
     Ok(Accepted {
         nodes: file.nodes.len(),

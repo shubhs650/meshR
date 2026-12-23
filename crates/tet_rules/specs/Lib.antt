@@ -1,0 +1,101 @@
+-- What makes a mesh of tetrahedra valid, one rule at a time.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from RattleIntegers.Integer use pos, ℤ, ◌<ℤ◌
+from Rattle.exact.specs use Vector, orient
+from RattleGenerated.Prelude use List, Option, Some, [], length, ◌++◌, ◌≡◌, ◌∷◌, ◌⊎◌
+from native.List use get_elem?, get_or
+
+-- ---- Elements
+
+-- An element's four nodes are in the list, and it has positive volume: seen from d, the others turn counterclockwise.
+pub record Positive (nodes : List Vector) (tet : List ℕ) : Type 0 where
+  pub i : ℕ
+  pub j : ℕ
+  pub k : ℕ
+  pub l : ℕ
+  pub is : tet ≡ [ i, j, k, l ]
+  pub a : Vector
+  pub b : Vector
+  pub c : Vector
+  pub d : Vector
+  pub at-i : get_elem? nodes i ≡ Some a
+  pub at-j : get_elem? nodes j ≡ Some b
+  pub at-k : get_elem? nodes k ≡ Some c
+  pub at-l : get_elem? nodes l ≡ Some d
+  pub positive : pos 0 <ℤ orient a b c d
+
+abbrev pub AllPositive : List Vector → List (List ℕ) → Type 0
+AllPositive nodes tets = (t : ℕ) (tet : List ℕ) → get_elem? tets t ≡ Some tet → Positive nodes tet
+
+-- ---- Faces
+
+-- Three nodes that turn counterclockwise if one looks at the front.
+abbrev pub Triangle : Type 0
+Triangle = ℕ × ℕ × ℕ
+
+-- The same triangle, whichever node comes first.
+abbrev pub Same : Triangle → Triangle → Type 0
+Same s t =
+    ((s.0 ≡ t.0) × (s.1 ≡ t.1) × (s.2 ≡ t.2)) ⊎ ((s.0 ≡ t.1) × (s.1 ≡ t.2) × (s.2 ≡ t.0))
+      ⊎ ((s.0 ≡ t.2) × (s.1 ≡ t.0) × (s.2 ≡ t.1))
+
+-- With front and back exchanged.
+abbrev pub reversed : Triangle → Triangle
+reversed t = (t.0, t.2, t.1)
+
+-- The faces of an element, with their fronts outside if it is positive.
+abbrev pub sides : List ℕ → List Triangle
+sides tet =
+    let a = get_or tet 0 0 in
+    let b = get_or tet 1 0 in
+    let c = get_or tet 2 0 in
+    let d = get_or tet 3 0 in
+    [ (a, c, b), (a, b, d), (b, c, d), (a, d, c) ]
+
+abbrev pub faces : List (List ℕ) → List Triangle
+faces [] = []
+faces (tet ∷ rest) = sides tet ++ faces rest
+
+abbrev pub Has : List Triangle → Triangle → Type 0
+Has list s = (i : ℕ) × (t : Triangle) × (get_elem? list i ≡ Some t) × Same t s
+
+abbrev pub Once : List Triangle → Type 0
+Once list = (i j : ℕ) (s t : Triangle) → get_elem? list i ≡ Some s → get_elem? list j ≡ Some t → Same s t → i ≡ j
+
+-- `inner` are the faces of all elements, and `outer` the facets of the boundary, with their fronts outside.
+pub record Fit (inner outer : List Triangle) : Type 0 where
+  -- No two elements are on the same side of a face.
+  pub alone : Once inner
+  -- In front of each face there is another element, or the outside.
+  pub met : (i : ℕ) (s : Triangle) → get_elem? inner i ≡ Some s → Has inner (reversed s) ⊎ Has outer s
+  -- Each facet is the face of an element, and has none in front.
+  pub behind : (i : ℕ) (s : Triangle) → get_elem? outer i ≡ Some s → Has inner s
+  pub before : (i : ℕ) (s : Triangle) → get_elem? outer i ≡ Some s → ¬ (Has inner (reversed s))
+  -- No facet is there twice.
+  pub listed : Once outer
+
+-- ---- What the functions in between establish
+
+-- The least node comes first.
+abbrev pub Leads : Triangle → Type 0
+Leads t = (t.0 < t.1) × (t.0 < t.2)
+
+-- The second list has the triangles of the first, turned so that the least node leads.
+abbrev pub Turned : List Triangle → List Triangle → Type 0
+Turned given turned =
+    (length given ≡ length turned)
+      × ((i : ℕ) (s t : Triangle) → get_elem? given i ≡ Some s → get_elem? turned i ≡ Some t → Same s t × Leads t)
+
+-- By the first node, then the second, then the third.
+abbrev pub Before : Triangle → Triangle → Type 0
+Before s t = (s.0 < t.0) ⊎ ((s.0 ≡ t.0) × ((s.1 < t.1) ⊎ ((s.1 ≡ t.1) × (s.2 < t.2))))
+
+abbrev pub Distinct : List Triangle → Type 0
+Distinct list = (i j : ℕ) (t : Triangle) → get_elem? list i ≡ Some t → get_elem? list j ≡ Some t → i ≡ j
+
+-- Each triangle's reverse is there too, and one of the two is among the first `inner`.
+abbrev pub Mated : ℕ → List Triangle → Type 0
+Mated inner list =
+    (i : ℕ) (t : Triangle) → get_elem? list i ≡ Some t
+      → (j : ℕ) × (get_elem? list j ≡ Some (reversed t)) × ((i < inner) ⊎ (j < inner))

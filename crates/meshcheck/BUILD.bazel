@@ -1,12 +1,14 @@
 load("@rattle//bazel:rules.bzl", "rattle_library")
 
-# Proved memory-safe. It has no contracts. It must not depend on any other crate of ours than exact.
+# Proved memory-safe. It has no contracts. Of our crates, it may depend on exact and on
+# tet_rules, which nothing else may use.
 rattle_library(
     name = "meshcheck",
     # Its tables are made of slices, whose layout is core's.
     const_eval = True,
     deps = [
         "//crates/exact",
+        "//crates/tet_rules",
         "@rattle//library/std",
     ],
 )

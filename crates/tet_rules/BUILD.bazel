@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Proved: a yes means what the contracts state, and every function is total.
+rattle_library(
+    name = "tet_rules",
+    deps = [
+        "//crates/exact",
+        "@rattle//library/std",
+    ],
+)

@@ -1,0 +1,162 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Meaning
+
+from Rattle.tet_rules.crate.needs use
+    elements-all_positive-loop-tet-preserved-goal, elements-all_positive-returns-goal,
+    faces-are_distinct-loop-number-preserved-goal, faces-are_distinct-returns-goal, faces-are_mated-returns-goal,
+    faces-fit_together-returns-goal, faces-listed-loop-t-init-goal, faces-listed-loop-t-preserved-goal,
+    faces-listed-loop-tet-preserved-goal, faces-listed-returns-goal
+from Rattle.tet_rules.crate.proofs.Meaning use
+    Completes, added, below, completed, conclude, four, irreflexive, one-more, same-sign, sides-are,
+    turned-both
+from Rattle.tet_rules.specs use AllPositive, Before, Distinct, Mated, Positive, Triangle, Turned, faces, reversed, sides
+from Rattle.core.specs.Lemmas.Auto use auto
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+pub elements-all_positive-loop-tet-preserved {𝓁} : elements-all_positive-loop-tet-preserved-goal {𝓁}
+elements-all_positive-loop-tet-preserved known =
+  let tet = known.in-Some.field-0.now in
+  let first : Positive known.args.nodes.now tet = record {
+        i = known.element-tet.value;
+        j = known.element-tet-2.value;
+        k = known.element-tet-3.value;
+        l = known.element-tet-4.value;
+        is = four tet _ _ _ _ known.ranges-tet.tet-length known.element-tet.is known.element-tet-2.is
+          known.element-tet-3.is known.element-tet-4.is;
+        a = known.element-nodes.value;
+        b = known.element-nodes-2.value;
+        c = known.element-nodes-3.value;
+        d = known.element-nodes-4.value;
+        at-i = known.element-nodes.is;
+        at-j = known.element-nodes-2.is;
+        at-k = known.element-nodes-3.is;
+        at-l = known.element-nodes-4.is;
+        positive = same-sign _ (subst (λ s. pos 0 <ℤ s) known.orient.ensures.value known.if-orient-le0.is);
+      } in
+  let whole : known.loop-tet.tet-iterator ≡ tet ∷ known.borrow-next.new = grind in
+  (known.loop-tet.invariant.0,
+    λ others. known.loop-tet.invariant.1
+      (subst (AllPositive known.args.nodes.now) (sym whole) (one-more _ tet _ first others)))
+
+pub elements-all_positive-returns {𝓁} : elements-all_positive-returns-goal {𝓁}
+elements-all_positive-returns known _ =
+  let done : known.loop-tet.tet-iterator ≡ [] = grind in
+  known.loop-tet.invariant.1 (subst (AllPositive known.args.nodes.now) (sym done) (λ t tet at. grind))
+
+pub faces-are_distinct-loop-number-preserved {𝓁} : faces-are_distinct-loop-number-preserved-goal {𝓁}
+faces-are_distinct-loop-number-preserved known =
+  let so-far = known.loop-number.invariant in
+  let number = known.loop-number.number in
+  let here : get_elem? known.args.order.now known.place.result ≡ Some number =
+        known.element-order.is ∙ ap Some known.if-order-number.is in
+  (so-far.0, so-far.1, so-far.2, so-far.3,
+    λ k small.
+      let cases : (k < number) ⊎ (k ≡ number) = let is = known.number.is in omega in
+      elim cases [
+        | inl before ↦ so-far.4 k before
+        | inr equal ↦ (known.place.result, subst (λ n. get_elem? known.args.order.now known.place.result ≡ Some n) (sym equal) here)
+      ])
+
+pub faces-are_distinct-returns {𝓁} : faces-are_distinct-returns-goal {𝓁}
+faces-are_distinct-returns known _ i j t at-i at-j =
+  let so-far = known.loop-number.invariant in
+  let small-i : i < known.loop-number.number = let low = below _ i t at-i in omega in
+  let small-j : j < known.loop-number.number = let low = below _ j t at-j in omega in
+  let place-i = so-far.4 i small-i in
+  let place-j = so-far.4 j small-j in
+  let low-i : place-i.0 < known.len-count.result = grind (at_bound) in
+  let low-j : place-j.0 < known.len-count.result = grind (at_bound) in
+  let cases : (place-i.0 < place-j.0) ⊎ (place-j.0 < place-i.0) ⊎ (place-i.0 ≡ place-j.0) = omega in
+  elim cases [
+    | inl less ↦ absurd (irreflexive t (so-far.3 _ _ i j t t less low-j place-i.1 place-j.1 at-i at-j))
+    | inr (inl more) ↦ absurd (irreflexive t (so-far.3 _ _ j i t t more low-i place-j.1 place-i.1 at-j at-i))
+    | inr (inr equal) ↦ grind only (place-i.1, place-j.1, equal)
+  ]
+
+pub faces-are_mated-returns {𝓁} : faces-are_mated-returns-goal {𝓁}
+faces-are_mated-returns known _ i t at-i =
+  let so-far = known.loop-number.invariant in
+  so-far.2 i t (let low = below _ i t at-i in omega) at-i
+
+pub faces-listed-loop-tet-preserved {𝓁} : faces-listed-loop-tet-preserved-goal {𝓁}
+faces-listed-loop-tet-preserved known =
+  let tet = known.in-Some.field-0.now in
+  let left = faces known.borrow-next.new in
+  let whole = faces known.args.tets.now in
+  let next : known.loop-tet.tet-iterator ≡ tet ∷ known.borrow-next.new = grind in
+  let i = known.element-tet.value in
+  let j = known.element-tet-2.value in
+  let k = known.element-tet-3.value in
+  let l = known.element-tet-4.value in
+  let is : sides tet ≡ [ (i, k, j), (i, j, l), (j, k, l), (i, l, k) ] =
+        sides-are tet i j k l (four tet _ _ _ _ known.ranges-tet.tet-length known.element-tet.is known.element-tet-2.is
+          known.element-tet-3.is known.element-tet-4.is) in
+  let start : Completes whole ([ (i, k, j), (i, j, l), (j, k, l), (i, l, k) ] ++ left) known.loop-tet.list =
+        subst (λ s. Completes whole (s ++ left) known.loop-tet.list) is
+          (subst (λ t. Completes whole (faces t) known.loop-tet.list) next known.loop-tet.invariant) in
+  let one = added whole ((i, j, l) ∷ (j, k, l) ∷ (i, l, k) ∷ left) _ _ (i, k, j)
+        (known.add.ensures.value known.if-not-add.is) start in
+  let two = added whole ((j, k, l) ∷ (i, l, k) ∷ left) _ _ (i, j, l)
+        (known.add-else-not-add.ensures.value known.if-not-add-else-not-add.is) one in
+  let three = added whole ((i, l, k) ∷ left) _ _ (j, k, l)
+        (known.add-else-not-add-2.ensures.value known.if-not-add-else-not-add-2.is) two in
+  added whole left _ _ (i, l, k) (known.add-else-not-add-3.ensures.value known.if-not-add-else-not-add-3.is) three
+
+pub faces-listed-loop-t-init {𝓁} : faces-listed-loop-t-init-goal {𝓁}
+faces-listed-loop-t-init known rest is =
+  let done : known.loop-tet.tet-iterator ≡ [] = grind in
+  let all : known.into_iter-2.result ≡ known.args.outer.now = grind in
+  let first = completed _ known.loop-tet.list
+        (subst (λ t. Completes (faces known.args.tets.now) (faces t) known.loop-tet.list) done known.loop-tet.invariant) in
+  turned-both _ _ _ _ first (subst (λ t. Turned (map reversed t) rest) all is)
+
+pub faces-listed-loop-t-preserved {𝓁} : faces-listed-loop-t-preserved-goal {𝓁}
+faces-listed-loop-t-preserved known =
+  let t = known.in-Some-next.field-0.now in
+  let whole = faces known.args.tets.now ++ map reversed known.args.outer.now in
+  let next : known.loop-t.t-iterator ≡ t ∷ known.borrow-next-2.new = grind in
+  let start : Completes whole (reversed t ∷ map reversed known.borrow-next-2.new) known.loop-t.list =
+        subst (λ left. Completes whole (map reversed left) known.loop-t.list) next known.loop-t.invariant in
+  added whole _ _ _ (reversed t) (known.add-2.ensures.value known.if-not-add-2.is) start
+
+pub faces-listed-returns {𝓁} : faces-listed-returns-goal {𝓁}
+faces-listed-returns known list is =
+  let whole = faces known.args.tets.now ++ map reversed known.args.outer.now in
+  let done : known.loop-t.t-iterator ≡ [] = grind in
+  let equal : known.loop-t.list ≡ list = grind only (is) in
+  subst (Turned whole) equal
+    (completed whole known.loop-t.list
+      (subst (λ left. Completes whole (map reversed left) known.loop-t.list) done known.loop-t.invariant))
+
+pub faces-fit_together-returns {𝓁} : faces-fit_together-returns-goal {𝓁}
+faces-fit_together-returns known fits =
+  elim known.after-if-are_distinct.branch [
+    | inl way ↦
+        let list = known.in-Some.field-0 in
+        let is = known.listed-list.ensures.value list known.in-Some.is in
+        let same : known.deref.result.now ≡ list = grind in
+        let same-again : way.deref-then-are_distinct.result.now ≡ list = grind in
+        let distinct : Distinct list = subst Distinct same (known.are_distinct.ensures.value way.if-are_distinct.is) in
+        let mated : Mated known.inner.result list =
+              subst (Mated known.inner.result) same-again (way.are_mated.ensures.value way.if-are_mated.is) in
+        let count : known.inner.result ≡ length (faces known.args.tets.now) = grind (lengths) in
+        conclude (faces known.args.tets.now) known.args.outer.now list is distinct
+          (subst (λ n. Mated n list) count mated)
+    | inr way ↦ absurd (grind only (fits, way.value-is))
+  ]
