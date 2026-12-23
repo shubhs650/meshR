@@ -2,8 +2,10 @@
 # Installs the pinned Rattle toolchain and Bazelisk, and compiles the standard library's interfaces.
 # Safe to run again: each step is skipped if its result is already there.
 #
-#   tools/setup.sh              what every build needs (about a minute)
+#   tools/setup.sh              what every build needs (under a minute)
 #   tools/setup.sh --proofs     also checks the library's proofs, which proved builds need (several minutes)
+#
+# RATTLE_HOME moves the toolchain. It can't be under /tmp, which Bazel hides from what it runs.
 set -euo pipefail
 
 home="${RATTLE_HOME:-/opt/rattle-toolchain}"

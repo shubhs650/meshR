@@ -50,6 +50,7 @@ On 4 cores:
 
 | Step | Time |
 |---|---|
+| `tools/setup.sh` on a new machine, without proofs | under half a minute |
 | Proofs of the standard library, once | 9 min 47 s |
 | Proof of one of our crates after a change | 4 to 7 s, and 11 s for `meshcheck` |
 | `.dev` run while proving | 2 to 7 s |
