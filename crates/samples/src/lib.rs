@@ -4,6 +4,7 @@
 mod draft;
 mod flat;
 mod skins;
+mod turned;
 
 use arena::Id;
 use geom_analytic::{Model, Place};
@@ -14,6 +15,7 @@ use mesh_core::{Entity, Facet, Frame, Measure, Mesh, Neighbours, Region, Section
 pub use draft::{Draft, Random};
 pub use flat::Flat;
 pub use skins::{shuffled, skin_of};
+pub use turned::{Turned, any_place, mesh_at};
 
 type Cell = [usize; 3];
 

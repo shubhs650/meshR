@@ -45,6 +45,8 @@ struct Work<'a> {
     /// Nodes below this one are on the skin, and stay where they are.
     first_inside: u32,
     goal: f64,
+    /// A step of a node has to raise the worst sine by this.
+    gain: f64,
     ring: Ring,
     star: Vec<u32>,
     places: Vec<[Vector; 3]>,
@@ -69,6 +71,7 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
         tets: &mut volume.tets,
         first_inside,
         goal: goals.angle.to_radians().sin(),
+        gain: 0.01,
         ring: Ring::default(),
         star: Vec::new(),
         places: Vec::new(),
@@ -86,6 +89,7 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
         let mut bad = work.all_bad();
         if outcome.rounds >= goals.rounds[0] {
             // Going on with all of them helps little. The worst ones deserve more, along with those next to them.
+            work.gain = 0.003;
             let is_worst = |bad: &&Bad| bad.quality < half;
             let near: BTreeSet<u32> = bad.iter().take_while(is_worst).flat_map(|bad| bad.corners).collect();
             bad.retain(|bad| bad.corners.iter().any(|node| near.contains(node)));
@@ -94,7 +98,7 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
         for &bad in &bad {
             // Where nothing has changed since the last try, there is nothing to find.
             let last = bad.corners.iter().fold(0, |last, &node| last.max(work.changed[node as usize]));
-            if last + 1 < work.round || work.tets.corners(bad.tet) != bad.corners {
+            if last + 1 < work.round && outcome.rounds != goals.rounds[0] || work.tets.corners(bad.tet) != bad.corners {
                 continue;
             }
             if work.swap(bad.tet) {

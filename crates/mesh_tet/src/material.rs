@@ -9,7 +9,7 @@ use crate::tets::{NONE, Tets};
 
 /// Two triangles of the skin say different things about the space between them.
 pub const SIDES_DISAGREE: Reason = Reason("sides-disagree");
-/// The skin has a hole, or a body is on the outside of it.
+/// The skin has a hole.
 pub const OPEN_SKIN: Reason = Reason("open-skin");
 
 /// The tag of tetrahedra that are in no body
@@ -85,8 +85,8 @@ fn say(skin: &Skin, tets: &mut Tets, open: &mut Vec<u32>, tet: u32, body: u32) -
         return Ok(());
     }
     let name = |body: u32| if body == OUTSIDE { String::from("outside") } else { format!("in body {}", body) };
-    let reason = if known == OUTSIDE || body == OUTSIDE { OPEN_SKIN } else { SIDES_DISAGREE };
     let detail = format!("the same space is {} and {}", name(known), name(body));
     let node = tets.corners(tet).into_iter().find(|&node| node >= BOX).unwrap_or(0);
-    Err(Fault::new(reason, Subject::Body(if body == OUTSIDE { known } else { body }), detail).at(skin.frame.position(tets.node(node))))
+    let subject = Subject::Body(if body == OUTSIDE { known } else { body });
+    Err(Fault::new(SIDES_DISAGREE, subject, detail).at(skin.frame.position(tets.node(node))))
 }

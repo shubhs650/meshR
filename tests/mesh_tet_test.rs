@@ -1,60 +1,283 @@
-//! crates: fault geom_api mesh_core skin mesh_tet samples io meshcheck
+//! crates: arena exact fault geom_api geom_analytic size_field mesh_core skin mesh_tet optimise samples io meshcheck
 //! build: release
-//! The skins of sample meshes, filled with tetrahedra.
+//! The skins of sample meshes, filled with tetrahedra of several sizes and improved. Each step passes the checker, wherever
+//! the model is and however its skin is numbered. What can't be filled is refused with its reason.
 
-use std::time::Instant;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
+use fault::Reason;
 use geom_api::Geometry;
+use geom_api::vector::{Vector, distance, scale};
 use mesh_core::Mesh;
-use mesh_tet::{Volume, fill_skin};
-use samples::{Random, shuffled, skin_of};
+use mesh_tet::{Options, Volume, fill, fill_skin};
+use optimise::{Goals, optimise};
+use samples::{Flat, Random, Turned, any_place, mesh_at, shuffled, skin_of};
+use size_field::{Sizes, Uniform};
+use skin::Skin;
 
 fn checked(name: &str, volume: &Volume, geometry: &dyn Geometry) -> meshcheck::Accepted {
+    volume.tets.check().unwrap_or_else(|what| panic!("{}: {}", name, what));
     let mesh = volume.into_mesh(geometry).unwrap();
     match meshcheck::check(io::native(&mesh).as_bytes()) {
-        Ok(accepted) => accepted,
+        Ok(accepted) => {
+            // Every triangle of the skin is a facet, and there are no others.
+            assert_eq!(accepted.facets, volume.skin.triangles.len());
+            accepted
+        }
         Err(found) => panic!("{}: {} found, first {}", name, found.count, found.first[0]),
     }
 }
 
-fn shapes() -> Vec<(String, Mesh, Box<dyn Geometry>)> {
-    let mut all: Vec<(String, Mesh, Box<dyn Geometry>)> = Vec::new();
-    fn add<G: Geometry + 'static>(all: &mut Vec<(String, Mesh, Box<dyn Geometry>)>, name: &str, (mesh, model): (Mesh, G)) {
-        all.push((name.to_string(), mesh, Box::new(model)));
-    }
-    for n in [1, 2, 5] { add(&mut all, &format!("block {}", n), samples::block_model(n, [1.0, 2.0, 3.0])); }
-    add(&mut all, "flat block", samples::block_model(6, [1.0, 1.0, 0.03]));
-    for n in [1, 3] { add(&mut all, &format!("hollow block {}", n), samples::hollow_block_model(n)); }
-    for n in [2, 6] { add(&mut all, &format!("cylinder {}", n), samples::cylinder_model(n)); }
-    for n in [2, 8] { add(&mut all, &format!("ball {}", n), samples::ball_model(n)); }
-    add(&mut all, "hollow ball", samples::hollow_ball_model(3, 0.6, 2));
-    add(&mut all, "thin hollow ball", samples::hollow_ball_model(12, 0.98, 1));
-    add(&mut all, "coarse thin hollow ball", samples::hollow_ball_model(5, 0.98, 1));
-    add(&mut all, "thin tube", samples::tube_model([64, 1, 8], 0.99, 3.0));
-    add(&mut all, "coarse thin tube", samples::tube_model([24, 1, 8], 0.99, 3.0));
-    for n in [2, 4] { add(&mut all, &format!("ring {}", n), samples::ring_model(n)); }
-    for n in [1, 4] { add(&mut all, &format!("two blocks {}", n), samples::two_blocks_model(n)); }
-    for degrees in [30.0, 10.0, 3.0, 1.0] { add(&mut all, &format!("wedge {}", degrees), samples::wedge_model(5, degrees)); }
-    all
+/// Small at one point, and larger with the distance from it
+struct Graded {
+    at: Vector,
+    least: f64,
 }
 
-fn main() {
-    let mut random = Random(99);
-    for (name, mesh, model) in shapes() {
-        let skin = skin_of(&mesh, model.as_ref());
-        for round in 0..3 {
-            let skin = if round == 0 { skin.clone() } else { shuffled(&skin, &mut random) };
-            let start = Instant::now();
-            let volume = match fill_skin(model.as_ref(), skin) {
-                Ok(volume) => volume,
-                Err(fault) => panic!("{}, round {}: {}", name, round, fault),
-            };
-            let time = start.elapsed().as_secs_f64();
-            volume.tets.check().unwrap();
-            let accepted = checked(&name, &volume, model.as_ref());
-            if round == 0 {
-                println!("{:24} {:6} tets {:.4} s, {:?}, angle {:.2}", name, accepted.elements, time, volume.recovery, accepted.quality.smallest_angle.value);
+impl Sizes for Graded {
+    fn at(&self, point: Vector) -> f64 {
+        self.least + 0.3 * distance(self.at, point)
+    }
+}
+
+/// The least smallest angle after `optimise` and how many nodes recovery took
+#[derive(Clone, Copy)]
+struct Found {
+    angle: f64,
+    elements: usize,
+    splits: usize,
+    inner: usize,
+    nodes: usize,
+    /// How many meshes had edges to compare with the size
+    even: usize,
+}
+
+/// Fills one skin, and fills it with nodes inside and improves it.
+fn run(name: &str, skin: Skin, geometry: &dyn Geometry, sizes: &dyn Sizes, found: &mut Found) {
+    let nodes = skin.nodes.len();
+    let plain = fill_skin(geometry, skin.clone()).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
+    checked(name, &plain, geometry);
+    found.splits += plain.recovery.splits;
+    found.inner += plain.recovery.inner;
+    found.nodes += nodes;
+    assert_eq!(plain.skin.nodes.len(), nodes + plain.recovery.splits);
+    assert!(plain.skin.nodes[..nodes] == skin.nodes[..]);
+
+    let mut volume = fill(geometry, skin, sizes, Options::default()).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
+    checked(name, &volume, geometry);
+    // Where the skin has edges of about that size, too. Shorter ones have shorter ones next to them.
+    let is_even = volume.skin.triangles.iter().all(|triangle| {
+        let [a, b, c] = triangle.nodes.map(|node| volume.skin.position(node));
+        [[a, b], [b, c], [c, a]].iter().all(|&[from, to]| distance(from, to) > 0.6 * sizes.at(from))
+    });
+    // Away from the skin and from what recovery added, edges have the wanted length.
+    let first = plain.tets.nodes().len() as u32;
+    let place = |node: u32| volume.skin.frame.position(volume.tets.node(node));
+    if is_even {
+        found.even += 1;
+        for tet in volume.tets.all() {
+            let corners = volume.tets.corners(tet);
+            if corners.iter().any(|&node| node < first) {
+                continue;
+            }
+            let middle = scale(corners.iter().fold([0.0; 3], |sum, &node| geom_api::vector::add(sum, place(node))), 0.25);
+            for (i, j) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
+                let part = distance(place(corners[i]), place(corners[j])) / sizes.at(middle);
+                assert!(0.45 < part && part < 2.0, "{}: an edge is {} times the wanted size", name, part);
             }
         }
     }
+
+    let before = volume.clone();
+    let outcome = optimise(&mut volume, Goals::default());
+    let accepted = checked(name, &volume, geometry);
+    assert!(outcome.worst[1] >= outcome.worst[0], "{}: {:?}", name, outcome);
+    assert!(volume.skin.triangles == before.skin.triangles && volume.skin.nodes == before.skin.nodes);
+    assert!(volume.tets.nodes()[..volume.skin.nodes.len()] == volume.skin.nodes[..]);
+    // The checker sees the same as the outcome says.
+    let angle = accepted.quality.smallest_angle.value.min(180.0 - accepted.quality.largest_angle.value);
+    assert!((angle.to_radians().sin() - outcome.worst[1]).abs() < 1e-9, "{}: {} and {:?}", name, angle, outcome);
+    found.angle = found.angle.min(angle);
+    found.elements += accepted.elements;
+}
+
+type Case = (&'static str, f64, Box<dyn Fn() -> (Mesh, Box<dyn Geometry>) + Send + Sync>);
+
+fn cases() -> Vec<Case> {
+    fn case<G: Geometry + 'static>(name: &'static str, size: f64, make: impl Fn() -> (Mesh, G) + Send + Sync + 'static) -> Case {
+        (name, size, Box::new(move || { let (mesh, model) = make(); (mesh, Box::new(model)) }))
+    }
+    vec![
+        case("block of 6", 1.0, || samples::block_model(1, [1.0, 2.0, 3.0])),
+        case("block", 0.4, || samples::block_model(5, [1.0, 2.0, 3.0])),
+        case("flat block", 0.2, || samples::block_model(6, [1.0, 1.0, 0.03])),
+        case("hollow block", 0.4, || samples::hollow_block_model(3)),
+        case("coarse cylinder", 0.6, || samples::cylinder_model(2)),
+        case("cylinder", 0.2, || samples::cylinder_model(6)),
+        case("coarse ball", 0.5, || samples::ball_model(2)),
+        case("ball", 0.14, || samples::ball_model(8)),
+        case("hollow ball", 0.25, || samples::hollow_ball_model(5, 0.6, 2)),
+        case("thin hollow ball", 0.1, || samples::hollow_ball_model(12, 0.98, 1)),
+        case("coarse thin hollow ball", 0.3, || samples::hollow_ball_model(5, 0.98, 1)),
+        case("thin tube", 0.1, || samples::tube_model([64, 1, 24], 0.99, 3.0)),
+        case("coarse thin tube", 0.3, || samples::tube_model([24, 1, 8], 0.99, 3.0)),
+        case("ring", 0.25, || samples::ring_model(4)),
+        case("two blocks", 0.2, || samples::two_blocks_model(4)),
+        case("wedge of 30 degrees", 0.2, || samples::wedge_model(5, 30.0)),
+        case("wedge of 10 degrees", 0.2, || samples::wedge_model(5, 10.0)),
+        case("wedge of 1 degree", 0.2, || samples::wedge_model(5, 1.0)),
+    ]
+}
+
+fn run_case((name, size, make): &Case, random: &mut Random) -> Found {
+    let mut found = Found { angle: 90.0, elements: 0, splits: 0, inner: 0, nodes: 0, even: 0 };
+    let (mesh, model) = make();
+    run(name, skin_of(&mesh, model.as_ref()), model.as_ref(), &Uniform(*size), &mut found);
+    for round in 0..3 {
+        let place = any_place(random);
+        let (mesh, model) = make();
+        let model = Turned::new(Boxed(model), place);
+        let mesh = mesh_at(&mesh, &model, &place);
+        let skin = shuffled(&skin_of(&mesh, &model), random);
+        let corner = skin.position(random.below(skin.nodes.len()) as u32);
+        match round {
+            0 => run(name, skin, &model, &Uniform(*size), &mut found),
+            // Much finer than the skin, and much coarser
+            1 => run(name, skin, &model, &Graded { at: corner, least: 0.3 * size }, &mut found),
+            _ => run(name, skin, &model, &Uniform(20.0 * size), &mut found),
+        }
+    }
+    found
+}
+
+/// So that a box of a geometry is one, too.
+struct Boxed(Box<dyn Geometry>);
+
+impl Geometry for Boxed {
+    fn topology(&self) -> &geom_api::Topology { self.0.topology() }
+    fn bounds(&self) -> [Vector; 2] { self.0.bounds() }
+    fn face_range(&self, face: arena::Id<geom_api::Face>) -> [geom_api::Range; 2] { self.0.face_range(face) }
+    fn on_face(&self, face: arena::Id<geom_api::Face>, uv: [f64; 2]) -> geom_api::SurfacePoint { self.0.on_face(face, uv) }
+    fn project_to_face(&self, face: arena::Id<geom_api::Face>, point: Vector) -> geom_api::OnSurface { self.0.project_to_face(face, point) }
+    fn edge_range(&self, edge: arena::Id<geom_api::Edge>) -> geom_api::Range { self.0.edge_range(edge) }
+    fn on_edge(&self, edge: arena::Id<geom_api::Edge>, t: f64) -> geom_api::CurvePoint { self.0.on_edge(edge, t) }
+    fn project_to_edge(&self, edge: arena::Id<geom_api::Edge>, point: Vector) -> geom_api::OnCurve { self.0.project_to_edge(edge, point) }
+    fn classify(&self, body: arena::Id<geom_api::Body>, point: Vector, tolerance: f64) -> geom_api::Where { self.0.classify(body, point, tolerance) }
+    fn volume(&self, body: arena::Id<geom_api::Body>) -> geom_api::Extent { self.0.volume(body) }
+    fn area(&self, face: arena::Id<geom_api::Face>) -> geom_api::Extent { self.0.area(face) }
+    fn length(&self, edge: arena::Id<geom_api::Edge>) -> geom_api::Extent { self.0.length(edge) }
+}
+
+/// Eight corners of a box, and its faces counterclockwise seen from outside
+fn box_at(low: Vector, high: Vector) -> (Vec<Vector>, Vec<Vec<usize>>) {
+    let points = (0..8).map(|k: usize| [0, 1, 2].map(|axis| if k >> axis & 1 == 1 { high[axis] } else { low[axis] })).collect();
+    let faces = [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]];
+    (points, faces.iter().map(|face| face.to_vec()).collect())
+}
+
+/// Two boxes, as one skin of 24 triangles, with a body for each list of faces and whether their fronts are outside
+fn two_boxes(one: [Vector; 2], other: [Vector; 2], bodies: Vec<Vec<(usize, bool)>>) -> (Flat, Skin) {
+    let ((mut points, mut faces), (more, sides)) = (box_at(one[0], one[1]), box_at(other[0], other[1]));
+    points.extend(more);
+    faces.extend(sides.into_iter().map(|face| face.into_iter().map(|k| k + 8).collect::<Vec<usize>>()));
+    let model = Flat::new(points.clone(), faces.clone(), bodies);
+    let [low, high] = model.bounds();
+    let mut skin = Skin::new(mesh_core::Frame::around(low, high).unwrap());
+    let vertices: Vec<_> = model.topology().vertices.ids().collect();
+    for (k, &point) in points.iter().enumerate() { skin.add_node(point, skin::Spot::Vertex(vertices[k])).unwrap(); }
+    for (face, corners) in model.topology().faces.ids().zip(&faces) {
+        let [a, b, c, d] = [0, 1, 2, 3].map(|k| corners[k] as u32);
+        for nodes in [[a, b, c], [a, c, d]] { skin.triangles.push(skin::Triangle { nodes, face }); }
+    }
+    for edge in model.topology().edges.ids() {
+        let ends = model.topology().edges[edge].ends.unwrap().map(|end| vertices.iter().position(|&vertex| vertex == end).unwrap() as u32);
+        skin.segments.push(skin::Segment { nodes: ends, edge });
+    }
+    (model, skin)
+}
+
+fn reason(geometry: &dyn Geometry, skin: Skin, sizes: &dyn Sizes, options: Options) -> Result<usize, Reason> {
+    fill(geometry, skin, sizes, options).map(|volume| volume.tets.count()).map_err(|fault| fault.reason)
+}
+
+/// What can't be filled
+fn refused() -> usize {
+    let mut count = 0;
+    let mut expect = |what: &str, found: Result<usize, Reason>, reasons: &[Reason]| {
+        let is_expected = matches!(&found, Err(reason) if reasons.contains(reason));
+        assert!(is_expected, "{}: {:?}", what, found.map_err(|reason| reason.0));
+        count += 1;
+    };
+    let every = |first: usize, out: bool| (first..first + 6).map(move |face| (face, out));
+    let whole = [[0.0; 3], [3.0; 3]];
+    let (one, all) = (Uniform(1.0), Options::default());
+
+    let inside = [[1.0; 3], [2.0; 3]];
+    let hollow = || vec![every(0, true).chain(every(6, false)).collect::<Vec<_>>()];
+    let (model, skin) = two_boxes(whole, inside, hollow());
+    let good = reason(&model, skin.clone(), &one, all).unwrap_or_else(|reason| panic!("{}", reason.0));
+    assert!(good > 24);
+    let mut open = skin.clone();
+    open.triangles.remove(3);
+    expect("a triangle is missing outside", reason(&model, open, &one, all), &[mesh_tet::OPEN_SKIN]);
+    let mut open = skin.clone();
+    open.triangles.remove(15);
+    expect("a triangle is missing inside", reason(&model, open, &one, all), &[mesh_tet::OPEN_SKIN]);
+    let mut turned = skin.clone();
+    turned.triangles[5].nodes.swap(0, 1);
+    expect("a triangle is turned around", reason(&model, turned, &one, all), &[mesh_tet::SIDES_DISAGREE]);
+    let mut twice = skin.clone();
+    twice.nodes[9] = twice.nodes[8];
+    expect("two nodes in one place", reason(&model, twice, &one, all), &[mesh_tet::COINCIDENT]);
+    expect("too many elements", reason(&model, skin.clone(), &Uniform(0.1), Options { limit: 1000 }), &[mesh_tet::TOO_MANY]);
+    for size in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        expect("no size", reason(&model, skin.clone(), &Uniform(size), all), &[mesh_tet::BAD_SIZE]);
+    }
+    // The inside of a cavity's faces is taken for material, as filling from outside would not notice.
+    let (model, skin) = two_boxes(whole, inside, vec![every(0, true).chain(every(6, true)).collect()]);
+    expect("a cavity inside out", reason(&model, skin, &one, all), &[mesh_tet::SIDES_DISAGREE]);
+    let (model, skin) = two_boxes(whole, inside, vec![every(0, false).chain(every(6, true)).collect()]);
+    expect("material outside", reason(&model, skin, &one, all), &[mesh_tet::SIDES_DISAGREE]);
+    let through = [[1.0, 1.0, 2.0], [2.0, 2.0, 4.0]];
+    let (model, skin) = two_boxes(whole, through, hollow());
+    expect("a cavity through the wall", reason(&model, skin, &one, all), &[mesh_tet::SKIN_CROSSES]);
+    let (model, skin) = two_boxes(whole, through, vec![every(0, true).collect(), every(6, true).collect()]);
+    expect("two bodies in one place", reason(&model, skin, &one, all), &[mesh_tet::SKIN_CROSSES]);
+    // A box on another without sharing the face: its corners are on the other's face, but not among its nodes.
+    let (model, skin) = two_boxes(whole, [[1.0, 1.0, 3.0], [2.0, 2.0, 4.0]], vec![every(0, true).collect(), every(6, true).collect()]);
+    expect("two bodies that touch but share nothing", reason(&model, skin, &one, all), &[mesh_tet::SKIN_CROSSES, mesh_tet::NOT_RECOVERED]);
+    count
+}
+
+fn main() {
+    let refusals = refused();
+    let cases = Arc::new(cases());
+    let next = Arc::new(AtomicUsize::new(0));
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            let (cases, next) = (cases.clone(), next.clone());
+            thread::spawn(move || {
+                let mut done = Vec::new();
+                loop {
+                    let k = next.fetch_add(1, Ordering::SeqCst);
+                    if k >= cases.len() { return done; }
+                    done.push((k, run_case(&cases[k], &mut Random(k as u64 + 1))));
+                }
+            })
+        })
+        .collect();
+    let mut done = Vec::new();
+    for thread in threads {
+        let Ok(some) = thread.join() else { unreachable!() };
+        done.extend(some);
+    }
+    done.sort_by_key(|&(k, _)| k);
+    let mut elements = 0;
+    for (k, found) in &done {
+        elements += found.elements;
+        println!("  {:24} smallest angle {:5.2}, {} elements, {} splits and {} nodes inside for {} nodes, {} even", cases[*k].0, found.angle, found.elements, found.splits, found.inner, found.nodes, found.even);
+    }
+    println!("mesh_tet and optimise: ok, {} meshes with {} elements, {} refusals", 8 * done.len(), elements, refusals);
 }

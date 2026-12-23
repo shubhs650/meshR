@@ -101,9 +101,12 @@ impl Work<'_> {
                     far = far.min((sine - worst) / closing);
                 }
             }
+            if speed * far < self.gain {
+                break;
+            }
             let mut moved = None;
             for _ in 0..5 {
-                moved = self.try_move(node, add(place, scale(way, far)), worst + 1e-3);
+                moved = self.try_move(node, add(place, scale(way, far)), worst + self.gain);
                 if moved.is_some() {
                     break;
                 }

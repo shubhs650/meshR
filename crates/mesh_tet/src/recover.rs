@@ -8,6 +8,7 @@ use mesh_core::Frame;
 use skin::{Skin, Triangle};
 
 use crate::flips::{LARGEST_RING, best_fill};
+use crate::material::OPEN_SKIN;
 use crate::table::Table;
 use crate::tets::{Found, NONE, Ring, Tets};
 
@@ -240,6 +241,14 @@ impl Work<'_> {
                 return Err(Fault::new(INTERNAL, Subject::Node(self.name(a)), detail).at(self.position(a)));
             }
             self.add_uses(number);
+        }
+        for edge in &self.edges {
+            if self.next_use[edge.first as usize] == NONE {
+                let [a, b] = edge.nodes;
+                let detail = format!("only one triangle has the edge between nodes {} and {}", self.name(a), self.name(b));
+                let middle = between(self.position(a), self.position(b), 0.5);
+                return Err(Fault::new(OPEN_SKIN, Subject::Node(self.name(a)), detail).at(middle));
+            }
         }
         for number in 0..self.skin.segments.len() {
             let [a, b] = self.skin.segments[number].nodes.map(|node| self.numbers[node as usize]);
@@ -787,8 +796,13 @@ impl Work<'_> {
             return Err(self.lost([close, node], "a point of the surface is outside of the grid"));
         };
         if let Some(same) = self.tets.corners(tet).into_iter().find(|&corner| self.tets.node(corner) == point) {
-            let detail = format!("a new node on the skin is in the place of node {}", self.name(same));
-            return Err(Fault::new(COINCIDENT, Subject::Node(self.name(same)), detail).at(self.position(same)));
+            // Another node of the skin lies on this edge or triangle. One of ours that is in the way is no fault of the skin.
+            let (reason, subject) = match self.name(same) {
+                NONE => (NOT_RECOVERED, Subject::Node(self.name(close))),
+                name => (SKIN_CROSSES, Subject::Node(name)),
+            };
+            let detail = String::from("a new node on the skin would be in the place of another node");
+            return Err(Fault::new(reason, subject, detail).at(self.position(same)));
         }
         if !self.tets.dig(node, tet) {
             let detail = String::from("a new node on the skin lies on another part of it, or almost");
