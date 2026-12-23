@@ -1,3 +1,6 @@
 # Each crate, then the crates of ours that it names. Every crate may also use core and std.
 # A crate comes after those it depends on, so this order is the order of the layers.
 exact
+fault
+arena
+mesh_core exact fault

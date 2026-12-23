@@ -6,7 +6,7 @@ use core::marker::Model;
 pub const LIMIT: i64 = 1 << 40;
 
 /// A point whose coordinates are integers from `-LIMIT` to `LIMIT`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Point {
     x: i64,
     y: i64,

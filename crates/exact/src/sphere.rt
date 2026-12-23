@@ -17,8 +17,8 @@ fn square(a: Arrow) -> i128
 }
 
 /// 1 if `e` is inside the sphere through `a`, `b`, `c` and `d`, 0 if it is on the sphere, and -1 if it is outside, for
-/// a tetrahedron of positive volume. A negative one reverses the sign. If the four lie in one plane, this is the
-/// limit of that: a side of the plane, or of the circle through them if `e` is in the plane too... then it is 0.
+/// a tetrahedron of positive volume. A negative one reverses the sign, and for four points in one plane the sign has
+/// no such meaning.
 pub fn in_sphere(a: Point, b: Point, c: Point, d: Point, e: Point) -> i32
     ensures { result ≡ specs.sign (specs.in_sphere a b c d e) }
 {

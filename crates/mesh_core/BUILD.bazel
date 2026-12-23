@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Proved memory-safe. It has no contracts.
+rattle_library(
+    name = "mesh_core",
+    # Its table of faces is made of slices, whose layout is core's.
+    const_eval = True,
+    deps = [
+        "//crates/exact",
+        "//crates/fault",
+        "@rattle//library/std",
+    ],
+)
