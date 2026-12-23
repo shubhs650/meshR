@@ -1,4 +1,4 @@
-//! crates: arena exact fault geom_api geom_analytic size_field mesh_core skin mesh_line mesh_surface survey mesh_tet optimise pipeline samples io tet_rules meshcheck
+//! crates: arena exact fault geom_api geom_analytic size_field mesh_core skin mesh_line mesh_surface survey mesh_tet optimise high_order fit pipeline samples io tet_rules meshcheck
 //! build: release
 //! Models go in, and meshes come out that the checker accepts, or a refusal with a name.
 use fault::{BAD_REQUEST, NOT_SUPPORTED};
@@ -60,12 +60,12 @@ fn refusals() {
     let mut model = Model::new();
     let shell = model.tube("shell", Place::HOME, 1.0, 1.001, 3.0).unwrap();
     model.add_body("shell", shell);
-    let clock = std::time::Instant::now();
     let Err(fault) = mesh_solids(&model, &Request { limit: 1_000_000, ..Request::new(0.1) }) else { panic!("no refusal") };
     assert_eq!(fault.reason, TOO_MANY);
     let at = fault.place.unwrap();
     assert!(((at[0] * at[0] + at[1] * at[1]).sqrt() - 1.0).abs() < 0.002);
-    assert!(clock.elapsed().as_secs_f64() < 2.0);
+    // Before meshing, since the count is an estimate
+    assert!(fault.detail.starts_with("about "), "{}", fault);
 
     let Err(fault) = mesh_solids(&Model::new(), &Request::new(0.1)) else { panic!("no refusal") };
     assert_eq!(fault.reason, BAD_REQUEST);

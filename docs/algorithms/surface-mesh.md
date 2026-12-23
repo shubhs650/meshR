@@ -47,6 +47,10 @@ boundary, those middles would creep towards a long segment until rounding turns 
 A sphere has no boundary to start from. So once nothing can go on, each large triangle that is left gets a node at the wanted
 distance from one of its corners, and it goes on from there.
 
+**Tips.** Triangles of even shape go around a sharp cone's tip in threes, with sides that turn by 120 degrees however small they are.
+Second-order elements can't follow that. So a tip starts with a ring of 8 nodes around it, as far away as makes them the wanted size
+apart, and no node goes inside of it or moves in it.
+
 ## 3. Better triangles
 
 A few rounds of: move each node towards the centre of the triangles around it, weighted by the density of nodes that the

@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
+use std::ops::Range;
 
 use arena::Id;
 use fault::Fault;
@@ -35,6 +36,10 @@ pub(crate) struct Patch {
     /// How often a triangle has changed
     age: Vec<u32>,
     dead: Vec<u32>,
+    /// The nodes of tips with rings of nodes around them, and the distance of those
+    tips: Vec<(u32, f64)>,
+    /// The nodes of those rings, which stay
+    rings: Range<u32>,
 }
 
 /// The least cosine between a triangle's normal and the surface's at a corner: 60 degrees
@@ -54,6 +59,9 @@ const ROOM: f64 = 0.6;
 
 /// The quality of a triangle that rounding could turn over
 const FLAT: f64 = 1e-6;
+
+/// How many triangles meet at a tip
+const AT_TIP: usize = 8;
 
 /// How many rounds of moving nodes there are
 const ROUNDS: usize = 8;
@@ -92,7 +100,7 @@ impl Patch {
             }
         }
         let age = vec![0; cells.len()];
-        let mut patch = Patch { face, nodes, cells, across, some, age, dead: Vec::new() };
+        let mut patch = Patch { face, nodes, cells, across, some, age, dead: Vec::new(), tips: Vec::new(), rings: 0..0 };
         for (cell, fixed) in fixed.iter().enumerate() {
             for k in 0..3 {
                 if fixed[k] {
@@ -310,7 +318,40 @@ impl Patch {
     }
 
     fn is_done(&self, cell: u32) -> bool {
-        self.ratio(cell) <= RADIUS
+        self.ratio(cell) <= RADIUS || self.tips.iter().any(|&(tip, _)| self.cells[cell as usize].contains(&tip))
+    }
+
+    /// Puts a ring of nodes around each tip, and keeps others out. Triangles of even shape would go around it in threes, with sides
+    /// that turn by 120 degrees, however small they are.
+    fn ring_tips(&mut self, geometry: &dyn Geometry, sizes: &dyn Sizes) -> Result<(), Fault> {
+        let (mut open, mut ring) = (Vec::new(), Vec::new());
+        let ranges = geometry.face_range(self.face);
+        let (first, face) = (self.nodes.len() as u32, self.face);
+        for tip in 0..first {
+            let Node { at: end, normal: None, uv: [u, v], size, .. } = self.nodes[tip as usize] else { continue };
+            let Some(period) = ranges[0].period else { continue };
+            let far = if (v - ranges[1].low).abs() < (v - ranges[1].high).abs() { ranges[1].high } else { ranges[1].low };
+            let place = |k: usize, part: f64| [u + period * k as f64 / AT_TIP as f64, v + part * (far - v)];
+            let point = |uv: [f64; 2]| geometry.on_face(face, uv).point;
+            // Where neighbours in the ring are as far apart as wanted, but not past the middle of the face
+            let (mut low, mut high) = (0.0, 0.4);
+            for _ in 0..40 {
+                let part = (low + high) / 2.0;
+                if distance(point(place(0, part)), point(place(1, part))) < size { low = part } else { high = part }
+            }
+            for k in 0..AT_TIP {
+                let on = geometry.project_to_face(self.face, point(place(k, high)));
+                let Some(near) = self.walk(self.some[tip as usize], on.point) else { continue };
+                let size = self.size_at(geometry, sizes, on.uv)?;
+                let normal = Some(geometry.on_face(self.face, on.uv).normal);
+                if self.is_free(near, on.point, 0.3 * size) {
+                    self.insert(near, Node { at: on.point, normal, uv: on.uv, size, number: None }, &mut open, &mut ring);
+                }
+            }
+            self.tips.push((tip, distance(point(place(0, high)), end)));
+        }
+        self.rings = first..self.nodes.len() as u32;
+        Ok(())
     }
 
     /// Walks from a triangle to the one that has a point nearby. None if the boundary is in the way.
@@ -401,6 +442,7 @@ impl Patch {
             self.nodes[node].size = self.size_at(geometry, sizes, self.nodes[node].uv)?;
         }
         self.settle_all();
+        self.ring_tips(geometry, sizes)?;
         let mut heap = BinaryHeap::new();
         for cell in 0..self.cells.len() as u32 {
             self.wait(cell, &mut heap);
@@ -467,7 +509,8 @@ impl Patch {
                 self.across[cell as usize][k] != NONE || doubled > 0.5 * room * distance(a, b)
             })
         };
-        is_free(cell) && self.across[cell as usize].iter().all(|&code| code == NONE || is_free(code / 4))
+        let is_far = |&(tip, reach): &(u32, f64)| distance(self.nodes[tip as usize].at, point) > 1.1 * reach;
+        self.tips.iter().all(is_far) && is_free(cell) && self.across[cell as usize].iter().all(|&code| code == NONE || is_free(code / 4))
     }
 
     /// A node at the wanted distance from a corner of a large triangle, towards the middle of the side there
@@ -558,6 +601,11 @@ impl Patch {
         Ok(Some((Node { at: on.point, normal, uv: on.uv, size, number: None }, cell)))
     }
 
+    /// Whether the node is still there, isn't on an edge and isn't next to a tip
+    fn may_move(&self, node: u32) -> bool {
+        self.nodes[node as usize].number.is_none() && self.some[node as usize] != NONE && !self.rings.contains(&node)
+    }
+
     /// Moves nodes, flips, and takes away those that are in the way.
     pub fn improve(&mut self, geometry: &dyn Geometry, sizes: &dyn Sizes) -> Result<(), Fault> {
         let (mut ring, mut open) = (Vec::new(), Vec::new());
@@ -566,7 +614,7 @@ impl Patch {
                 self.thin_out(&mut ring);
             }
             for node in 0..self.nodes.len() as u32 {
-                if self.nodes[node as usize].number.is_some() || self.some[node as usize] == NONE {
+                if !self.may_move(node) {
                     continue;
                 }
                 self.around(node, &mut ring);
@@ -628,7 +676,7 @@ impl Patch {
     /// Takes away nodes with three or four neighbours, and those much closer to another than wanted, if that helps.
     fn thin_out(&mut self, ring: &mut Vec<(u32, usize)>) {
         for node in 0..self.nodes.len() as u32 {
-            if self.nodes[node as usize].number.is_some() || self.some[node as usize] == NONE {
+            if !self.may_move(node) {
                 continue;
             }
             self.around(node, ring);

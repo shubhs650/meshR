@@ -107,7 +107,7 @@ fn add_facets(mesh: &mut Mesh, face: &dyn Fn([[f64; 3]; 3]) -> u32) {
 /// Adds what the geometry says of volumes and areas, and what flat facets make of them.
 fn add_measures(mesh: &mut Mesh, model: &dyn Geometry) {
     let skin = skin_of(mesh, model);
-    mesh.measures = skin.measures(model, &skin.middles(model).unwrap());
+    mesh.measures = skin.measures(model, &skin.middles(model).unwrap(), false);
 }
 
 /// The face whose surface lies closest to all three corners.

@@ -29,3 +29,10 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 12. **Tests carry a second opinion.** `meshcheck_random_test` judges random meshes by pairwise clipping in fractions,
     written apart from the checker. `tests/exact_fuzz.py` does the same for signs with Python's integers.
 13. **No code of others**, and no benchmark files in the repository. They are fetched by script and used locally.
+14. **The file states the difference, not only an allowance.** A mesh of flat elements has less volume than a round body, and the engine
+    says by how much, by Richardson's extrapolation. This settles 10.
+15. **Second-order meshes are shown valid on their whole surface**, not only in each element. Elements that are each valid can still
+    cross a neighbour's curved face in a thin wall, or a facet can fold over an edge.
+16. **The surface nodes of second-order meshes never move.** If an element would fold, only middle nodes inside give way, and else the
+    mesh is refused. A straight edge in place of a curved one would be a silent loss of accuracy.
+17. **A side may turn by at most 60 degrees**, and 30 is the default. Beyond that, neither differences nor curved elements are reliable.

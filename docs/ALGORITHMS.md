@@ -12,6 +12,7 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Sizes that a model needs | [sizes.md](algorithms/sizes.md) | `crates/{survey,size_field,mesh_line}` | see the note |
 | Triangles on trimmed faces | [surface-mesh.md](algorithms/surface-mesh.md) | `crates/mesh_surface` | see the note |
 | What flat elements make of volumes and areas | [measures.md](algorithms/measures.md) | `crates/skin/src/middles.rs` | Richardson 1910 |
+| Curved tetrahedra, for the checker and the engine | [curved-tets.md](algorithms/curved-tets.md) | `crates/meshcheck/src/{curved,apart}.rs`, `crates/high_order` | George and Borouchaki 2012; Johnen, Remacle and Geuzaine 2013; Gilbert, Johnson and Keerthi 1988 |
 | Tetrahedra inside a skin | [tet-mesh.md](algorithms/tet-mesh.md) | `crates/mesh_tet` | Bowyer 1981; Watson 1981; George, Hecht and Saltel 1991; Shewchuk 1998 |
 | Better tetrahedra | [optimise.md](algorithms/optimise.md) | `crates/optimise` | Freitag and Ollivier-Gooch 1997; Shewchuk 2002; Klingner and Shewchuk 2007 |
 | Six tetrahedra in each cube, for test meshes | the comments in the code | `crates/samples/src/lib.rs` | Kuhn 1960 |

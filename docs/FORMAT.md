@@ -33,6 +33,7 @@ end
 
 The parts come in this order, and each is there even if it is empty, except for `elements`.
 
-A second-order mesh has facets with corners only. Its middle nodes are those of the elements.
+A second-order mesh has facets with corners only. Its middle nodes are those of the elements. Its elements follow the true surface,
+so its DIFFERENCE is 0.
 
 Version 1 had no DIFFERENCE. Nothing reads it any more.

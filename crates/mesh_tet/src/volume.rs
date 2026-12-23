@@ -72,7 +72,7 @@ impl Volume {
                 return Err(Fault::new(SKIN_FOLDS, Subject::Face(triangle.face.number()), detail).at(middle));
             }
         }
-        mesh.measures = self.skin.measures(geometry, &self.skin.middles(geometry)?);
+        mesh.measures = self.skin.measures(geometry, &self.skin.middles(geometry)?, false);
         Ok(mesh)
     }
 }

@@ -91,3 +91,40 @@ straight version.
 - **Areas** are integrated numerically, with 64 points for each facet. That is accurate to a hundred-thousandth, unless a facet is nearly
   creased. Volumes are exact.
 - Elements that are good and fail a sufficient test. They are refused, with their place.
+
+## The engine
+
+1. Mesh with straight elements, on a grid with steps four times as long (`Frame::for_curves`), so that the control points fit.
+2. Put a node in the middle of each edge: for an edge of the skin on the true curve or surface (`skin::Middles`, as for
+   [measures.md](measures.md)), and else halfway.
+3. Where an element's least sum is below 0.4 of what a straight one has, move its middle nodes inside. The sums change evenly with
+   the place of one node, so the best place for it is a small linear problem: go uphill, as [optimise.md](optimise.md) does. Nodes on
+   the skin never move.
+4. Compute the 20 sums in integers. If one isn't positive, refuse the mesh as `curved-element-folds`, with the place.
+5. `fit::check` measures the distance of all nodes of the skin, corners and middles, from their CAD faces. More than rounding is
+   refused as `node-off-surface`.
+
+`programs/curve_shapes.rs` runs this and the checker on the 12 sample shapes. On 2026-12-23, for sides of 0.3, 0.5, 0.8 and 10:
+
+| Turn along a side | Accepted | Refused |
+|---|---|---|
+| 30 degrees, the default | 48 of 48 | |
+| 45 degrees | 48 of 48 | |
+| 60 degrees | 45 of 48 | the ring, 3 times |
+
+Without step 3, three meshes of the flange with bolt holes are refused as well, at 45 degrees. Moving corners inside, too, and splitting
+faces or elements with two sides on a smooth surface were tried: they changed nothing or made it worse, so they are gone.
+
+A cone's tip needs many triangles around it. With three, the middles of the sides leave the tip in directions so close to one plane
+that an element there folds. [surface-mesh.md](surface-mesh.md) says how the tip gets eight.
+
+## Sources
+
+- P. L. George and H. Borouchaki, "Construction of tetrahedral meshes of degree two", International Journal for Numerical Methods in
+  Engineering, 2012. [doi:10.1002/nme.3364](https://doi.org/10.1002/nme.3364)
+- A. Johnen, J.-F. Remacle and C. Geuzaine, "Geometrical validity of curvilinear finite elements", Journal of Computational Physics 233,
+  359-372, 2013. [doi:10.1016/j.jcp.2012.08.051](https://doi.org/10.1016/j.jcp.2012.08.051). Its preprint was read for the 20 sums.
+- E. G. Gilbert, D. W. Johnson and S. S. Keerthi, "A fast procedure for computing the distance between complex objects in
+  three-dimensional space", IEEE Journal of Robotics and Automation, 1988. [IEEE](https://ieeexplore.ieee.org/document/2083)
+
+The records were looked up on 2026-12-23. The tests for two facets are our own.

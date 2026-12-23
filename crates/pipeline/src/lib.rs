@@ -5,6 +5,7 @@
 use std::time::Instant;
 
 use fault::{BAD_REQUEST, Fault, NOT_SUPPORTED, Subject};
+use fit::Furthest;
 use geom_api::{BodyKind, Geometry};
 use mesh_core::{Frame, Mesh};
 use mesh_tet::{Options, Recovery, TOO_MANY, Volume};
@@ -12,10 +13,18 @@ use optimise::Goals;
 use skin::Skin;
 use survey::{Thinnest, Wishes};
 
+/// Straight edges, or a node in the middle of each on the true curve or surface
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    First,
+    Second,
+}
+
 /// What to make
 #[derive(Clone, Debug)]
 pub struct Request {
     pub wishes: Wishes,
+    pub order: Order,
     /// The most elements that the mesh may have
     pub limit: usize,
 }
@@ -23,7 +32,7 @@ pub struct Request {
 impl Request {
     /// Elements up to this size, with the defaults for all else
     pub fn new(size: f64) -> Request {
-        Request { wishes: Wishes::new(size), limit: Options::default().limit }
+        Request { wishes: Wishes::new(size), order: Order::First, limit: Options::default().limit }
     }
 }
 
@@ -36,12 +45,19 @@ pub struct Made {
     pub thinnest: Option<Thinnest>,
     pub recovery: Recovery,
     pub improved: optimise::Outcome,
+    /// For elements of second order
+    pub curved: Option<high_order::Outcome>,
+    /// The surface node that is furthest from its CAD face
+    pub furthest: Option<Furthest>,
     /// Each step's name and time in seconds
     pub steps: Vec<(&'static str, f64)>,
 }
 
 /// An estimate is right within this factor, so only one that is further above the limit is refused before meshing.
 const SURELY: f64 = 2.0;
+
+/// How far a surface node may be from its face, as a part of the model's size, beside rounding to the grid
+const CLOSE: f64 = 1e-9;
 
 /// Meshes every body of the model with tetrahedra. The same model and request give the same mesh.
 pub fn mesh_solids(geometry: &dyn Geometry, request: &Request) -> Result<Made, Fault> {
@@ -66,7 +82,11 @@ pub fn mesh_solids(geometry: &dyn Geometry, request: &Request) -> Result<Made, F
     }
     done("sizes");
     let [low, high] = geometry.bounds();
-    let mut skin = Skin::new(Frame::around(low, high)?);
+    let frame = match request.order {
+        Order::First => Frame::around(low, high)?,
+        Order::Second => Frame::for_curves(low, high)?,
+    };
+    let mut skin = Skin::new(frame);
     mesh_line::mesh_edges(geometry, &sizes, &mut skin)?;
     mesh_surface::mesh_faces(geometry, &sizes, &mut skin)?;
     done("surfaces");
@@ -74,10 +94,18 @@ pub fn mesh_solids(geometry: &dyn Geometry, request: &Request) -> Result<Made, F
     done("volumes");
     let improved = optimise::optimise(&mut volume, Goals::default());
     done("quality");
-    let mesh = volume.into_mesh(geometry)?;
-    done("measures");
+    let (mesh, curved) = match request.order {
+        Order::First => (volume.into_mesh(geometry)?, None),
+        Order::Second => {
+            let (mesh, outcome) = high_order::second_order(geometry, &volume)?;
+            (mesh, Some(outcome))
+        }
+    };
+    done("elements");
+    let furthest = fit::check(geometry, &mesh, CLOSE * geom_api::vector::distance(low, high) + 2.0 * mesh.frame.step())?;
+    done("fit");
     let recovery = volume.recovery.clone();
-    Ok(Made { mesh, volume, estimate: sizes.estimate, thinnest: sizes.thinnest, recovery, improved, steps })
+    Ok(Made { mesh, volume, estimate: sizes.estimate, thinnest: sizes.thinnest, recovery, improved, curved, furthest, steps })
 }
 
 /// Refused before any time is spent, with what would help

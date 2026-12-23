@@ -13,6 +13,11 @@ use crate::Skin;
 pub struct Middles(HashMap<[u32; 2], Vector>);
 
 impl Middles {
+    /// None for two nodes that no side of a triangle has
+    pub fn find(&self, a: u32, b: u32) -> Option<Vector> {
+        self.0.get(&[a.min(b), a.max(b)]).copied()
+    }
+
     /// The side has to be one of a triangle.
     pub fn get(&self, a: u32, b: u32) -> Vector {
         self.0[&[a.min(b), a.max(b)]]
@@ -42,7 +47,14 @@ fn six(b: Vector, c: Vector, d: Vector) -> f64 {
     dot(cross(b, c), d)
 }
 
-fn missing([a, b, c]: [Vector; 3], [ab, bc, ca]: [Vector; 3]) -> Missing {
+/// The centre of the curved triangle through the middles
+fn centre(corners: [Vector; 3], middles: [Vector; 3]) -> Vector {
+    let sum = |all: [Vector; 3]| add(add(all[0], all[1]), all[2]);
+    add(scale(sum(middles), 4.0 / 9.0), scale(sum(corners), -1.0 / 9.0))
+}
+
+/// `off` is how far the centre is from the true surface.
+fn missing([a, b, c]: [Vector; 3], [ab, bc, ca]: [Vector; 3], off: f64) -> Missing {
     let whole = cross(sub(b, a), sub(c, a));
     // Beside a curved edge, a part of a flat triangle may lie turned over, and then it takes away.
     let doubled = |p: Vector, q: Vector, r: Vector| {
@@ -60,7 +72,16 @@ fn missing([a, b, c]: [Vector; 3], [ab, bc, ca]: [Vector; 3]) -> Missing {
     let doubt = DOUBT[0] + DOUBT[1] * turn.powi(2) + DOUBT[2] * turn.powi(4);
     // Halving a side leaves a quarter of what was missing.
     let (volume, area) = (4.0 / 3.0 * volume, 4.0 / 3.0 * area);
-    Missing { volume, area, volume_doubt: doubt * volume.abs(), area_doubt: doubt * area.abs() }
+    // Where the surface inside isn't what the sides promise, as beside the tip of a cone. The bubble that has height 1 in the centre
+    // and is 0 at the sides holds 0.45 times the triangle's area.
+    let bulge = length(sub(centre([a, b, c], [ab, bc, ca]), scale(add(add(a, b), c), 1.0 / 3.0)));
+    let part = if bulge > 0.0 { off / bulge } else { 0.0 };
+    Missing {
+        volume,
+        area,
+        volume_doubt: doubt * volume.abs() + 0.5 * off * length(whole) / 2.0,
+        area_doubt: (doubt + part * (2.0 + part)) * area.abs(),
+    }
 }
 
 impl Skin {
@@ -81,13 +102,18 @@ impl Skin {
         Ok(Middles(middles))
     }
 
-    /// What the geometry says of volumes and areas, and how much those of the flat triangles should differ from it
-    pub fn measures(&self, geometry: &dyn Geometry, middles: &Middles) -> Vec<Measure> {
+    /// What the geometry says of volumes and areas, and how much those of the flat triangles should differ from it. Curved triangles
+    /// through the middles should not differ, and are as sure as the extrapolation, which does the same.
+    pub fn measures(&self, geometry: &dyn Geometry, middles: &Middles, is_curved: bool) -> Vec<Measure> {
+        let differs = |by: f64| if is_curved { 0.0 } else { by };
         let topology = geometry.topology();
         let mut faces = vec![Missing::default(); topology.faces.len()];
         for triangle in &self.triangles {
             let [a, b, c] = triangle.nodes;
-            let more = missing(triangle.nodes.map(|node| self.position(node)), [middles.get(a, b), middles.get(b, c), middles.get(c, a)]);
+            let corners = triangle.nodes.map(|node| self.position(node));
+            let sides = [middles.get(a, b), middles.get(b, c), middles.get(c, a)];
+            let off = geometry.project_to_face(triangle.face, centre(corners, sides)).distance;
+            let more = missing(corners, sides, off);
             let sum = &mut faces[triangle.face.index()];
             sum.volume += more.volume;
             sum.area += more.area;
@@ -106,7 +132,7 @@ impl Skin {
                     allowance += faces[face.index()].volume_doubt + self.snapped * geometry.area(face).value;
                 }
             }
-            measures.push(Measure { entity: Entity::Body(body.number()), value: volume.value, difference, allowance });
+            measures.push(Measure { entity: Entity::Body(body.number()), value: volume.value, difference: differs(difference), allowance });
         }
         for face in topology.faces.ids() {
             let (area, missing) = (geometry.area(face), faces[face.index()]);
@@ -114,7 +140,7 @@ impl Skin {
             let around: f64 =
                 topology.faces[face].loops.iter().flat_map(|ring| ring.edges.iter()).map(|step| geometry.length(step.edge).value).sum();
             let allowance = ROUNDING * area.value + area.error + missing.area_doubt + self.snapped * around;
-            measures.push(Measure { entity: Entity::Face(face.number()), value: area.value, difference: -missing.area, allowance });
+            measures.push(Measure { entity: Entity::Face(face.number()), value: area.value, difference: differs(-missing.area), allowance });
         }
         measures
     }

@@ -19,18 +19,24 @@ triangles, and X4 that of the four times as many. Halving the sides leaves a qua
 
 ## How sure that is
 
-`programs/measure_doubt.rs` compares the difference with what the checker finds, for the 12 sample shapes. The worst error, as a
-part of the difference, on 2026-12-23:
+The allowance of each triangle is a part of what it adds, summed without signs: `0.01 + 0.1 a^2 + 0.05 a^4` for a side that turns by
+`a` radians. Theory gives an error of the square of the turn over 80 for a circle.
 
-| Turn along a side | Cylinders, cones, tori | Ball |
-|---|---|---|
-| 10 degrees | 0.0013 | 0.0017 |
-| 30 degrees | 0.010 | 0.015 |
-| 60 degrees | 0.025 | 0.107 |
+Where the surface isn't smooth, as at a cone's tip, the middles of the sides promise too little. So the program also measures how far
+the centre of the curved triangle is from the true surface, and allows half of that times the triangle's area, and the same part of the
+area that is missing. Rounding to the grid adds its distance times the area or the length around.
 
-Theory gives the square of the turn over 80 for a circle. The allowance is `0.01 + 0.1 a^2 + 0.05 a^4` of what each triangle adds,
-summed without signs, for a turn of `a` radians. That is about three times the worst error above. Rounding to the grid adds its
-distance times the area or the length around.
+`programs/measure_doubt.rs` compares the difference with what the checker finds, for the 12 sample shapes. The worst error of any
+volume or area, as a part of what is allowed, on 2026-12-23:
+
+| Turn along a side | Balls | The cone with its tip | The other nine |
+|---|---|---|---|
+| 10 degrees | 0.12 | 0.40 | 0.03 |
+| 30 degrees | 0.28 | 0.19 | 0.11 |
+| 60 degrees | 0.28 | 0.20 | 0.16 |
+
+Second-order elements follow the true surface, up to less than all of the above. Their file says 0 for the difference, and has the
+same allowance.
 
 The tube with walls of 0.1 for a radius of 1 may be off by 0.6% of its volume, where the first version of the checker's file
 allowed 187% for a wall of 1%.
