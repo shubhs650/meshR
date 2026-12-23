@@ -8,6 +8,8 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Filter for `in_sphere` | [filter.md](algorithms/filter.md) | `crates/exact/src/filter.rt` | Shewchuk 1997; Devillers and Pion 2003; Fortune and Van Wyk 1993 |
 | Ties | below | `crates/exact/src/sphere.rt` | Devillers and Teillaud 2011 |
 | Check of tetrahedral meshes | [tet-check.md](algorithms/tet-check.md) | `crates/meshcheck`, `crates/tet_rules` | our own argument |
+| Tetrahedra inside a skin | [tet-mesh.md](algorithms/tet-mesh.md) | `crates/mesh_tet` | Bowyer 1981; Watson 1981; George, Hecht and Saltel 1991; Shewchuk 1998 |
+| Better tetrahedra | [optimise.md](algorithms/optimise.md) | `crates/optimise` | Freitag and Ollivier-Gooch 1997; Shewchuk 2002; Klingner and Shewchuk 2007 |
 | Six tetrahedra in each cube, for test meshes | the comments in the code | `crates/samples/src/lib.rs` | Kuhn 1960 |
 
 ## Bounds of the integer tests

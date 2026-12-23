@@ -6,7 +6,7 @@
 |---|---|---|
 | `exact` | functionally proved | Each test returns the sign of the integer expression in `specs/Tests.antt`, for all points on the grid, always ends, and never overflows. The filter never changes an answer. With distinct ranks, `in_sphere_moved` isn't 0 unless a, b, c, d are flat. |
 | `tet_rules` | functionally proved | `all_positive` says yes exactly if every element has four nodes in the list and positive volume. If `fit_together` says yes, no two element faces are the same oriented triangle, each one has its reverse in another element or is an outer facet, and each outer facet is listed once and has an element behind it and none in front (`specs/Mesh.antt`). |
-| `fault`, `arena`, `mesh_core`, `geom_api`, `geom_analytic`, `io`, `meshcheck` | memory-safe | No access out of bounds, no use of freed memory. Nothing about results. |
+| `fault`, `arena`, `mesh_core`, `geom_api`, `geom_analytic`, `io`, `meshcheck`, `mesh_tet`, `optimise` | memory-safe | No access out of bounds, no use of freed memory. Nothing about results. |
 | `samples`, programs and tests | unproved | Only tests use them. |
 
 A label says what `tools/rt prove` establishes about the source. `tools/rt build` compiles the same source without checking

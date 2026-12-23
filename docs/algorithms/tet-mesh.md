@@ -9,25 +9,43 @@ Code: `crates/mesh_tet`. Input: a `skin::Skin` that is closed around each body, 
    most half of the grid, so all other nodes are inside.
 2. **Delaunay.** The skin's nodes are inserted one at a time (Bowyer 1981, Watson 1981). A walk through the neighbours finds
    the tetrahedron that holds the node (Devillers, Pion, Teillaud 2002). All tetrahedra whose sphere holds it, found by
-   going on from there, are replaced by new ones between the node and the hole's border. `in_sphere_moved` decides, with
-   the node's number as its rank, so there are no ties, the hole is always star-shaped, and the result doesn't depend on
-   the order of insertion. The order is a biased random one with a space-filling curve in each round (Amenta, Choi, Rote
-   2003), which only makes it fast.
-3. **Edges.** Each edge of a skin triangle has to be an edge of the tetrahedra. A missing one is crossed by faces and edges
-   of tetrahedra. Flips take these away: a face goes by turning two tetrahedra into three, and an edge by filling the ring
-   of tetrahedra around it anew without it (George, Hecht, Saltel 1991). A flip counts only if fewer faces cross
-   afterwards. If none helps, the skin gets a new node on the true curve or surface in the middle of the edge, and its
-   two halves are looked for instead.
-4. **Triangles.** With its three edges there, a triangle is missing only if edges pass through it. These go in the same
+   going on from there, are replaced by new ones between the node and the hole's border. The order is a biased random one
+   with a space-filling curve in each round (Amenta, Choi, Rote 2003), which only makes it fast.
+3. **Ties.** `in_sphere_moved` decides, so there are none, and the result doesn't depend on the order of insertion. A node's
+   rank is a one-to-one scramble of its number. With the number itself, a lattice numbered in rows gets the same diagonal in
+   all squares of a wall. If the skin has the other one, all of them are missing (2,281 edges instead of 1,211 for a cube of
+   20 by 20 by 20), and what recovery made of that had flat elements that `optimise` couldn't mend. The box's corners keep
+   the lowest ranks in their order, as its first five tetrahedra are Delaunay only for that.
+4. **Edges.** Each edge of a skin triangle has to be an edge of the tetrahedra. A missing one is crossed by faces and edges
+   of tetrahedra. In this order, until it is there:
+   - Flips: a face goes by turning two tetrahedra into three, and an edge by filling the ring of tetrahedra around it anew
+     without it (George, Hecht, Saltel 1991). A flip counts if fewer faces cross afterwards, and up to 20 may only keep
+     the number.
+   - A node on either side of the edge, 0.6, 0.3 or 0.15 of its length away, where a good mesh would have one anyway. This
+     takes away the long elements that lie flat on the skin. Once for each edge.
+   - Where a single edge is in the way, both sides are filled anew, each with a node inside if there is no other way.
+   - A split: a new node on the true curve or surface in the middle of the edge, whose halves are looked for instead. All
+     skin triangles and segments at the edge are split along. If one of our own nodes is in that very place, it becomes the
+     skin's.
+5. **Triangles.** With its three edges there, a triangle is missing only if edges pass through it. These go in the same
    way, and if that fails, the triangle's longest edge is split.
-5. **Limit.** After more splits than a tenth of the skin's nodes and 1000, it is `boundary-not-recovered`, with the place.
 6. **Material.** Skin triangles are walls. Each side of a wall says which body is there, from `Topology::sides`. All that
    connects without passing a wall gets the same answer from all of its walls, and what holds a corner of the box is
-   outside. Anything else is a fault: `sides-disagree` or `open-skin`. A cavity needs no special treatment. All that isn't
-   material goes.
-7. **Points inside.** The tetrahedron that is largest against the wanted size gets a node at the centre of its sphere, if
-   this centre can be seen from it without a wall between, and isn't closer to any node of the hole than 0.7 of the
-   wanted size, or to any wall than half of that. Holes stop at walls.
+   outside. Anything else is a fault. A cavity needs no special treatment. All that isn't material goes.
+7. **Points inside.** A tetrahedron waits for a node if its sphere's radius is above 0.78 of the wanted size, or above 1.6
+   of its shortest edge (Shewchuk 1998). The worst comes first. The node goes to the first of these places that has room:
+   the centre of the sphere, half-way there, the middle, over the smallest face, over the shortest edge on the skin. Room
+   means 0.7 of the wanted size (or of the radius, if that is smaller) from other nodes and 0.4 of it from walls. Next to a
+   skin that is finer than the wanted size, but not below 0.4 of it, the skin's edge counts instead, though never between
+   two nodes inside. Nodes that recovery added keep others only 0.2 away, and don't count as a reason for more.
+8. **Holes stay small.** Holes stop at walls. A hole takes only tetrahedra with a corner within 6 times the distance of the
+   nearest node. Otherwise a ball with all nodes on one sphere has holes of thousands of flat tetrahedra, and takes
+   quadratic time.
+
+A hole in tetrahedra that aren't Delaunay, after flips and within walls, may not be star-shaped as found. It shrinks
+until all new tetrahedra have positive volume. No node gets lost that way: a node loses its last tetrahedron only if the
+spheres of all around it hold the new point. The comment at `find_border` has the argument, and a test checks it over 12,600
+random flips and 7,200 insertions.
 
 `optimise` comes after that, see [optimise.md](optimise.md).
 
@@ -38,14 +56,28 @@ triangles are Delaunay on the surface. The sphere's cap below the triangle is fl
 don't matter. The same holds on the inside with a centre in the void. So a good skin needs few flips even with one element
 through a wall of 1%. Splits come where triangles are long and thin against the wall's thickness or the skin isn't Delaunay.
 
-## How it fails
+## Refusals
 
-- **Skin that crosses itself or almost does.** Its edges can't all be there, so splits go on until the limit.
-- **Small angles between faces.** Splitting one face's edge can take away an edge of the other, and so on. Flips avoid most
-  of this. Below some angle the limit is reached.
-- **New nodes on a curved surface** move the skin by the height of the triangle's arch. If something else is closer than that,
-  the skin crosses itself. The limit catches it, and the checker would.
-- **Two nodes at one place** or a node on another skin triangle: `coincident-nodes` right away, or the limit.
+| Reason | When |
+|---|---|
+| `open-skin` | an edge of the skin has only one triangle. This is looked for first |
+| `coincident-nodes` | two nodes are in one place |
+| `skin-crosses` | an edge of the skin passes through a triangle, or a node lies on one. If recovery fails for another reason, an exact search over the given skin still looks for this one, so the reason doesn't depend on the numbering |
+| `skin-too-coarse` | a split on the true surface would fold the triangles beside it |
+| `boundary-not-recovered` | more splits than 1,000 and a tenth of the skin's nodes. No test skin that is otherwise good ends here |
+| `sides-disagree` | two triangles say different things about the space between them |
+| `skin-folds` | a triangle looks away from its surface (from `into_mesh`) |
+| `bad-size` | the wanted size somewhere isn't a positive number |
+| `too-many-elements` | more than the caller's limit |
+
+## What it can't do
+
+- **Splits change the skin.** What others made of the old one, like a mesh of the neighbour, no longer fits. For good skins
+  they are rare: 21 for 84,000 nodes over the 160 meshes of `mesh_tet_test`.
+- **An edge that a surface arches away from.** A split moves the skin by the height of the arch. If something else is closer
+  than that, the skin crosses itself. So chords have to stay well below the thickness of a wall.
+- **Angles are only as good as the skin's.** The sample cylinder has four nearly flat triangles at its rim, and with them
+  elements of 1.9 to 2.8 degrees at any size.
 
 ## Data
 
@@ -65,5 +97,13 @@ reaches a result.
   [page](https://page.mi.fu-berlin.de/rote/Papers/abstract/Incremental+constructions+con+BRIO.html)
 - P. L. George, F. Hecht, E. Saltel, "Automatic mesh generator with specified boundary", Computer Methods in Applied
   Mechanics and Engineering 92, 1991. [record](https://portal.mardi4nfdi.de/wiki/Publication:1191976)
+
+- S. Rebay, "Efficient Unstructured Mesh Generation by Means of Delaunay Triangulation and Bowyer-Watson Algorithm", Journal
+  of Computational Physics 106, 1993, for points placed by the size. [OSTI](https://www.osti.gov/biblio/5152158)
+- J. R. Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Symposium on Computational Geometry 1998, for the ratio
+  of radius to shortest edge. [paper](https://www.cs.jhu.edu/~misha/Spring20/Shewchuk98.pdf)
+- The space-filling curve is Hilbert's. [Wikipedia](https://en.wikipedia.org/wiki/Hilbert_curve) describes it. The code's
+  way of undoing turns from the top bit down is known from J. Skilling, "Programming the Hilbert curve", 2004, for which the
+  search found no record page.
 
 The records were looked up on 2026-12-23. The methods are used from general knowledge, and no code was read.
