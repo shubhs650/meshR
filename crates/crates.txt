@@ -5,9 +5,10 @@ fault
 arena
 geom_api fault arena
 geom_analytic fault arena geom_api
-size_field geom_api
+size_field arena geom_api
 mesh_core exact fault
 skin arena exact fault geom_api mesh_core
+mesh_line arena fault geom_api size_field skin
 mesh_tet arena exact fault geom_api size_field mesh_core skin
 optimise exact geom_api mesh_tet
 io exact mesh_core

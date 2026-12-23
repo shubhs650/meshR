@@ -1,0 +1,11 @@
+#!/bin/bash
+# Writes a crate's BUILD.bazel from its line in crates/crates.txt: tools/new_build_file CRATE
+set -euo pipefail
+cd "$(dirname "$0")/.."
+read -r name deps < <(grep "^$1\( \|$\)" crates/crates.txt)
+{
+    printf 'load("@rattle//bazel:rules.bzl", "rattle_library")\n\n# Proved memory-safe. It has no contracts.\n'
+    printf 'rattle_library(\n    name = "%s",\n    deps = [\n' "$name"
+    for dep in $(printf '%s\n' $deps | sort); do printf '        "//crates/%s",\n' "$dep"; done
+    printf '        "@rattle//library/std",\n    ],\n)\n'
+} >"crates/$name/BUILD.bazel"

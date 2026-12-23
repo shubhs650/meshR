@@ -4,6 +4,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 rattle_library(
     name = "size_field",
     deps = [
+        "//crates/arena",
         "//crates/geom_api",
         "@rattle//library/std",
     ],
