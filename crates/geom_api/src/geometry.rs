@@ -1,0 +1,97 @@
+//! What a backend answers about shapes.
+
+use arena::Id;
+
+use crate::topology::{Body, Edge, Face, Topology};
+use crate::vector::Vector;
+
+/// The values that a parameter takes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Range {
+    pub low: f64,
+    pub high: f64,
+    /// If the parameter comes back to the same point, by how much it grows until then
+    pub period: Option<f64>,
+}
+
+/// A point of a surface and how the surface runs there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfacePoint {
+    pub point: Vector,
+    pub du: Vector,
+    pub dv: Vector,
+    pub duu: Vector,
+    pub duv: Vector,
+    pub dvv: Vector,
+    /// Of length 1, and good even where `du × dv` is zero, as at a sphere's pole
+    pub normal: Vector,
+}
+
+/// A point of a curve and how the curve runs there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CurvePoint {
+    pub point: Vector,
+    pub first: Vector,
+    pub second: Vector,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OnSurface {
+    pub uv: [f64; 2],
+    pub point: Vector,
+    pub distance: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OnCurve {
+    pub t: f64,
+    pub point: Vector,
+    pub distance: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Where {
+    Inside,
+    Outside,
+    /// Closer to the boundary than the tolerance that was asked for
+    Boundary,
+}
+
+/// A volume, an area or a length, and by how much it may be wrong.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Extent {
+    pub value: f64,
+    pub error: f64,
+}
+
+pub trait Geometry {
+    fn topology(&self) -> &Topology;
+
+    /// A box around the whole model. It may be a little too large.
+    fn bounds(&self) -> [Vector; 2];
+
+    /// The ranges of u and v that hold the whole face. The loops may leave some of that out.
+    fn face_range(&self, face: Id<Face>) -> [Range; 2];
+
+    /// The parameters may be outside of the face's range, but not of the surface's.
+    fn on_face(&self, face: Id<Face>, uv: [f64; 2]) -> SurfacePoint;
+
+    /// The nearest point of the face's surface, whose loops this ignores. A periodic parameter is in its range.
+    fn project_to_face(&self, face: Id<Face>, point: Vector) -> OnSurface;
+
+    fn edge_range(&self, edge: Id<Edge>) -> Range;
+
+    fn on_edge(&self, edge: Id<Edge>, t: f64) -> CurvePoint;
+
+    /// The nearest point of the edge, ends included.
+    fn project_to_edge(&self, edge: Id<Edge>, point: Vector) -> OnCurve;
+
+    /// Where a point lies with respect to a solid.
+    fn classify(&self, body: Id<Body>, point: Vector, tolerance: f64) -> Where;
+
+    fn volume(&self, body: Id<Body>) -> Extent;
+
+    fn area(&self, face: Id<Face>) -> Extent;
+
+    fn length(&self, edge: Id<Edge>) -> Extent;
+}

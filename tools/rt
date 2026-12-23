@@ -87,6 +87,6 @@ prove)
     targets=()
     for crate in "$@"; do targets+=("//crates/$crate"); done
     [ $# -gt 0 ] || targets=(//crates/...)
-    bazel build --ui_event_filters=-info --noshow_progress "${targets[@]}" && echo "proved: ${targets[*]}" ;;
+    bazel build --ui_event_filters=-info --noshow_progress --show_result=0 "${targets[@]}" && echo "proved: ${targets[*]}" ;;
 *) echo "no command $command" >&2; exit 2 ;;
 esac

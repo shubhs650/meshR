@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Proved memory-safe. It has no contracts.
+rattle_library(
+    name = "geom_api",
+    deps = [
+        "//crates/arena",
+        "//crates/fault",
+        "@rattle//library/std",
+    ],
+)

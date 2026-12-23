@@ -4,3 +4,5 @@ exact
 fault
 arena
 mesh_core exact fault
+geom_api fault arena
+geom_analytic fault arena geom_api
