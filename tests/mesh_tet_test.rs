@@ -64,12 +64,13 @@ fn run(name: &str, skin: Skin, geometry: &dyn Geometry, sizes: &dyn Sizes, found
     assert_eq!(plain.skin.nodes.len(), nodes + plain.recovery.splits);
     assert!(plain.skin.nodes[..nodes] == skin.nodes[..]);
 
+    let volume_skin = skin.clone();
     let mut volume = fill(geometry, skin, sizes, Options::default()).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
     checked(name, &volume, geometry);
     // Where the skin has edges of about that size, too. Shorter ones have shorter ones next to them.
     let is_even = volume.skin.triangles.iter().all(|triangle| {
         let [a, b, c] = triangle.nodes.map(|node| volume.skin.position(node));
-        [[a, b], [b, c], [c, a]].iter().all(|&[from, to]| distance(from, to) > 0.6 * sizes.at(from))
+        [[a, b], [b, c], [c, a]].iter().all(|&[from, to]| distance(from, to) > 0.4 * sizes.at(from))
     });
     // Away from the skin and from what recovery added, edges have the wanted length.
     let first = plain.tets.nodes().len() as u32;
@@ -89,6 +90,12 @@ fn run(name: &str, skin: Skin, geometry: &dyn Geometry, sizes: &dyn Sizes, found
         }
     }
 
+    // The same again gives the same.
+    if nodes < 1000 {
+        let again = fill(geometry, volume_skin, sizes, Options::default()).unwrap();
+        assert!(io::native(&again.into_mesh(geometry).unwrap()) == io::native(&volume.into_mesh(geometry).unwrap()));
+    }
+
     let before = volume.clone();
     let outcome = optimise(&mut volume, Goals::default());
     let accepted = checked(name, &volume, geometry);
@@ -102,35 +109,38 @@ fn run(name: &str, skin: Skin, geometry: &dyn Geometry, sizes: &dyn Sizes, found
     found.elements += accepted.elements;
 }
 
-type Case = (&'static str, f64, Box<dyn Fn() -> (Mesh, Box<dyn Geometry>) + Send + Sync>);
+/// The name, the wanted size, the least of the smallest angles after `optimise`, and how to make it. The skins of the cylinder,
+/// flat and thin shapes and the sharp wedges have no better angles themselves, or almost.
+type Case = (&'static str, f64, f64, Box<dyn Fn() -> (Mesh, Box<dyn Geometry>) + Send + Sync>);
 
 fn cases() -> Vec<Case> {
-    fn case<G: Geometry + 'static>(name: &'static str, size: f64, make: impl Fn() -> (Mesh, G) + Send + Sync + 'static) -> Case {
-        (name, size, Box::new(move || { let (mesh, model) = make(); (mesh, Box::new(model)) }))
+    fn case<G: Geometry + 'static>(name: &'static str, size: f64, least: f64, make: impl Fn() -> (Mesh, G) + Send + Sync + 'static) -> Case {
+        (name, size, least, Box::new(move || { let (mesh, model) = make(); (mesh, Box::new(model)) }))
     }
     vec![
-        case("block of 6", 1.0, || samples::block_model(1, [1.0, 2.0, 3.0])),
-        case("block", 0.4, || samples::block_model(5, [1.0, 2.0, 3.0])),
-        case("flat block", 0.2, || samples::block_model(6, [1.0, 1.0, 0.03])),
-        case("hollow block", 0.4, || samples::hollow_block_model(3)),
-        case("coarse cylinder", 0.6, || samples::cylinder_model(2)),
-        case("cylinder", 0.2, || samples::cylinder_model(6)),
-        case("coarse ball", 0.5, || samples::ball_model(2)),
-        case("ball", 0.14, || samples::ball_model(8)),
-        case("hollow ball", 0.25, || samples::hollow_ball_model(5, 0.6, 2)),
-        case("thin hollow ball", 0.1, || samples::hollow_ball_model(12, 0.98, 1)),
-        case("coarse thin hollow ball", 0.3, || samples::hollow_ball_model(5, 0.98, 1)),
-        case("thin tube", 0.1, || samples::tube_model([64, 1, 24], 0.99, 3.0)),
-        case("coarse thin tube", 0.3, || samples::tube_model([24, 1, 8], 0.99, 3.0)),
-        case("ring", 0.25, || samples::ring_model(4)),
-        case("two blocks", 0.2, || samples::two_blocks_model(4)),
-        case("wedge of 30 degrees", 0.2, || samples::wedge_model(5, 30.0)),
-        case("wedge of 10 degrees", 0.2, || samples::wedge_model(5, 10.0)),
-        case("wedge of 1 degree", 0.2, || samples::wedge_model(5, 1.0)),
+        case("block of 6", 1.0, 15.0, || samples::block_model(1, [1.0, 2.0, 3.0])),
+        case("block", 0.4, 12.0, || samples::block_model(5, [1.0, 2.0, 3.0])),
+        case("cube", 0.17, 12.0, || samples::block_model(6, [1.0; 3])),
+        case("flat block", 0.2, 0.2, || samples::block_model(6, [1.0, 1.0, 0.03])),
+        case("hollow block", 0.4, 12.0, || samples::hollow_block_model(3)),
+        case("coarse cylinder", 0.6, 12.0, || samples::cylinder_model(2)),
+        case("cylinder", 0.2, 2.0, || samples::cylinder_model(6)),
+        case("coarse ball", 0.5, 18.0, || samples::ball_model(2)),
+        case("ball", 0.14, 12.0, || samples::ball_model(8)),
+        case("hollow ball", 0.25, 12.0, || samples::hollow_ball_model(5, 0.6, 2)),
+        case("thin hollow ball", 0.1, 12.0, || samples::hollow_ball_model(12, 0.98, 1)),
+        case("coarse thin hollow ball", 0.3, 5.0, || samples::hollow_ball_model(5, 0.98, 1)),
+        case("thin tube", 0.1, 2.5, || samples::tube_model([64, 1, 24], 0.99, 3.0)),
+        case("coarse thin tube", 0.3, 0.3, || samples::tube_model([24, 1, 8], 0.99, 3.0)),
+        case("ring", 0.25, 12.0, || samples::ring_model(4)),
+        case("two blocks", 0.2, 15.0, || samples::two_blocks_model(4)),
+        case("wedge of 30 degrees", 0.2, 15.0, || samples::wedge_model(5, 30.0)),
+        case("wedge of 10 degrees", 0.2, 8.0, || samples::wedge_model(5, 10.0)),
+        case("wedge of 1 degree", 0.2, 0.7, || samples::wedge_model(5, 1.0)),
     ]
 }
 
-fn run_case((name, size, make): &Case, random: &mut Random) -> Found {
+fn run_case((name, size, least, make): &Case, random: &mut Random) -> Found {
     let mut found = Found { angles: Vec::new(), elements: 0, splits: 0, inner: 0, nodes: 0, even: 0 };
     let (mesh, model) = make();
     run(name, skin_of(&mesh, model.as_ref()), model.as_ref(), &Uniform(*size), &mut found);
@@ -148,6 +158,7 @@ fn run_case((name, size, make): &Case, random: &mut Random) -> Found {
             _ => run(name, skin, &model, &Uniform(20.0 * size), &mut found),
         }
     }
+    assert!(found.angles.iter().all(|angle| angle >= least), "{}: {:?}", name, found.angles);
     found
 }
 

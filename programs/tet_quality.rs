@@ -1,6 +1,6 @@
 //! crates: exact fault geom_api geom_analytic size_field mesh_core skin mesh_tet optimise samples io meshcheck
 //! build: release
-//! Meshes a sample and tells time and quality: tet_quality NAME N SIZE
+//! Meshes a sample and tells time and quality: tet_quality NAME N SIZE [ANGLE [STL]], which also writes the skin
 
 use std::time::Instant;
 
@@ -58,6 +58,19 @@ fn main() {
     };
     let skin = skin_of(&mesh, model.as_ref());
     println!("{} triangles", skin.triangles.len());
+    if let Some(path) = args.get(5) {
+        let mut text = String::from("solid skin\n");
+        for triangle in &skin.triangles {
+            text.push_str("facet normal 0 0 0\nouter loop\n");
+            for node in triangle.nodes {
+                let [x, y, z] = skin.position(node);
+                text.push_str(&format!("vertex {} {} {}\n", x, y, z));
+            }
+            text.push_str("endloop\nendfacet\n");
+        }
+        text.push_str("endsolid skin\n");
+        std::fs::write(path, text).unwrap();
+    }
     let start = Instant::now();
     let volume = fill_skin(model.as_ref(), skin.clone()).unwrap_or_else(|fault| panic!("{}", fault));
     tell("skin only", &volume, start.elapsed().as_secs_f64());

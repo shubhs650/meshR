@@ -70,6 +70,10 @@ pub struct Ring {
     pub nodes: Vec<u32>,
 }
 
+fn coordinates(point: Point) -> [i64; 3] {
+    [point.x(), point.y(), point.z()]
+}
+
 impl Tets {
     /// Without any tetrahedron
     pub fn new() -> Tets {
@@ -222,6 +226,17 @@ impl Tets {
         in_sphere_moved(points, [a, b, c, d, node]) > 0
     }
 
+    #[inline]
+    fn is_within(&self, tet: u32, node: u32, reach: f64) -> bool {
+        let [x, y, z] = coordinates(self.node(node));
+        reach == f64::INFINITY
+            || self.corners[tet as usize].iter().any(|&corner| {
+                let [p, q, r] = coordinates(self.node(corner));
+                let (p, q, r) = ((p - x) as f64, (q - y) as f64, (r - z) as f64);
+                p * p + q * q + r * r <= reach * reach
+            })
+    }
+
     pub fn place_of(&self, tet: u32, node: u32) -> Option<usize> {
         self.corners[tet as usize].iter().position(|&corner| corner == node)
     }
@@ -335,6 +350,12 @@ impl Tets {
     /// is as large as the Delaunay property asks and walls allow. Changes nothing yet. False if there is no such hole.
     /// `hole` and `border` tell about it, and `fill` goes through with it.
     pub fn dig(&mut self, node: u32, tet: u32) -> bool {
+        self.dig_near(node, tet, f64::INFINITY)
+    }
+
+    /// The same, but leaves out tetrahedra without any corner within `reach`, in steps of the grid. Where many nodes are on
+    /// one sphere, flat tetrahedra between them would let the hole run all around it.
+    pub fn dig_near(&mut self, node: u32, tet: u32, reach: f64) -> bool {
         let is_inside = self.next_epoch();
         let is_tested = is_inside + 1;
         self.hole.clear();
@@ -350,7 +371,7 @@ impl Tets {
                     continue;
                 }
                 let other = other / 4;
-                if self.holds(other, node) {
+                if self.is_within(other, node, reach) && self.holds(other, node) {
                     self.marks[other as usize] = is_inside;
                     self.hole.push(other);
                 } else {

@@ -6,7 +6,7 @@ use geom_api::vector::{Vector, add, between, cross, distance, dot, length, scale
 use mesh_core::Frame;
 use size_field::Sizes;
 
-use crate::tets::{Found, Tets};
+use crate::tets::{ACROSS, Found, Tets};
 
 /// More elements than the caller allows
 pub const TOO_MANY: Reason = Reason("too-many-elements");
@@ -24,6 +24,8 @@ const APART: f64 = 0.7;
 const HEIGHT: f64 = 0.4;
 /// Tetrahedra wait in this many rows, by how much too large they are. Each row is for a factor of the square root of 2.
 const ROWS: usize = 40;
+/// Only tetrahedra with a corner this many times as far away as the nearest node make room for a new one.
+const REACH: f64 = 6.0;
 
 struct Waiting {
     tet: u32,
@@ -149,20 +151,43 @@ impl Refinement<'_> {
         }
     }
 
-    /// Adds a node at the centre of the tetrahedron's sphere, or else closer to its middle, if there is room.
+    /// A place at the right height over the middle of the tetrahedron's smallest face. A flat one next to the skin has the
+    /// centre of its sphere far away, if not outside.
+    fn over_smallest(&self, points: [Vector; 4]) -> Vector {
+        let mut best = (f64::INFINITY, points[0]);
+        for (corner, &face) in ACROSS.iter().enumerate() {
+            let [a, b, c] = face.map(|k| points[k]);
+            let normal = cross(sub(b, a), sub(c, a));
+            let area = length(normal);
+            if area < best.0 {
+                // A regular tetrahedron on a triangle of this area has this height.
+                let height = 0.877 * area.sqrt();
+                let towards = if dot(normal, sub(points[corner], a)) < 0.0 { -height } else { height };
+                let middle = scale(add(add(a, b), c), 1.0 / 3.0);
+                best = (area, add(middle, scale(normal, towards / area)));
+            }
+        }
+        best.1
+    }
+
+    /// Adds a node at the centre of the tetrahedron's sphere, or else in another place close to it, if there is room.
     fn add_near(&mut self, tets: &mut Tets, tet: u32, centre: Vector, radius: f64) -> Result<(), Fault> {
         let points = tets.corners(tet).map(|node| self.places[node as usize]);
         let middle = scale(points.iter().fold([0.0; 3], |sum, &point| add(sum, point)), 0.25);
-        for part in [1.0, 0.5, 0.0] {
-            let Some(point) = on_grid(between(middle, centre, part)) else { continue };
+        for place in [centre, between(middle, centre, 0.5), middle, self.over_smallest(points)] {
+            let Some(point) = on_grid(place) else { continue };
             let Found::Tet(home) = tets.locate(point, Some(tet), true) else { continue };
             let place = steps(point);
             let apart = self.size_at(point)?.min(radius);
-            if tets.corners(home).iter().any(|&node| distance(self.places[node as usize], place) < APART * apart) {
+            let nearest = tets
+                .corners(home)
+                .iter()
+                .fold(f64::INFINITY, |least, &node| least.min(distance(self.places[node as usize], place)));
+            if nearest < APART * apart {
                 continue;
             }
             let node = tets.add_node(point);
-            if tets.dig(node, home) && self.has_room(tets, place, apart) {
+            if tets.dig_near(node, home, REACH * nearest) && self.has_room(tets, place, apart) {
                 tets.fill(node);
                 self.note_node(point)?;
                 if tets.count() > self.limit {
