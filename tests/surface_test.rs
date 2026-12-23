@@ -1,0 +1,435 @@
+//! crates: arena fault geom_api geom_analytic size_field mesh_core skin mesh_line mesh_surface samples
+//! build: release
+//! Triangles cover each face once, on the true surface, with the wanted sizes and good angles. Random polygons on a plane, a
+//! cylinder and a torus have the area that a formula gives, or are refused.
+
+use std::collections::BTreeSet;
+use std::f64::consts::TAU;
+
+use arena::Id;
+use geom_analytic::{Bolts, Model, Nozzle, Part, Place};
+use geom_api::vector::{Vector, cross, dot, length, sub, unit};
+use geom_api::{
+    Body, BodyKind, CurvePoint, Edge, EdgeUse, Extent, Face, FaceUse, Geometry, Loop, OnCurve, OnSurface, Range, Shell,
+    SurfacePoint, Topology, Where,
+};
+use mesh_core::Frame;
+use mesh_line::mesh_edges;
+use mesh_surface::{BAD_SIZE, LOOPS_CROSS, OPEN_FACE, TOO_LONG, mesh_faces};
+use samples::Random;
+use size_field::{Field, Sizes, Source, Uniform};
+use skin::{Segment, Skin, Spot};
+
+/// Name, model, Euler's number of all its shells, and the least radius of curvature
+fn shapes(place: Place) -> Vec<(&'static str, Model, i64, f64)> {
+    let mut all = Vec::new();
+    let mut add = |name, euler, radius, build: &dyn Fn(&mut Model) -> Part| {
+        let mut model = Model::new();
+        let part = build(&mut model);
+        model.add_body(name, part);
+        all.push((name, model, euler, radius));
+    };
+    let bolts = Bolts { count: 8, circle: 1.5, radius: 0.15, first: 0.1 };
+    let nozzle = |m: &mut Model, offset, radii: [f64; 2]| {
+        let shell = m.tube("s", place, 1.0, 1.1, 4.0).unwrap();
+        let (inside, outside) = (m.face("s.inside").unwrap(), m.face("s.outside").unwrap());
+        let nozzle = Nozzle { angle: 0.3, height: 2.0, offset, inner: radii[0], outer: radii[1], length: 2.0 };
+        m.nozzle(shell, "n", inside, outside, nozzle).unwrap()
+    };
+    add("block", 2, 1e9, &|m| m.block("b", place, [1.0, 2.0, 3.0]).unwrap());
+    add("cylinder", 2, 1.0, &|m| m.cylinder("c", place, 1.0, 2.0).unwrap());
+    add("long cylinder", 2, 0.5, &|m| m.cylinder("c", place, 0.5, 40.0).unwrap());
+    add("cone", 2, 0.3, &|m| m.cone("c", place, [1.0, 0.3], 2.0).unwrap());
+    add("tip", 2, 1.0, &|m| m.cone("c", place, [1.0, 0.0], 2.0).unwrap());
+    add("ball", 2, 1.0, &|m| m.ball("b", place, 1.0).unwrap());
+    add("hollow ball", 4, 0.9, &|m| {
+        let (whole, hole) = (m.ball("b", place, 1.0).unwrap(), m.ball("h", place, 0.9).unwrap());
+        m.hollow(whole, hole).unwrap()
+    });
+    add("ring", 0, 0.6, &|m| m.ring("r", place, 2.0, 0.6).unwrap());
+    add("tube", 0, 1.0, &|m| m.tube("t", place, 1.0, 1.1, 2.0).unwrap());
+    add("flange", 2 - 2 * 9, 0.15, &|m| m.flange("f", place, 0.8, 2.0, 0.4, bolts).unwrap());
+    add("nozzle", 2 - 2 * 2, 0.4, &|m| nozzle(m, 0.0, [0.4, 0.5]));
+    add("hillside", 2 - 2 * 2, 0.2, &|m| nozzle(m, 0.5, [0.2, 0.25]));
+    all
+}
+
+fn angles(skin: &Skin, nodes: [u32; 3]) -> f64 {
+    let at = nodes.map(|node| skin.position(node));
+    (0..3)
+        .map(|k| {
+            let (u, v) = (sub(at[(k + 1) % 3], at[k]), sub(at[(k + 2) % 3], at[k]));
+            length(cross(u, v)).atan2(dot(u, v)).to_degrees()
+        })
+        .fold(180.0, f64::min)
+}
+
+fn area(skin: &Skin, nodes: [u32; 3]) -> f64 {
+    let [a, b, c] = nodes.map(|node| skin.position(node));
+    length(cross(sub(b, a), sub(c, a))) / 2.0
+}
+
+/// What holds for every skin: each face's triangles close around its loops and look along its surface, and nothing else does.
+fn check(name: &str, geometry: &dyn Geometry, skin: &Skin) {
+    let topology = geometry.topology();
+    for face in topology.faces.ids() {
+        let mut sides: Vec<[u32; 2]> = Vec::new();
+        for triangle in skin.triangles.iter().filter(|triangle| triangle.face == face) {
+            let [a, b, c] = triangle.nodes;
+            sides.extend([[a, b], [b, c], [c, a]]);
+            let at = triangle.nodes.map(|node| skin.position(node));
+            let normal = unit(cross(sub(at[1], at[0]), sub(at[2], at[0]))).expect("a triangle has an area");
+            let middle = [0, 1, 2].map(|k| (at[0][k] + at[1][k] + at[2][k]) / 3.0);
+            let on = geometry.project_to_face(face, middle);
+            let along = dot(normal, geometry.on_face(face, on.uv).normal);
+            assert!(along > 0.5, "{}: a triangle looks away: {}", name, along);
+            for (node, at) in triangle.nodes.iter().zip(at) {
+                assert!(geometry.project_to_face(face, at).distance <= 3.0 * skin.snapped + 1e-12, "{}: node {}", name, node);
+                if let Spot::Face(other, uv) = skin.spots[*node as usize] {
+                    assert!(other == face && length(sub(geometry.on_face(face, uv).point, at)) <= skin.snapped + 1e-12);
+                }
+            }
+        }
+        sides.sort_unstable();
+        assert!(sides.windows(2).all(|pair| pair[0] != pair[1]), "{}: a side is there twice", name);
+        // The sides without a partner are the loops' segments, in their direction.
+        let open: BTreeSet<[u32; 2]> = sides.iter().copied().filter(|&[a, b]| sides.binary_search(&[b, a]).is_err()).collect();
+        let mut wanted = BTreeSet::new();
+        for step in topology.faces[face].loops.iter().flat_map(|ring| ring.edges.iter()) {
+            for segment in skin.segments.iter().filter(|segment| segment.edge == step.edge) {
+                let [a, b] = segment.nodes;
+                wanted.insert(if step.is_forward { [a, b] } else { [b, a] });
+            }
+        }
+        assert_eq!(open, wanted, "{}: face {}", name, topology.faces[face].name);
+    }
+}
+
+fn euler(skin: &Skin) -> i64 {
+    // Every node has a triangle, and every side two.
+    skin.nodes.len() as i64 - 3 * skin.triangles.len() as i64 / 2 + skin.triangles.len() as i64
+}
+
+fn frame_of(geometry: &dyn Geometry) -> Frame {
+    let [low, high] = geometry.bounds();
+    Frame::around(low, high).unwrap()
+}
+
+/// Fine near a point, coarse elsewhere
+fn graded(geometry: &dyn Geometry, size: f64) -> Field {
+    let spot = geometry.on_face(geometry.topology().faces.ids().last().unwrap(), [0.1, 0.2]).point;
+    Field::new(vec![Source { point: spot, size: size / 5.0 }], 0.25, 0.0, size)
+}
+
+/// Every shape in two places, of which this takes one in four
+fn models_are_covered(turn: usize) -> (usize, usize) {
+    let turned = Place::along([3.0, -2.0, 1.0], [0.3, 0.5, 0.8], [1.0, 0.1, 0.0]).unwrap();
+    let (mut skins, mut triangles) = (0, 0);
+    for (k, place) in [Place::HOME, turned].into_iter().enumerate() {
+        for (j, (name, model, expected, radius)) in shapes(place).into_iter().enumerate() {
+            if (2 * k + j) % 4 != turn {
+                continue;
+            }
+            for part in [0.7, 0.3, 0.1] {
+                let size = part * if radius > 1.0 { 1.0 } else { radius };
+                for sizes in [&Uniform(size) as &dyn Sizes, &graded(&model, size)] {
+                    let mut skin = Skin::new(frame_of(&model));
+                    mesh_edges(&model, sizes, &mut skin).unwrap();
+                    let segments = skin.segments.clone();
+                    if let Err(fault) = mesh_faces(&model, sizes, &mut skin) {
+                        panic!("{} at {}: {}", name, size, fault);
+                    }
+                    assert!(skin.segments == segments);
+                    check(name, &model, &skin);
+                    assert_eq!(euler(&skin), expected, "{}", name);
+                    for face in model.topology().faces.ids() {
+                        let mine = skin.triangles.iter().filter(|t| t.face == face);
+                        let (sum, truth) = (mine.map(|t| area(&skin, t.nodes)).sum::<f64>(), model.area(face).value);
+                        // Chords cut off about part^2 / 8 of a circle's width, and up to twice that with both curvatures.
+                        assert!((sum / truth - 1.0).abs() < 0.4 * part * part + 1e-9, "{} at {}: {} for {} with {}", name, size, sum, truth, skin.triangles.len());
+                    }
+                    if part < 0.5 {
+                        let least = skin.triangles.iter().map(|t| angles(&skin, t.nodes)).fold(180.0, f64::min);
+                        assert!(least > 17.0, "{} at {}: an angle of {}", name, size, least);
+                        let good = skin.triangles.iter().filter(|t| angles(&skin, t.nodes) > 35.0).count();
+                        assert!(good as f64 > 0.85 * skin.triangles.len() as f64, "{}: {} of {}", name, good, skin.triangles.len());
+                    }
+                    // The mean length of sides against the wanted size there
+                    let (mut sum, mut count) = (0.0, 0);
+                    for triangle in &skin.triangles {
+                        let [a, b, _] = triangle.nodes;
+                        sum += length(sub(skin.position(a), skin.position(b))) / sizes.at(skin.middle(a, b));
+                        count += 1;
+                    }
+                    let mean = sum / count as f64;
+                    assert!(part > 0.5 || (0.85..1.1).contains(&mean), "{} at {}: sides are {} of the size", name, size, mean);
+                    skins += 1;
+                    triangles += skin.triangles.len();
+                }
+            }
+        }
+    }
+    (skins, triangles)
+}
+
+/// One face with polygons as loops, on a plane, a cylinder or a torus. Parameters are lengths on the plane and the cylinder.
+struct Sheet {
+    topology: Topology,
+    periods: [Option<f64>; 2],
+    polygons: Vec<Vec<[f64; 2]>>,
+}
+
+const HEIGHT: f64 = 10.0;
+
+impl Sheet {
+    fn new(periods: [Option<f64>; 2], polygons: Vec<Vec<[f64; 2]>>) -> Sheet {
+        let mut topology = Topology::default();
+        let mut loops = Vec::new();
+        for _ in &polygons {
+            let edge = topology.edges.push(Edge { name: String::new(), ends: None });
+            loops.push(Loop { edges: vec![EdgeUse { edge, is_forward: true }] });
+        }
+        let face = topology.faces.push(Face { name: String::new(), loops, points: Vec::new() });
+        let shell = topology.shells.push(Shell { faces: vec![FaceUse { face, is_outward: true }] });
+        topology.bodies.push(Body { name: String::new(), kind: BodyKind::Sheet, shells: vec![shell], edges: Vec::new() });
+        Sheet { topology, periods, polygons }
+    }
+
+    /// The edges are meshed with the polygons' corners.
+    fn skin(&self) -> Skin {
+        let mut skin = Skin::new(frame_of(self));
+        for (edge, polygon) in self.topology.edges.ids().zip(&self.polygons) {
+            let first = skin.nodes.len() as u32;
+            let count = polygon.len() as u32;
+            for (k, &uv) in polygon.iter().enumerate() {
+                skin.add_node(self.at(uv).point, Spot::Edge(edge, k as f64)).unwrap();
+            }
+            for k in 0..count {
+                skin.segments.push(Segment { nodes: [first + k, first + (k + 1) % count], edge });
+            }
+        }
+        skin
+    }
+
+    fn at(&self, [u, v]: [f64; 2]) -> SurfacePoint {
+        let zero = [0.0; 3];
+        match self.periods {
+            [None, None] => SurfacePoint {
+                point: [u, v, 0.0], du: [1.0, 0.0, 0.0], dv: [0.0, 1.0, 0.0], duu: zero, duv: zero, dvv: zero, normal: [0.0, 0.0, 1.0],
+            },
+            [Some(period), None] => {
+                let radius = period / TAU;
+                let (s, c) = (u / radius).sin_cos();
+                SurfacePoint {
+                    point: [radius * c, radius * s, v], du: [-s, c, 0.0], dv: [0.0, 0.0, 1.0],
+                    duu: [-c / radius, -s / radius, 0.0], duv: zero, dvv: zero, normal: [c, s, 0.0],
+                }
+            }
+            _ => {
+                // u goes around the tube here, and v around the axis, both by angle.
+                let ((s, c), (t, d)) = (u.sin_cos(), v.sin_cos());
+                let away = 3.0 + c;
+                SurfacePoint {
+                    point: [away * d, -away * t, s], du: [-s * d, s * t, c], dv: [-away * t, -away * d, 0.0],
+                    duu: zero, duv: zero, dvv: zero, normal: [c * d, -c * t, s],
+                }
+            }
+        }
+    }
+}
+
+impl Geometry for Sheet {
+    fn topology(&self) -> &Topology { &self.topology }
+    fn bounds(&self) -> [Vector; 2] { [[-HEIGHT; 3], [HEIGHT; 3]] }
+    fn face_range(&self, _: Id<Face>) -> [Range; 2] {
+        self.periods.map(|period| match period {
+            Some(period) => Range { low: 0.0, high: period, period: Some(period) },
+            None => Range { low: -HEIGHT, high: HEIGHT, period: None },
+        })
+    }
+    fn on_face(&self, _: Id<Face>, uv: [f64; 2]) -> SurfacePoint { self.at(uv) }
+    fn project_to_face(&self, _: Id<Face>, [x, y, z]: Vector) -> OnSurface {
+        let uv = match self.periods {
+            [None, None] => [x, y],
+            [Some(period), None] => [y.atan2(x).rem_euclid(TAU) * period / TAU, z],
+            _ => [z.atan2((x * x + y * y).sqrt() - 3.0).rem_euclid(TAU), (-y).atan2(x).rem_euclid(TAU)],
+        };
+        let point = self.at(uv).point;
+        OnSurface { uv, point, distance: length(sub(point, [x, y, z])) }
+    }
+    fn edge_range(&self, edge: Id<Edge>) -> Range {
+        let count = self.polygons[edge.index()].len() as f64;
+        Range { low: 0.0, high: count, period: Some(count) }
+    }
+    fn on_edge(&self, _: Id<Edge>, _: f64) -> CurvePoint { unreachable!("the edges are meshed") }
+    fn project_to_edge(&self, _: Id<Edge>, _: Vector) -> OnCurve { unreachable!("the edges are meshed") }
+    fn classify(&self, _: Id<Body>, _: Vector, _: f64) -> Where { unreachable!("a sheet has no inside") }
+    fn volume(&self, _: Id<Body>) -> Extent { unreachable!("a sheet has no volume") }
+    fn area(&self, _: Id<Face>) -> Extent { unreachable!("the test computes it") }
+    fn length(&self, _: Id<Edge>) -> Extent { unreachable!("the edges are meshed") }
+}
+
+fn number(random: &mut Random, low: f64, high: f64) -> f64 {
+    low + (high - low) * random.below(1 << 20) as f64 / (1 << 20) as f64
+}
+
+/// Counterclockwise around a point, with corners at random distances
+fn star(random: &mut Random, centre: [f64; 2], radii: [f64; 2], count: usize) -> Vec<[f64; 2]> {
+    (0..count)
+        .map(|k| {
+            let angle = TAU * (k as f64 + number(random, 0.0, 0.6)) / count as f64;
+            let radius = number(random, radii[0], radii[1]);
+            [centre[0] + radius * angle.cos(), centre[1] + radius * angle.sin()]
+        })
+        .collect()
+}
+
+fn polygon_area(polygon: &[[f64; 2]]) -> f64 {
+    (0..polygon.len())
+        .map(|k| { let ([a, b], [c, d]) = (polygon[k], polygon[(k + 1) % polygon.len()]); (a * d - b * c) / 2.0 })
+        .sum()
+}
+
+fn reversed(mut polygon: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    polygon.reverse();
+    polygon
+}
+
+/// The signed area of the triangles in the plane of the parameters. It is right if they cover the inside once.
+fn flat_area(sheet: &Sheet, skin: &Skin) -> f64 {
+    let face = sheet.topology.faces.ids().next().unwrap();
+    skin.triangles
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.nodes.map(|node| sheet.project_to_face(face, skin.position(node)).uv);
+            let near = |to: [f64; 2]| [0, 1].map(|k| match sheet.periods[k] {
+                Some(period) => (to[k] - a[k] + period / 2.0).rem_euclid(period) - period / 2.0,
+                None => to[k] - a[k],
+            });
+            let (b, c) = (near(b), near(c));
+            let doubled = b[0] * c[1] - b[1] * c[0];
+            // Where the surface bends, a flat triangle between long segments may look well along it and still turn there.
+            assert!(doubled > 0.0 || sheet.periods != [None, None], "a triangle is turned over");
+            doubled / 2.0
+        })
+        .sum()
+}
+
+fn random_polygons(random: &mut Random) -> usize {
+    let mut seen = [0; 3];
+    for round in 0..900 {
+        let kind = round % 3;
+        let period = 8.0;
+        let count = 3 + random.below(40);
+        let (sheet, area) = match kind {
+            // A star with holes, some of which run into it or into each other
+            0 => {
+                let mut polygons = vec![star(random, [0.5, 0.2], [3.0, 5.0], count)];
+                for _ in 0..random.below(4) {
+                    let centre = [number(random, -2.0, 2.0), number(random, -2.0, 2.0)];
+                    let count = 3 + random.below(12);
+                    polygons.push(reversed(star(random, centre, [0.2, 1.0], count)));
+                }
+                let area = polygons.iter().map(|p| polygon_area(p)).sum::<f64>();
+                (Sheet::new([None, None], polygons), area)
+            }
+            // Around a cylinder between two rims that go up and down, maybe with a hole across the end of the period
+            1 => {
+                let count = 12 + random.below(40);
+                let mut rim = |level: f64| -> Vec<[f64; 2]> {
+                    (0..count).map(|k| [period * k as f64 / count as f64, level + number(random, 0.0, 1.0)]).collect()
+                };
+                let (low, high) = (rim(-3.0), rim(2.0));
+                let under = |rim: &[[f64; 2]]| rim.iter().map(|p| p[1]).sum::<f64>() * period / count as f64;
+                let mut area = under(&high) - under(&low);
+                let mut polygons = vec![low, reversed(high)];
+                if random.below(3) > 0 {
+                    let hole = star(random, [number(&mut Random(round as u64 + 1), -1.0, 1.0), 0.0], [0.5, 1.5], 9);
+                    area -= polygon_area(&hole);
+                    polygons.push(reversed(hole).iter().map(|&[u, v]| [u.rem_euclid(period), v]).collect());
+                }
+                (Sheet::new([Some(period), None], polygons), area)
+            }
+            // A torus with a hole, or only the piece that would be the hole
+            _ => {
+                let centre = [number(random, 0.0, TAU), number(random, 0.0, TAU)];
+                let hole = star(random, centre, [0.7, 1.2], 24);
+                let is_piece = random.below(2) == 0;
+                let area = if is_piece { polygon_area(&hole) } else { TAU * TAU - polygon_area(&hole) };
+                let hole = if is_piece { hole } else { reversed(hole) };
+                let hole = hole.iter().map(|&[u, v]| [u.rem_euclid(TAU), v.rem_euclid(TAU)]).collect();
+                (Sheet::new([Some(TAU), Some(TAU)], vec![hole]), area)
+            }
+        };
+        let mut skin = sheet.skin();
+        match mesh_faces(&sheet, &Uniform(0.5), &mut skin) {
+            Ok(()) => {
+                check("sheet", &sheet, &skin);
+                let sum = flat_area(&sheet, &skin);
+                assert!((sum - area).abs() < 1e-6, "round {}: {} for {}", round, sum, area);
+                seen[kind] += 1;
+            }
+            Err(fault) => {
+                assert!(kind == 0 && [LOOPS_CROSS, OPEN_FACE].contains(&fault.reason) || fault.reason == TOO_LONG, "round {}: {}", round, fault);
+                if kind == 0 { assert!(sheet.polygons.len() > 1 || fault.reason != LOOPS_CROSS, "{}", fault); }
+            }
+        }
+    }
+    assert!(seen[0] > 100 && seen[1] > 200 && seen[2] > 200, "{:?}", seen);
+    seen.iter().sum()
+}
+
+struct Broken;
+
+impl Sizes for Broken {
+    fn at(&self, point: Vector) -> f64 {
+        if point[0] > 0.4 { 0.0 } else { 0.5 }
+    }
+}
+
+fn refusals() -> usize {
+    let square = |low: f64, high: f64| vec![[low, low], [high, low], [high, high], [low, high]];
+    let plane = |polygons| Sheet::new([None, None], polygons);
+    let cylinder = |polygons| Sheet::new([Some(6.0), None], polygons);
+    let rim = |level: f64| (0..12).map(|k| [k as f64 / 2.0, level]).collect::<Vec<_>>();
+    let bow = vec![[0.0, 0.0], [2.0, 2.0], [2.0, 0.0], [0.0, 2.0]];
+    let cases = [
+        ("loops that cross", plane(vec![square(-2.0, 2.0), reversed(square(1.0, 3.0))]), LOOPS_CROSS),
+        ("loops that touch at a node", plane(vec![square(-2.0, 2.0), reversed(vec![[2.0, 0.0], [1.0, 0.5], [1.0, -0.5]])]), LOOPS_CROSS),
+        ("a loop through itself", plane(vec![bow]), LOOPS_CROSS),
+        ("a hole that turns the wrong way", plane(vec![square(-2.0, 2.0), square(-1.0, 1.0)]), OPEN_FACE),
+        ("a hole alone", plane(vec![reversed(square(-2.0, 2.0))]), OPEN_FACE),
+        ("a cylinder with one rim", cylinder(vec![rim(0.0)]), OPEN_FACE),
+        ("a cylinder with two lower rims", cylinder(vec![rim(0.0), rim(1.0)]), OPEN_FACE),
+        ("a cylinder with a rim of three nodes", cylinder(vec![vec![[0.0, 0.0], [2.0, 0.0], [4.0, 0.0]], reversed(rim(5.0))]), TOO_LONG),
+    ];
+    for (what, sheet, reason) in &cases {
+        let mut skin = sheet.skin();
+        match mesh_faces(sheet, &Uniform(0.5), &mut skin) {
+            Ok(()) => panic!("{} went through", what),
+            Err(fault) => assert_eq!(fault.reason, *reason, "{}: {}", what, fault),
+        }
+    }
+    let sheet = plane(vec![square(-1.0, 1.0)]);
+    assert_eq!(mesh_faces(&sheet, &Broken, &mut sheet.skin()).unwrap_err().reason, BAD_SIZE);
+    cases.len() + 1
+}
+
+fn main() {
+    let work = |k: usize| match k {
+        0..4 => models_are_covered(k),
+        _ => (random_polygons(&mut Random(0x7375_7266 + k as u64)), 0),
+    };
+    let threads: Vec<_> = (0..6).map(|k| std::thread::spawn(move || work(k))).collect();
+    let (mut counts, mut triangles) = ([0; 6], 0);
+    for (k, thread) in threads.into_iter().enumerate() {
+        let Ok((count, more)) = thread.join() else { unreachable!() };
+        counts[k] = count;
+        triangles += more;
+    }
+    let refused = refusals();
+    println!(
+        "mesh_surface: ok, {} skins of 12 shapes with {} triangles, {} random sheets, {} refusals",
+        counts[..4].iter().sum::<usize>(), triangles, counts[4] + counts[5], refused
+    );
+}
