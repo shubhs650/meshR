@@ -1,6 +1,6 @@
 //! Moves of nodes inside
 
-use exact::orient;
+use exact::{Point, orient};
 use geom_api::vector::{Vector, add, distance, dot, length, scale};
 
 use crate::shape::{quality, sines, uphill};
@@ -27,9 +27,8 @@ impl Work<'_> {
         worst
     }
 
-    /// Moves the node there if all of its elements are better than `least` then.
-    fn try_move(&mut self, node: u32, to: Vector, least: f64) -> Option<f64> {
-        let (point, place) = self.on_grid(to)?;
+    /// The worst quality with the node there, if that is above `least` and all elements are really positive.
+    pub(crate) fn quality_at(&self, point: Point, place: Vector, least: f64) -> Option<f64> {
         let mut worst = f64::INFINITY;
         for &[a, b, c] in &self.places {
             worst = worst.min(quality([a, b, c, place]));
@@ -38,18 +37,19 @@ impl Work<'_> {
             }
         }
         // What is chosen by rounded numbers has to hold for exact ones.
-        for &tet in &self.star {
-            let corner = self.tets.place_of(tet, node).expect("it is around the node");
-            let [a, b, c] = self.tets.face(tet, corner).map(|node| self.tets.node(node));
-            if orient(a, b, c, point) <= 0 {
-                return None;
-            }
-        }
+        let is_positive = |face: &[Vector; 3]| {
+            let [a, b, c] = face.map(|place| self.on_grid(place).expect("a node is on the grid").0);
+            orient(a, b, c, point) > 0
+        };
+        if self.places.iter().all(is_positive) { Some(worst) } else { None }
+    }
+
+    /// Moves the node that `look_around` was for.
+    fn move_there(&mut self, node: u32, point: Point) {
         self.tets.move_node(node, point);
         for place in 0..self.star.len() {
             self.note_change(self.tets.corners(self.star[place]));
         }
-        Some(worst)
     }
 
     /// Moves the node to the middle of its neighbours if that makes the worst of its elements better.
@@ -61,20 +61,33 @@ impl Work<'_> {
         // Each neighbour counts as often as it has faces here.
         let sum = self.places.iter().flatten().fold([0.0; 3], |sum, &place| add(sum, place));
         let middle = scale(sum, 1.0 / (3 * self.places.len()) as f64);
-        self.try_move(node, middle, worst).is_some()
+        let Some((point, place)) = self.on_grid(middle) else { return false };
+        let is_better = self.quality_at(point, place, worst).is_some();
+        if is_better {
+            self.move_there(node, point);
+        }
+        is_better
     }
 
     /// Moves the node uphill for as long as the worst of its elements gets better.
     pub(crate) fn smooth(&mut self, node: u32) -> bool {
-        let mut worst = self.look_around(node);
-        let mut has_moved = false;
+        let worst = self.look_around(node);
+        let Some((point, _)) = self.climb(self.place(node), worst) else { return false };
+        self.move_there(node, point);
+        true
+    }
+
+    /// Goes from a place inside of the faces in `places` to one where the worst of the elements between them and the node is
+    /// better, for as long as that works. Also returns how good it is there.
+    pub(crate) fn climb(&self, start: Vector, worst: f64) -> Option<(Point, f64)> {
+        let (mut place, mut worst) = (start, worst);
+        let mut found = None;
         let mut slopes: Vec<Vector> = Vec::new();
         let mut others: Vec<(f64, Vector)> = Vec::new();
         for _ in 0..STEPS {
             if worst >= self.goal || self.places.is_empty() {
                 break;
             }
-            let place = self.place(node);
             slopes.clear();
             others.clear();
             let mut reach = f64::INFINITY;
@@ -90,6 +103,7 @@ impl Work<'_> {
             }
             let way = uphill(&slopes);
             let speed = dot(way, way);
+            // This is also false for what isn't a number.
             if !(speed.sqrt() * reach > 1e-3) {
                 break;
             }
@@ -104,18 +118,14 @@ impl Work<'_> {
             if speed * far < self.gain {
                 break;
             }
-            let mut moved = None;
-            for _ in 0..5 {
-                moved = self.try_move(node, add(place, scale(way, far)), worst + self.gain);
-                if moved.is_some() {
-                    break;
-                }
-                far *= 0.4;
-            }
-            let Some(better) = moved else { break };
-            worst = better;
-            has_moved = true;
+            let better = [1.0, 0.4, 0.16, 0.064, 0.0256].into_iter().find_map(|part| {
+                let (point, there) = self.on_grid(add(place, scale(way, part * far)))?;
+                self.quality_at(point, there, worst + self.gain).map(|quality| (point, there, quality))
+            });
+            let Some((point, there, quality)) = better else { break };
+            (place, worst) = (there, quality);
+            found = Some((point, quality));
         }
-        has_moved
+        found
     }
 }

@@ -11,45 +11,52 @@ impl Work<'_> {
         let corners = self.tets.corners(tet);
         // This makes more elements, so it has to be worth it: twice as good, or 3 degrees better.
         let old = self.quality_of(corners);
-        let mut best = old + old.clamp(1e-3, 0.05);
-        let mut found = None;
+        let mut best = (old + old.clamp(1e-3, 0.05), None);
         for [i, j, _, _] in EDGES {
             let (a, b) = (corners[i], corners[j]);
             if !self.tets.ring(tet, a, b, &mut self.ring) {
                 continue;
             }
             let (from, to) = (self.place(a), self.place(b));
-            let sum = self.ring.nodes.iter().fold([0.0; 3], |sum, &node| add(sum, self.place(node)));
-            let middle = scale(sum, 1.0 / self.ring.nodes.len() as f64);
+            self.places.clear();
+            for k in 0..self.ring.nodes.len() {
+                let [u, v] = self.side(k).map(|node| self.place(node));
+                self.places.extend([[from, u, v], [to, v, u]]);
+            }
+            let sum = self.places.iter().flatten().fold([0.0; 3], |sum, &place| add(sum, place));
+            let middle = scale(sum, 1.0 / (3 * self.places.len()) as f64);
             // The new node sees all of the border from the edge that goes, and from places close to it.
-            for part in [0.2, 0.4, 0.6, 0.8, 1.0] {
-                let Some((_, place)) = self.on_grid(between(between(from, to, 0.5), middle, part)) else { continue };
-                let least = self.each_side().fold(f64::INFINITY, |least, [u, v]| {
-                    let [u, v] = [self.place(u), self.place(v)];
-                    least.min(crate::quality([from, u, v, place])).min(crate::quality([to, v, u, place]))
-                });
-                if least > best {
-                    best = least;
-                    found = Some((a, b, place));
+            let mut start = (0.0, None);
+            for part in [0.1, 0.2, 0.4, 0.6, 0.8, 1.0] {
+                let Some((point, place)) = self.on_grid(between(between(from, to, 0.5), middle, part)) else { continue };
+                if let Some(quality) = self.quality_at(point, place, start.0) {
+                    start = (quality, Some((point, place)));
                 }
             }
+            let (quality, Some((point, place))) = start else { continue };
+            let (point, quality) = self.climb(place, quality).unwrap_or((point, quality));
+            if quality > best.0 {
+                best = (quality, Some((a, b, point)));
+            }
         }
-        let Some((a, b, place)) = found else { return false };
-        let Some((point, _)) = self.on_grid(place) else { return false };
+        let Some((a, b, point)) = best.1 else { return false };
         self.tets.ring(tet, a, b, &mut self.ring);
         let node = self.tets.add_node(point);
-        let new: Vec<[u32; 4]> = self.each_side().flat_map(|[u, v]| [[a, u, v, node], [b, v, u, node]]).collect();
-        // What is chosen by rounded numbers has to hold for exact ones.
-        if !new.iter().all(|&tet| self.tets.is_positive(tet)) || !self.tets.replace(&self.ring.tets, &new) {
-            self.tets.drop_last_node();
-            return false;
-        }
         self.changed.push(self.round);
+        let new: Vec<[u32; 4]> =
+            (0..self.ring.nodes.len()).map(|k| self.side(k)).flat_map(|[u, v]| [[a, u, v, node], [b, v, u, node]]).collect();
+        let fits = self.tets.replace(&self.ring.tets, &new);
+        assert!(fits, "the ring's border is that of the new ones");
         for tet in new {
             self.note_change(tet);
         }
-        self.smooth(node);
         true
+    }
+
+    /// Two nodes that follow each other in the ring
+    fn side(&self, k: usize) -> [u32; 2] {
+        let nodes = &self.ring.nodes;
+        [nodes[k], nodes[(k + 1) % nodes.len()]]
     }
 
     /// Takes a node of the element away by moving it onto one of the others, if this makes the worst element around it better.
@@ -93,11 +100,5 @@ impl Work<'_> {
             self.note_change(tet);
         }
         true
-    }
-
-    /// The pairs of nodes that follow each other in the ring
-    fn each_side(&self) -> impl Iterator<Item = [u32; 2]> + '_ {
-        let nodes = &self.ring.nodes;
-        (0..nodes.len()).map(|k| [nodes[k], nodes[(k + 1) % nodes.len()]])
     }
 }

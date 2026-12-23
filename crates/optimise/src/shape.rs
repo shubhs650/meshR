@@ -59,18 +59,55 @@ pub fn sines([a, b, c, d]: [Vector; 4]) -> [(f64, Vector); 6] {
     result
 }
 
-/// The point of the convex hull of the slopes that is closest to zero. Going that way raises all of them, unless it is zero.
+/// The point of the convex hull of the slopes that is closest to zero. Going that way raises all of them at the rate of the
+/// square of its length, unless it is zero, where there is no way that raises all.
 pub fn uphill(slopes: &[Vector]) -> Vector {
     let Some(&first) = slopes.first() else { return [0.0; 3] };
-    let mut best = slopes.iter().fold(first, |best, &slope| if square(slope) < square(best) { slope } else { best });
-    for _ in 0..40 {
-        let worst = slopes.iter().fold(first, |worst, &slope| if dot(slope, best) < dot(worst, best) { slope } else { worst });
-        let step = sub(worst, best);
-        let gain = -dot(best, step);
-        if !(gain > 1e-3 * square(best)) {
+    // The corners of the vertex, side or triangle that has the closest point so far, as Gilbert, Johnson and Keerthi do it.
+    let mut corners = vec![slopes.iter().fold(first, |best, &slope| if square(slope) < square(best) { slope } else { best })];
+    let mut best = corners[0];
+    for _ in 0..20 {
+        let new = slopes.iter().fold(first, |worst, &slope| if dot(slope, best) < dot(worst, best) { slope } else { worst });
+        if dot(new, best) >= (1.0 - 1e-3) * square(best) || corners.contains(&new) {
             break;
         }
-        best = add(best, scale(step, (gain / square(step)).min(1.0)));
+        if let [a, b, c] = corners[..] {
+            // Four corners around zero have it inside.
+            let side = |a: Vector, b: Vector, c: Vector| dot(a, cross(b, c));
+            let sides = [side(a, b, c), side(a, c, new), side(a, new, b), side(b, new, c)];
+            if sides.iter().all(|&side| side > 0.0) || sides.iter().all(|&side| side < 0.0) {
+                return [0.0; 3];
+            }
+        }
+        let old = std::mem::take(&mut corners);
+        let mut closest = (square(new), new, vec![new]);
+        let mut offer = |point: Option<Vector>, with: &[Vector]| {
+            if let Some(point) = point.filter(|&point| square(point) < closest.0) {
+                closest = (square(point), point, with.to_vec());
+            }
+        };
+        for (k, &one) in old.iter().enumerate() {
+            offer(on_side(new, one), &[new, one]);
+            for &other in &old[k + 1..] {
+                offer(on_triangle(new, one, other), &[new, one, other]);
+            }
+        }
+        (_, best, corners) = closest;
     }
     best
+}
+
+/// The point between a and b that is closest to zero, if it isn't one of them
+fn on_side(a: Vector, b: Vector) -> Option<Vector> {
+    let along = sub(b, a);
+    let part = -dot(a, along) / square(along);
+    if 0.0 < part && part < 1.0 { Some(add(a, scale(along, part))) } else { None }
+}
+
+/// The point inside the triangle that is closest to zero, if it isn't on a side
+fn on_triangle(a: Vector, b: Vector, c: Vector) -> Option<Vector> {
+    let normal = cross(sub(b, a), sub(c, a));
+    let point = scale(normal, dot(a, normal) / square(normal));
+    let is_inside = |a: Vector, b: Vector| dot(normal, cross(sub(b, a), sub(point, a))) > 0.0;
+    if is_inside(a, b) && is_inside(b, c) && is_inside(c, a) { Some(point) } else { None }
 }
