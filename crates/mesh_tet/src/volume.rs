@@ -117,7 +117,8 @@ fn look(geometry: &dyn Geometry, face: arena::Id<geom_api::Face>, [a, b, c]: [Ve
     let normal = cross(sub(b, a), sub(c, a));
     let normal = scale(normal, 1.0 / length(normal));
     let middle = scale(add(add(a, b), c), 1.0 / 3.0);
-    for at in [between(a, b, 0.5), between(b, c, 0.5), between(c, a, 0.5), middle, a] {
+    // Not at a corner itself, since the tip of a cone has no normal.
+    for at in [between(a, b, 0.5), between(b, c, 0.5), between(c, a, 0.5), middle, between(a, middle, 0.1)] {
         let on = geometry.project_to_face(face, at);
         away.distance = away.distance.max(on.distance);
         let along = dot(geometry.on_face(face, on.uv).normal, normal);

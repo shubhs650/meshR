@@ -3,6 +3,7 @@
 
 mod draft;
 mod flat;
+mod shapes;
 mod skins;
 mod turned;
 
@@ -14,6 +15,7 @@ use mesh_core::{Entity, Facet, Frame, Measure, Mesh, Neighbours, Region, Section
 
 pub use draft::{Draft, Random};
 pub use flat::Flat;
+pub use shapes::{Sample, shapes};
 pub use skins::{shuffled, skin_of};
 pub use turned::{Turned, any_place, mesh_at};
 

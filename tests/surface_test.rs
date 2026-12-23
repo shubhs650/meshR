@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
 use arena::Id;
-use geom_analytic::{Bolts, Model, Nozzle, Part, Place};
+use geom_analytic::Place;
 use geom_api::vector::{Vector, cross, dot, length, sub, unit};
 use geom_api::{
     Body, BodyKind, CurvePoint, Edge, EdgeUse, Extent, Face, FaceUse, Geometry, Loop, OnCurve, OnSurface, Range, Shell,
@@ -16,43 +16,9 @@ use geom_api::{
 use mesh_core::Frame;
 use mesh_line::mesh_edges;
 use mesh_surface::{BAD_SIZE, LOOPS_CROSS, OPEN_FACE, TOO_LONG, mesh_faces};
-use samples::Random;
+use samples::{Random, Sample, shapes};
 use size_field::{Field, Sizes, Source, Uniform};
 use skin::{Segment, Skin, Spot};
-
-/// Name, model, Euler's number of all its shells, and the least radius of curvature
-fn shapes(place: Place) -> Vec<(&'static str, Model, i64, f64)> {
-    let mut all = Vec::new();
-    let mut add = |name, euler, radius, build: &dyn Fn(&mut Model) -> Part| {
-        let mut model = Model::new();
-        let part = build(&mut model);
-        model.add_body(name, part);
-        all.push((name, model, euler, radius));
-    };
-    let bolts = Bolts { count: 8, circle: 1.5, radius: 0.15, first: 0.1 };
-    let nozzle = |m: &mut Model, offset, radii: [f64; 2]| {
-        let shell = m.tube("s", place, 1.0, 1.1, 4.0).unwrap();
-        let (inside, outside) = (m.face("s.inside").unwrap(), m.face("s.outside").unwrap());
-        let nozzle = Nozzle { angle: 0.3, height: 2.0, offset, inner: radii[0], outer: radii[1], length: 2.0 };
-        m.nozzle(shell, "n", inside, outside, nozzle).unwrap()
-    };
-    add("block", 2, 1e9, &|m| m.block("b", place, [1.0, 2.0, 3.0]).unwrap());
-    add("cylinder", 2, 1.0, &|m| m.cylinder("c", place, 1.0, 2.0).unwrap());
-    add("long cylinder", 2, 0.5, &|m| m.cylinder("c", place, 0.5, 40.0).unwrap());
-    add("cone", 2, 0.3, &|m| m.cone("c", place, [1.0, 0.3], 2.0).unwrap());
-    add("tip", 2, 1.0, &|m| m.cone("c", place, [1.0, 0.0], 2.0).unwrap());
-    add("ball", 2, 1.0, &|m| m.ball("b", place, 1.0).unwrap());
-    add("hollow ball", 4, 0.9, &|m| {
-        let (whole, hole) = (m.ball("b", place, 1.0).unwrap(), m.ball("h", place, 0.9).unwrap());
-        m.hollow(whole, hole).unwrap()
-    });
-    add("ring", 0, 0.6, &|m| m.ring("r", place, 2.0, 0.6).unwrap());
-    add("tube", 0, 1.0, &|m| m.tube("t", place, 1.0, 1.1, 2.0).unwrap());
-    add("flange", 2 - 2 * 9, 0.15, &|m| m.flange("f", place, 0.8, 2.0, 0.4, bolts).unwrap());
-    add("nozzle", 2 - 2 * 2, 0.4, &|m| nozzle(m, 0.0, [0.4, 0.5]));
-    add("hillside", 2 - 2 * 2, 0.2, &|m| nozzle(m, 0.5, [0.2, 0.25]));
-    all
-}
 
 fn angles(skin: &Skin, nodes: [u32; 3]) -> f64 {
     let at = nodes.map(|node| skin.position(node));
@@ -126,7 +92,7 @@ fn models_are_covered(turn: usize) -> (usize, usize) {
     let turned = Place::along([3.0, -2.0, 1.0], [0.3, 0.5, 0.8], [1.0, 0.1, 0.0]).unwrap();
     let (mut skins, mut triangles) = (0, 0);
     for (k, place) in [Place::HOME, turned].into_iter().enumerate() {
-        for (j, (name, model, expected, radius)) in shapes(place).into_iter().enumerate() {
+        for (j, Sample { name, model, euler: expected, radius, .. }) in shapes(place).into_iter().enumerate() {
             if (2 * k + j) % 4 != turn {
                 continue;
             }
