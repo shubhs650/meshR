@@ -6,7 +6,8 @@
 #   tools/rt test [NAME...]           build and run every test, or those named
 #   tools/rt dev CRATE [ARGS]         check a crate's proofs, redoing only what changed; ARGS go to `.dev`
 #   tools/rt prove [CRATE...]         build the proofs of every crate of the engine and the checker, or of those named
-#   tools/rt gate [SEED]              everything that has to pass before a merge: proofs, tests and the sign fuzz
+#   tools/rt outside                  let CalculiX and VTK read our files; needs `tools/setup.sh --outside` once
+#   tools/rt gate [SEED]              everything that has to pass before a merge: proofs, tests, the sign fuzz and `outside`
 #
 # RELEASE=1 optimizes the whole program (-O3), and so does a line `//! build: release` in it.
 set -euo pipefail
@@ -63,7 +64,7 @@ build() {
 }
 
 command="${1:-}"
-[ -n "$command" ] || { sed -n '2,12p' "$0" | cut -c3-; exit 2; }
+[ -n "$command" ] || { sed -n '2,13p' "$0" | cut -c3-; exit 2; }
 shift
 case "$command" in
 build) build "$@" ;;
@@ -91,12 +92,52 @@ prove)
     for crate in "$@"; do targets+=("//crates/$crate"); done
     [ $# -gt 0 ] || targets=(//crates/...)
     bazel build --ui_event_filters=-info --noshow_progress --show_result=0 "${targets[@]}" && echo "proved: ${targets[*]}" ;;
+outside)
+    python="$home/outside/bin/python"
+    [ -x "$python" ] && command -v ccx >/dev/null || { echo "run tools/setup.sh --outside first" >&2; exit 2; }
+    build write_sample
+    build mesh_shape
+    RELEASE=1 build meshcheck
+    folder=build/outside
+    rm -rf "$folder"
+    mkdir -p "$folder"
+    # NAME of the file, shape, size, turn and order
+    build/write_sample each 1 "$folder/each"
+    build/write_sample pyramid 1 "$folder/pyramid"
+    build/write_sample two_blocks 2 "$folder/two_blocks"
+    xargs -P "$(nproc)" -L 1 bash -c '
+        build/mesh_shape "${1/_/ }" "$2" "$3" "$4" "$5/$0" && build/meshcheck "$5/$0.mesh" "$5/$0.inp" >"$5/$0.txt" ||
+            { echo "FAILED: $0"; cat "$5/$0.txt"; exit 1; }' < <(sed "s,\$, $folder," <<'LIST'
+block_1 block 0.7 30 1
+block_2 block 0.7 30 2
+ball_1 ball 1 30 1
+ball_2 ball 1 30 2
+flange_1 flange 0.3 30 1
+flange_2 flange 0.3 30 2
+nozzle_1 nozzle 0.3 30 1
+nozzle_2 nozzle 0.3 30 2
+tube_2 tube 0.3 30 2
+hollow_ball_2 hollow_ball 0.3 30 2
+thick_tube_1_coarse thick_tube 0.3 45 1
+thick_tube_1_fine thick_tube 0.15 45 1
+thick_tube_2_coarse thick_tube 0.4 45 2
+thick_tube_2_fine thick_tube 0.2 45 2
+thick_ball_1_coarse thick_ball 0.3 45 1
+thick_ball_1_fine thick_ball 0.15 45 1
+thick_ball_2_coarse thick_ball 0.6 45 2
+thick_ball_2_fine thick_ball 0.3 45 2
+LIST
+    )
+    "$python" tests/outside/vtk_read.py "$folder"
+    python3 tests/outside/solve.py "$folder"
+    echo "outside programs agree" ;;
 gate)
     seed="${1:-1}"
     "$0" prove
     "$0" test
     RELEASE=1 build exact_fuzz
     python3 tests/exact_fuzz.py 400000 "$seed"
+    "$0" outside
     echo "gate passed" ;;
 *) echo "no command $command" >&2; exit 2 ;;
 esac

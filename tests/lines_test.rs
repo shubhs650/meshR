@@ -1,0 +1,111 @@
+//! crates: arena fault geom_api geom_analytic size_field mesh_core skin mesh_line samples
+//! Sizes grow as promised, and edges are cut to them.
+
+use geom_analytic::{Model, Nozzle, Place};
+use geom_api::Geometry;
+use geom_api::vector::{Vector, distance};
+use mesh_core::Frame;
+use mesh_line::{cut, mesh_edges};
+use samples::Random;
+use size_field::{Field, Sizes, Source, Uniform};
+use skin::Skin;
+
+fn fields(random: &mut Random) {
+    let mut place = |most: i64| [0, 1, 2].map(|_| random.around(most) as f64 / 1000.0);
+    for count in [0, 1, 7, 8, 9, 100, 3000] {
+        let sources: Vec<Source> = (0..count)
+            .map(|k| {
+                let radius = if k % 3 == 0 { 0.0 } else { 0.05 * (k % 11) as f64 };
+                Source { point: place(1000), radius, size: 0.01 + 0.3 * (k * 7919 % 1000) as f64 / 1000.0 }
+            })
+            .collect();
+        let field = Field::new(sources.clone(), 0.4, 0.02, 0.25);
+        for _ in 0..200 {
+            let point = place(1500);
+            let by_hand = sources
+                .iter()
+                .map(|s| s.size.max(0.02) + 0.4 * (distance(s.point, point) - s.radius).max(0.0))
+                .fold(0.25, f64::min);
+            // Sources that hardly matter are dropped.
+            assert!((field.at(point) - by_hand).abs() <= 0.0011 * by_hand, "{} {}", field.at(point), by_hand);
+            let other = place(1500);
+            assert!((field.at(point) - field.at(other)).abs() <= 0.4 * distance(point, other) + 1e-12);
+        }
+        assert!(field.len() <= count && field.is_empty() == (count == 0));
+    }
+}
+
+struct Slope;
+
+impl Sizes for Slope {
+    fn at(&self, point: Vector) -> f64 {
+        0.02 + 0.2 * point[2].abs()
+    }
+}
+
+struct Broken;
+
+impl Sizes for Broken {
+    fn at(&self, point: Vector) -> f64 {
+        if point[2] > 0.5 { f64::NAN } else { 0.1 }
+    }
+}
+
+fn edges() {
+    let mut model = Model::new();
+    let block = model.block("block", Place::at([5.0, 0.0, 0.0]), [1.0, 2.0, 3.0]).unwrap();
+    model.add_body("block", block);
+    let shell = model.tube("shell", Place::HOME, 1.0, 1.1, 4.0).unwrap();
+    let (inside, outside) = (model.face("shell.inside").unwrap(), model.face("shell.outside").unwrap());
+    let nozzle = Nozzle { angle: 0.3, height: 2.0, offset: 0.2, inner: 0.3, outer: 0.4, length: 2.0 };
+    let vessel = model.nozzle(shell, "nozzle", inside, outside, nozzle).unwrap();
+    model.add_body("vessel", vessel);
+
+    for (sizes, name) in [(&Uniform(0.1) as &dyn Sizes, "even"), (&Slope, "slope"), (&Uniform(100.0), "coarse")] {
+        let [low, high] = model.bounds();
+        let mut skin = Skin::new(Frame::around(low, high).unwrap());
+        mesh_edges(&model, sizes, &mut skin).unwrap();
+        for edge in model.topology().edges.ids() {
+            let segments: Vec<_> = skin.segments.iter().filter(|s| s.edge == edge).copied().collect();
+            let is_closed = model.topology().edges[edge].ends.is_none();
+            assert!(segments.len() >= if is_closed { 3 } else { 1 });
+            assert_eq!(segments[0].nodes[0] == segments.last().unwrap().nodes[1], is_closed);
+            // Each one starts where the last one ends, and has the wanted size, but for the rounding of their number.
+            let mut chords = 0.0;
+            for (k, segment) in segments.iter().enumerate() {
+                if k > 0 { assert_eq!(segments[k - 1].nodes[1], segment.nodes[0]); }
+                skin.ends(&model, *segment).unwrap();
+                let [a, b] = segment.nodes.map(|node| skin.position(node));
+                let (size, wanted) = (distance(a, b), sizes.at(skin.middle(segment.nodes[0], segment.nodes[1])));
+                chords += size;
+                if name != "coarse" {
+                    let rounding = 0.6 / segments.len() as f64;
+                    assert!((size / wanted - 1.0).abs() < 0.04 + rounding, "{}: {} for {}", name, size, wanted);
+                    assert!(size / wanted < 1.04 * 4.0 / 3.0, "{}: {} for {}", name, size, wanted);
+                }
+            }
+            let true_length = model.length(edge).value;
+            assert!(chords <= true_length * 1.000_000_1);
+            if name == "even" { assert!(chords > 0.99 * true_length, "{} {}", chords, true_length); }
+        }
+        // Each vertex has one node.
+        let vertices = skin.spots.iter().filter(|spot| matches!(spot, skin::Spot::Vertex(_))).count();
+        assert_eq!(vertices, model.topology().vertices.len());
+    }
+    // An edge of 1.42 sizes gets two segments, since one would be too long by more than a third.
+    for edge in model.topology().edges.ids().filter(|&edge| model.topology().edges[edge].ends.is_some()) {
+        let length = model.length(edge).value;
+        for (sizes, count) in [(1.3, 1), (1.42, 2), (2.4, 2), (2.6, 3)] {
+            assert_eq!(cut(&model, &Uniform(length / sizes), edge).unwrap().len(), count + 1);
+        }
+    }
+    let refused = model.topology().edges.ids().filter(|&edge| cut(&model, &Broken, edge).is_err()).count();
+    assert!(refused > 5);
+}
+
+fn main() {
+    let mut random = Random(0x6c69_6e65);
+    fields(&mut random);
+    edges();
+    println!("size_field, mesh_line: ok");
+}

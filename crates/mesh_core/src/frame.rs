@@ -24,6 +24,17 @@ fn power_below(a: f64) -> f64 {
 impl Frame {
     /// The finest frame that holds the box, with room around it of half its size on every side.
     pub fn around(low: [f64; 3], high: [f64; 3]) -> Result<Frame, Fault> {
+        Frame::with_step(low, high, 4.0)
+    }
+
+    /// A frame whose steps are four times as long. That leaves the room which exact tests of curved elements need: twice the
+    /// control points of a curve that leaves the box by up to half its size are within half of the grid.
+    pub fn for_curves(low: [f64; 3], high: [f64; 3]) -> Result<Frame, Fault> {
+        Frame::with_step(low, high, 16.0)
+    }
+
+    /// The grid reaches `room / 2` times as far as the box, or up to twice that.
+    fn with_step(low: [f64; 3], high: [f64; 3], room: f64) -> Result<Frame, Fault> {
         let (mut half, mut furthest) = (0.0f64, 0.0f64);
         for k in 0..3 {
             if !(low[k].is_finite() && high[k].is_finite() && low[k] <= high[k]) {
@@ -37,8 +48,8 @@ impl Frame {
             let detail = format!("the model is {:e} long and reaches {:e} from the origin", 2.0 * half, furthest);
             return Err(Fault::new(BAD_REQUEST, Subject::Request, detail));
         }
-        // 2 * half fits within 2^40 steps. Positions reach at most 4 * furthest, which takes at most 2^52 steps.
-        let step = (power_below(half) * 4.0 / LIMIT as f64).max(power_below(furthest) * 8.0 / (1u64 << 52) as f64);
+        // 2 * half fits within 2^40 steps, or 2^38 for curves. Positions reach at most 4 * furthest, which takes at most 2^52 steps.
+        let step = (power_below(half) * room / LIMIT as f64).max(power_below(furthest) * 8.0 / (1u64 << 52) as f64);
         let mut origin = [0.0; 3];
         for k in 0..3 {
             origin[k] = ((low[k] / 2.0 + high[k] / 2.0) / step).round() * step;

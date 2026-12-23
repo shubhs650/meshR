@@ -1,0 +1,216 @@
+//! Finds out where elements have to be small. `docs/algorithms/sizes.md` has the rules.
+
+mod gaps;
+mod rays;
+mod walls;
+
+use arena::Id;
+use fault::{Fault, Reason, Subject};
+use geom_api::vector::{Vector, between, cross, distance, dot, length};
+use geom_api::{CurvePoint, Edge, Face, Geometry, SurfacePoint, Vertex};
+use mesh_core::Frame;
+use size_field::{Field, Sizes, Source, Uniform};
+use skin::Skin;
+
+/// A wish isn't a sensible number.
+pub const BAD_WISH: Reason = Reason("bad-wish");
+
+/// What the elements should be like
+#[derive(Clone, Debug)]
+pub struct Wishes {
+    /// The largest edge
+    pub size: f64,
+    /// Rules never ask for less than this.
+    pub smallest: f64,
+    /// How much the size may grow for each unit of distance
+    pub growth: f64,
+    /// How far a curve or a surface may turn along an edge, in degrees, up to 60. Triangles over longer chords would no longer
+    /// look along the surface.
+    pub turn: f64,
+    /// Elements across a wall, or 0 to leave walls alone
+    pub through: f64,
+    /// Elements across a gap between two loops of a face, or 0 to leave gaps alone
+    pub across: f64,
+    /// Entities with sizes of their own, which the rules leave alone
+    pub faces: Vec<(Id<Face>, f64)>,
+    pub edges: Vec<(Id<Edge>, f64)>,
+    pub vertices: Vec<(Id<Vertex>, f64)>,
+}
+
+impl Wishes {
+    pub fn new(size: f64) -> Wishes {
+        Wishes {
+            size, smallest: 0.0, growth: 0.3, turn: 30.0, through: 1.0, across: 1.0,
+            faces: Vec::new(), edges: Vec::new(), vertices: Vec::new(),
+        }
+    }
+
+    fn check(&self) -> Result<(), Fault> {
+        let is_size = |size: f64| size > 0.0 && size.is_finite();
+        let own = self.faces.iter().map(|own| own.1).chain(self.edges.iter().map(|own| own.1));
+        let bad = [
+            ("size", self.size, is_size(self.size)),
+            ("smallest", self.smallest, self.smallest >= 0.0 && self.smallest <= self.size),
+            ("growth", self.growth, self.growth > 0.0 && self.growth.is_finite()),
+            ("turn", self.turn, self.turn > 0.0 && self.turn <= 60.0),
+            ("through", self.through, self.through >= 0.0 && self.through.is_finite()),
+            ("across", self.across, self.across >= 0.0 && self.across.is_finite()),
+        ];
+        let own = own.chain(self.vertices.iter().map(|own| own.1)).map(|size| ("the size of an entity", size, is_size(size)));
+        match bad.into_iter().chain(own).find(|(_, _, is_good)| !is_good) {
+            Some((name, value, _)) => Err(Fault::new(BAD_WISH, Subject::Request, format!("{} is {}", name, value))),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The least thickness of material that was found
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thinnest {
+    pub thickness: f64,
+    pub face: Id<Face>,
+    pub at: Vector,
+}
+
+/// The wanted sizes everywhere
+pub struct Survey {
+    field: Field,
+    rules: Rules,
+    /// About how many tetrahedra this takes
+    pub estimate: f64,
+    pub thinnest: Option<Thinnest>,
+}
+
+/// The rules that need no samples
+#[derive(Clone)]
+struct Rules {
+    size: f64,
+    smallest: f64,
+    /// In radians
+    turn: f64,
+    /// Own sizes, by number
+    faces: Vec<Option<f64>>,
+    edges: Vec<Option<f64>>,
+    /// Where the rule for curvature stops, because the face has a tip
+    floors: Vec<f64>,
+}
+
+impl Rules {
+    fn on_edge(&self, edge: Id<Edge>, at: &CurvePoint) -> f64 {
+        let own = self.edges[edge.index()];
+        own.unwrap_or_else(|| (self.turn / bend_of_curve(at)).max(self.smallest)).min(self.size)
+    }
+
+    fn on_face(&self, face: Id<Face>, at: &SurfacePoint) -> f64 {
+        let floor = self.smallest.max(self.floors[face.index()]);
+        self.faces[face.index()].unwrap_or_else(|| (self.turn / bend_of_surface(at)).max(floor)).min(self.size)
+    }
+}
+
+impl Sizes for Survey {
+    fn at(&self, point: Vector) -> f64 {
+        self.field.at(point)
+    }
+
+    fn on_edge(&self, edge: Id<Edge>, at: &CurvePoint) -> f64 {
+        self.field.at(at.point).min(self.rules.on_edge(edge, at))
+    }
+
+    fn on_face(&self, face: Id<Face>, at: &SurfacePoint) -> f64 {
+        self.field.at(at.point).min(self.rules.on_face(face, at))
+    }
+}
+
+/// 0 where the curve has no direction
+fn bend_of_curve(at: &CurvePoint) -> f64 {
+    let speed = length(at.first);
+    let bend = length(cross(at.first, at.second)) / (speed * speed * speed);
+    if bend.is_finite() { bend } else { 0.0 }
+}
+
+fn bend_of_surface(at: &SurfacePoint) -> f64 {
+    at.bends().map_or(0.0, |[a, b]| a.abs().max(b.abs()))
+}
+
+/// The longest edge over something that bends by `bend`, beside something else at a distance of `room`
+fn chord(room: f64, bend: f64) -> f64 {
+    (1.6 * room / bend).sqrt()
+}
+
+/// The rough skin has at least this many segments along the model's diagonal.
+const ROUGH: f64 = 20.0;
+
+/// Looks at the whole model.
+pub fn survey(geometry: &dyn Geometry, wishes: &Wishes) -> Result<Survey, Fault> {
+    wishes.check()?;
+    let topology = geometry.topology();
+    let mut rules = Rules {
+        size: wishes.size,
+        smallest: wishes.smallest,
+        turn: wishes.turn.to_radians(),
+        faces: vec![None; topology.faces.len()],
+        edges: vec![None; topology.edges.len()],
+        floors: vec![0.0; topology.faces.len()],
+    };
+    for &(face, size) in &wishes.faces {
+        rules.faces[face.index()] = Some(size);
+    }
+    for &(edge, size) in &wishes.edges {
+        rules.edges[edge.index()] = Some(size);
+    }
+    for face in topology.faces.ids() {
+        if !topology.faces[face].points.is_empty() {
+            rules.floors[face.index()] = floor_at_tip(geometry, face, &rules);
+        }
+    }
+
+    // The rough skin only has to follow the shape, however fine the mesh will be.
+    let [low, high] = geometry.bounds();
+    let rough_size = wishes.size.max(distance(low, high) / ROUGH);
+    let rough_rules = Rules {
+        size: rough_size, faces: vec![None; topology.faces.len()], edges: vec![None; topology.edges.len()], ..rules.clone()
+    };
+    let field = |sources: Vec<Source>, size: f64| Field::new(sources, wishes.growth, wishes.smallest, size);
+    let gaps = gaps::find(geometry, wishes, &rough_rules)?;
+    let rough_field = field(gaps.iter().map(|gap| Source { size: gap.rough, ..gap.source }).collect(), rough_size);
+    let rough = Survey { field: rough_field, rules: rough_rules, estimate: 0.0, thinnest: None };
+    let mut skin = Skin::new(Frame::around(low, high)?);
+    mesh_line::mesh_edges(geometry, &rough, &mut skin)?;
+    mesh_surface::mesh_faces(geometry, &rough, &mut skin)?;
+
+    let vertices = wishes.vertices.iter().map(|&(vertex, size)| (topology.vertices[vertex].point, size));
+    let mut sources: Vec<Source> = vertices.map(|(point, size)| Source { point, radius: 0.0, size }).collect();
+    sources.extend(gaps.iter().filter(|gap| rules.edges[gap.edge.index()].is_none()).map(|gap| gap.source));
+    for segment in &skin.segments {
+        let [a, b] = segment.nodes.map(|node| skin.position(node));
+        let on = geometry.on_edge(segment.edge, geometry.project_to_edge(segment.edge, between(a, b, 0.5)).t);
+        if rules.edges[segment.edge.index()].is_none() {
+            sources.push(Source { point: on.point, radius: distance(a, b) / 2.0, size: rules.on_edge(segment.edge, &on) });
+        }
+    }
+    for &(edge, size) in &wishes.edges {
+        let cuts = mesh_line::cut(geometry, &Uniform(size), edge)?;
+        sources.extend(cuts.iter().map(|&t| Source { point: geometry.on_edge(edge, t).point, radius: size / 2.0, size }));
+    }
+    let samples = walls::samples(geometry, wishes, &rules, &skin);
+    let thinnest = walls::add_sources(geometry, wishes, &rules, &samples, &mut sources);
+    let mut survey = Survey { field: field(sources, wishes.size), rules, estimate: 0.0, thinnest };
+    survey.estimate = walls::estimate(geometry, &samples, &survey);
+    Ok(survey)
+}
+
+/// A quarter of the largest size that curvature asks for on a face
+fn floor_at_tip(geometry: &dyn Geometry, face: Id<Face>, rules: &Rules) -> f64 {
+    let ranges = geometry.face_range(face);
+    let mut largest = 0.0f64;
+    for i in 0..=4 {
+        for j in 0..=4 {
+            let uv = [(ranges[0], i), (ranges[1], j)].map(|(range, k)| range.low + (range.high - range.low) * k as f64 / 4.0);
+            // At the tip itself, the parameters end in a point.
+            if let Some([a, b]) = geometry.on_face(face, uv).bends() {
+                largest = largest.max(rules.turn / a.abs().max(b.abs()));
+            }
+        }
+    }
+    0.25 * largest.min(rules.size)
+}

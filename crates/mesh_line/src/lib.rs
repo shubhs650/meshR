@@ -1,0 +1,96 @@
+//! Cuts the edges of a model into segments of the wanted sizes.
+
+use arena::Id;
+use fault::{Fault, Reason, Subject};
+use geom_api::vector::length;
+use geom_api::{Edge, Geometry};
+use size_field::Sizes;
+use skin::{Segment, Skin, Spot};
+
+/// The wanted size isn't a positive number at some point of an edge, or needs too many segments.
+pub const BAD_SIZE: Reason = Reason("bad-size");
+
+/// The most segments of one edge
+const MOST: usize = 10_000_000;
+
+/// How many pieces of an edge the integral uses for one segment
+const FINE: f64 = 6.0;
+
+/// Adds a node for each vertex and nodes along each edge, evenly in terms of the wanted size. An edge has at least one
+/// segment, and a closed one three, so that no two segments have the same ends.
+pub fn mesh_edges(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin) -> Result<(), Fault> {
+    let topology = geometry.topology();
+    let mut vertices = Vec::new();
+    for id in topology.vertices.ids() {
+        vertices.push(skin.add_node(topology.vertices[id].point, Spot::Vertex(id))?);
+    }
+    for id in topology.edges.ids() {
+        let parameters = cut(geometry, sizes, id)?;
+        let ends = topology.edges[id].ends.map(|ends| ends.map(|vertex| vertices[vertex.index()]));
+        let mut nodes = Vec::new();
+        for (place, &t) in parameters.iter().enumerate() {
+            nodes.push(match ends {
+                Some([start, _]) if place == 0 => start,
+                Some([_, end]) if place == parameters.len() - 1 => end,
+                // Without a vertex, the edge ends where it starts.
+                None if place == parameters.len() - 1 => nodes[0],
+                _ => skin.add_node(geometry.on_edge(id, t).point, Spot::Edge(id, t))?,
+            });
+        }
+        for pair in nodes.windows(2) {
+            skin.segments.push(Segment { nodes: [pair[0], pair[1]], edge: id });
+        }
+    }
+    Ok(())
+}
+
+/// The parameters of an edge's nodes, both ends included.
+pub fn cut(geometry: &dyn Geometry, sizes: &dyn Sizes, edge: Id<Edge>) -> Result<Vec<f64>, Fault> {
+    let range = geometry.edge_range(edge);
+    let is_closed = geometry.topology().edges[edge].ends.is_none_or(|[start, end]| start == end);
+    // How many segments lead from the start to each of these parameters. A piece is as long as its first half says.
+    let mut table = vec![(range.low, 0.0)];
+    let (mut t, mut sum) = (range.low, 0.0);
+    let longest = (range.high - range.low) / 24.0;
+    while t < range.high {
+        let rate = |t: f64| {
+            let at = geometry.on_edge(edge, t);
+            let size = sizes.on_edge(edge, &at);
+            if size > 0.0 && size.is_finite() {
+                return Ok(length(at.first) / size);
+            }
+            let detail = format!("the wanted size is {}", size);
+            Err(Fault::new(BAD_SIZE, Subject::Edge(edge.number()), detail).at(at.point))
+        };
+        let step = (1.0 / (FINE * rate(t)?)).min(longest);
+        // The last piece isn't a sliver of rounding.
+        let next = if t + 1.01 * step >= range.high { range.high } else { t + step };
+        // Gauss with two points, which is exact up to cubic rates
+        let (middle, half) = ((t + next) / 2.0, (next - t) / 2.0);
+        let away = half * 0.577_350_269_189_625_8;
+        sum += half * (rate(middle - away)? + rate(middle + away)?);
+        t = next;
+        table.push((t, sum));
+        if table.len() as f64 > FINE * MOST as f64 {
+            let detail = format!("more than {} segments would be needed", MOST);
+            return Err(Fault::new(BAD_SIZE, Subject::Edge(edge.number()), detail));
+        }
+    }
+    // The nearest number, but never segments more than a third longer than wanted: a single one could be half as long again.
+    let count = (sum.round() as usize).max((0.75 * sum).ceil() as usize).max(if is_closed { 3 } else { 1 });
+    let mut parameters = Vec::with_capacity(count + 1);
+    let mut place = 0;
+    for k in 0..=count {
+        if k == 0 || k == count {
+            parameters.push(if k == 0 { range.low } else { range.high });
+            continue;
+        }
+        let wanted = sum * k as f64 / count as f64;
+        while table[place + 1].1 < wanted {
+            place += 1;
+        }
+        let ((t0, s0), (t1, s1)) = (table[place], table[place + 1]);
+        parameters.push(t0 + (t1 - t0) * ((wanted - s0) / (s1 - s0)).min(1.0));
+    }
+    Ok(parameters)
+}

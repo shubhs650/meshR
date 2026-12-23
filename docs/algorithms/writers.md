@@ -1,0 +1,88 @@
+# Files for solvers and viewers
+
+Code: `crates/io/src/{abaqus,vtk}.rs` writes, and `crates/meshcheck/src/abaqus.rs` reads the Abaqus file back. They share no code.
+
+`meshcheck` judges our native file, and a solver gets another one. A wrong node order there would spoil a good mesh silently. So
+`meshcheck MESH INPUT` accepts the native file first, and then says whether the Abaqus file holds exactly the same mesh.
+
+## Node order
+
+Our order (`crates/mesh_core/src/shape.rs`) has the corners first, and then the middles in the order of the edges. For every solid shape
+that is the order of Abaqus, CalculiX and VTK, so the writers don't reorder anything. Looked up on 2026-12-23:
+
+- The figures of C3D10, C3D15 and C3D20, and the list of face numbers under "Facial distributed loading", in the
+  [CalculiX manual](https://www.dhondt.de), version 2.11, as Debian's package `calculix-ccx-doc` has it.
+- VTK 9.7.3, whose own classes say which nodes are on each edge of a cell. `tests/outside/vtk_read.py` asks them again in every run.
+
+| Shape | Abaqus | VTK |
+|---|---|---|
+| tet4, tet10 | C3D4, C3D10 | 10, 24 |
+| pyramid5 | C3D5, which CalculiX doesn't have | 14 |
+| wedge6, wedge15 | C3D6, C3D15 | 13, 26 |
+| hex8, hex20 | C3D8, C3D20 | 12, 25 |
+
+Lines, shells and 2D elements are `not-supported` until their phase.
+
+## The Abaqus file
+
+It holds the mesh and names for its parts, and no materials:
+
+| Name | What |
+|---|---|
+| `E_REGION_r` | the elements of a region, which share body, material and section |
+| `E_BODY_b` | the elements of a body |
+| `N_FACE_f` | the nodes on a CAD face, with middles |
+| `S_FACE_f` | the element faces on a CAD face, for pressure and contact. Between two bodies they belong to the one behind the face |
+
+Include it first, then define materials and give each `E_REGION_r` a section. Node n and element e of the native file, counted from 0, are
+n + 1 and e + 1.
+
+**Limits.** Abaqus takes [256 characters in a line, 80 in a name and nine digits in an
+integer](https://ceae-server.colorado.edu/v2016/books/usb/pt01ch01s02aus01.html), and up to
+[16 integers and 80 characters in an element's line](https://abaqus-docs.mit.edu/2017/English/SIMACAEKEYRefMap/simakey-r-element.htm).
+**CalculiX reads 20 characters of a number and drops the rest without a word**: version 2.21 took `0.1000000000000000000000001e1` for 0.1.
+So lines have at most 80 characters and numbers at most 20.
+
+**Coordinates** are the shortest text that reads back as the same `f64`, if that has at most 20 characters. If not, they have as many digits
+as fit. The rest has to be under a quarter of a grid step, so that every node can only be its own grid point. If it isn't, there is no file, but
+`number-too-long`.
+
+## The VTK file
+
+Legacy text format, version 3.0, with body, region, material and section of each element. It is for looking at, and `meshcheck` doesn't
+read it. [Format](https://docs.vtk.org/en/latest/vtk_file_formats/vtk_legacy_file_format.html).
+
+## What is checked
+
+`meshcheck` compares every coordinate, every element with its type and node order, and every set and surface. What it doesn't know is
+refused, so nothing in the file goes unread. Its tables of faces and edges are its own.
+
+## In other programs
+
+`tools/rt outside` lets VTK 9.7.3 and CalculiX 2.21 read our files. It takes 22 s. On 2026-12-23:
+
+- **VTK** finds the node counts, bodies and volumes that we state, and `vtkCellValidator` finds nothing wrong with any cell.
+- **Named surfaces.** CalculiX's own centre and normal of all 30 faces of six shapes agree with the nodes of our CAD faces.
+- **Patch test.** The same pressure on all faces has to give this stress everywhere. For elements with straight sides it does, to 2e-12, also in
+  a mesh of 21,767 tetrahedra for the nozzle. Curved C3D10 are up to 0.7% off, since four integration points aren't exact for them.
+- **Pressure inside**, against the exact solutions in sections 4.1.4 (sphere) and 4.1.9 (cylinder) of
+  [A. F. Bower, Applied Mechanics of Solids](https://solidmechanics.org/Text/Chapter4_1/Chapter4_1.php). The errors are the root mean square of
+  the stress at all integration points, over the largest stress:
+
+| Body | Elements | Size | Error | Half the size | Factor | Theory |
+|---|---|---|---|---|---|---|
+| Cylinder, radii 1 and 2 | C3D4 | 0.3 | 12.3% | 6.6% | 1.9 | 2 |
+| Sphere, radii 1 and 2 | C3D4 | 0.3 | 17.8% | 8.4% | 2.1 | 2 |
+| Cylinder, radii 1 and 2 | C3D10 | 0.4 | 1.32% | 0.41% | 3.2 | 4 |
+| Sphere, radii 1 and 2 | C3D10 | 0.6 | 4.46% | 1.39% | 3.2 | 4 |
+
+The test wants a factor of at least 1.7 and 3. For the cylinder with C3D10 it rises with smaller elements, to 3.7 from 0.2 to 0.1.
+
+| Body with a wall of a tenth | Elements | One through the wall | Error | Worst point |
+|---|---|---|---|---|
+| Cylinder, radii 1 and 1.1 | C3D10 | 9,300 | 0.23% | 0.65% |
+| Sphere, radii 0.9 and 1 | C3D10 | 8,700 | 0.36% | 0.99% |
+| Cylinder, radii 1 and 1.1 | C3D4 | 9,300 | 7.8% | 17% |
+| Sphere, radii 0.9 and 1 | C3D4 | 8,700 | 11.3% | 23% |
+
+**So first-order tetrahedra are a poor choice for vessel walls**: their flat sides bend a thin wall. The planner has to say so.

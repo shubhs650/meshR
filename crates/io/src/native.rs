@@ -4,6 +4,8 @@ use std::fmt::Write;
 
 use mesh_core::{Entity, Mesh, Section};
 
+use crate::put::digits;
+
 fn entity(entity: Entity) -> (&'static str, u32) {
     match entity {
         Entity::Body(id) => ("body", id),
@@ -13,25 +15,9 @@ fn entity(entity: Entity) -> (&'static str, u32) {
     }
 }
 
-/// Appends an integer and a space. Most of a file goes through here, and `write!` takes several times as long.
+/// Appends an integer and a space.
 fn put(out: &mut String, number: i64) {
-    let mut digits = [0u8; 20];
-    let mut place = digits.len();
-    let mut left = number.unsigned_abs();
-    loop {
-        place -= 1;
-        digits[place] = b'0' + (left % 10) as u8;
-        left /= 10;
-        if left == 0 {
-            break;
-        }
-    }
-    if number < 0 {
-        out.push('-');
-    }
-    for &digit in &digits[place..] {
-        out.push(digit as char);
-    }
+    digits(out, number);
     out.push(' ');
 }
 
@@ -57,7 +43,7 @@ pub fn native(mesh: &Mesh) -> String {
 
 fn write(mesh: &Mesh, out: &mut String) -> std::fmt::Result {
     let [x, y, z] = mesh.frame.origin();
-    writeln!(out, "meshr-mesh 1\nframe {:e} {:e} {:e} {:e}", x, y, z, mesh.frame.step())?;
+    writeln!(out, "meshr-mesh 2\nframe {:e} {:e} {:e} {:e}", x, y, z, mesh.frame.step())?;
 
     writeln!(out, "nodes {}", mesh.nodes().len())?;
     for node in mesh.nodes() {
@@ -113,7 +99,7 @@ fn write(mesh: &Mesh, out: &mut String) -> std::fmt::Result {
     writeln!(out, "measures {}", mesh.measures.len())?;
     for measure in mesh.measures.iter() {
         let (kind, id) = entity(measure.entity);
-        writeln!(out, "{} {} {:e} {:e}", kind, id, measure.value, measure.allowance)?;
+        writeln!(out, "{} {} {:e} {:e} {:e}", kind, id, measure.value, measure.difference, measure.allowance)?;
     }
 
     writeln!(out, "groups {}", mesh.groups.len())?;

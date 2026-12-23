@@ -11,9 +11,13 @@ pub struct Bounds {
 
 impl Bounds {
     pub fn of(points: &[Point]) -> Bounds {
+        let steps: Vec<[i64; 3]> = points.iter().map(|point| [point.x(), point.y(), point.z()]).collect();
+        Bounds::of_steps(steps.iter())
+    }
+
+    pub(crate) fn of_steps<'a>(points: impl Iterator<Item = &'a [i64; 3]>) -> Bounds {
         let mut bounds = Bounds { low: [i64::MAX; 3], high: [i64::MIN; 3] };
-        for point in points {
-            let at = [point.x(), point.y(), point.z()];
+        for at in points {
             for k in 0..3 {
                 bounds.low[k] = bounds.low[k].min(at[k]);
                 bounds.high[k] = bounds.high[k].max(at[k]);

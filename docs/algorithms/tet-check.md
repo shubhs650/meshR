@@ -1,7 +1,8 @@
 # Checking a tetrahedral mesh
 
 `meshcheck` reads a file in our native format and either accepts it or names what is wrong and where. It shares the
-exact sign tests with the engine, and nothing else.
+exact sign tests with the engine, and nothing else. This page is about elements with straight edges. A second-order mesh passes
+all of this for its corners first, and then the steps in [curved-tets.md](curved-tets.md).
 
 ## What is established
 

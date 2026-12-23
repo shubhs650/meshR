@@ -2,6 +2,10 @@
 //! generators, so a test of the checker or of a writer doesn't wait for those or inherit their mistakes.
 
 mod draft;
+mod flat;
+mod shapes;
+mod skins;
+mod turned;
 
 use arena::Id;
 use geom_analytic::{Model, Place};
@@ -9,7 +13,11 @@ use geom_api::vector::{cross, distance, dot, length, scale, sub};
 use geom_api::Geometry;
 use mesh_core::{Entity, Facet, Frame, Measure, Mesh, Neighbours, Region, Section, Shape, Side};
 
-pub use draft::{Draft, Random};
+pub use draft::{Draft, EDGES, Random};
+pub use flat::Flat;
+pub use shapes::{Sample, shapes};
+pub use skins::{shuffled, skin_of};
+pub use turned::{Turned, any_place, mesh_at};
 
 type Cell = [usize; 3];
 
@@ -96,54 +104,14 @@ fn add_facets(mesh: &mut Mesh, face: &dyn Fn([[f64; 3]; 3]) -> u32) {
     mesh.facets = facets;
 }
 
-/// Adds what the geometry says of volumes and areas. The allowances follow from how far the facets are from the faces
-/// and how much they turn away from them.
-fn add_measures(mesh: &mut Mesh, model: &Model) {
-    let faces = model.topology().faces.len();
-    let (mut away, mut turned) = (vec![0.0f64; faces], vec![0.0f64; faces]);
-    for facet in mesh.facets.iter() {
-        let ids: Vec<Id<_>> = model.topology().faces.ids().collect();
-        let id = ids[facet.face as usize];
-        let [a, b, c] = [0, 1, 2].map(|k| mesh.position(facet.corners()[k]));
-        let normal = cross(sub(b, a), sub(c, a));
-        let normal = scale(normal, 1.0 / length(normal));
-        for weights in [[1.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [1.0, 0.0, 0.0]] {
-            let total: f64 = weights.iter().sum();
-            let at = [0, 1, 2].map(|k| (a[k] * weights[0] + b[k] * weights[1] + c[k] * weights[2]) / total);
-            let on = model.project_to_face(id, at);
-            away[facet.face as usize] = away[facet.face as usize].max(on.distance);
-            let cosine = dot(model.on_face(id, on.uv).normal, normal).abs();
-            turned[facet.face as usize] = turned[facet.face as usize].max(1.0 - cosine);
-        }
-    }
-    let rounding = 1e-9;
-    for body in model.topology().bodies.ids() {
-        let value = model.volume(body).value;
-        let mut allowance = rounding * value;
-        for face in model.topology().faces.ids() {
-            if model.topology().sides(face).contains(&Some(body)) {
-                allowance += 1.1 * away[face.index()] * model.area(face).value;
-            }
-        }
-        mesh.measures.push(Measure { entity: Entity::Body(body.number()), value, allowance });
-    }
-    // A flat face loses what lies between its curved edges and their chords, which are the next face's chords too.
-    let gap = away.iter().fold(0.0f64, |most, &away| most.max(away));
-    for face in model.topology().faces.ids() {
-        let value = model.area(face).value;
-        let around: f64 = model.topology().faces[face]
-            .loops
-            .iter()
-            .flat_map(|each| each.edges.iter())
-            .map(|entry| model.length(entry.edge).value)
-            .sum();
-        let allowance = (rounding + 1.5 * turned[face.index()]) * value + 1.1 * gap * around;
-        mesh.measures.push(Measure { entity: Entity::Face(face.number()), value, allowance });
-    }
+/// Adds what the geometry says of volumes and areas, and what flat facets make of them.
+fn add_measures(mesh: &mut Mesh, model: &dyn Geometry) {
+    let skin = skin_of(mesh, model);
+    mesh.measures = skin.measures(model, &skin.middles(model).unwrap(), false);
 }
 
 /// The face whose surface lies closest to all three corners.
-fn nearest_face(model: &Model, corners: [[f64; 3]; 3]) -> u32 {
+fn nearest_face(model: &dyn Geometry, corners: [[f64; 3]; 3]) -> u32 {
     let (mut best, mut least) = (0, f64::INFINITY);
     for face in model.topology().faces.ids() {
         let away = corners.map(|corner| model.project_to_face(face, corner).distance);
@@ -155,7 +123,7 @@ fn nearest_face(model: &Model, corners: [[f64; 3]; 3]) -> u32 {
     best
 }
 
-fn finish(lattice: &Lattice<'_>, model: &Model) -> Mesh {
+fn finish(lattice: &Lattice<'_>, model: &dyn Geometry) -> Mesh {
     let mut mesh = lattice.mesh(model.bounds());
     add_facets(&mut mesh, &|corners| nearest_face(model, corners));
     add_measures(&mut mesh, model);
@@ -175,15 +143,24 @@ fn to_ball(at: [f64; 3]) -> [f64; 3] {
 
 /// `n` cells along each side.
 pub fn block(n: usize, size: [f64; 3]) -> Mesh {
+    block_model(n, size).0
+}
+
+pub fn block_model(n: usize, size: [f64; 3]) -> (Mesh, Model) {
     let mut model = Model::new();
     let part = model.block("block", Place::HOME, size).unwrap();
     model.add_body("block", part);
     let place = |at: [f64; 3]| [0, 1, 2].map(|k| at[k] * size[k] / n as f64);
-    finish(&Lattice { cells: [n; 3], closed: [false; 3], body: &|_| Some(0), place: &place }, &model)
+    let mesh = finish(&Lattice { cells: [n; 3], closed: [false; 3], body: &|_| Some(0), place: &place }, &model);
+    (mesh, model)
 }
 
 /// A cube of side 3 with a closed cubic cavity of side 1.
 pub fn hollow_block(n: usize) -> Mesh {
+    hollow_block_model(n).0
+}
+
+pub fn hollow_block_model(n: usize) -> (Mesh, Model) {
     let mut model = Model::new();
     let whole = model.block("block", Place::HOME, [3.0; 3]).unwrap();
     let hole = model.block("hole", Place::at([1.0; 3]), [1.0; 3]).unwrap();
@@ -191,11 +168,16 @@ pub fn hollow_block(n: usize) -> Mesh {
     model.add_body("block", part);
     let body = |cell: Cell| if cell.iter().all(|&c| n <= c && c < 2 * n) { None } else { Some(0) };
     let place = |at: [f64; 3]| at.map(|c| c / n as f64);
-    finish(&Lattice { cells: [3 * n; 3], closed: [false; 3], body: &body, place: &place }, &model)
+    let mesh = finish(&Lattice { cells: [3 * n; 3], closed: [false; 3], body: &body, place: &place }, &model);
+    (mesh, model)
 }
 
 /// A cylinder of radius 1 and height 2.
 pub fn cylinder(n: usize) -> Mesh {
+    cylinder_model(n).0
+}
+
+pub fn cylinder_model(n: usize) -> (Mesh, Model) {
     let mut model = Model::new();
     let part = model.cylinder("cylinder", Place::HOME, 1.0, 2.0).unwrap();
     model.add_body("cylinder", part);
@@ -203,19 +185,29 @@ pub fn cylinder(n: usize) -> Mesh {
         let [x, y] = to_disc(at[0] / n as f64 - 1.0, at[1] / n as f64 - 1.0);
         [x, y, at[2] / n as f64]
     };
-    finish(&Lattice { cells: [2 * n; 3], closed: [false; 3], body: &|_| Some(0), place: &place }, &model)
+    let mesh = finish(&Lattice { cells: [2 * n; 3], closed: [false; 3], body: &|_| Some(0), place: &place }, &model);
+    (mesh, model)
 }
 
 pub fn ball(n: usize) -> Mesh {
+    ball_model(n).0
+}
+
+pub fn ball_model(n: usize) -> (Mesh, Model) {
     let mut model = Model::new();
     let part = model.ball("ball", Place::HOME, 1.0).unwrap();
     model.add_body("ball", part);
     let place = |at: [f64; 3]| to_ball(at.map(|c| c / n as f64 - 1.0));
-    finish(&Lattice { cells: [2 * n; 3], closed: [false; 3], body: &|_| Some(0), place: &place }, &model)
+    let mesh = finish(&Lattice { cells: [2 * n; 3], closed: [false; 3], body: &|_| Some(0), place: &place }, &model);
+    (mesh, model)
 }
 
 /// A ball of radius 1 with a cavity of radius `inner`, and `layers` cells through its wall.
 pub fn hollow_ball(n: usize, inner: f64, layers: usize) -> Mesh {
+    hollow_ball_model(n, inner, layers).0
+}
+
+pub fn hollow_ball_model(n: usize, inner: f64, layers: usize) -> (Mesh, Model) {
     let mut model = Model::new();
     let whole = model.ball("ball", Place::HOME, 1.0).unwrap();
     let hole = model.ball("hole", Place::HOME, inner).unwrap();
@@ -229,11 +221,16 @@ pub fn hollow_ball(n: usize, inner: f64, layers: usize) -> Mesh {
         let radius = inner + (1.0 - inner) * (ring - n as f64) / layers as f64;
         scale(from_centre, radius / length(from_centre))
     };
-    finish(&Lattice { cells: [2 * half; 3], closed: [false; 3], body: &body, place: &place }, &model)
+    let mesh = finish(&Lattice { cells: [2 * half; 3], closed: [false; 3], body: &body, place: &place }, &model);
+    (mesh, model)
 }
 
 /// A tube around z of radius 1, with `cells` around, through the wall and along.
 pub fn tube(cells: Cell, inner: f64, height: f64) -> Mesh {
+    tube_model(cells, inner, height).0
+}
+
+pub fn tube_model(cells: Cell, inner: f64, height: f64) -> (Mesh, Model) {
     let mut model = Model::new();
     let part = model.tube("tube", Place::HOME, inner, 1.0, height).unwrap();
     model.add_body("tube", part);
@@ -242,11 +239,16 @@ pub fn tube(cells: Cell, inner: f64, height: f64) -> Mesh {
         let radius = inner + (1.0 - inner) * at[1] / cells[1] as f64;
         [radius * angle.cos(), radius * angle.sin(), height * at[2] / cells[2] as f64]
     };
-    finish(&Lattice { cells, closed: [true, false, false], body: &|_| Some(0), place: &place }, &model)
+    let mesh = finish(&Lattice { cells, closed: [true, false, false], body: &|_| Some(0), place: &place }, &model);
+    (mesh, model)
 }
 
 /// A torus with radii 2 and 0.5.
 pub fn ring(n: usize) -> Mesh {
+    ring_model(n).0
+}
+
+pub fn ring_model(n: usize) -> (Mesh, Model) {
     let mut model = Model::new();
     let part = model.ring("ring", Place::HOME, 2.0, 0.5).unwrap();
     model.add_body("ring", part);
@@ -256,38 +258,82 @@ pub fn ring(n: usize) -> Mesh {
         let radius = 2.0 + 0.5 * across;
         [radius * angle.cos(), radius * angle.sin(), 0.5 * up]
     };
-    finish(&Lattice { cells: [8 * n, 2 * n, 2 * n], closed: [true, false, false], body: &|_| Some(0), place: &place }, &model)
+    let mesh = finish(&Lattice { cells: [8 * n, 2 * n, 2 * n], closed: [true, false, false], body: &|_| Some(0), place: &place }, &model);
+    (mesh, model)
 }
 
 /// Two bodies that share a face: a unit cube, and one like it on top.
 pub fn two_blocks(n: usize) -> Mesh {
+    two_blocks_model(n).0
+}
+
+pub fn two_blocks_model(n: usize) -> (Mesh, Flat) {
+    // Faces 0 to 5 belong to the lower cube, by axis and then side, and 5 is where they meet. 6 to 10 are the upper one's.
+    let corner = |k: usize| [(k & 1) as f64, (k >> 1 & 1) as f64, (k >> 2) as f64];
+    let sides = |low: usize| {
+        [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]].map(|side| side.map(|k| k + low))
+    };
+    let (lower, upper) = (sides(0), sides(4));
+    let faces: Vec<Vec<usize>> = lower.iter().chain([0, 1, 2, 3, 5].map(|k| &upper[k])).map(|side| side.to_vec()).collect();
+    let bodies = vec![(0..6).map(|face| (face, true)).collect(), vec![(5, false), (6, true), (7, true), (8, true), (9, true), (10, true)]];
+    let model = Flat::new((0..12).map(corner).collect(), faces, bodies);
     let body = |cell: Cell| Some(if cell[2] < n { 0 } else { 1 });
     let place = |at: [f64; 3]| at.map(|c| c / n as f64);
     let lattice = Lattice { cells: [n, n, 2 * n], closed: [false; 3], body: &body, place: &place };
-    let mut mesh = lattice.mesh([[0.0; 3], [1.0, 1.0, 2.0]]);
-    // Faces 0 to 5 belong to the lower cube and 6 to 11 to the upper one, by axis and then side. 5 is where they meet, so
-    // there is no 10.
+    let mut mesh = lattice.mesh(model.bounds());
+    // The sides of the two cubes are in the same planes, so the height decides.
     add_facets(&mut mesh, &|corners| {
-        let upper = if corners.iter().any(|c| c[2] > 1.0) { 6 } else { 0 };
-        for axis in 0..3 {
-            for (side, at) in [0.0, 1.0].into_iter().enumerate() {
-                let at = if axis == 2 && upper > 0 { at + 1.0 } else { at };
-                if corners.iter().all(|c| c[axis] == at) {
-                    return (upper + 2 * axis + side) as u32;
+        let face = nearest_face(&model, corners);
+        if face < 4 && corners.iter().any(|c| c[2] > 1.0) { face + 6 } else { face }
+    });
+    add_measures(&mut mesh, &model);
+    (mesh, model)
+}
+
+/// A slice of height 1 between two flat faces that meet at the z axis, `degrees` apart, and one across at x = 1.
+pub fn wedge_model(n: usize, degrees: f64) -> (Mesh, Flat) {
+    let rise = degrees.to_radians().tan();
+    let points = vec![
+        [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, rise, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, rise, 1.0],
+    ];
+    let faces = vec![vec![0, 2, 1], vec![3, 4, 5], vec![0, 1, 4, 3], vec![1, 2, 5, 4], vec![2, 0, 3, 5]];
+    let model = Flat::new(points, faces, vec![(0..5).map(|face| (face, true)).collect()]);
+    let mut mesh = Mesh::new(Frame::around([0.0; 3], [1.0, rise, 1.0]).unwrap());
+    let section = mesh.add_section(Section::Solid);
+    let region = mesh.add_region(Region { body: 0, entity: Entity::Body(0), material: 0, section });
+    let mut nodes = std::collections::BTreeMap::new();
+    for i in 0..n {
+        for j in 0..=i {
+            for k in 0..n {
+                for (path, is_even) in PATHS {
+                    let mut corner = [i, j, k];
+                    let mut corners = [corner; 4];
+                    for step in 0..3 {
+                        corner[path[step]] += 1;
+                        corners[step + 1] = corner;
+                    }
+                    // On the diagonal, only half of the cell is inside.
+                    if corners.iter().any(|c| c[1] > c[0]) {
+                        continue;
+                    }
+                    let mut tet = corners.map(|c| {
+                        *nodes.entry(c).or_insert_with(|| {
+                            let at = [c[0] as f64, c[1] as f64 * rise, c[2] as f64].map(|x| x / n as f64);
+                            let point = mesh.frame.snap(at).unwrap();
+                            mesh.add_node(point)
+                        })
+                    });
+                    if !is_even {
+                        tet.swap(0, 1);
+                    }
+                    mesh.add_element(Shape::Tet4, &tet, region);
                 }
             }
         }
-        unreachable!()
-    });
-    for body in 0..2 {
-        mesh.measures.push(Measure { entity: Entity::Body(body), value: 1.0, allowance: 1e-9 });
     }
-    for face in 0..12 {
-        if face != 10 {
-            mesh.measures.push(Measure { entity: Entity::Face(face), value: 1.0, allowance: 1e-9 });
-        }
-    }
-    mesh
+    add_facets(&mut mesh, &|corners| nearest_face(&model, corners));
+    add_measures(&mut mesh, &model);
+    (mesh, model)
 }
 
 /// The volume of the mesh by floating point, body by body in one sum
@@ -314,3 +360,43 @@ pub fn longest(mesh: &Mesh) -> f64 {
     most
 }
 
+/// One element of each of these solid shapes, side by side, with a CAD face for each of its faces. All middles are halfway.
+pub fn one_of_each(shapes: &[Shape]) -> Mesh {
+    // A cube of 8 steps, of which the other shapes take a part
+    let corners = |shape: Shape| -> &'static [[i64; 3]] {
+        match shape.corners() {
+            4 => &[[0, 0, 0], [8, 0, 0], [0, 8, 0], [0, 0, 8]],
+            5 => &[[0, 0, 0], [8, 0, 0], [8, 8, 0], [0, 8, 0], [4, 4, 8]],
+            6 => &[[0, 0, 0], [8, 0, 0], [0, 8, 0], [0, 0, 8], [8, 0, 8], [0, 8, 8]],
+            _ => &[[0, 0, 0], [8, 0, 0], [8, 8, 0], [0, 8, 0], [0, 0, 8], [8, 0, 8], [8, 8, 8], [0, 8, 8]],
+        }
+    };
+    let frame = Frame::around([-1024.0; 3], [1024.0; 3]).expect("the box is fine");
+    let mut mesh = Mesh::new(frame);
+    let section = mesh.add_section(Section::Solid);
+    let mut face = 0;
+    for (number, &shape) in shapes.iter().enumerate() {
+        let places: Vec<[i64; 3]> = corners(shape).iter().map(|&[x, y, z]| [x + 16 * number as i64, y, z]).collect();
+        let mut nodes = Vec::new();
+        let mut add = |[x, y, z]: [i64; 3]| nodes.push(mesh.add_node(frame.snap([x, y, z].map(|at| at as f64 / 8.0)).expect("it is on the grid")));
+        places.iter().for_each(|&place| add(place));
+        if shape.is_second_order() {
+            for &[a, b] in shape.edges() {
+                add([0, 1, 2].map(|k| (places[a][k] + places[b][k]) / 2));
+            }
+        }
+        let body = number as u32;
+        let region = mesh.add_region(Region { body, entity: Entity::Body(body), material: 0, section });
+        mesh.add_element(shape, &nodes, region);
+        for corners in shape.faces() {
+            let at: Vec<u32> = corners.iter().map(|&corner| nodes[corner]).collect();
+            mesh.facets.push(match at[..] {
+                [a, b, c] => Facet::triangle([a, b, c], face, None, Some(body)),
+                [a, b, c, d] => Facet::quadrilateral([a, b, c, d], face, None, Some(body)),
+                _ => unreachable!("a face has three or four corners"),
+            });
+            face += 1;
+        }
+    }
+    mesh
+}

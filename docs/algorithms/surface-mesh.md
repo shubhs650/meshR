@@ -1,0 +1,91 @@
+# Triangles on a trimmed face
+
+Code: `crates/mesh_surface`. Input: a skin with nodes on all edges. Output: triangles on each face that use exactly those
+segments. Each face is on its own, so faces can't disagree about a shared edge, and the order of faces doesn't matter.
+
+## 1. A triangulation in parameters
+
+The face's u and v become integers of up to 2^36, scaled so that a step has about the same length in both. `exact` decides
+everything here.
+
+A periodic parameter closes on itself: each triangle keeps the places of its three corners in its own copy of the plane,
+and at each side one knows by how many periods the neighbour's copy is shifted. So there is no seam, no copy of the
+boundary and nothing to glue. It starts from a grid of helper nodes around the whole range: 8 columns in a periodic
+direction, where the last is next to the first, and one otherwise.
+
+- **Nodes** of the loops go in one by one, each with Lawson's flips to a Delaunay triangulation (Lawson 1977). For four
+  points in a plane, `in_sphere` with a fifth point above it says whether one is in the circle of the others.
+- **Segments** that are missing come back by flips (Sloan 1993). A segment knows how many steps it goes in u and v, so in a
+  periodic face it can't come back around the wrong side.
+- **Inside** is what lies left of the loops' segments, and all that connects to it without crossing one. If something is on
+  the left of one and the right of another, the loops are wrong, and it is refused. Helper nodes go with the outside.
+
+**Poles.** At a sphere's pole or a cone's tip, one end of the range of v is a single point. The grid stops before it, and
+if the face reaches there, a fan of triangles closes the last row. A sphere's pole is a node like any other afterwards.
+
+**Bent triangles.** Triangles between a few nodes on the loops can span a third of a cylinder. The longest side of each
+triangle that looks more than 50 degrees away from the surface at a corner is split at its middle in u and v, until there
+is none. Triangles with sides more than 3 times as long as wanted have to look along within 12 degrees, because step 2 finds
+its way from one to the next, and that works only if they hardly bend. From then on, parameters aren't needed.
+
+Around a narrow cylinder two triangles can share two sides, and a triangle can have the same node twice, in two copies of the
+plane. The code must not tell neighbours apart by their number alone.
+
+## 2. Triangles of the right size
+
+On the surface itself, two triangles at a side are flipped if the angles opposite of it add up to more than 180 degrees,
+which gives the intrinsic Delaunay triangulation (Bobenko and Springborn 2007). A flip counts only if both new triangles
+still look along the surface's normal. If a new one is large, both have to look along it at least as well as the old ones.
+
+Nodes are added from the boundary inwards. A triangle is done if the radius of its circle fits the wanted size. The largest
+one that isn't done but has a done one, or the boundary, on one side gets a node over that side, where a triangle of the wanted
+size has its tip, or at the centre of its circle if that is closer (Rebay 1993; Chew 1993 for circles on curved surfaces).
+The node goes to the nearest point of the true surface. A place within 0.6 of the wanted size of another node, or within 0.3
+of the boundary, is no good. If neither place will do, the middle of the longest side is tried. Without the distance to the
+boundary, those middles would creep towards a long segment until rounding turns a triangle over.
+
+A sphere has no boundary to start from. So once nothing can go on, each large triangle that is left gets a node at the wanted
+distance from one of its corners, and it goes on from there.
+
+**Tips.** Triangles of even shape go around a sharp cone's tip in threes, with sides that turn by 120 degrees however small they are.
+Second-order elements can't follow that. So a tip starts with a ring of 8 nodes around it, as far away as makes them the wanted size
+apart, and no node goes inside of it or moves in it.
+
+## 3. Better triangles
+
+A few rounds of: move each node towards the centre of the triangles around it, weighted by the density of nodes that the
+sizes ask for (Du, Faber, Gunzburger 1999), and back to the surface; flip; take away nodes with three or four neighbours and
+those that are too close to another, if the worst triangle around gets better. Nodes on edges never move.
+
+## Refusals
+
+| Reason | When |
+|---|---|
+| `loops-cross` | two segments cross in parameters, or a node lies on another segment |
+| `open-face` | the loops leave the face open, or contradict each other about which side it is on |
+| `segments-too-long` | a segment turns so far that no triangle at it looks along the surface |
+| `not-supported` | a loop passes through a pole |
+
+## What it can't do
+
+- Triangles are as good as the segments let them be: a corner of 10 degrees has a triangle of 10 degrees.
+- Two faces may cross each other if triangles are large against the distance between them. The volume mesher finds that, and
+  the sizes have to prevent it.
+- The parameters should not be extremely uneven. The first triangulation stands it, but takes longer.
+
+## Sources
+
+- C. L. Lawson, "Software for C1 Surface Interpolation", in Mathematical Software III, 1977.
+- S. W. Sloan, "A fast algorithm for generating constrained Delaunay triangulations", Computers & Structures 47, 1993.
+  [record](https://scilit.com/publications/05ce7718e48fd83f3e353db964b80866)
+- A. I. Bobenko, B. A. Springborn, "A discrete Laplace-Beltrami operator for simplicial surfaces", 2007.
+  [arXiv math/0503219](https://arxiv.org/abs/math/0503219)
+- L. P. Chew, "Guaranteed-quality mesh generation for curved surfaces", Symposium on Computational Geometry 1993.
+  [paper](https://kogs-www.informatik.uni-hamburg.de/~tchernia/SR_papers/chew93.pdf)
+- S. Rebay, "Efficient Unstructured Mesh Generation by Means of Delaunay Triangulation and Bowyer-Watson Algorithm", Journal
+  of Computational Physics 106, 1993. [OSTI](https://www.osti.gov/biblio/5152158)
+- Q. Du, V. Faber, M. Gunzburger, "Centroidal Voronoi Tessellations: Applications and Algorithms", SIAM Review 41, 1999.
+  [paper](https://people.sc.fsu.edu/~mgunzburger/files_papers/gunzburger-cvt-siamreview.pdf)
+
+The records were looked up on 2026-12-23, except Lawson's, which is cited from memory. The methods are used from general
+knowledge, and no code was read.

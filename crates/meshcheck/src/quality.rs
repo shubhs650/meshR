@@ -23,6 +23,9 @@ pub struct Quality {
     pub scaled_jacobian: Extreme,
     /// The longest edge over the smallest height, times the square root of 2/3: 1 if regular
     pub aspect: Extreme,
+    /// For a second-order mesh, whose other figures are those of its straight version: a bound below the smallest determinant in
+    /// an element over its mean one, 1 if its edges are straight
+    pub evenness: Option<Extreme>,
 }
 
 type Vector = [f64; 3];
@@ -51,6 +54,7 @@ pub(crate) fn measure(file: &File) -> Quality {
         radius_ratio: none(f64::INFINITY),
         scaled_jacobian: none(f64::INFINITY),
         aspect: none(0.0),
+        evenness: None,
     };
     for (element, tet) in file.tets.iter().enumerate() {
         let element = element as u32;

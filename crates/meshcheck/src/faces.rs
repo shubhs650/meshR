@@ -35,7 +35,7 @@ fn at(file: &File, node: u32) -> exact::Point {
 pub(crate) fn check_nodes(file: &File) -> Result<(), Refusals> {
     let mut found = Refusals::new();
     let mut is_used = vec![false; file.nodes.len()];
-    for &node in file.tets.iter().flatten() {
+    for &node in file.tets.iter().flatten().chain(file.middles.iter().flatten()) {
         is_used[node as usize] = true;
     }
     for (node, &is_used) in is_used.iter().enumerate() {
@@ -65,7 +65,7 @@ struct Use {
     is_even: bool,
 }
 
-fn sorted([a, b, c]: [u32; 3]) -> ([u32; 3], bool) {
+pub(crate) fn sorted([a, b, c]: [u32; 3]) -> ([u32; 3], bool) {
     let (a, b, even) = if a < b { (a, b, true) } else { (b, a, false) };
     let (b, c, even) = if b < c { (b, c, even) } else { (c, b, !even) };
     let (a, b, even) = if a < b { (a, b, even) } else { (b, a, !even) };

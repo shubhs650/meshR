@@ -42,6 +42,8 @@ pub struct Measure {
     pub kind: Kind,
     pub entity: u32,
     pub value: f64,
+    /// What the mesh should have more than that
+    pub difference: f64,
     pub allowance: f64,
 }
 
@@ -51,7 +53,10 @@ pub struct File {
     pub nodes: Vec<Point>,
     /// The body of each region
     pub regions: Vec<u32>,
+    /// The corners of each tetrahedron
     pub tets: Vec<[u32; 4]>,
+    /// The nodes in the middle of its edges, or nothing at all if the mesh is of first order
+    pub middles: Vec<[u32; 6]>,
     /// The region of each tetrahedron
     pub region: Vec<u32>,
     pub facets: Vec<Facet>,
@@ -59,6 +64,10 @@ pub struct File {
 }
 
 impl File {
+    pub fn is_second_order(&self) -> bool {
+        !self.middles.is_empty()
+    }
+
     pub fn body(&self, tet: usize) -> u32 {
         self.regions[self.region[tet] as usize]
     }
@@ -229,8 +238,8 @@ impl<'a> Reader<'a> {
 }
 
 /// Shapes that the format has and this checker can't judge yet
-const LATER: [&str; 12] = [
-    "line2", "line3", "tri3", "tri6", "quad4", "quad8", "tet10", "pyramid5", "wedge6", "wedge15", "hex8", "hex20",
+const LATER: [&str; 11] = [
+    "line2", "line3", "tri3", "tri6", "quad4", "quad8", "pyramid5", "wedge6", "wedge15", "hex8", "hex20",
 ];
 
 pub fn read(text: &[u8]) -> Result<File, Refusals> {
@@ -239,8 +248,8 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
         return Err(one("bad-header", "this is no native mesh file: it doesn't start with `meshr-mesh`".to_string()));
     }
     let version = from.item();
-    if version != b"1" {
-        return Err(from.wrong("bad-header", version, "version 1"));
+    if version != b"2" {
+        return Err(from.wrong("bad-header", version, "version 2"));
     }
 
     from.word("frame")?;
@@ -284,14 +293,15 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
         regions.push(body);
     }
 
-    let (mut tets, mut region) = (Vec::new(), Vec::new());
+    let (mut tets, mut middles, mut region) = (Vec::new(), Vec::new(), Vec::new());
     let mut item = from.item();
     if item == b"elements" {
         let shape = from.item();
         if LATER.iter().any(|name| name.as_bytes() == shape) {
-            return Err(from.wrong("not-supported", shape, "`tet4`, the only shape this version checks"));
+            return Err(from.wrong("not-supported", shape, "`tet4` or `tet10`, the only shapes this version checks"));
         }
-        if shape != b"tet4" {
+        let is_second_order = shape == b"tet10";
+        if shape != b"tet4" && !is_second_order {
             return Err(from.wrong("bad-structure", shape, "a shape"));
         }
         let count = from.count()?;
@@ -304,12 +314,19 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
                 *node = from.index(nodes.len(), "no-such-node")?;
             }
             tets.push(tet);
+            if is_second_order {
+                let mut middle = [0; 6];
+                for node in middle.iter_mut() {
+                    *node = from.index(nodes.len(), "no-such-node")?;
+                }
+                middles.push(middle);
+            }
         }
         item = from.item();
     }
     if item == b"elements" {
         let shape = from.item();
-        return Err(from.wrong("not-supported", shape, "the end of the elements: this version checks `tet4` alone"));
+        return Err(from.wrong("not-supported", shape, "the end of the elements: this version checks one shape at a time"));
     }
     if item != b"facets" {
         return Err(from.wrong("bad-structure", item, "`facets`"));
@@ -339,12 +356,13 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
     let mut measures = Vec::with_capacity(count);
     for _ in 0..count {
         let (kind, entity) = (from.kind()?, from.tag()?);
-        let [value, allowance] = from.floats::<2>()?;
-        if value <= 0.0 || allowance < 0.0 {
-            let detail = format!("{} {} is said to measure {} give or take {}", kind.name(), entity, value, allowance);
+        let [value, difference, allowance] = from.floats::<3>()?;
+        if value <= 0.0 || value + difference <= 0.0 || allowance < 0.0 {
+            let stated = format!("{:+} for flat elements, give or take {}", difference, allowance);
+            let detail = format!("{} {} is said to measure {} {}", kind.name(), entity, value, stated);
             return Err(one("bad-measure", detail));
         }
-        measures.push(Measure { kind, entity, value, allowance });
+        measures.push(Measure { kind, entity, value, difference, allowance });
     }
 
     from.word("groups")?;
@@ -375,5 +393,5 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
     if !rest.is_empty() {
         return Err(from.wrong("trailing-data", rest, "the end of the file"));
     }
-    Ok(File { origin: [x, y, z], step, nodes, regions, tets, region, facets, measures })
+    Ok(File { origin: [x, y, z], step, nodes, regions, tets, middles, region, facets, measures })
 }

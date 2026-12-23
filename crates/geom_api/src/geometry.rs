@@ -3,7 +3,7 @@
 use arena::Id;
 
 use crate::topology::{Body, Edge, Face, Topology};
-use crate::vector::Vector;
+use crate::vector::{Vector, dot};
 
 /// The values that a parameter takes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -25,6 +25,22 @@ pub struct SurfacePoint {
     pub dvv: Vector,
     /// Of length 1, and good even where `du × dv` is zero, as at a sphere's pole
     pub normal: Vector,
+}
+
+impl SurfacePoint {
+    /// The principal curvatures, the lesser first, positive where the surface bends towards its normal. None where the
+    /// parameters end in a point.
+    pub fn bends(&self) -> Option<[f64; 2]> {
+        let (e, f, g) = (dot(self.du, self.du), dot(self.du, self.dv), dot(self.dv, self.dv));
+        let (l, m, n) = (dot(self.duu, self.normal), dot(self.duv, self.normal), dot(self.dvv, self.normal));
+        let area = e * g - f * f;
+        if !(area > 1e-18 * (e + g) * (e + g)) {
+            return None;
+        }
+        let mean = (e * n - 2.0 * f * m + g * l) / (2.0 * area);
+        let root = (mean * mean - (l * n - m * m) / area).max(0.0).sqrt();
+        Some([mean - root, mean + root])
+    }
 }
 
 /// A point of a curve and how the curve runs there.

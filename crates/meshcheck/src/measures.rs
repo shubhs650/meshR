@@ -2,7 +2,8 @@
 
 use exact::six_volumes;
 
-use crate::file::{File, Kind};
+use crate::curved::Curved;
+use crate::file::{File, Kind, Measure};
 use crate::refusal::{Refusals, one};
 
 /// A volume or an area
@@ -12,31 +13,42 @@ pub struct Compared {
     pub entity: u32,
     pub of_mesh: f64,
     pub of_geometry: f64,
+    /// What the file expects the mesh to have more, because its elements are flat
+    pub difference: f64,
     pub allowance: f64,
 }
 
 /// Each body has a volume within its allowance, and each face an area.
-pub(crate) fn check_measures(file: &File) -> Result<Vec<Compared>, Refusals> {
+pub(crate) fn check_measures(file: &File, curved: Option<&(Curved, Vec<f64>)>) -> Result<Vec<Compared>, Refusals> {
     let bodies = file.bodies();
+    // How many parts of the sums make one cubic step
+    let part = if curved.is_some() { 720.0 } else { 6.0 };
     let mut volumes = vec![0i128; bodies.len()];
     for (number, tet) in file.tets.iter().enumerate() {
         let [a, b, c, d] = tet.map(|node| file.nodes[node as usize]);
         let place = bodies.binary_search(&file.body(number)).expect("every region's body is listed");
-        // They don't overlap and fit in a cube of side 2^41, so six volumes stay below 6 * 2^123.
-        volumes[place] += six_volumes(a, b, c, d);
+        // They don't overlap. Straight ones fit in a cube of side 2^41, so six volumes stay below 6 * 2^123. Curved ones were
+        // found to fit in a cube of side 2^39, so 720 volumes stay below 720 * 2^117.
+        volumes[place] += match curved {
+            Some((elements, _)) => elements.volumes[number],
+            None => six_volumes(a, b, c, d),
+        };
     }
     let mut faces: Vec<u32> = file.facets.iter().map(|facet| facet.face).collect();
     faces.sort_unstable();
     faces.dedup();
     let mut areas = vec![0.0; faces.len()];
-    for facet in &file.facets {
-        areas[faces.binary_search(&facet.face).expect("every face is listed")] += area(file, facet.nodes);
+    for (number, facet) in file.facets.iter().enumerate() {
+        areas[faces.binary_search(&facet.face).expect("every face is listed")] += match curved {
+            Some((_, facets)) => facets[number] * file.step * file.step,
+            None => area(file, facet.nodes),
+        };
     }
 
     let cube = file.step * file.step * file.step;
     let mut compared = Vec::new();
     for (&entity, &volume) in bodies.iter().zip(&volumes) {
-        compared.push((Kind::Body, entity, volume as f64 / 6.0 * cube));
+        compared.push((Kind::Body, entity, volume as f64 / part * cube));
     }
     for (&entity, &area) in faces.iter().zip(&areas) {
         compared.push((Kind::Face, entity, area));
@@ -55,14 +67,15 @@ pub(crate) fn check_measures(file: &File) -> Result<Vec<Compared>, Refusals> {
             return Err(one("duplicate-measure", format!("{} {} is measured twice", kind.name(), entity)));
         }
         is_met[number] = true;
-        let (of_geometry, allowance) = (measure.value, measure.allowance);
-        if !((of_mesh - of_geometry).abs() <= allowance) {
+        let Measure { value: of_geometry, difference, allowance, .. } = *measure;
+        if !((of_mesh - of_geometry - difference).abs() <= allowance) {
             let reason = if kind == Kind::Body { "wrong-volume" } else { "wrong-area" };
             found.add(reason, None, || {
-                format!("{} {} has {} in the mesh and {} in the geometry, give or take {}", kind.name(), entity, of_mesh, of_geometry, allowance)
+                let expected = format!("{} {:+}, give or take {}", of_geometry, difference, allowance);
+                format!("{} {} has {} in the mesh, and the geometry says {}", kind.name(), entity, of_mesh, expected)
             });
         }
-        all.push(Compared { kind, entity, of_mesh, of_geometry, allowance });
+        all.push(Compared { kind, entity, of_mesh, of_geometry, difference, allowance });
     }
     for (measure, is_met) in file.measures.iter().zip(is_met) {
         if !is_met {
