@@ -1,0 +1,42 @@
+-- What the floating-point filter computes. No public contract mentions this. The proofs show from it
+-- that the filter's answer, if it gives one, is the sign of the integer determinant.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from RattleIeee.Arithmetic use add, mul, sub
+from RattleIeee.Compare use lt
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64, canonicalize, neg
+from RattleIntegers.Integer use magnitude, pos, ℤ, ◌-ℤ◌
+from std.Bool use cond
+
+abbrev pub float : ℤ → Float
+float = of_int binary64
+
+infixl 65 ◌⊕◌ ◌⊖◌
+infixl 70 ◌⊗◌
+abbrev pub ◌⊕◌ : Float → Float → Float
+a ⊕ b = add binary64 a b
+
+abbrev pub ◌⊖◌ : Float → Float → Float
+a ⊖ b = sub binary64 a b
+
+abbrev pub ◌⊗◌ : Float → Float → Float
+a ⊗ b = mul binary64 a b
+
+-- At least the size of each number, and at least 1
+unfoldable pub reach : ℤ → ℤ → ℤ → ℤ → ℕ
+reach a b c d = magnitude a + magnitude b + magnitude c + magnitude d + 1
+
+unfoldable pub cross : (ax ay bx by : Float) → Float
+cross ax ay bx by = ax ⊗ by ⊖ bx ⊗ ay
+
+unfoldable pub joined : (a bc b ac c ab : Float) → Float
+joined a bc b ac c ab = a ⊗ bc ⊖ b ⊗ ac ⊕ c ⊗ ab
+
+unfoldable pub square : (x y z : Float) → Float
+square x y z = x ⊗ x ⊕ y ⊗ y ⊕ z ⊗ z
+
+-- 1 or -1 if the value is further from 0 than the error, and otherwise 0
+unfoldable pub certain : (value error : Float) → ℤ
+certain value error =
+    pos (cond (lt error value) 1 0) -ℤ pos (cond (lt value (canonicalize (neg error))) 1 0)

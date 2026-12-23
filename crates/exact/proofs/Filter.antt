@@ -1,0 +1,144 @@
+-- The filter's answers, and why they are right.
+from RattleGenerated.Prelude use ThisTarget
+mod Filter ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌≤◌
+from Rattle.exact.crate.needs use
+    filter-certain-returns-goal, filter-cross-returns-goal, filter-joined-returns-goal,
+    filter-lifted-overflow_add-most-2-goal, filter-lifted-overflow_add-most-goal,
+    filter-lifted-returns-goal, filter-reach-returns-goal, filter-square-returns-goal
+from Rattle.exact.crate.proofs.Certain use certain_sign, enough
+from Rattle.exact.crate.proofs.Near use unit
+from Rattle.exact.crate.proofs.Rows use Frame, near-flat, near-product, near-scale, row
+from Rattle.exact.crate.proofs.Whole use near-total
+from Rattle.exact.specs use AtMost
+from Rattle.exact.specs.Floats use certain, cross, float, joined, reach, square
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌
+from RattleFloats.Value use HasVal, val
+from RattleIeee.Bits use of_bits
+from RattleIeee.Float use binary64, canonicalize
+from RattleIntegers.Integer use magnitude, pos, ℤ, ◌+ℤ◌
+from reals.Rational.Rat use nat, ◌*◌ as ◌*q◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+pub filter-reach-returns {𝓁} : filter-reach-returns-goal {𝓁}
+unfolding reach
+filter-reach-returns known = grind_qf
+
+pub filter-cross-returns {𝓁} : filter-cross-returns-goal {𝓁}
+unfolding cross
+filter-cross-returns known = refl
+
+pub filter-joined-returns {𝓁} : filter-joined-returns-goal {𝓁}
+unfolding joined
+filter-joined-returns known = refl
+
+pub filter-square-returns {𝓁} : filter-square-returns-goal {𝓁}
+unfolding square
+filter-square-returns known = refl
+
+pub filter-certain-returns {𝓁} : filter-certain-returns-goal {𝓁}
+unfolding certain
+filter-certain-returns known = grind_qf
+
+-- What the reach along an axis bounds
+record Reach (a b c d : ℤ) : Type 0 where
+  least : 1 ≤ reach a b c d
+  most : reach a b c d ≤ 2 ^ 43 + 1
+  of_a : magnitude a ≤ reach a b c d
+  of_b : magnitude b ≤ reach a b c d
+  of_c : magnitude c ≤ reach a b c d
+  of_d : magnitude d ≤ reach a b c d
+
+reaches : (a b c d : ℤ)
+    → AtMost (2 ^ 41) a
+    → AtMost (2 ^ 41) b
+    → AtMost (2 ^ 41) c
+    → AtMost (2 ^ 41) d
+    → Reach a b c d
+unfolding reach
+reaches a b c d p q r s = record {
+  least = omega;
+  most = omega (p, q, r, s);
+  of_a = omega;
+  of_b = omega;
+  of_c = omega;
+  of_d = omega;
+}
+
+error_value : HasVal (canonicalize (of_bits binary64 4414090584776507392)) (nat 1152 *q unit)
+unfolding val
+error_value = (tt, ring (reify atom) unfold alike in tt)
+
+sums : {p q r : ℤ} {x y z : ℕ} → p ≡ pos x → q ≡ pos y → r ≡ pos z → p +ℤ q +ℤ r ≡ pos (x + y + z)
+sums p q r = rw (p, q, r) refl
+
+pub filter-lifted-overflow_add-most {𝓁} : filter-lifted-overflow_add-most-goal {𝓁}
+unfolding reach
+filter-lifted-overflow_add-most known = grind_qf
+
+pub filter-lifted-overflow_add-most-2 {𝓁} : filter-lifted-overflow_add-most-2-goal {𝓁}
+unfolding reach
+filter-lifted-overflow_add-most-2 known = grind_qf
+
+pub filter-lifted-returns {𝓁} : filter-lifted-returns-goal {𝓁}
+filter-lifted-returns known =
+    let fa = known.fields_of-a in
+    let fb = known.fields_of-b in
+    let fc = known.fields_of-c in
+    let fd = known.fields_of-d in
+    let (ax, ay, az) = known.invariant_of-a.short in
+    let (bx, by, bz) = known.invariant_of-b.short in
+    let (cx, cy, cz) = known.invariant_of-c.short in
+    let (dx, dy, dz) = known.invariant_of-d.short in
+    let on_x = reaches fa.x fb.x fc.x fd.x ax bx cx dx in
+    let on_y = reaches fa.y fb.y fc.y fd.y ay by cy dy in
+    let on_z = reaches fa.z fb.z fc.z fd.z az bz cz dz in
+    let x = reach fa.x fb.x fc.x fd.x in
+    let y = reach fa.y fb.y fc.y fd.y in
+    let z = reach fa.z fb.z fc.z fd.z in
+    let frame : Frame (x + y + z) x y z = record {
+      x_least = on_x.least;
+      y_least = on_y.least;
+      z_least = on_z.least;
+      x_most = omega;
+      y_most = omega;
+      z_most = omega;
+      small = omega (on_x.most, on_y.most, on_z.most);
+    } in
+    let a = row frame (record { x = fa.x; y = fa.y; z = fa.z }) on_x.of_a on_y.of_a on_z.of_a
+      known.float-4.ensures.value known.float-5.ensures.value known.float-6.ensures.value in
+    let b = row frame (record { x = fb.x; y = fb.y; z = fb.z }) on_x.of_b on_y.of_b on_z.of_b
+      known.float-7.ensures.value known.float-8.ensures.value known.float-9.ensures.value in
+    let c = row frame (record { x = fc.x; y = fc.y; z = fc.z }) on_x.of_c on_y.of_c on_z.of_c
+      known.float-10.ensures.value known.float-11.ensures.value known.float-12.ensures.value in
+    let d = row frame (record { x = fd.x; y = fd.y; z = fd.z }) on_x.of_d on_y.of_d on_z.of_d
+      known.float-13.ensures.value known.float-14.ensures.value known.float-15.ensures.value in
+    let ab = near-flat frame a b known.cross.ensures.value in
+    let ac = near-flat frame a c known.cross-2.ensures.value in
+    let ad = near-flat frame a d known.cross-3.ensures.value in
+    let bc = near-flat frame b c known.cross-4.ensures.value in
+    let bd = near-flat frame b d known.cross-5.ensures.value in
+    let cd = near-flat frame c d known.cross-6.ensures.value in
+    let first = near-product frame a b c d cd bd bc known.square.ensures.value
+      known.joined.ensures.value known.first.is in
+    let second = near-product frame b a c d cd ad ac known.square-2.ensures.value
+      known.joined-2.ensures.value known.second.is in
+    let third = near-product frame c a b d bd ad ab known.square-3.ensures.value
+      known.joined-3.ensures.value known.third.is in
+    let fourth = near-product frame d a b c bc ac ab known.square-4.ensures.value
+      known.joined-4.ensures.value known.fourth.is in
+    let (bounded, scale) = near-scale frame
+      (known.float-most.ensures.value
+        ∙ ap float
+          (sums known.reach.ensures.value known.reach-2.ensures.value known.reach-3.ensures.value))
+      (known.float-2.ensures.value ∙ ap float known.reach.ensures.value)
+      (known.float-3.ensures.value ∙ ap float known.reach-2.ensures.value)
+      (known.float.ensures.value ∙ ap float known.reach-3.ensures.value) known.scale.is in
+    let value = near-total bounded first second third fourth in
+    let (finite, bound) = enough bounded scale (rw known.new.ensures.value error_value) in
+    let (above, below) = value.error in
+    rw (fa.is, fb.is, fc.is, fd.is, known.certain.ensures.value)
+      (certain_sign _ _ _ value.finite finite
+        (lin (above & bound) (reify atom) unfold follows in tt,
+          lin (below & bound) (reify atom) unfold follows in tt))

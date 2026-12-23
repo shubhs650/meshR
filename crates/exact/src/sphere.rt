@@ -3,6 +3,7 @@
 //! Each of the determinant's four terms is a square below 3 * 2^82 times a volume below 3 * 2^124. So the sum is
 //! below 36 * 2^206, which takes 212 bits with its sign.
 
+use crate::filter;
 use crate::orientation::{flat, joined, orient, times};
 use crate::point::{Arrow, Point, arrow};
 use crate::wide::Balance;
@@ -22,6 +23,23 @@ pub fn in_sphere(a: Point, b: Point, c: Point, d: Point, e: Point) -> i32
     ensures { result ≡ specs.sign (specs.in_sphere a b c d e) }
 {
     let (a, b, c, d) = (arrow(a, e), arrow(b, e), arrow(c, e), arrow(d, e));
+    let certain = filter::lifted(a, b, c, d);
+    if certain != 0 {
+        return certain;
+    }
+    lifted(a, b, c, d)
+}
+
+/// `in_sphere` by integers alone, which is what it falls back to.
+pub fn in_sphere_exactly(a: Point, b: Point, c: Point, d: Point, e: Point) -> i32
+    ensures { result ≡ specs.sign (specs.in_sphere a b c d e) }
+{
+    lifted(arrow(a, e), arrow(b, e), arrow(c, e), arrow(d, e))
+}
+
+fn lifted(a: Arrow, b: Arrow, c: Arrow, d: Arrow) -> i32
+    ensures { result ≡ specs.sign (specs.lifted a b c d) }
+{
     let (ab, ac, ad) = (flat(a, b), flat(a, c), flat(a, d));
     let (bc, bd, cd) = (flat(b, c), flat(b, d), flat(c, d));
 

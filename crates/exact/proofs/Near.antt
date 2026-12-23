@@ -1,0 +1,199 @@
+-- Floating-point numbers near rationals, with errors counted in units of 2^-53 of a common scale.
+
+from Prim.Native.Nat use ℕ, ◌*◌ as ◌*ₙ◌, ◌+◌ as ◌+ₙ◌, ◌^◌, ◌≤◌ as ◌≤ₙ◌
+from RattleFloats.Ieee use Float, add, binary64, mul, sub
+from RattleFloats.Proofs.FloatOps use InRange, add_val, mul_val, sub_val
+from RattleFloats.Proofs.Rounding use fl_error
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌, ◌✕◌
+from RattleFloats.Value use HasVal, IsFinite, fl, val
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use //_nonneg, mul_nonneg, nat-add, nat-mul, nat_mono, ℚ_algebra
+from reals.Solver.Order use mul_sizes, abs-≤, ≤_of_≡
+from std.Path use refl, ◌≡◌
+
+-- The size of x is at most b.
+abbrev pub Sized : ℚ → ℚ → Type 0
+Sized b x = (x ≤ b) × (neg x ≤ b)
+
+abbrev pub unit : ℚ
+unit = 1 // (2 ^ 53)
+
+-- A scale from 1 to 2^800, so that nothing underflows or overflows beside it
+abbrev pub Scale : ℚ → Type 0
+Scale s = (𝟙 ≤ s) × (s ≤ nat (2 ^ 800))
+
+-- The float is near x: x is at most g scales, and they differ by at most k units of the scale.
+pub record Near (s : ℚ) (g k : ℕ) (float : Float) (x : ℚ) : Type 0 where
+  pub finite : IsFinite float
+  pub size : Sized (nat g * s) x
+  pub error : Sized (nat k * (unit * s)) (val float - x)
+
+abbrev pub Few : ℕ → Type 0
+Few n = n ≤ₙ 2 ^ 53
+
+few : (n : ℕ) → Few n → nat n * unit ≤ 𝟙
+few n h = lin (nat_mono n (2 ^ 53) h) (reify atom) unfold follows in tt
+
+-- The error of rounding x, for a size b of x and a scale s
+pub rounding : (b s x : ℚ)
+    → Scale s
+    → Sized b x
+    → Sized (unit * b + unit * (unit * s)) (fl binary64 x - x)
+rounding b s x (low, _) (p, q) =
+    let most : abs x ≤ b = abs-≤ ℚ_algebra x b p q in
+    let known = fl_error binary64 x in
+    (lin (known & most & low) (reify atom) unfold follows in tt,
+      lin (known & most & low) (reify atom) unfold follows in tt)
+
+-- A few scales are in the format's range.
+pub ranged : (b s x : ℚ) → Scale s → b ≤ nat (2 ^ 54) * s → Sized b x → InRange binary64 x
+ranged b s x (_, high) few_scales (p, q) =
+    (lin (p & q & few_scales & high) (reify atom) unfold follows in tt,
+      lin (p & q & few_scales & high) (reify atom) unfold follows in tt)
+
+-- What rounding an exact result r of size b adds to its error e
+rounded : (b e s r x : ℚ) (g k : ℕ) (float : Float)
+    → Scale s
+    → (InRange binary64 r → HasVal float (fl binary64 r))
+    → Sized (nat g * s) x
+    → Sized e (r - x)
+    → nat g * s + e ≤ b
+    → b ≤ nat (2 ^ 54) * s
+    → e + (unit * b + unit * (unit * s)) ≤ nat k * (unit * s)
+    → Near s g k float x
+rounded b e s r x g k float scale gives size error sum small total =
+    let within : Sized b r =
+      (lin (size.0 & error.0 & sum) (reify atom) unfold follows in tt,
+        lin (size.1 & error.1 & sum) (reify atom) unfold follows in tt) in
+    let (finite, value) = gives (ranged b s r scale small within) in
+    let (p, q) = rounding b s r scale within in
+    record {
+      finite = finite;
+      size = size;
+      error = rw value
+        (lin (p & error.0 & total) (reify atom) unfold follows in tt,
+          lin (q & error.1 & total) (reify atom) unfold follows in tt);
+    }
+
+sum_fits : (s g h k l : ℚ) → 𝟙 ≤ s → (k + l + 𝟙) * unit ≤ 𝟙 → (g + h + 𝟙) * unit ≤ 𝟙 → 𝟘 ≤ k → 𝟘 ≤ l
+    → let b = (g + h) * s + (k + l) * (unit * s) in
+      (b ≤ nat (2 ^ 54) * s)
+      × ((k + l) * (unit * s) + (unit * b + unit * (unit * s)) ≤ (k + l + g + h + 𝟙) * (unit * s))
+sum_fits s g h k l one errors sizes kp lp =
+    let positive : 𝟘 ≤ s = lin one (reify atom) unfold follows in tt in
+    (lin (positive & errors ✕ positive & sizes ✕ positive) (reify atom) unfold follows in tt,
+      lin (positive & errors ✕ positive) (reify atom) unfold follows in tt)
+
+pub near-add : {s : ℚ} {g h k l : ℕ} {a b : Float} {x y : ℚ}
+    → Scale s
+    → Few (g +ₙ h +ₙ 1)
+    → Few (k +ₙ l +ₙ 1)
+    → Near s g k a x
+    → Near s h l b y
+    → Near s (g +ₙ h) (k +ₙ l +ₙ g +ₙ h +ₙ 1) (add binary64 a b) (x + y)
+near-add {s} {g} {h} {k} {l} {a} {b} {x} {y} scale sizes errors p q =
+    let few_errors : (nat k + nat l + 𝟙) * unit ≤ 𝟙 =
+      rw (← nat-add, ← nat-add) (few (k +ₙ l +ₙ 1) errors) in
+    let few_sizes : (nat g + nat h + 𝟙) * unit ≤ 𝟙 =
+      rw (← nat-add, ← nat-add) (few (g +ₙ h +ₙ 1) sizes) in
+    let (small, total) =
+      sum_fits s (nat g) (nat h) (nat k) (nat l) scale.0 few_errors few_sizes (//_nonneg k 1)
+        (//_nonneg l 1) in
+    rounded _ ((nat k + nat l) * (unit * s)) s (val a + val b) (x + y) (g +ₙ h)
+      (k +ₙ l +ₙ g +ₙ h +ₙ 1) _ scale (add_val binary64 a b p.finite q.finite)
+      (rw nat-add
+        (lin (p.size.0 & q.size.0) (reify atom) unfold follows in tt,
+          lin (p.size.1 & q.size.1) (reify atom) unfold follows in tt))
+      (lin (p.error.0 & q.error.0) (reify atom) unfold follows in tt,
+        lin (p.error.1 & q.error.1) (reify atom) unfold follows in tt)
+      (rw nat-add (≤_of_≡ ℚ_algebra _ _ refl)) small (rw (nat-add, nat-add, nat-add, nat-add) total)
+
+pub near-sub : {s : ℚ} {g h k l : ℕ} {a b : Float} {x y : ℚ}
+    → Scale s
+    → Few (g +ₙ h +ₙ 1)
+    → Few (k +ₙ l +ₙ 1)
+    → Near s g k a x
+    → Near s h l b y
+    → Near s (g +ₙ h) (k +ₙ l +ₙ g +ₙ h +ₙ 1) (sub binary64 a b) (x - y)
+near-sub {s} {g} {h} {k} {l} {a} {b} {x} {y} scale sizes errors p q =
+    let few_errors : (nat k + nat l + 𝟙) * unit ≤ 𝟙 =
+      rw (← nat-add, ← nat-add) (few (k +ₙ l +ₙ 1) errors) in
+    let few_sizes : (nat g + nat h + 𝟙) * unit ≤ 𝟙 =
+      rw (← nat-add, ← nat-add) (few (g +ₙ h +ₙ 1) sizes) in
+    let (small, total) =
+      sum_fits s (nat g) (nat h) (nat k) (nat l) scale.0 few_errors few_sizes (//_nonneg k 1)
+        (//_nonneg l 1) in
+    rounded _ ((nat k + nat l) * (unit * s)) s (val a - val b) (x - y) (g +ₙ h)
+      (k +ₙ l +ₙ g +ₙ h +ₙ 1) _ scale (sub_val binary64 a b p.finite q.finite)
+      (rw nat-add
+        (lin (p.size.0 & q.size.1) (reify atom) unfold follows in tt,
+          lin (p.size.1 & q.size.0) (reify atom) unfold follows in tt))
+      (lin (p.error.0 & q.error.1) (reify atom) unfold follows in tt,
+        lin (p.error.1 & q.error.0) (reify atom) unfold follows in tt)
+      (rw nat-add (≤_of_≡ ℚ_algebra _ _ refl)) small (rw (nat-add, nat-add, nat-add, nat-add) total)
+
+-- With a and b the errors of the factors, this bounds the error of the product.
+product_error : (a b x y p q s t : ℚ)
+    → Sized p a
+    → Sized q b
+    → Sized s x
+    → Sized t y
+    → Sized (p * q + p * t + s * q) ((x + a) * (y + b) - x * y)
+product_error a b x y p q s t (a₀, a₁) (b₀, b₁) (x₀, x₁) (y₀, y₁) =
+    let first = mul_sizes ℚ_algebra a b p q a₀ a₁ b₀ b₁ in
+    let second = mul_sizes ℚ_algebra a y p t a₀ a₁ y₀ y₁ in
+    let third = mul_sizes ℚ_algebra x b s q x₀ x₁ b₀ b₁ in
+    (lin (first.0 & second.0 & third.0) (reify atom) unfold follows in tt,
+      lin (first.1 & second.1 & third.1) (reify atom) unfold follows in tt)
+
+product_fits : (r kl kh gl gh : ℚ)
+    → 𝟙 ≤ r
+    → 𝟘 ≤ kl
+    → 𝟘 ≤ kh
+    → 𝟘 ≤ gl
+    → (kl + kl + kh + gl + 𝟙) * unit ≤ 𝟙
+    → (gh + 𝟙) * unit ≤ 𝟙
+    → let e = kl * (unit * (unit * r)) + kh * (unit * r) + gl * (unit * r) in
+      let b = gh * r + e in
+      (b ≤ nat (2 ^ 54) * r)
+      × (e + (unit * b + unit * (unit * r)) ≤ (kh + gl + gh + 𝟙) * (unit * r))
+product_fits r kl kh gl gh one kl₀ kh₀ gl₀ errors sizes =
+    let positive : 𝟘 ≤ r = lin one (reify atom) unfold follows in tt in
+    (lin
+        (kl₀ ✕ positive & kh₀ ✕ positive & gl₀ ✕ positive & positive & errors ✕ positive
+          & sizes ✕ positive) (reify atom) unfold follows in tt,
+      lin (kl₀ ✕ positive & kh₀ ✕ positive & gl₀ ✕ positive & positive & errors ✕ positive)
+        (reify atom) unfold follows in tt)
+
+pub near-mul : {s t : ℚ} {g h k l : ℕ} {a b : Float} {x y : ℚ}
+    → Scale (s * t)
+    → Few (g *ₙ h +ₙ 1)
+    → Few (k *ₙ l +ₙ k *ₙ l +ₙ k *ₙ h +ₙ g *ₙ l +ₙ 1)
+    → Near s g k a x
+    → Near t h l b y
+    → Near (s * t) (g *ₙ h) (k *ₙ h +ₙ g *ₙ l +ₙ g *ₙ h +ₙ 1) (mul binary64 a b) (x * y)
+near-mul {s} {t} {g} {h} {k} {l} {a} {b} {x} {y} scale sizes errors p q =
+    let r = s * t in
+    let few_errors :
+        (nat k * nat l + nat k * nat l + nat k * nat h + nat g * nat l + 𝟙) * unit ≤ 𝟙 =
+      rw (← nat-mul, ← nat-mul, ← nat-mul, ← nat-add, ← nat-add, ← nat-add, ← nat-add)
+        (few (k *ₙ l +ₙ k *ₙ l +ₙ k *ₙ h +ₙ g *ₙ l +ₙ 1) errors) in
+    let few_sizes : (nat g * nat h + 𝟙) * unit ≤ 𝟙 =
+      rw (← nat-mul, ← nat-add) (few (g *ₙ h +ₙ 1) sizes) in
+    let positive : (m n : ℕ) → 𝟘 ≤ nat m * nat n =
+      λ m n. mul_nonneg _ _ (//_nonneg m 1) (//_nonneg n 1) in
+    let (small, total) =
+      product_fits r (nat k * nat l) (nat k * nat h) (nat g * nat l) (nat g * nat h) scale.0
+        (positive k l) (positive k h) (positive g l) few_errors few_sizes in
+    let size = mul_sizes ℚ_algebra x y _ _ p.size.0 p.size.1 q.size.0 q.size.1 in
+    let error = product_error _ _ x y _ _ _ _ p.error q.error p.size q.size in
+    rounded _
+      (nat k * nat l * (unit * (unit * r)) + nat k * nat h * (unit * r)
+        + nat g * nat l * (unit * r)) r (val a * val b) (x * y) (g *ₙ h)
+      (k *ₙ h +ₙ g *ₙ l +ₙ g *ₙ h +ₙ 1) _ scale (mul_val binary64 a b p.finite q.finite)
+      (rw nat-mul
+        (lin size.0 (reify atom) unfold follows in tt,
+          lin size.1 (reify atom) unfold follows in tt))
+      (lin error.0 (reify atom) unfold follows in tt, lin error.1 (reify atom) unfold follows in tt)
+      (rw nat-mul (≤_of_≡ ℚ_algebra _ _ refl)) small
+      (rw (nat-add, nat-add, nat-add, nat-mul, nat-mul, nat-mul) total)
