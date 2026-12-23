@@ -1,0 +1,16 @@
+//! Exact sign tests on an integer grid.
+//!
+//! Everything here is proved: each test returns the sign of the integer polynomial that `specs/Lib.antt` defines, no
+//! operation overflows, nothing panics and every function ends. `docs/ALGORITHMS.md` derives the bounds.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod orientation;
+mod point;
+mod sphere;
+mod wide;
+
+pub use orientation::{Axis, orient, six_volumes, turn};
+pub use point::{LIMIT, Point};
+pub use sphere::{in_sphere, in_sphere_moved};

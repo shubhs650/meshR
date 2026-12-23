@@ -1,0 +1,12 @@
+"""meshR: geometry pre-processing and meshing engine in Rattle."""
+
+module(name = "meshr")
+
+bazel_dep(name = "rattle")
+
+# tools/setup.sh unpacks the pinned toolchain here. Another location needs a line in user.bazelrc:
+#   common --override_module=rattle=/other/place/rattle/rattle
+local_path_override(
+    module_name = "rattle",
+    path = "/opt/rattle-toolchain/rattle/rattle",
+)

@@ -1,0 +1,102 @@
+//! On which side of a plane or a line a point lies.
+//!
+//! Coordinates are below 2^40 in size, so differences are below 2^41, their products below 2^82, areas below 2^83,
+//! and a volume, which has three terms below 2^124, fits in an `i128`.
+
+use crate::point::{Arrow, Point, arrow};
+
+/// The coordinate that a projection leaves out.
+#[derive(Clone, Copy)]
+pub enum Axis {
+    X,
+    Y,
+    Z,
+}
+
+#[inline]
+pub(crate) fn sign(a: i128) -> i32
+    ensures { result ≡ specs.sign a }
+{
+    if a > 0 { 1 } else if a < 0 { -1 } else { 0 }
+}
+
+#[inline]
+pub(crate) fn times(a: i64, b: i64) -> i128
+    requires { specs.AtMost (2 ^ 41) a × specs.AtMost (2 ^ 41) b }
+    ensures value { result ≡ a *ℤ b }
+    ensures small { specs.AtMost (2 ^ 82) result }
+{
+    (a as i128) * (b as i128)
+}
+
+#[inline]
+fn cross(a: i64, b: i64, c: i64, d: i64) -> i128
+    requires { specs.AtMost (2 ^ 41) a × specs.AtMost (2 ^ 41) b × specs.AtMost (2 ^ 41) c × specs.AtMost (2 ^ 41) d }
+    ensures value { result ≡ a *ℤ d -ℤ c *ℤ b }
+    ensures small { specs.AtMost (2 ^ 83) result }
+{
+    times(a, d) - times(c, b)
+}
+
+#[inline]
+pub(crate) fn flat(a: Arrow, b: Arrow) -> i128
+    ensures value { result ≡ specs.flat a b }
+    ensures small { specs.AtMost (2 ^ 83) result }
+{
+    cross(a.x, a.y, b.x, b.y)
+}
+
+#[inline]
+fn scaled(by: i64, area: i128) -> i128
+    requires { specs.AtMost (2 ^ 41) by × specs.AtMost (2 ^ 83) area }
+    ensures value { result ≡ by *ℤ area }
+    ensures small { specs.AtMost (2 ^ 124) result }
+{
+    (by as i128) * area
+}
+
+/// A determinant of three rows, from its last column and that column's minors.
+#[inline]
+pub(crate) fn joined(a: i64, bc: i128, b: i64, ac: i128, c: i64, ab: i128) -> i128
+    requires { specs.AtMost (2 ^ 41) a × specs.AtMost (2 ^ 41) b × specs.AtMost (2 ^ 41) c }
+    requires { specs.AtMost (2 ^ 83) bc × specs.AtMost (2 ^ 83) ac × specs.AtMost (2 ^ 83) ab }
+    ensures value { result ≡ a *ℤ bc -ℤ b *ℤ ac +ℤ c *ℤ ab }
+    ensures small { specs.AtMost (3 * 2 ^ 124) result }
+{
+    scaled(a, bc) - scaled(b, ac) + scaled(c, ab)
+}
+
+/// Six times the signed volume of the tetrahedron `a b c d`. It is positive if `a`, `b` and `c` turn counterclockwise
+/// when seen from `d`, which is how solvers number a tetrahedron.
+#[inline]
+pub fn six_volumes(a: Point, b: Point, c: Point, d: Point) -> i128
+    ensures value { result ≡ specs.orient a b c d }
+    ensures small { specs.AtMost (3 * 2 ^ 124) result }
+{
+    let (b, c, d) = (arrow(b, a), arrow(c, a), arrow(d, a));
+    joined(b.z, flat(c, d), c.z, flat(b, d), d.z, flat(b, c))
+}
+
+/// The sign of the volume of the tetrahedron `a b c d`: 1, 0 or -1.
+#[inline]
+pub fn orient(a: Point, b: Point, c: Point, d: Point) -> i32
+    ensures { result ≡ specs.sign (specs.orient a b c d) }
+{
+    sign(six_volumes(a, b, c, d))
+}
+
+/// The sign of one coordinate of the normal `(b - a) × (c - a)`. So it says which way `a b c` turns once that
+/// coordinate is left out.
+#[inline]
+pub fn turn(a: Point, b: Point, c: Point, axis: Axis) -> i32
+    ensures x { axis ≡ types.X → result ≡ specs.sign ((specs.normal a b c).x) }
+    ensures y { axis ≡ types.Y → result ≡ specs.sign ((specs.normal a b c).y) }
+    ensures z { axis ≡ types.Z → result ≡ specs.sign ((specs.normal a b c).z) }
+{
+    let (b, c) = (arrow(b, a), arrow(c, a));
+    match axis {
+        Axis::X => return sign(cross(b.y, b.z, c.y, c.z)),
+        Axis::Y => return sign(cross(b.z, b.x, c.z, c.x)),
+        Axis::Z => return sign(cross(b.x, b.y, c.x, c.y)),
+    }
+}

@@ -1,0 +1,85 @@
+-- What the sign tests decide, as polynomials over the integers.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌^◌, ◌≤◌
+from RattleIntegers.Integer use eqb_ℤ, magnitude, neg_ℤ, negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
+from native.Bool use ltb
+from std.Bool use cond, not, ◌&&◌, ◌||◌
+
+-- 1, 0 or -1.
+abbrev pub sign : ℤ → ℤ
+sign (pos zero) = pos 0
+sign (pos (suc _)) = pos 1
+sign (negsuc _) = negsuc 0
+
+abbrev pub AtMost : ℕ → ℤ → Type 0
+AtMost bound a = magnitude a ≤ bound
+
+pub record Vector : Type 0 where
+  pub x : ℤ
+  pub y : ℤ
+  pub z : ℤ
+
+abbrev pub OnGrid : Vector → Type 0
+OnGrid a = AtMost (2 ^ 40) a.x × AtMost (2 ^ 40) a.y × AtMost (2 ^ 40) a.z
+
+abbrev pub minus : Vector → Vector → Vector
+minus a b = record { x = a.x -ℤ b.x; y = a.y -ℤ b.y; z = a.z -ℤ b.z }
+
+-- The determinant of the rows a and b, each without its z.
+abbrev pub flat : Vector → Vector → ℤ
+flat a b = a.x *ℤ b.y -ℤ b.x *ℤ a.y
+
+-- The determinant of the rows a, b and c, by the cofactors of its last column.
+abbrev pub volume : Vector → Vector → Vector → ℤ
+volume a b c = a.z *ℤ flat b c -ℤ b.z *ℤ flat a c +ℤ c.z *ℤ flat a b
+
+abbrev pub square : Vector → ℤ
+square a = a.x *ℤ a.x +ℤ a.y *ℤ a.y +ℤ a.z *ℤ a.z
+
+abbrev pub cross : Vector → Vector → Vector
+cross a b = record {
+  x = a.y *ℤ b.z -ℤ b.y *ℤ a.z;
+  y = a.z *ℤ b.x -ℤ b.z *ℤ a.x;
+  z = a.x *ℤ b.y -ℤ b.x *ℤ a.y;
+}
+
+abbrev pub normal : (a b c : Vector) → Vector
+normal a b c = cross (minus b a) (minus c a)
+
+-- Six times the signed volume of the tetrahedron a b c d.
+abbrev pub orient : (a b c d : Vector) → ℤ
+orient a b c d = volume (minus b a) (minus c a) (minus d a)
+
+-- The determinant of four rows (v, square v), by the cofactors of its last column, with the sign
+-- that makes it positive if the origin is inside the sphere through a positive tetrahedron.
+abbrev pub lifted : (a b c d : Vector) → ℤ
+lifted a b c d =
+    square a *ℤ volume b c d -ℤ square b *ℤ volume a c d +ℤ square c *ℤ volume a b d
+      -ℤ square d *ℤ volume a b c
+
+abbrev pub in_sphere : (a b c d e : Vector) → ℤ
+in_sphere a b c d e = lifted (minus a e) (minus b e) (minus c e) (minus d e)
+
+-- ---- Ties
+
+-- Moving a point up by a little changes the determinant by its cofactor. The points move by amounts
+-- of which each is negligible beside those of higher numbers. So the sign is that of the cofactor
+-- with the highest number, among those that aren't zero.
+abbrev pub Vote : Type 0
+Vote = ℕ × ℤ
+
+abbrev pub stronger : Vote → Vote → Vote
+stronger old new = cond (eqb_ℤ new.1 (pos 0) || (not (eqb_ℤ old.1 (pos 0)) && ltb new.0 old.0)) old new
+
+abbrev pub decided : (a b c d e : Vector) (i j k l m : ℕ) → Vote
+decided a b c d e i j k l m =
+    let first : Vote = (i, sign (orient e b c d)) in
+    let second = stronger first (j, neg_ℤ (sign (orient e a c d))) in
+    let third = stronger second (k, sign (orient e a b d)) in
+    let fourth = stronger third (l, neg_ℤ (sign (orient e a b c))) in
+    stronger fourth (m, neg_ℤ (sign (orient a b c d)))
+
+abbrev pub in_sphere_moved : (a b c d e : Vector) (i j k l m : ℕ) → ℤ
+in_sphere_moved a b c d e i j k l m =
+    let plain = sign (in_sphere a b c d e) in
+    cond (eqb_ℤ plain (pos 0)) ((decided a b c d e i j k l m).1) plain

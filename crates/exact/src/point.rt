@@ -1,0 +1,75 @@
+//! Points of the grid, and the differences between them.
+
+use core::marker::Model;
+
+/// The largest coordinate, 2^40.
+pub const LIMIT: i64 = 1 << 40;
+
+/// A point whose coordinates are integers from `-LIMIT` to `LIMIT`.
+#[derive(Clone, Copy)]
+pub struct Point {
+    x: i64,
+    y: i64,
+    z: i64,
+    ghost inside: { specs.AtMost (2 ^ 40) x × specs.AtMost (2 ^ 40) y × specs.AtMost (2 ^ 40) z },
+}
+
+impl Model for Point {
+    ghost Value = { specs.Vector };
+    ghost Point = { λ x y z. record { x = x; y = y; z = z } };
+}
+
+impl Point {
+    /// None if a coordinate is outside the grid.
+    pub fn new(x: i64, y: i64, z: i64) -> Option<Point>
+        ensures kept { (p : specs.Vector) → result ≡ Some p → p ≡ record { x = x; y = y; z = z } }
+        ensures refused { result ≡ None → ¬ (specs.OnGrid (record { x = x; y = y; z = z })) }
+    {
+        if -LIMIT <= x && x <= LIMIT && -LIMIT <= y && y <= LIMIT && -LIMIT <= z && z <= LIMIT {
+            return Some(Point { x, y, z });
+        }
+        None
+    }
+
+    #[inline]
+    pub fn x(self) -> i64
+        ensures { result ≡ self.x × specs.AtMost (2 ^ 40) result }
+    {
+        self.x
+    }
+
+    #[inline]
+    pub fn y(self) -> i64
+        ensures { result ≡ self.y × specs.AtMost (2 ^ 40) result }
+    {
+        self.y
+    }
+
+    #[inline]
+    pub fn z(self) -> i64
+        ensures { result ≡ self.z × specs.AtMost (2 ^ 40) result }
+    {
+        self.z
+    }
+}
+
+/// The difference of two points.
+#[derive(Clone, Copy)]
+pub(crate) struct Arrow {
+    pub(crate) x: i64,
+    pub(crate) y: i64,
+    pub(crate) z: i64,
+    ghost short: { specs.AtMost (2 ^ 41) x × specs.AtMost (2 ^ 41) y × specs.AtMost (2 ^ 41) z },
+}
+
+impl Model for Arrow {
+    ghost Value = { specs.Vector };
+    ghost Arrow = { λ x y z. record { x = x; y = y; z = z } };
+}
+
+#[inline]
+pub(crate) fn arrow(to: Point, from: Point) -> Arrow
+    ensures { result ≡ specs.minus to from }
+{
+    Arrow { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z }
+}
