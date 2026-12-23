@@ -15,7 +15,7 @@ pub use order::insertion_order;
 pub use recover::{COINCIDENT, NOT_RECOVERED, Recovery, SKIN_CROSSES, TOO_COARSE};
 pub use refine::{BAD_SIZE, TOO_MANY};
 pub use tets::{ACROSS, EDGES, Found, NONE, Ring, Tets};
-pub use volume::Volume;
+pub use volume::{SKIN_FOLDS, Volume};
 
 use exact::Point;
 use fault::Fault;

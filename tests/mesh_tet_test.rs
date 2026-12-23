@@ -15,7 +15,7 @@ use mesh_tet::{Options, Volume, fill, fill_skin};
 use optimise::{Goals, optimise};
 use samples::{Flat, Random, Turned, any_place, mesh_at, shuffled, skin_of};
 use size_field::{Sizes, Uniform};
-use skin::Skin;
+use skin::{Skin, Spot};
 
 fn checked(name: &str, volume: &Volume, geometry: &dyn Geometry) -> meshcheck::Accepted {
     volume.tets.check().unwrap_or_else(|what| panic!("{}: {}", name, what));
@@ -63,6 +63,16 @@ fn run(name: &str, skin: Skin, geometry: &dyn Geometry, sizes: &dyn Sizes, found
     found.nodes += nodes;
     assert_eq!(plain.skin.nodes.len(), nodes + plain.recovery.splits);
     assert!(plain.skin.nodes[..nodes] == skin.nodes[..]);
+    // What a split adds is on the true curve or surface.
+    for node in nodes..plain.skin.nodes.len() {
+        let at = plain.skin.position(node as u32);
+        let away = match plain.skin.spots[node] {
+            Spot::Edge(edge, _) => geometry.project_to_edge(edge, at).distance,
+            Spot::Face(face, _) => geometry.project_to_face(face, at).distance,
+            _ => panic!("{}: a new node is on no edge or face", name),
+        };
+        assert!(away < 1e3 * plain.skin.frame.step(), "{}: a new node is {} away from its surface", name, away);
+    }
 
     let volume_skin = skin.clone();
     let mut volume = fill(geometry, skin, sizes, Options::default()).unwrap_or_else(|fault| panic!("{}: {}", name, fault));

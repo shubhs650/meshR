@@ -1,6 +1,6 @@
 //! What volume meshing gives.
 
-use fault::Fault;
+use fault::{Fault, Reason, Subject};
 use geom_api::Geometry;
 use geom_api::vector::{Vector, add, between, cross, dot, length, scale, sub};
 use mesh_core::{Entity, Facet, Measure, Mesh, Region, Section, Shape};
@@ -8,6 +8,9 @@ use skin::Skin;
 
 use crate::recover::Recovery;
 use crate::tets::Tets;
+
+/// A triangle of the skin looks into the body.
+pub const SKIN_FOLDS: Reason = Reason("skin-folds");
 
 /// The tetrahedra of all bodies. Each one's tag is its body.
 #[derive(Clone)]
@@ -73,7 +76,11 @@ impl Volume {
             mesh.facets.push(Facet::triangle(nodes, triangle.face.number(), before, behind));
             let corners = triangle.nodes.map(|node| self.skin.position(node));
             let away = &mut away[triangle.face.index()];
-            look(geometry, triangle.face, corners, away);
+            if !look(geometry, triangle.face, corners, away) {
+                let middle = scale(add(add(corners[0], corners[1]), corners[2]), 1.0 / 3.0);
+                let detail = String::from("a triangle of the skin looks the other way than the surface below it");
+                return Err(Fault::new(SKIN_FOLDS, Subject::Face(triangle.face.number()), detail).at(middle));
+            }
         }
         self.add_measures(geometry, &away, &mut mesh);
         Ok(mesh)
@@ -105,14 +112,20 @@ impl Volume {
     }
 }
 
-/// Samples how far the triangle is from the face.
-fn look(geometry: &dyn Geometry, face: arena::Id<geom_api::Face>, [a, b, c]: [Vector; 3], away: &mut Away) {
+/// Samples how far the triangle is from the face. False if it looks the other way.
+fn look(geometry: &dyn Geometry, face: arena::Id<geom_api::Face>, [a, b, c]: [Vector; 3], away: &mut Away) -> bool {
     let normal = cross(sub(b, a), sub(c, a));
     let normal = scale(normal, 1.0 / length(normal));
     let middle = scale(add(add(a, b), c), 1.0 / 3.0);
     for at in [between(a, b, 0.5), between(b, c, 0.5), between(c, a, 0.5), middle, a] {
         let on = geometry.project_to_face(face, at);
         away.distance = away.distance.max(on.distance);
-        away.turn = away.turn.max(1.0 - dot(geometry.on_face(face, on.uv).normal, normal).abs());
+        let along = dot(geometry.on_face(face, on.uv).normal, normal);
+        away.turn = away.turn.max(1.0 - along);
+        // This is also false for what isn't a number, as in a triangle without any area.
+        if !(along > 0.0) {
+            return false;
+        }
     }
+    true
 }
