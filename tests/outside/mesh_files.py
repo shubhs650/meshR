@@ -7,9 +7,11 @@ and sides that turn by up to 30 degrees.
 
 A file passes if the checker accepted its mesh, and the volume that the importer found is the true one, or if it was refused for the reason
 in REFUSED. The true volume is step-conformance's own for its made parts, to a part in 10^9, and that of `vessel_parts.py` for vessels, to a
-part in 10^6 where a formula gives it. For all others it is what Gmsh's CAD kernel finds, to a part in 10^4: many files have gaps, and each kernel bridges them in
-its own way. Gmsh is asked once, and volumes.txt keeps what it said. It says nothing about a file that it can't read. Everything else fails: another refusal, a refusal by the checker, a crash, a run of more than two minutes, and
-also a mesh where a refusal is right.
+part in 10^6 where a formula gives it. For all others it is what Gmsh's CAD kernel finds, to a part in 10^4: many files have gaps, and each
+kernel bridges them in its own way. Gmsh is asked once, and volumes.txt keeps what it said. It says nothing about a file that it can't read.
+
+Everything else fails: another refusal, a refusal by the checker, a crash, a run of more than two minutes, and also a mesh where a refusal is
+right.
 """
 
 import argparse

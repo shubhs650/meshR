@@ -17,6 +17,8 @@ STEP file ─ step_file ─ geom_source ─ prep, virtual_topo ─ (phase 1) ─
 | Virtual topology | `virtual_topo` | Merge and split faces and edges for meshing, on the surfaces that are there |
 | Groups | all | Named entities that every step carries on |
 
+| Job file and commands | `job`, `programs/meshr.rs` | One file with the geometry, the steps, groups, sizes and outputs (`FORMAT.md`) |
+
 Every step says what it changed: volume, area, largest deviation, and which entities were merged or removed.
 
 **Order.** First everything that is needed to mesh a clean file, then a run over all test sets. What fails most decides what comes next.
@@ -29,8 +31,8 @@ Every step says what it changed: volume, area, largest deviation, and which enti
 |---|---|---|
 | step-conformance | 27 parts, 19 of them with an exact truth | MIT or Apache-2.0; `corpus/LICENSE` for the parts |
 | NIST PMI STEP files | 33 | "can be used without any restrictions" |
-| MAMBO, basic, simple and medium | 113 | CC BY 4.0 |
-| Pressure-vessel parts | 20 | ours, made by a script |
+| MAMBO: 113 basic, simple and medium ones, and the one STEP file beside them | 114 | CC BY 4.0 |
+| Pressure-vessel parts | 20, 4 of them held back until the gate | ours, made by a script |
 
 ## Gate
 

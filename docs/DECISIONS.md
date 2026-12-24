@@ -70,3 +70,14 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 34. **The vessel parts come from Gmsh's CAD kernel**, by a script that writes STEP files outside of the repository. A second kernel's files
     test the reader as well. Volumes by formulas judge, where Gmsh reads its own files wrongly.
 35. **Four of the first 20 vessel parts were held back** and first looked at in the gate, to see whether the engine was tuned to the rest.
+36. **The file holds CAD edges and vertices, and not only faces.** Loads and supports attach to them, and what isn't in the file nobody checks.
+    That made version 3 of the format.
+37. **A job file has one statement on a line**, in words a user would say. A format such as JSON has no comments and asks for quotes and
+    brackets around every number.
+38. **A selection that picks nothing is an error**, and so is a place with two entities that are nearly as close. A guess would put a load on the
+    wrong face without a word.
+39. **Groups are named before the steps** and are carried through them, since numbers change with each step and names don't.
+40. **`mesh` writes only what the checker accepted.** A refused mesh is told by its reasons and places, and no file is left behind that someone
+    might use anyway.
+41. **A reason has to be the cause.** A surface that folds over itself made the mesher give up with another reason somewhere near. `job` looks for
+    the fold when a mesh fails, and names it.

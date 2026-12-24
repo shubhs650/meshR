@@ -25,9 +25,10 @@ actual graph.
 | 6 | `fit` | How far nodes are from the geometry | built |
 | 7 | `pipeline` | One call from a model to a mesh, with an estimate before any meshing | tetrahedra |
 | 7 | `planner` | Chooses a method for each body and records why | phase 5 |
-| 8 | `io`, `cli` | Writers, reports, command line | `io` writes the native, Abaqus and VTK formats |
+| 8 | `io` | Writers | the native, Abaqus and VTK formats |
 | apart | `meshcheck`, with its proved part `tet_rules` | Reads the written files and judges them | tetrahedra of both orders |
-| 8 | `checked` | Mesh, write, check, and mend what the checker names. The only crate that uses both sides | tetrahedra |
+| 8 | `checked` | Mesh, write, check, and mend what the checker names. The only crate that hands the engine's files to the checker | tetrahedra |
+| 8 | `job` | Reads a job file and does what it says, up to the text of the outputs. `programs/meshr.rs` is the command line on top of it | built for tetrahedra; `convert` is `not-supported` |
 | tests | `samples`, `step_samples`, `model_samples` | Meshes from a bent lattice, and drafts that a test can damage; a writer of STEP files; and models built face by face, with or without gaps | built |
 
 Three rules keep the layers honest:
@@ -39,8 +40,11 @@ Three rules keep the layers honest:
 
 ## The path of a job
 
-geometry → diagnosis and repair → groups, virtual topology → plan → sizes → edges → surfaces → volumes → optimisation →
+geometry → groups and steps of preparation, as the job lists them → plan → sizes → edges → surfaces → volumes → optimisation →
 second order → written file → `meshcheck` reads that file → report.
+
+`job` does all of it from one file (`docs/FORMAT.md`), and the commands of `meshr` stop at different places: `inspect` after the import, with a
+diagnosis, `prepare` after the steps, `plan` after the sizes, and `mesh` at the end. Nothing is written unless the checker accepted it.
 
 The check runs on the bytes that were written, so a mistake in a writer counts as much as one in a mesher. For a solver's file it says
 whether that holds exactly the mesh of the native one (`docs/algorithms/writers.md`).
@@ -81,6 +85,9 @@ changes. `draft()` gives a copy in which everything may, and `finish()` measures
 `Mesh` has nodes on the grid, one `Block` for each shape, `Region`s (body, CAD entity, material, section) that elements
 point to, and `Facet`s: faces of elements that lie on a CAD face, with the body in front and the one behind. Shapes, not
 solver types, are stored. `shape.rs` fixes the node order, which is Abaqus's, and each writer maps it.
+
+`Segment`s and `Corner`s say which CAD edge and vertex the nodes of the surface belong to, so that groups of edges and vertices reach the solver,
+and the checker can tell a broken edge.
 
 `Measure`s carry the geometry's volumes and areas into the file, so that the checker can compare without knowing the
 geometry. `docs/FORMAT.md` defines the file.
