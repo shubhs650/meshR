@@ -5,11 +5,9 @@
 mod curve;
 mod cuts;
 mod model;
-mod place;
 mod shapes;
 mod solid;
-mod surface;
 
 pub use cuts::{Bolts, NOZZLE_TOO_WIDE, Nozzle};
 pub use model::{Model, NOT_WITHIN, Part};
-pub use place::Place;
+pub use geom_shape::Place;

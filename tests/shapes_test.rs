@@ -1,0 +1,395 @@
+//! crates: geom_api geom_shape
+//! build: release
+//! Curves and surfaces: derivatives against differences, B-splines against shapes that are known, and nearest points against
+//! dense samples. A seed may be given.
+
+use std::f64::consts::TAU;
+
+use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub};
+use geom_shape::{Basic, Curve, Fan, Free, Kind, Path, Piece, Place, SplineCurve, SplineSurface, Surface, Swept, Turned};
+
+struct Random(u64);
+
+impl Random {
+    /// From -1 to 1
+    fn next(&mut self) -> f64 {
+        self.0 = self.0.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+        (self.0 >> 12) as f64 / (1u64 << 51) as f64 - 1.0
+    }
+
+    fn within(&mut self, [low, high]: [f64; 2]) -> f64 {
+        low + (high - low) * (self.next() + 1.0) / 2.0
+    }
+
+    fn vector(&mut self, size: f64) -> Vector {
+        [size * self.next(), size * self.next(), size * self.next()]
+    }
+
+    fn place(&mut self) -> Place {
+        let origin = self.vector(3.0);
+        loop {
+            if let Some(place) = Place::along(origin, self.vector(1.0), self.vector(1.0)) {
+                return place;
+            }
+        }
+    }
+
+    /// Knots that grow, some of them twice, with full ends or not
+    fn knots(&mut self, degree: usize, points: usize, has_full_ends: bool) -> Vec<f64> {
+        let mut t = self.next();
+        let mut knots = Vec::new();
+        while knots.len() < points + degree + 1 {
+            let place = knots.len();
+            let is_end = has_full_ends && (place > 0 && place <= degree || place > points);
+            let is_double = degree > 2 && self.next() > 0.6 && place > degree + 1 && place < points && knots[place - 1] > knots[place - 2];
+            if !is_end && !is_double {
+                t += 0.2 + (self.next() + 1.0) / 2.0;
+            }
+            knots.push(t);
+        }
+        knots
+    }
+
+    fn weights(&mut self, count: usize) -> Vec<f64> {
+        (0..count).map(|_| self.within([0.4, 2.0])).collect()
+    }
+}
+
+/// A full circle of radius 1 around z, in four quarters
+fn circle(place: &Place, radius: f64) -> SplineCurve {
+    let corners = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [1, 0]];
+    let points: Vec<Vector> = corners.iter().map(|&[x, y]| place.point([radius * x as f64, radius * y as f64, 0.0])).collect();
+    let weights: Vec<f64> = (0..9).map(|k| if k % 2 == 0 { 1.0 } else { 0.5f64.sqrt() }).collect();
+    let knots = [0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4].map(f64::from).to_vec();
+    SplineCurve::new(2, knots, &points, Some(&weights)).expect("a circle")
+}
+
+fn random_spline(random: &mut Random, degree: usize, count: usize) -> SplineCurve {
+    let points: Vec<Vector> = (0..count).map(|k| add([k as f64, 0.0, 0.0], random.vector(1.0))).collect();
+    let has_full_ends = random.next() > -0.5;
+    let knots = random.knots(degree, count, has_full_ends);
+    let weights = random.weights(count);
+    SplineCurve::new(degree, knots, &points, (random.next() > 0.0).then_some(&weights[..])).expect("a curve")
+}
+
+fn curves(random: &mut Random) -> Vec<(&'static str, Path)> {
+    let mut all = Vec::new();
+    for _ in 0..6 {
+        let direction = random.vector(2.0);
+        let line = Curve::Line { start: random.vector(3.0), direction };
+        let arc_start = random.within([-4.0, 7.0]);
+        let arc = [arc_start, arc_start + random.within([0.3, 6.2])];
+        let ellipse = Curve::Ellipse { place: random.place(), radii: [2.0, random.within([0.3, 3.0])] };
+        let hyperbola = Curve::Hyperbola { place: random.place(), radii: [1.0, random.within([0.3, 2.0])] };
+        let parabola = Curve::Parabola { place: random.place(), focal: random.within([0.2, 1.0]) };
+        all.push(("line", Path::new(line.clone(), [-0.5, 2.0], false)));
+        all.push(("arc", Path::new(Curve::Ellipse { place: random.place(), radii: [2.0; 2] }, arc, false)));
+        all.push(("circle", Path::new(Curve::Ellipse { place: random.place(), radii: [1.5; 2] }, [arc[0], arc[0] + TAU], true)));
+        all.push(("ellipse", Path::new(ellipse.clone(), [arc[0], arc[0] + TAU], true)));
+        all.push(("part of an ellipse", Path::new(ellipse.clone(), arc, false)));
+        all.push(("hyperbola", Path::new(hyperbola, [-1.5, 1.0], false)));
+        all.push(("parabola", Path::new(parabola, [-1.0, 2.0], false)));
+        for degree in 1..=5 {
+            let count = degree + 1 + (random.next().abs() * 8.0) as usize;
+            let spline = Curve::Spline(random_spline(random, degree, count));
+            let range = spline.range();
+            all.push(("spline", Path::new(spline, range, false)));
+        }
+        let round = Curve::Spline(circle(&random.place(), 2.0));
+        all.push(("circle as a spline", Path::new(round, [0.0, 4.0], true)));
+        // A line, then a part of an ellipse backwards
+        let start = ellipse.at(2.0).point;
+        let line = Curve::Line { start, direction: random.vector(2.0) };
+        let chain = Curve::Chain(vec![Piece { curve: ellipse, ends: [0.5, 2.0] }, Piece { curve: line, ends: [0.0, 1.5] }]);
+        all.push(("chain", Path::new(chain, [0.0, 2.0], false)));
+        let mut corners: Vec<Vector> = (0..4 + (random.next().abs() * 4.0) as usize).map(|_| random.vector(2.0)).collect();
+        corners.push(corners[0]);
+        let ring = Curve::Spline(SplineCurve::through(&corners).expect("a polygon"));
+        all.push(("polygon", Path::new(ring, [0.0, corners.len() as f64 - 1.0], true)));
+    }
+    all
+}
+
+fn free(spline: SplineSurface, closes: [bool; 2]) -> Surface {
+    Surface::Free(Box::new(Free::new(spline, closes)))
+}
+
+fn turned(place: Place, curve: Curve) -> Surface {
+    let range = curve.range();
+    Surface::Turned(Box::new(Turned::new(place, curve, range, false)))
+}
+
+/// Each with a range to take samples from
+fn surfaces(random: &mut Random) -> Vec<(&'static str, Surface, [[f64; 2]; 2])> {
+    let turn = [0.0, TAU];
+    let mut all = Vec::new();
+    for round in 0..4 {
+        let place = random.place();
+        let mut basic = |name, kind, v| all.push((name, Surface::Basic(Basic { place, kind }), [turn, v]));
+        basic("plane", Kind::Plane, [-3.0, 3.0]);
+        basic("cylinder", Kind::Cylinder { radius: 1.5 }, [-3.0, 3.0]);
+        basic("cone", Kind::Cone { radius: 1.0, slope: 0.7 }, [-1.0, 2.0]);
+        basic("sphere", Kind::Sphere { radius: 2.0 }, [-1.5, 1.5]);
+        basic("torus", Kind::Torus { major: 2.0, minor: 0.7 }, turn);
+        for slope in [0.7, -0.4] {
+            let cone = Basic { place, kind: Kind::Cone { radius: 1.0, slope } };
+            all.push(("fan", Surface::Fan(Fan::new(&cone, random.within(turn)).expect("a cone")), [[-1.0, 1.0], [0.2, 3.0]]));
+        }
+
+        // Hills over a plane, on lines that aren't at right angles
+        for shear in [0.0, 1.0, 3.0] {
+            let (count, row) = (4 + round, 6);
+            let point = |i: usize, j: usize| [i as f64 + shear * j as f64, j as f64, 0.0];
+            let points: Vec<Vec<Vector>> = (0..count).map(|i| (0..row).map(|j| add(point(i, j), random.vector(0.4))).collect()).collect();
+            let knots = [random.knots(3, count, true), random.knots(2, row, round % 2 == 0)];
+            let weights: Vec<Vec<f64>> = (0..count).map(|_| random.weights(row)).collect();
+            let spline = SplineSurface::new([3, 2], knots, &points, (round > 1).then_some(&weights[..])).expect("a surface");
+            let range = spline.range();
+            all.push(("hills", free(spline, [false; 2]), range));
+        }
+
+        // A profile that stays away from the axis, and isn't in a plane with it
+        let profile = Curve::Spline(random_spline(random, 3, 6).map(|[x, y, z]| place.point([3.0 + y, 0.5 * z, x])));
+        let v = profile.range();
+        all.push(("turned", turned(place, profile), [turn, v]));
+
+        let curve = Curve::Spline(random_spline(random, 3, 6));
+        let u = curve.range();
+        let swept = Swept::new(curve, [0.3, 0.2, 2.0], u, false).expect("a direction");
+        all.push(("swept", Surface::Swept(Box::new(swept)), [u, [-1.0, 1.5]]));
+    }
+    all
+}
+
+/// A half circle that turns around its ends, as a B-spline surface: a whole sphere with two poles
+fn ball(place: &Place, radius: f64) -> SplineSurface {
+    let h = 0.5f64.sqrt();
+    let round = [([1, 0], 1.0), ([1, 1], h), ([0, 1], 1.0), ([-1, 1], h), ([-1, 0], 1.0), ([-1, -1], h), ([0, -1], 1.0), ([1, -1], h), ([1, 0], 1.0)];
+    let half = [([0, -1], 1.0), ([1, -1], h), ([1, 0], 1.0), ([1, 1], h), ([0, 1], 1.0)];
+    let points: Vec<Vec<Vector>> = round.iter().map(|([x, y], _)| {
+        half.iter().map(|([r, z], _)| place.point([radius * (r * x) as f64, radius * (r * y) as f64, radius * *z as f64])).collect()
+    }).collect();
+    let weights: Vec<Vec<f64>> = round.iter().map(|(_, a)| half.iter().map(|(_, b)| a * b).collect()).collect();
+    let u = [0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4].map(f64::from).to_vec();
+    let v = [0, 0, 0, 1, 1, 2, 2, 2].map(f64::from).to_vec();
+    SplineSurface::new([2, 2], [u, v], &points, Some(&weights)).expect("a ball")
+}
+
+fn is_near(what: &str, a: Vector, b: Vector, tolerance: f64) {
+    assert!(distance(a, b) <= tolerance, "{}: {:?} isn't {:?}", what, a, b);
+}
+
+fn derivatives(random: &mut Random) {
+    let h = 1e-5;
+    for (name, path) in curves(random) {
+        let (range, breaks) = (path.range(), path.curve.breaks([path.range().low, path.range().high]));
+        for _ in 0..50 {
+            let t = random.within([range.low, range.high]);
+            if breaks.iter().any(|&b| (b - t).abs() < 2.0 * h) {
+                continue;
+            }
+            let [before, at, after] = [path.at(t - h), path.at(t), path.at(t + h)];
+            let size = 1.0 + length(at.first) + length(at.second);
+            is_near(name, scale(sub(after.point, before.point), 0.5 / h), at.first, 1e-6 * size);
+            is_near(name, scale(sub(after.first, before.first), 0.5 / h), at.second, 1e-5 * size);
+        }
+    }
+    for (name, surface, range) in surfaces(random) {
+        let breaks = surface.breaks();
+        for _ in 0..200 {
+            let uv = range.map(|range| random.within(range));
+            if (0..2).any(|k| breaks[k].iter().any(|&b| (b - uv[k]).abs() < 2.0 * h)) {
+                continue;
+            }
+            let at = surface.at(uv);
+            let [[ua, ub], [va, vb]] = [0, 1].map(|k| [-h, h].map(|by| {
+                let mut uv = uv;
+                uv[k] += by;
+                surface.at(uv)
+            }));
+            let slope = |a: Vector, b: Vector| scale(sub(b, a), 0.5 / h);
+            let size = [at.du, at.dv, at.duu, at.duv, at.dvv].map(length).iter().sum::<f64>() + 1.0;
+            is_near(name, slope(ua.point, ub.point), at.du, 1e-6 * size);
+            is_near(name, slope(va.point, vb.point), at.dv, 1e-6 * size);
+            is_near(name, slope(ua.du, ub.du), at.duu, 1e-5 * size);
+            is_near(name, slope(ua.dv, ub.dv), at.duv, 1e-5 * size);
+            is_near(name, slope(va.du, vb.du), at.duv, 1e-5 * size);
+            is_near(name, slope(va.dv, vb.dv), at.dvv, 1e-5 * size);
+            let normal = cross(at.du, at.dv);
+            is_near(name, scale(normal, 1.0 / length(normal)), at.normal, 1e-9);
+        }
+    }
+}
+
+/// Splines whose points are known otherwise
+fn known_splines(random: &mut Random) {
+    // Bernstein's polynomials: 1, t, t² and t³ from their control points
+    let points = [[1.0, 0.0, 0.0], [1.0, 1.0 / 3.0, 0.0], [1.0, 2.0 / 3.0, 1.0 / 3.0], [1.0, 1.0, 1.0]];
+    let cubic = SplineCurve::new(3, [0, 0, 0, 0, 1, 1, 1, 1].map(f64::from).to_vec(), &points, None).expect("a cubic");
+    for k in 0..=20 {
+        let t = k as f64 / 20.0;
+        let [at, first, second] = cubic.at(t);
+        is_near("cubic", at, [1.0, t, t * t], 1e-15);
+        is_near("its slope", first, [0.0, 1.0, 2.0 * t], 1e-14);
+        is_near("its bend", second, [0.0, 0.0, 2.0], 1e-13);
+    }
+    for degree in 1..=6 {
+        // Control points at the means of p knots give the straight line x = t, whatever the knots are.
+        let mut knots = random.knots(degree, degree + 9, degree % 2 == 0);
+        if degree == 3 || degree == 5 {
+            // Ends that count twice and lie within the knots
+            knots[degree - 1] = knots[degree];
+            knots[degree + 8] = knots[degree + 9];
+        }
+        let points: Vec<Vector> = (0..degree + 9).map(|k| [knots[k + 1..=k + degree].iter().sum::<f64>() / degree as f64, 1.0, 0.0]).collect();
+        let line = SplineCurve::new(degree, knots, &points, None).expect("a line");
+        let range = line.range();
+        for t in [range[0], range[1]].into_iter().chain((0..100).map(|_| random.within(range))).chain(line.breaks()) {
+            let [at, first, second] = line.at(t);
+            is_near("straight spline", at, [t, 1.0, 0.0], 1e-13 * (1.0 + t.abs()));
+            is_near("its slope", first, [1.0, 0.0, 0.0], 1e-12);
+            is_near("its bend", second, [0.0; 3], 1e-10);
+        }
+    }
+    let place = random.place();
+    let (round, ball) = (circle(&place, 2.0), ball(&place, 2.0));
+    for _ in 0..500 {
+        let [at, first, second] = round.at(random.within([0.0, 4.0]));
+        let away = sub(at, place.origin);
+        assert!((length(away) - 2.0).abs() < 1e-14 && dot(away, place.z).abs() < 1e-14 && dot(away, first).abs() < 1e-13);
+        // The curvature of a circle
+        assert!((length(cross(first, second)) / length(first).powi(3) - 0.5).abs() < 1e-12);
+        let [at, ..] = ball.at([random.within([0.0, 4.0]), random.within([0.0, 2.0])]);
+        assert!((distance(at, place.origin) - 2.0).abs() < 1e-14);
+    }
+    let good = [0, 0, 0, 1, 2, 2, 2].map(f64::from).to_vec();
+    let points = [[0.0; 3]; 4];
+    assert!(SplineCurve::new(2, good.clone(), &points, None).is_some());
+    let bad: [(usize, Vec<f64>, &[Vector], Option<&[f64]>); 9] = [
+        (0, good.clone(), &points, None), (2, good[1..].to_vec(), &points, None), (2, good.clone(), &points[1..], None),
+        (2, [0, 0, 0, 2, 1, 2, 2].map(f64::from).to_vec(), &points, None), (2, good.clone(), &points, Some(&[1.0; 3])),
+        (2, good.clone(), &points, Some(&[1.0, 0.0, 1.0, 1.0])), (2, vec![0.0; 7], &points, None),
+        (2, [0, 0, 0, 0, 1, 1, 1].map(f64::from).to_vec(), &points, None), (3, good.clone(), &points, None),
+    ];
+    for (degree, knots, points, weights) in bad {
+        assert!(SplineCurve::new(degree, knots.clone(), points, weights).is_none(), "{} {:?}", degree, knots);
+    }
+}
+
+/// The nearest points of random places. A dense sample may never be nearer by more than rounding.
+fn nearest(random: &mut Random) -> f64 {
+    let mut worst = 0.0f64;
+    let mut check = |name: &str, point: Vector, found: Vector, distance_found: f64, samples: &mut dyn Iterator<Item = Vector>| {
+        assert!((distance(point, found) - distance_found).abs() < 1e-12, "{}: the distance", name);
+        let least = samples.map(|sample| distance(sample, point)).fold(f64::INFINITY, f64::min);
+        worst = worst.max(distance_found - least);
+        assert!(distance_found <= least + 1e-12, "{}: {:?} is nearer than {} at {:?}", name, least, distance_found, point);
+    };
+    for (name, path) in curves(random) {
+        let range = path.range();
+        for _ in 0..40 {
+            let point = add(path.at(random.within([range.low, range.high])).point, random.vector(1.5));
+            let on = path.project(point);
+            is_near(name, path.at(on.t).point, on.point, 1e-13);
+            assert!(on.t >= range.low && on.t <= range.high, "{}: {} is outside", name, on.t);
+            check(name, point, on.point, on.distance, &mut (0..=2000).map(|k| path.at(range.low + (range.high - range.low) * k as f64 / 2000.0).point));
+        }
+    }
+    for (name, surface, range) in surfaces(random) {
+        let samples: Vec<Vector> = (0..=150)
+            .flat_map(|i| (0..=150).map(move |j| [i, j].map(|k| k as f64 / 150.0)))
+            .map(|[a, b]| surface.at([range[0][0] + a * (range[0][1] - range[0][0]), range[1][0] + b * (range[1][1] - range[1][0])]).point)
+            .collect();
+        for k in 0..100 {
+            // Near the surface, and at some distance
+            let away = if k % 2 == 0 { 0.02 } else { 0.8 };
+            let point = add(surface.at(range.map(|range| random.within(range))).point, random.vector(away));
+            let on = surface.project(point);
+            is_near(name, surface.at(on.uv).point, on.point, 1e-12);
+            let own = surface.range();
+            assert!((0..2).all(|k| on.uv[k] >= own[k].low && on.uv[k] <= own[k].high), "{}: {:?} is outside", name, on.uv);
+            check(name, point, on.point, on.distance, &mut samples.iter().copied());
+        }
+        // A point of the surface is its own nearest point.
+        for _ in 0..100 {
+            let at = surface.at(range.map(|range| random.within(range)));
+            let on = surface.project(at.point);
+            assert!(on.distance < 1e-12, "{}: {} away from itself", name, on.distance);
+        }
+    }
+    worst
+}
+
+/// The same surfaces in two forms
+fn twins(random: &mut Random) {
+    for slope in [0.5, -0.8] {
+        let cone = Basic { place: random.place(), kind: Kind::Cone { radius: 1.0, slope } };
+        let middle = random.within([0.0, TAU]);
+        let fan = Surface::Fan(Fan::new(&cone, middle).expect("a cone"));
+        for _ in 0..300 {
+            let at = cone.at([middle + 3.0 * random.next(), -1.0 / slope + slope.signum() * random.within([0.01, 3.0])]);
+            let on = fan.project(at.point);
+            assert!(on.distance < 1e-14, "the fan is {} away from its cone", on.distance);
+            let there = fan.at(on.uv);
+            is_near("normal of a fan", there.normal, at.normal, 1e-12);
+            // Unrolling keeps lengths, and the curvatures come out the same.
+            assert!((dot(there.du, there.du) - 1.0).abs() < 1e-12 && dot(there.du, there.dv).abs() < 1e-12);
+            let (a, b) = (there.bends().expect("bends"), at.bends().expect("bends"));
+            assert!((a[0] - b[0]).abs() < 1e-9 * b[0].abs() && a[1].abs() < 1e-9 && b[1].abs() < 1e-9, "{:?} and {:?}", a, b);
+        }
+        let tip = fan.project(add(cone.at([0.3, -1.0 / slope]).point, [1e-15; 3]));
+        assert!(length([tip.uv[0], tip.uv[1], 0.0]) < 1e-14 && fan.at([0.0; 2]).normal == [0.0; 3]);
+    }
+
+    // A ball whose poles are in its parameters: every point has its normal, and searches end there too.
+    let place = random.place();
+    let half = SplineCurve::new(2, [0, 0, 0, 1, 1, 2, 2, 2].map(f64::from).to_vec(), &[[0.0, 0.0, -2.0], [2.0, 0.0, -2.0], [2.0, 0.0, 0.0],
+        [2.0, 0.0, 2.0], [0.0, 0.0, 2.0]].map(|at| place.point(at)), Some(&[1.0, 0.5f64.sqrt(), 1.0, 0.5f64.sqrt(), 1.0]));
+    let turned = turned(place, Curve::Spline(half.expect("a half circle")));
+    for (name, surface) in [("ball", free(ball(&place, 2.0), [true, false])), ("turned ball", turned)] {
+        let [u, v] = surface.range();
+        for k in 0..400 {
+            let at = surface.at([random.within([u.low, u.high]), [v.low, v.high, random.within([v.low, v.high])][k % 3]]);
+            let out = scale(sub(at.point, place.origin), 0.5);
+            assert!((length(out) - 1.0).abs() < 1e-12);
+            is_near(name, at.normal, out, 1e-5);
+            let from = add(place.point([0.0, 0.0, if k % 2 == 0 { 2.0 } else { -2.0 }]), random.vector(if k % 5 == 0 { 0.0 } else { 0.1 }));
+            let on = surface.project(from);
+            assert!((on.distance - (distance(from, place.origin) - 2.0).abs()).abs() < 1e-12, "{}: {} away", name, on.distance);
+        }
+        // Past the seam
+        is_near(name, surface.at([u.high + 0.3, 0.7]).point, surface.at([u.low + 0.3, 0.7]).point, 1e-12);
+        is_near(name, surface.at([u.low - 0.3, 0.7]).point, surface.at([u.high - 0.3, 0.7]).point, 1e-12);
+    }
+
+    // Moved curves
+    for (name, path) in curves(random) {
+        let to = random.place();
+        let moved = path.curve.moved(&to, 25.4);
+        for _ in 0..20 {
+            let t = random.within([path.range().low, path.range().high]);
+            is_near(name, moved.at(t).point, to.point(scale(path.curve.at(t).point, 25.4)), 1e-11);
+        }
+    }
+
+    // Turned over, u and v change places.
+    let knots = [random.knots(3, 5, true), random.knots(2, 4, true)];
+    let points: Vec<Vec<Vector>> = (0..5).map(|_| (0..4).map(|_| random.vector(1.0)).collect()).collect();
+    let spline = SplineSurface::new([3, 2], knots, &points, None).expect("a surface");
+    let over = spline.turned_over();
+    let [u, v] = spline.range().map(|range| random.within(range));
+    let ([at, du, dv, duu, duv, dvv], [bt, eu, ev, euu, euv, evv]) = (spline.at([u, v]), over.at([v, u]));
+    for (a, b) in [(at, bt), (du, ev), (dv, eu), (duu, evv), (duv, euv), (dvv, euu)] {
+        is_near("turned over", a, b, 1e-12);
+    }
+}
+
+fn main() {
+    let seed = std::env::args().nth(1).map_or(7, |seed| seed.parse().expect("a number"));
+    let mut random = Random(seed);
+    known_splines(&mut random);
+    derivatives(&mut random);
+    twins(&mut random);
+    let worst = nearest(&mut random);
+    println!("ok: no sample is nearer than the nearest point by more than {:.1e}", worst.max(0.0));
+}

@@ -9,9 +9,9 @@ use geom_api::{Edge, EdgeUse, Face, FaceUse, Loop, Range, Vertex};
 
 use crate::curve::Curve;
 use crate::model::{EdgeShape, FaceShape, Model, Part, combined, formula};
-use crate::place::Place;
+use geom_shape::Place;
 use crate::solid::Solid;
-use crate::surface::{Kind, Surface, full_turn};
+use geom_shape::{Basic as Surface, Kind, full_turn};
 
 pub(crate) fn check(name: &str, sizes: &[f64]) -> Result<(), Fault> {
     for &size in sizes {

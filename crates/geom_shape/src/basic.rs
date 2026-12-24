@@ -23,7 +23,7 @@ pub enum Kind {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Surface {
+pub struct Basic {
     pub place: Place,
     pub kind: Kind,
 }
@@ -39,7 +39,7 @@ pub fn full_turn() -> Range {
     Range { low: 0.0, high: TAU, period: Some(TAU) }
 }
 
-impl Surface {
+impl Basic {
     pub fn at(&self, uv: [f64; 2]) -> SurfacePoint {
         let [u, v] = uv;
         let (s, c) = (u.sin(), u.cos());
