@@ -25,7 +25,7 @@ fn same(name: &str, mesh: &Mesh) -> usize {
 
 fn made(name: &str, place: Place, size: f64, order: Order) -> Mesh {
     let sample = shapes(place).into_iter().find(|sample| sample.name == name).unwrap();
-    let request = Request { wishes: Wishes::new(size), order, limit: 1_000_000 };
+    let request = Request { order, limit: 1_000_000, ..Request::new(size) };
     mesh_solids(&sample.model, &request).unwrap_or_else(|fault| panic!("{}: {}", name, fault)).mesh
 }
 

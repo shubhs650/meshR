@@ -40,7 +40,7 @@ fn main() -> ExitCode {
     wishes.turn = turn.parse::<f64>().expect("TURN is a number");
     let order = if order == "2" { Order::Second } else { Order::First };
     let start = Instant::now();
-    let made = mesh_solids(&model, &Request { wishes, order, limit: 5_000_000 });
+    let made = mesh_solids(&model, &Request { order, limit: 5_000_000, ..Request::with(wishes) });
     let time = start.elapsed().as_secs_f64();
     let result = made.and_then(|made| Ok((io::native(&made.mesh), io::abaqus(&made.mesh)?, io::vtk(&made.mesh), made)));
     match result {

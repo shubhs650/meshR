@@ -338,10 +338,20 @@ fn turns(all: &[(&Bezier, [usize; 3])]) -> bool {
     // The rows of a matrix that takes the mean derivative to the identity
     let first = along(edge, -slant / width, across).map(|at| at / edge_length);
     let second = across.map(|at| at / width);
-    [1.0, 0.3, 0.1, 0.03].into_iter().any(|weight| {
+    // What it makes of each derivative: its diagonal, and what is beside that in the first row and in the second one
+    let mut made = [[0.0; 4]; 12];
+    for (made, &(forward, across)) in made.iter_mut().zip(ways) {
+        let (forward, across) = (float(forward), float(across));
+        *made = [dot(first, forward), dot(second, across), dot(first, across), dot(second, forward)];
+    }
+    WEIGHTS.into_iter().any(|weight| {
+        let is_near = made[..count].iter().all(|&[a, b, c, d]| a > 0.0 && b > 0.0 && 4.1 * weight * a * b > (weight * c + d).powi(2));
+        if !is_near {
+            return false;
+        }
         let first = first.map(|at| at * weight);
         let most = first.iter().chain(&second).fold(0.0f64, |most, at| most.max(at.abs()));
-        let row = |way: Vector| way.map(|at| (at / most * 1048576.0).round() as i64);
+        let row = |way: Vector| way.map(|at| (at / most * FINE).round() as i64);
         let (first, second) = (row(first), row(second));
         ways.iter().all(|&(forward, across)| {
             is_positive(
@@ -352,6 +362,12 @@ fn turns(all: &[(&Bezier, [usize; 3])]) -> bool {
         })
     })
 }
+
+/// How much the row for the direction along the edge counts. Needles lean by many times their height, and need little of it.
+const WEIGHTS: [f64; 10] = [1.0, 0.3, 0.1, 0.03, 0.01, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7];
+
+/// Rows of a matrix are rounded to parts of this, 2^45. The derivatives are below 2^53, so the products fit with room.
+const FINE: f64 = 35184372088832.0;
 
 /// Whether the symmetric matrix with `a` and `b` on its diagonal and half of `c` beside it is positive definite. If the numbers
 /// are large, it may say no for a matrix that barely is.

@@ -51,7 +51,7 @@ fn some_shapes(there: Place, first: usize) -> usize {
                 };
                 let second = made(Order::Second);
                 assert!(second.mesh.blocks().len() == 1 && second.mesh.blocks()[0].shape() == Shape::Tet10);
-                assert!(second.curved.unwrap().evenness > 0.2, "{}: {:?}", sample.name, second.curved);
+                assert!(second.curved.as_ref().unwrap().evenness > 0.2, "{}: {:?}", sample.name, second.curved);
                 let errors = checked(sample.name, &second);
                 assert!(errors[0].max(errors[1]) < 1e-3, "{} at {}: volume and areas are {:?} off", sample.name, size, errors);
                 if part == 1.0 {
@@ -67,12 +67,12 @@ fn some_shapes(there: Place, first: usize) -> usize {
     elements
 }
 
-/// Large turns are hard. They give a good mesh or a refusal with a name.
-fn coarse() -> [usize; 2] {
+/// Large turns are hard. They give a good mesh or a refusal with a name. Middle nodes on the surface may give way by that much.
+fn coarse(give: f64) -> [usize; 2] {
     let mut counts = [0; 2];
     for turn in [45.0, 60.0] {
         for sample in shapes(Place::HOME) {
-            match mesh_solids(&sample.model, &request(10.0, turn, Order::Second)) {
+            match mesh_solids(&sample.model, &Request { give, ..request(10.0, turn, Order::Second) }) {
                 Ok(made) => { checked(sample.name, &made); counts[0] += 1 }
                 Err(fault) => { assert!(fault.reason == WOULD_FOLD && fault.place.is_some(), "{}: {}", sample.name, fault); counts[1] += 1 }
             }
@@ -86,7 +86,7 @@ fn holes() {
     let model = shapes(Place::HOME).into_iter().find(|sample| sample.name == "flange").unwrap().model;
     for size in [0.8, 0.3] {
         let made = mesh_solids(&model, &request(size, 45.0, Order::Second)).unwrap_or_else(|fault| panic!("flange at {}: {}", size, fault));
-        let curved = made.curved.unwrap();
+        let curved = made.curved.as_ref().unwrap();
         assert!(curved.moves > 0 && curved.evenness > 0.3, "{:?}", curved);
         checked("flange", &made);
     }
@@ -110,13 +110,13 @@ fn refusals() {
     mesh_line::mesh_edges(&model, &sizes, &mut skin).unwrap();
     mesh_surface::mesh_faces(&model, &sizes, &mut skin).unwrap();
     let volume = mesh_tet::fill(&model, skin, &sizes, Options::default()).unwrap();
-    let Err(fault) = second_order(&model, &volume) else { panic!("no refusal") };
+    let Err(fault) = second_order(&model, &volume, 0.0, &[]) else { panic!("no refusal") };
     assert_eq!(fault.reason, NOT_SUPPORTED);
 
     // One node off the surface, a corner or a middle
     let mesh = mesh_solids(&model, &request(1.0, 30.0, Order::Second)).unwrap().mesh;
     let close = 1e-9 * distance(low, high);
-    let furthest = fit::check(&model, &mesh, close).unwrap().unwrap();
+    let furthest = fit::check(&model, &mesh, close, &[]).unwrap().unwrap();
     assert!(furthest.distance < 4.0 * mesh.frame.step());
     let corner = mesh.facets[0].corners()[0];
     let block = &mesh.blocks()[0];
@@ -130,7 +130,7 @@ fn refusals() {
     for node in [corner, middle] {
         let mut moved = mesh.clone();
         moved.set_node(node, moved.frame.snap(mesh.position(node).map(|at| at + 0.01)).unwrap());
-        let Err(fault) = fit::check(&model, &moved, close) else { panic!("no refusal") };
+        let Err(fault) = fit::check(&model, &moved, close, &[]) else { panic!("no refusal") };
         assert_eq!(fault.reason, OFF_SURFACE);
     }
 }
@@ -138,8 +138,9 @@ fn refusals() {
 fn main() {
     refusals();
     let elements = all_shapes();
-    let [good, refused] = coarse();
+    let [good, refused] = coarse(0.0);
     assert!(good >= 23, "only {} coarse meshes are good", good);
+    assert_eq!(coarse(0.21), [24, 0]);
     tips();
     holes();
     println!("high_order, fit: ok, {} elements in 48 meshes, and with coarse ones {} good and {} refused", elements, good, refused);

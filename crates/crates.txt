@@ -7,6 +7,7 @@ step_file fault
 geom_api fault arena
 geom_shape geom_api
 geom_analytic fault arena geom_api geom_shape
+geom_source fault arena geom_api geom_shape step_file
 size_field arena geom_api
 mesh_core exact fault
 skin arena exact fault geom_api mesh_core
@@ -19,10 +20,12 @@ high_order arena exact fault geom_api mesh_core skin mesh_tet optimise
 fit arena fault geom_api mesh_core
 pipeline arena exact fault geom_api size_field mesh_core skin mesh_line mesh_surface survey mesh_tet optimise high_order fit
 io exact fault mesh_core
-# Separate from the engine: the checker may use exact and nothing else of ours, and nothing else may use it. tet_rules
+# Separate from the engine: the checker may use exact and nothing else of ours, and only `checked` may use it. tet_rules
 # is its proved part.
 tet_rules exact
 meshcheck exact tet_rules
+# The engine and the checker together, with nothing but a file between them
+checked fault geom_api pipeline io meshcheck
 # Not part of the engine: only tests use it.
-geom_source fault arena geom_api geom_shape step_file
 samples arena geom_api geom_analytic mesh_core skin io
+step_samples geom_api geom_shape

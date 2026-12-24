@@ -7,6 +7,8 @@ pub struct Refusal {
     /// In the file's units
     pub place: Option<[f64; 3]>,
     pub detail: String,
+    /// The corners of each facet that can't be shown apart from another one or from itself
+    pub facets: Vec<[u32; 3]>,
 }
 
 impl fmt::Display for Refusal {
@@ -35,8 +37,12 @@ impl Refusals {
 
     /// `detail` runs only for those that are kept.
     pub(crate) fn add(&mut self, reason: &'static str, place: Option<[f64; 3]>, detail: impl FnOnce() -> String) {
+        self.add_facets(reason, place, &[], detail);
+    }
+
+    pub(crate) fn add_facets(&mut self, reason: &'static str, place: Option<[f64; 3]>, facets: &[[u32; 3]], detail: impl FnOnce() -> String) {
         if self.count < KEPT {
-            self.first.push(Refusal { reason, place, detail: detail() });
+            self.first.push(Refusal { reason, place, detail: detail(), facets: facets.to_vec() });
         }
         self.count += 1;
     }
@@ -48,5 +54,5 @@ impl Refusals {
 }
 
 pub(crate) fn one(reason: &'static str, detail: String) -> Refusals {
-    Refusals { first: vec![Refusal { reason, place: None, detail }], count: 1 }
+    Refusals { first: vec![Refusal { reason, place: None, detail, facets: Vec::new() }], count: 1 }
 }

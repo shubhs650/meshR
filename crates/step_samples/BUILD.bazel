@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Only tests use this. It has no contracts.
+rattle_library(
+    name = "step_samples",
+    deps = [
+        "//crates/geom_api",
+        "//crates/geom_shape",
+        "@rattle//library/std",
+    ],
+)

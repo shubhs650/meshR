@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Proved memory-safe. It has no contracts.
+rattle_library(
+    name = "checked",
+    deps = [
+        "//crates/fault",
+        "//crates/geom_api",
+        "//crates/io",
+        "//crates/meshcheck",
+        "//crates/pipeline",
+        "@rattle//library/std",
+    ],
+)

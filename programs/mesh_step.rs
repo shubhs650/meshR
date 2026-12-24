@@ -1,8 +1,8 @@
-//! crates: arena exact geom_api geom_shape geom_source size_field mesh_core survey pipeline io fault
+//! crates: arena exact geom_api geom_shape geom_source size_field mesh_core skin mesh_line mesh_surface survey mesh_tet optimise high_order fit pipeline io fault tet_rules meshcheck checked
 //! build: release
 //! Meshes the solids of a STEP file and writes them for solvers: `mesh_step FILE SIZE SMALLEST TURN ORDER OUTPUT`. SIZE and SMALLEST are
 //! lengths in the file's unit, or parts of the diagonal of the model's box, such as `1/20`. ORDER is 1 or 2. It writes OUTPUT.mesh, OUTPUT.inp and
-//! OUTPUT.vtk, or nothing for `-`. The line it prints says what came of it.
+//! OUTPUT.vtk, or nothing for `-`. The checker reads the mesh before anything is written. The line it prints says what came of it.
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -10,7 +10,8 @@ use arena::Id;
 use fault::Subject;
 use geom_api::Geometry;
 use geom_api::vector::distance;
-use pipeline::{Order, Request, mesh_solids};
+use checked::{Trouble, mesh_checked};
+use pipeline::{Order, Request};
 use survey::Wishes;
 
 fn main() -> ExitCode {
@@ -45,9 +46,13 @@ fn main() -> ExitCode {
     wishes.smallest = smallest;
     wishes.turn = turn.parse::<f64>().expect("TURN is a number");
     let order = if order == "2" { Order::Second } else { Order::First };
-    let made = match mesh_solids(&import.model, &Request { wishes, order, limit: 5_000_000 }) {
-        Ok(made) => made,
-        Err(mut fault) => {
+    let checked = match mesh_checked(&import.model, &Request { order, limit: 5_000_000, ..Request::with(wishes) }) {
+        Ok(checked) => checked,
+        Err(Trouble::Refused(found)) => {
+            println!("CHECK refused {} after {:.2} s: {}", name, start.elapsed().as_secs_f64(), Trouble::Refused(found));
+            return ExitCode::from(3);
+        }
+        Err(Trouble::Fault(mut fault)) => {
             // The name in the file, by which a user finds it
             let topology = import.model.topology();
             let name = match fault.subject {
@@ -62,18 +67,23 @@ fn main() -> ExitCode {
             return refused("mesh", fault);
         }
     };
+    let made = &checked.made;
     let steps: Vec<String> = made.steps.iter().map(|(name, time)| format!("{} {:.2}", name, time)).collect();
+    let given = made.curved.as_ref().filter(|curved| !curved.given.is_empty()).map_or(String::new(), |curved| {
+        let furthest = curved.given.iter().map(|given| given.distance).fold(0.0, f64::max);
+        format!("; {} middle nodes up to {:.1e} off the surface, so that nothing folds, in {} rounds", curved.given.len(), furthest, checked.rounds)
+    });
     println!(
-        "meshed {}: {} elements, {:.2} of the estimate, furthest node {:.1e} of size {:.3}, {:.2} s: {}",
+        "meshed {}: {} elements, {:.2} of the estimate, furthest node {:.1e} of size {:.3}, {:.2} s: {}{}",
         name, made.mesh.element_count(), made.mesh.element_count() as f64 / made.estimate,
-        made.furthest.map_or(0.0, |furthest| furthest.distance), size, start.elapsed().as_secs_f64(), steps.join(", "),
+        made.furthest.map_or(0.0, |furthest| furthest.distance), size, start.elapsed().as_secs_f64(), steps.join(", "), given,
     );
     if output != "-" {
         let input = match io::abaqus(&made.mesh) {
             Ok(input) => input,
             Err(fault) => return refused("writing", fault),
         };
-        for (kind, text) in [("mesh", io::native(&made.mesh)), ("inp", input), ("vtk", io::vtk(&made.mesh))] {
+        for (kind, text) in [("mesh", checked.text.clone()), ("inp", input), ("vtk", io::vtk(&made.mesh))] {
             std::fs::write(format!("{}.{}", output, kind), text).expect("OUTPUT can be written");
         }
     }
