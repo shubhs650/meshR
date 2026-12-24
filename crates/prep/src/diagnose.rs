@@ -2,7 +2,7 @@
 
 use arena::Id;
 use fault::{Fault, Reason, Subject};
-use geom_api::vector::{Vector, distance, dot, length};
+use geom_api::vector::{Vector, add, distance, dot, length};
 use geom_api::{BodyKind, Edge, Face, Geometry, Range, Vertex};
 use geom_model::Model;
 use geom_shape::Surface;
@@ -206,56 +206,106 @@ fn grid(model: &Model, face: Id<Face>, count: usize) -> Vec<([f64; 2], Vector)> 
     virtual_topo::places(&shape.surface, &shape.trace, count).into_iter().map(|uv| (uv, model.on_face(face, uv).point)).collect()
 }
 
-/// A place where the normal turns by more than 90 degrees at once. Between two samples whose normals differ much, the half with the larger turn is cut
-/// again and again: on a surface that bends, the turn goes away, and at a crease it stays.
+/// A cell of a surface's parameters that is looked at more closely: two of its corners, and the normals at all four in turn
+#[derive(Clone, Copy)]
+struct Cell {
+    corners: [[f64; 2]; 2],
+    normals: [Vector; 4],
+}
+
+impl Cell {
+    fn new(surface: &Surface, low: [f64; 2], high: [f64; 2]) -> Cell {
+        let normals = [low, [high[0], low[1]], high, [low[0], high[1]]].map(|uv| surface.at(uv).normal);
+        Cell { corners: [low, high], normals }
+    }
+
+    /// The cosine of the largest angle between two normals
+    fn turn(&self) -> f64 {
+        let mut least = 1.0f64;
+        for k in 1..4 {
+            for l in 0..k {
+                least = least.min(dot(self.normals[k], self.normals[l]));
+            }
+        }
+        least
+    }
+
+    /// Whether the surface turns by more than 90 degrees along a side, or can't be seen as a whole from any direction
+    fn is_folded(&self) -> bool {
+        if (0..4).any(|k| dot(self.normals[k], self.normals[(k + 1) % 4]) < -1e-6) {
+            return true;
+        }
+        // Rosenblatt's perceptron finds a direction with all normals on its side, if there is one by some margin.
+        let mut way = [0.0; 3];
+        for _ in 0..400 {
+            let Some(hidden) = self.normals.iter().find(|&&normal| dot(way, normal) <= 0.0) else { return false };
+            way = add(way, *hidden);
+        }
+        true
+    }
+}
+
+/// How often a cell is cut in four. A turn that is left in so small a part of a surface doesn't come from a bend.
+const DEEP: usize = 26;
+/// Cells that are followed at once. Along a crease there would be more and more.
+const FOLLOWED: usize = 64;
+
+/// A place within a face where its surface folds back at once. It lies on a line, or it is a single point from which the surface goes through
+/// itself, as in Whitney's umbrella. Around such a point the normal turns through all directions of a plane, however close one looks. Cells whose
+/// normals differ by more than 90 degrees are cut in four again and again: on a surface that bends, the turn goes away.
 pub fn crease(model: &Model, face: Id<Face>) -> Option<Vector> {
     let shape = model.shape(face);
     if let Surface::Basic(_) | Surface::Fan(_) = shape.surface {
         return None;
     }
-    const FINE: usize = 24;
-    let ranges = shape.range;
-    let extent = shape.trace.extent(shape.surface.range());
+    let (surface, ranges) = (&shape.surface, shape.range);
+    let extent = shape.trace.extent(surface.range());
+    // A bit off the ends, where a surface may shrink to a point. The two bits differ, since the normal is 0 at a cusp, and one that is just in
+    // the middle would be at a cell's corner.
     let ends = [0, 1].map(|k| {
         let [from, to] = extent[k];
-        match ranges[k] {
+        let [from, to] = match ranges[k] {
             Range { low, high, .. } if !(from.is_finite() && to > from) => [low, high],
             Range { period: Some(_), .. } => [from, to],
             Range { low, high, .. } => [from.max(low), to.min(high)],
-        }
+        };
+        [from + 1e-4 * (to - from), to - 3e-4 * (to - from)]
     });
-    let at = |i: usize, j: usize| {
-        let part = |k: usize, i: usize| ends[k][0] + (ends[k][1] - ends[k][0]) * (i as f64 + 0.5) / FINE as f64;
-        [part(0, i), part(1, j)]
-    };
-    let normal = |uv: [f64; 2]| shape.surface.at(uv).normal;
-    let normals: Vec<Vector> = (0..FINE * FINE).map(|k| normal(at(k / FINE, k % FINE))).collect();
-    for i in 0..FINE {
-        for j in 0..FINE {
-            for (k, l) in [(i + 1, j), (i, j + 1)] {
-                if k == FINE || l == FINE || dot(normals[i * FINE + j], normals[k * FINE + l]) > 0.0 {
-                    continue;
-                }
-                let (mut a, mut b) = (at(i, j), at(k, l));
-                let mut turned = -1.0;
-                for _ in 0..40 {
-                    // Not in the middle, since the normal is 0 at a cusp, and that may be just there.
-                    let middle = [0, 1].map(|k| a[k] + 0.487 * (b[k] - a[k]));
-                    let halves = [dot(normal(a), normal(middle)), dot(normal(middle), normal(b))];
-                    if halves[0] < halves[1] { b = middle } else { a = middle }
-                    turned = halves[0].min(halves[1]);
-                    if turned > 0.5 {
-                        break;
-                    }
-                }
-                // A square corner in a profile isn't a fold.
-                if turned < -1e-6 && shape.trace.contains(&shape.surface, a) {
-                    return Some(shape.surface.at(a).point);
-                }
+    let counts = surface.breaks().map(|breaks| breaks.len().clamp(24, 120));
+    let at = |k: usize, i: usize| ends[k][0] + (ends[k][1] - ends[k][0]) * i as f64 / counts[k] as f64;
+    let normals: Vec<Vector> = (0..=counts[0]).flat_map(|i| (0..=counts[1]).map(move |j| [i, j])).map(|[i, j]| surface.at([at(0, i), at(1, j)]).normal).collect();
+    let normal = |i: usize, j: usize| normals[i * (counts[1] + 1) + j];
+    let mut cells: Vec<Cell> = Vec::new();
+    for i in 0..counts[0] {
+        for j in 0..counts[1] {
+            let normals = [normal(i, j), normal(i + 1, j), normal(i + 1, j + 1), normal(i, j + 1)];
+            let cell = Cell { corners: [[at(0, i), at(1, j)], [at(0, i + 1), at(1, j + 1)]], normals };
+            if cell.turn() < 0.0 {
+                cells.push(cell);
             }
         }
     }
-    None
+    for level in 0..DEEP {
+        let mut next: Vec<Cell> = Vec::new();
+        for cell in cells {
+            let [low, high] = cell.corners;
+            // Not in the middle either
+            let middle = [0, 1].map(|k| low[k] + 0.487 * (high[k] - low[k]));
+            for [u, v] in [[0, 0], [1, 0], [0, 1], [1, 1]] {
+                let from = [if u == 0 { low[0] } else { middle[0] }, if v == 0 { low[1] } else { middle[1] }];
+                let to = [if u == 0 { middle[0] } else { high[0] }, if v == 0 { middle[1] } else { high[1] }];
+                let part = Cell::new(surface, from, to);
+                // Small cells outside of the face don't matter.
+                if part.turn() < 0.0 && (level < 5 || shape.trace.contains(surface, from) || shape.trace.contains(surface, to)) {
+                    next.push(part);
+                }
+            }
+        }
+        next.sort_by(|a, b| a.turn().total_cmp(&b.turn()));
+        next.truncate(FOLLOWED);
+        cells = next;
+    }
+    cells.into_iter().find(|cell| cell.is_folded()).map(|cell| surface.at(cell.corners[0]).point)
 }
 
 /// A box around a face's edges and places within it

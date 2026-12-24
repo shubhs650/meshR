@@ -559,6 +559,33 @@ fn close_calls() {
         let all = found(&work(maker), LIMITS);
         assert_eq!(all.iter().any(|found| found.0 == "creased-surface"), is_creased, "{:?}", all);
     }
+
+    // Whitney's umbrella (u², uv, v) goes through itself from the origin on. Here u runs from -1 to 0.8, and v around some other value.
+    let umbrella = |[low, high]: [f64; 2]| -> Vec<Vec<Vector>> {
+        [(1.0, -1.0), (-0.8, -0.1), (0.64, 0.8)].iter().map(|&(square, u)| [low, high].map(|v| [square, u * v, v]).to_vec()).collect()
+    };
+    // A hill that is steep on all sides has all directions, and looks fine from above.
+    let hill = |high: f64| -> Vec<Vec<Vector>> {
+        (0..5).map(|i| (0..5).map(|j| [i as f64, j as f64, if i == 2 && j == 2 { high } else { 0.0 }]).collect()).collect()
+    };
+    for (name, points, at) in [
+        ("umbrella", umbrella([-1.0, 0.7]), Some([0.0; 3])),
+        ("umbrella nearly beside itself", umbrella([-0.013, 1.0]), Some([0.0; 3])),
+        ("umbrella without its point", umbrella([0.05, 1.0]), None),
+        ("hill", hill(3.0), None),
+        ("needle", hill(300.0), None),
+    ] {
+        let mut maker = Maker::default();
+        maker.patch(name, &points);
+        maker.body(name, BodyKind::Sheet, &[]);
+        let work = work(maker);
+        let all = diagnose(work.model(), 0.1, work.open(), LIMITS);
+        let creased = all.iter().find(|finding| finding.fault.reason == prep::CREASED_SURFACE);
+        assert_eq!(creased.is_some(), at.is_some(), "{}: {:?}", name, all);
+        if let (Some(creased), Some(at)) = (creased, at) {
+            assert!(distance(creased.fault.place.unwrap(), at) < 1e-6, "{}: {}", name, creased.fault);
+        }
+    }
 }
 
 /// Whether a place is within a loop whose edges go a little too far, so that it goes back at each corner

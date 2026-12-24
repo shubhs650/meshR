@@ -72,8 +72,8 @@ output vessel.vtk
 |---|---|---|
 | `geometry PATH` | what to mesh | refused |
 | `unit NAME` | the unit of the job and of its outputs | that of the geometry |
-| `size S` | the largest edge of an element | `mesh` refuses |
-| `size S SELECTION` | the size of some faces, edges or vertices, which the rules then leave alone | |
+| `size S` | how long the elements' edges are where nothing asks for less. It is a goal: since a whole number of them has to fit on a CAD edge, one may be up to a third longer. `1/20` is a part of the model's diagonal | `mesh` refuses |
+| `size S SELECTION` | the size of some faces, edges or vertices of the model after all steps, which the rules then leave alone. It may come several times, and the last one counts | |
 | `smallest S` | the rules ask for less only where nothing else would be valid | 0 |
 | `growth G` | how much the size may grow for each unit of distance | 0.3 |
 | `turn DEGREES` | how far a surface may turn along an edge, up to 60 | 30 |

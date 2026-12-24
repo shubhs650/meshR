@@ -21,7 +21,7 @@ pub const BAD_WISH: Reason = Reason("bad-wish");
 /// What the elements should be like
 #[derive(Clone, Debug)]
 pub struct Wishes {
-    /// The largest edge
+    /// How long edges are where no rule asks for less. A whole number has to fit on a CAD edge, so one may be a third longer.
     pub size: f64,
     /// Rules ask for less than this only where the mesh wouldn't be a valid one otherwise.
     pub smallest: f64,

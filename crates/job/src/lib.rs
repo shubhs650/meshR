@@ -69,7 +69,8 @@ fn act(work: &mut Work, step: &Step) -> Result<(String, Vec<Fault>), Fault> {
     let faces = |work: &mut Work, selection: &Selection| -> Result<Vec<usize>, Fault> {
         let faces = select(work.model(), work.groups(), selection)?;
         if let Rule::Group(name) = &selection.rule {
-            work.drop_group(name);
+            let own = work.groups().iter().find(|group| group.name.eq_ignore_ascii_case(name)).map(|group| group.name.clone());
+            work.drop_group(&own.unwrap_or_default());
         }
         Ok(faces.into_iter().map(|face| face as usize).collect())
     };

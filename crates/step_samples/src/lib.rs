@@ -65,6 +65,57 @@ pub fn opposite(way: Vector) -> Vector {
     scale(way, -1.0)
 }
 
+/// A plate from the origin to `size` with holes through it, each with its centre and radius. The faces are below, above, the four around it
+/// from the one at y = 0 on, and the holes, named so.
+pub fn plate(step: &mut Step, size: Vector, holes: &[([f64; 2], f64)]) -> Entity {
+    let [a, b, c] = size;
+    let around = [[0.0, 0.0], [a, 0.0], [a, b], [0.0, b]];
+    let ends = [0.0, c].map(|z| around.map(|[x, y]| step.vertex([x, y, z])));
+    let rims = [0, 1].map(|k| {
+        [0, 1, 2, 3].map(|i| {
+            let (j, z) = ((i + 1) % 4, [0.0, c][k]);
+            step.line([ends[k][i], ends[k][j]], [[around[i][0], around[i][1], z], [around[j][0], around[j][1], z]])
+        })
+    });
+    let posts = [0, 1, 2, 3].map(|i| step.line([ends[0][i], ends[1][i]], [[around[i][0], around[i][1], 0.0], [around[i][0], around[i][1], c]]));
+    let rings: Vec<[Arc; 2]> = holes
+        .iter()
+        .map(|&([x, y], radius)| {
+            [0.0, c].map(|z| {
+                let start = step.vertex([x + radius, y, z]);
+                step.circle([start, start], [x, y, z], Z, X, [radius; 2])
+            })
+        })
+        .collect();
+    let mut below = vec![step.ring(&[3, 2, 1, 0].map(|i| (rims[0][i], false)))];
+    let mut above = vec![step.ring(&[0, 1, 2, 3].map(|i| (rims[1][i], true)))];
+    for ring in &rings {
+        below.push(step.ring(&[(ring[0], true)]));
+        above.push(step.ring(&[(ring[1], false)]));
+    }
+    let mut faces = vec![step.flat(&below, [0.0; 3], opposite(Z), X), step.flat(&above, [0.0, 0.0, c], Z, X)];
+    let mut names = vec![String::from("below"), String::from("above")];
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        let ring = step.ring(&[(rims[0][i], true), (posts[j], true), (rims[1][i], false), (posts[i], false)]);
+        let way = [around[j][0] - around[i][0], around[j][1] - around[i][1], 0.0];
+        faces.push(step.flat(&[ring], [around[i][0], around[i][1], 0.0], [way[1], -way[0], 0.0], way));
+        names.push(format!("side {}", i));
+    }
+    for (number, (&([x, y], radius), ring)) in holes.iter().zip(&rings).enumerate() {
+        let axes = step.axes([x, y, 0.0], Z, X);
+        let surface = step.add(format!("CYLINDRICAL_SURFACE('',#{},{:?})", axes, radius));
+        // A bound for each end, since its surface closes on itself
+        let bounds = [step.ring(&[(ring[0], false)]), step.ring(&[(ring[1], true)])];
+        faces.push(step.face(&bounds, surface, false));
+        names.push(format!("hole {}", number));
+    }
+    for (&face, name) in faces.iter().zip(&names) {
+        step.name(face, name);
+    }
+    step.solid(&faces, "plate")
+}
+
 impl Step {
     pub fn new(seed: u64, varies: bool) -> Step {
         let mut random = Random(seed.wrapping_mul(977).wrapping_add(5));
@@ -76,6 +127,12 @@ impl Step {
     pub fn add(&mut self, text: String) -> Entity {
         self.entities.push(text);
         self.entities.len()
+    }
+
+    /// Gives a name to an entity that has none
+    pub fn name(&mut self, entity: Entity, name: &str) {
+        let text = &mut self.entities[entity - 1];
+        *text = text.replacen("('',", &format!("('{}',", name), 1);
     }
 
     pub fn coin(&mut self) -> bool {

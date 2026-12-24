@@ -32,7 +32,7 @@ than it should. A vertex has no extent, so it may take in others.
 | `gap` | an edge is off its surface, or a vertex off its curve, by more than a limit |
 | `short-edge`, `small-face`, `sliver-face` | smaller than elements can follow. A face's width is twice its area over the length around it |
 | `duplicate-vertex`, `-edge`, `-face` | two that lie on each other |
-| `creased-surface` | the surface folds back at once: between two places whose normals differ by more than 90 degrees, the half with the larger turn is cut in two forty times, and the turn stays |
+| `creased-surface` | the surface folds back at once, along a line or from a single point. Cells of a grid whose normals differ by more than 90 degrees are cut in four 26 times. On a surface that bends the turn goes away. It stays along a crease, and around a point like that of [Whitney's umbrella](https://en.wikipedia.org/wiki/Whitney_umbrella), from which a surface goes through itself. A fold that is smaller than the grid's cells isn't found |
 | `faces-cross` | two faces of a body go through each other away from their edges. Places on a grid that are on both sides of the other face lead there by halving. A crossing that passes between the places isn't found |
 
 Thin walls are found with the sizes (`sizes.md`).

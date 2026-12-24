@@ -6,7 +6,7 @@ use fault::Subject;
 use geom_api::{BodyKind, Geometry};
 use geom_api::vector::{Vector, add, cross, distance, dot, scale, sub, unit};
 use geom_model::{Draft, DraftBody, DraftEdge, DraftFace, DraftVertex, Model};
-use geom_shape::{Basic, Curve, Kind, Path, Place, Surface, Swept};
+use geom_shape::{Basic, Curve, Free, Kind, Path, Place, SplineCurve, SplineSurface, Surface, Swept};
 use prep::Work;
 
 pub type Step = (usize, bool);
@@ -130,6 +130,21 @@ impl Maker {
         let [a, b] = range.map(|t| curve.at(t).point);
         let [start, end] = [a, b].map(|at| self.line(at, add(at, [0.0, 0.0, height])));
         vec![low, end, (high.0, !high.1), (start.0, !start.1)]
+    }
+
+    /// A face with one Bézier surface, whose control points are `points[i][j]` along u and v
+    pub fn patch(&mut self, name: &str, points: &[Vec<Vector>]) -> usize {
+        let knots = |count: usize| [vec![0.0; count], vec![1.0; count]].concat();
+        let (long, wide) = (points.len(), points[0].len());
+        let mut side = |points: Vec<Vector>| {
+            let curve = SplineCurve::new(points.len() - 1, knots(points.len()), &points, None).expect("a curve");
+            let ends = [0, points.len() - 1].map(|k| self.vertex(points[k]));
+            self.edge(ends, Path::new(Curve::Spline(curve), [0.0, 1.0], false))
+        };
+        let [start, end] = [0, long - 1].map(|i| side(points[i].clone()));
+        let [low, high] = [0, wide - 1].map(|j| side(points.iter().map(|line| line[j]).collect()));
+        let spline = SplineSurface::new([long - 1, wide - 1], [knots(long), knots(wide)], points, None).expect("a surface");
+        self.face(name, Surface::Free(Box::new(Free::new(spline, [false; 2]))), vec![vec![low, end, (high.0, !high.1), (start.0, !start.1)]])
     }
 
     /// Around a way by the right hand
