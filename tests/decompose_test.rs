@@ -9,7 +9,7 @@ use geom_api::{Body, BodyKind, Geometry};
 use geom_api::vector::scale;
 use geom_model::Model;
 use geom_shape::{Basic, Kind, Place, Surface};
-use model_samples::{Maker, X, Z, head_solid, reversed, volume};
+use model_samples::{Bend, Maker, X, Z, cylinder, head_solid, plane, reversed, volume};
 use partition::decompose;
 use pipeline::{Filling, Order, Request};
 use prep::Work;
@@ -57,6 +57,62 @@ fn strains() {
     of("steps", &steps, 1.0, (1.2f64 / 0.2).atan().to_degrees() / 50.0);
 }
 
+/// A dome with a wall of 0.1 whose outside and inside have an edge around them, at these angles from its axis
+fn dome(outside: f64, inside: f64) -> Model {
+    solid("dome", &|maker| {
+        let at = |radius: f64, angle: f64| [radius * angle.to_radians().sin(), radius * angle.to_radians().cos()];
+        let centre = [0.0, 0.0];
+        let mut inwards = maker.lathe("outside", &[
+            (at(1.1, 80.0), Bend::Left(centre)), (at(1.1, outside), Bend::Left(centre)), ([0.0, 1.1], Bend::Straight),
+        ], false);
+        inwards.extend(maker.lathe("inside", &[
+            ([0.0, 1.0], Bend::Right(centre)), (at(1.0, inside), Bend::Right(centre)), (at(1.0, 80.0), Bend::Straight), (at(1.1, 80.0), Bend::Straight),
+        ], false));
+        maker.body("dome", BodyKind::Solid, &inwards);
+    })
+}
+
+/// The way between two edges of a dome is within its wall if they are close, and else it goes through the hollow below it.
+fn ways_out() {
+    let strain = |outside: f64, inside: f64| pipeline::strain(&dome(outside, inside), Id::new(0), 0.2);
+    assert!(strain(45.0, 45.0).is_ok_and(|strain| strain < 0.1), "{:?}", strain(45.0, 45.0));
+    for (outside, inside) in [(60.0, 20.0), (15.0, 60.0)] {
+        let fault = strain(outside, inside).err().unwrap_or_else(|| panic!("a dome with edges at {} and {} degrees was swept", outside, inside));
+        assert!(fault.reason == mesh_hex::NOT_SWEPT && fault.place.is_some() && fault.detail.contains("leaves the body"), "{}", fault);
+    }
+}
+
+/// A round bar whose ends have two arcs each, which begin at these angles beside 0
+fn arcs(below: f64, above: f64) -> Model {
+    solid("bar", &|maker| {
+        let mut ring = |z: f64, angle: f64| {
+            let centre = [0.0, 0.0, z];
+            let ends = [0.0, angle.to_radians()].map(|angle| [angle.cos(), angle.sin(), z]);
+            vec![maker.arc(centre, Z, ends[0], ends[1]), maker.arc(centre, Z, ends[1], ends[0])]
+        };
+        let (low, high) = (ring(0.0, below), ring(1.0, above));
+        maker.face("below", plane([0.0; 3], [0.0, 0.0, -1.0]), vec![reversed(&low)]);
+        maker.face("above", plane([0.0, 0.0, 1.0], Z), vec![high.clone()]);
+        maker.face("side", cylinder([0.0; 3], Z, 1.0), vec![low, reversed(&high)]);
+        maker.body("bar", BodyKind::Solid, &[]);
+    })
+}
+
+/// Vertices of two rims have to be across from each other, since a row of nodes goes up from each.
+fn vertices() {
+    let strain = |below: f64, above: f64| pipeline::strain(&arcs(below, above), Id::new(0), 0.2);
+    assert!(strain(180.0, 180.0).is_ok_and(|strain| strain < 0.01));
+    assert!(strain(180.0, 170.0).is_ok_and(|strain| strain < 1.0));
+    for above in [90.0, 60.0, 300.0] {
+        let fault = strain(180.0, above).err().unwrap_or_else(|| panic!("vertices at 180 and {} degrees were joined", above));
+        assert!(fault.reason == mesh_hex::NOT_SWEPT && fault.place.is_some(), "{}", fault);
+    }
+    // Vertices on smooth edges mean nothing, and are taken out before a cut is looked for.
+    let mut work = Work::new(arcs(180.0, 60.0), Vec::new());
+    let cuts = decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, 0.2)).unwrap_or_else(|fault| panic!("{}", fault));
+    assert!(cuts.is_empty() && work.model().topology().edges.len() == 2, "{:?}", cuts);
+}
+
 struct Case {
     name: &'static str,
     model: Model,
@@ -68,6 +124,8 @@ struct Case {
 
 fn main() {
     strains();
+    vertices();
+    ways_out();
     let mut cases: Vec<Case> = Vec::new();
     let mut add = |name: &'static str, model: Model, size: f64, pieces: usize, elements: usize, worst: f64| cases.push(Case { name, model, size, pieces, elements, worst });
     add("collar", solid("collar", &|maker| {

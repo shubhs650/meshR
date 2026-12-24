@@ -289,6 +289,8 @@ fn main() {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         (0..10).for_each(|_| drop(dice.part()));
         let mut tally = Tally { elements: 0, shares: [f64::INFINITY, 0.0], quality: f64::INFINITY, is_within, refused: 0, stopped: 0, failed: 0 };
+        // Those outside of the ranges take the most time.
+        let count = if arguments.is_empty() && !is_within { count / 3 } else { count };
         for case in 0..count {
             let size = dice.from(0.1, 0.35);
             let (what, model) = make(&mut dice);

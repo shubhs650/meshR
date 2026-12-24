@@ -8,7 +8,7 @@ use fault::Fault;
 use geom_api::Geometry;
 use geom_api::vector::{Vector, scale};
 use geom_model::Model;
-use geom_shape::Surface;
+use geom_shape::{Basic, Kind, Place, Surface};
 use model_samples::{Maker, changed, cylinder, fits, plane};
 use partition::{CUT_UNCLEAR, Cut, NOT_PARTED, NOTHING_TO_CUT, cut};
 use prep::Work;
@@ -102,6 +102,19 @@ fn cases() -> Vec<Case> {
     add("a ball below its middle", &ball, plane([0.0, 0.0, -0.4], Z), all, &[cap(1.0, 0.6), 2.0 * half - cap(1.0, 0.6)]);
     add("a ball through its poles", &ball, plane([0.0; 3], X), all, &[half, half]);
     add("a ball beside its poles", &ball, plane([0.3, 0.0, 0.0], X), all, &[cap(1.0, 0.7), 2.0 * half - cap(1.0, 0.7)]);
+
+    // A ring without an edge, and one of its halves, whose face then has three lines around its tube
+    let torus = solid("torus", &|maker| {
+        maker.face("ring", Surface::Basic(Basic { place: Place::at([0.0; 3]), kind: Kind::Torus { major: 2.0, minor: 0.5 } }), Vec::new());
+        maker.body("ring", geom_api::BodyKind::Solid, &[]);
+    });
+    let whole = 2.0 * PI * PI * 2.0 * 0.25;
+    add("a ring through its axis", &torus, plane([0.0; 3], [0.6, 0.8, 0.0]), all, &[0.5 * whole, 0.5 * whole]);
+    add("a ring across its axis", &torus, plane([0.0; 3], Z), all, &[0.5 * whole, 0.5 * whole]);
+    let halves = parted(&torus, &plane([0.0; 3], X), &all).unwrap_or_else(|fault| panic!("{}", fault)).model().clone();
+    add("half a ring through its axis", &halves, plane([0.0; 3], Y), all, &[0.25 * whole, 0.25 * whole, 0.5 * whole]);
+    let sixth = plane([0.0; 3], [0.5, 0.75f64.sqrt(), 0.0]);
+    add("a third of half a ring", &halves, sixth, all, &[whole / 6.0, whole / 3.0, 0.5 * whole]);
 
     let head = model_samples::head_solid(1.0, 0.05, 1.8, 0.3, 0.2);
     let whole = model_samples::volume(&head);

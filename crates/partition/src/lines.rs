@@ -112,6 +112,9 @@ const DEPTH: usize = 6;
 /// The sine of the smallest angle between a line and an edge that it leaves
 const ALONG: f64 = 5e-3;
 
+/// Where the grid of a closed surface begins, as a part of its period. No model has a line there on purpose.
+const SEAM: f64 = 0.381_966;
+
 pub fn middle(path: &Path) -> f64 {
     (path.range().low + path.range().high) / 2.0
 }
@@ -451,7 +454,11 @@ impl<'a> Cutter<'a> {
     fn crossings(&self, surface: &Surface, region: &Region) -> (Vec<Vector>, Vec<Vector>) {
         let mut extent = region.extent();
         for (own, range) in extent.iter_mut().zip(surface.range()) {
-            own[1] = range.period.map_or(own[1], |period| own[1].min(own[0] + period));
+            let Some(period) = range.period else { continue };
+            if own[1] >= own[0] + period {
+                // All around it, a line just where the range starts would be between no two places, as with a plane through the middle of a ring.
+                *own = [own[0] + SEAM * period, own[0] + (1.0 + SEAM) * period];
+            }
         }
         let (mut found, mut touches) = (Vec::new(), Vec::new());
         const START: usize = 4;
