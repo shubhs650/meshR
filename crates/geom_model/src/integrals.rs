@@ -57,7 +57,7 @@ pub fn length_of(path: &Path) -> Extent {
     let mut total = [[0.0; 2]; 2];
     let mut speed = |t: f64| [length(path.at(t).first), 0.0];
     let breaks = path.breaks();
-    let whole: f64 = path.parameters().windows(2).map(|pair| length(sub(path.at(pair[1]).point, path.at(pair[0]).point))).sum();
+    let whole: f64 = path.parameters().windows(2).map(|pair| length(sub(path.point(pair[1]), path.point(pair[0])))).sum();
     for pair in breaks.windows(2) {
         let first = gauss(pair[0], pair[1], &mut speed);
         halved(pair[0], pair[1], first, [1e-13 * whole, 1.0], HALVINGS, &mut speed, &mut total);

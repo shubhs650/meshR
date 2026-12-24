@@ -33,12 +33,13 @@ pub fn strain(view: &View, sweep: &Sweep, slant: f64, size: f64) -> f64 {
     let above: BTreeMap<Id<Edge>, Pair> = sweep.rungs.iter().map(|pair| (pair.edges[0], *pair)).collect();
     let climbs: Vec<Climb> = sweep.rims.iter().map(|rim| Climb::new(view, rim, &above)).collect();
     let rails: Vec<Vec<Rail>> = climbs.iter().map(Climb::rails).collect();
-    let mut slant = slant.max(tilt(view, &rails, &rims, size));
+    let (tilt, narrow) = between_ends(view, &climbs, &rails, &rims, size);
+    let mut slant = slant.max(tilt);
     // A way that is short for how wide the body is goes straight.
     if ways[ways.len() - 1] < area.sqrt() {
         slant = slant.max(skew(view, sweep));
     }
-    (lean(geometry, &rims, size) / LEAN).max(slant / SLANT).max((most / least - 1.0) / (UNEVEN - 1.0)).max((pinch(&climbs) - 1.0) / (PINCH - 1.0))
+    (lean(geometry, &rims, size) / LEAN).max(slant / SLANT).max((most / least - 1.0) / (UNEVEN - 1.0)).max((pinch(&climbs).max(narrow) - 1.0) / (PINCH - 1.0))
 }
 
 /// How many times as far apart two rims are at one end of the sweep as at the other, at most, where they are the closest to each other
@@ -160,6 +161,17 @@ impl<'b, 'a> Climb<'b, 'a> {
         rail
     }
 
+    /// The edges at the target
+    fn high(&self) -> Vec<Id<Edge>> {
+        let last = |mut edge: Id<Edge>| {
+            while let (true, Some(pair)) = (self.beyond.contains_key(&edge), self.above.get(&edge)) {
+                edge = pair.edges[1];
+            }
+            edge
+        };
+        self.low.iter().map(|&edge| last(edge)).collect()
+    }
+
     fn ends(&self, place: f64) -> [Vector; 2] {
         let points = self.rail(place).points;
         [points[0], points[points.len() - 1]]
@@ -175,12 +187,15 @@ impl<'b, 'a> Climb<'b, 'a> {
     }
 }
 
-/// By how many degrees the layers between two rims are off right angles with the sides, at most, where a step of one of them ends
-fn tilt(view: &View, rails: &[Vec<Rail>], rims: &[(Vec<f64>, Vec<Id<Edge>>)], size: f64) -> f64 {
+/// Where a step of a rim ends: by how many degrees the layers from there to the nearest rim are off right angles with the sides, and how many times as
+/// far the two are apart at an end of the sweep as there, or there as at an end. The most of both.
+fn between_ends(view: &View, climbs: &[Climb], rails: &[Vec<Rail>], rims: &[(Vec<f64>, Vec<Id<Edge>>)], size: f64) -> (f64, f64) {
     if rims.len() < 2 || rims.iter().all(|rim| rim.0.len() < 2) {
-        return 0.0;
+        return (0.0, 1.0);
     }
+    let highs: Vec<Vec<Id<Edge>>> = climbs.iter().map(Climb::high).collect();
     let mut most = 0.0f64;
+    let mut narrow = 1.0f64;
     for (i, (steps, _)) in rims.iter().enumerate() {
         let ends = heights(steps, size);
         for (level, end) in ends.iter().enumerate().take(steps.len()).skip(1) {
@@ -212,7 +227,12 @@ fn tilt(view: &View, rails: &[Vec<Rail>], rims: &[(Vec<f64>, Vec<Id<Edge>>)], si
                         }
                     }
                 }
-                let Some((_, to, faces)) = best else { continue };
+                let Some((far, to, faces)) = best else { continue };
+                for (at, is_high) in [(rail.points[0], false), (rail.points[rail.points.len() - 1], true)] {
+                    let others = (0..climbs.len()).filter(|&j| j != i).flat_map(|j| if is_high { &highs[j] } else { &climbs[j].low });
+                    let room = others.map(|&edge| view.geometry.project_to_edge(edge, at).distance).fold(f64::INFINITY, f64::min);
+                    narrow = narrow.max(far / room).max(room / far);
+                }
                 let way = sub(to, from);
                 for face in [rail.faces[level - 1], rail.faces[level]] {
                     most = most.max(off(view, face, from, way));
@@ -223,7 +243,7 @@ fn tilt(view: &View, rails: &[Vec<Rail>], rims: &[(Vec<f64>, Vec<Id<Edge>>)], si
             }
         }
     }
-    most
+    (most, narrow)
 }
 
 /// How long each step of a rim is on the way from source to target, and points along the rim's lowest side

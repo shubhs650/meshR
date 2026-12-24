@@ -33,11 +33,11 @@ pub fn frame(lines: &Lines) -> Draft {
     }
     for (number, line) in lines.lines.iter().enumerate() {
         let ends = line.ends.unwrap_or_else(|| {
-            draft.vertices.push(DraftVertex { name: format!("on line {}", number), point: line.path.at(line.path.range().low).point, from: Vec::new() });
+            draft.vertices.push(DraftVertex { name: format!("on line {}", number), point: line.path.point(line.path.range().low), from: Vec::new() });
             [draft.vertices.len() - 1; 2]
         });
         let range = line.path.range();
-        let off = [(range.low, ends[0]), (range.high, ends[1])].map(|(t, end)| distance(line.path.at(t).point, draft.vertices[end].point));
+        let off = [(range.low, ends[0]), (range.high, ends[1])].map(|(t, end)| distance(line.path.point(t), draft.vertices[end].point));
         draft.edges.push(DraftEdge { name: format!("line {}", number), ends, path: line.path.clone(), off: off[0].max(off[1]), from: vec![number], length: None });
     }
     draft

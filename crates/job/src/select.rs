@@ -124,7 +124,7 @@ fn samples(model: &Model, kind: Kind, number: u32) -> (Vec<Vector>, f64) {
         Kind::Vertex => (vec![model.topology().vertices[vertex(number)].point], 0.0),
         Kind::Edge => {
             let path = model.path(edge(number));
-            (path.parameters().into_iter().map(|t| path.at(t).point).collect(), 0.0)
+            (path.points(), 0.0)
         }
         Kind::Face => {
             let shape = model.shape(face(number));

@@ -59,6 +59,10 @@ impl Crossing {
         (point, solved([normals[0], normals[1], on.first], [0.0, 0.0, right]).unwrap_or(on.first))
     }
 
+    pub fn point(&self, t: f64) -> Vector {
+        self.meet(t).0
+    }
+
     pub fn at(&self, t: f64) -> CurvePoint {
         let (point, first) = self.first(t);
         let step = 1e-5 * (self.range[1] - self.range[0]);
@@ -111,6 +115,10 @@ impl Onto {
         let [u, v] = speed(&at, from.first, sub(from.point, on.point));
         let first = add(scale(at.du, u), scale(at.dv, v));
         (on.point, if first.iter().all(|part| part.is_finite()) { first } else { from.first })
+    }
+
+    pub fn point(&self, t: f64) -> Vector {
+        self.surface.project(self.curve.point(t)).point
     }
 
     pub fn at(&self, t: f64) -> CurvePoint {

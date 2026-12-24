@@ -182,6 +182,8 @@ const ON_DISC: f64 = 0.14;
 
 /// Where a face wants this many times fewer cells than a net on a disc has, the net won't be good enough.
 const TOO_MANY: f64 = 5.0;
+/// A cell may be worth this part of the one across from it before its nodes are moved.
+const KEPT: f64 = 0.8;
 
 /// About how many elements there will be, by the numbers of triangles that faces would have
 pub fn estimate(
@@ -409,7 +411,7 @@ impl Faces {
         let cells = &mut self.cells[face.index()];
         cells.extend(self.skin.quads.drain(quads..).map(|quad| quad.nodes.to_vec()));
         cells.extend(self.skin.triangles.drain(triangles..).map(|triangle| triangle.nodes.to_vec()));
-        mesh_surface::even(geometry, &mut self.skin, face, cells, by_edge)
+        mesh_surface::even(geometry, &mut self.skin, face, cells, by_edge, None)
     }
 
     /// Gives the cells of faces that have some to those across from them, until all have cells.
@@ -423,8 +425,10 @@ impl Faces {
                 for &(to, sweep, is_source) in &links.near[face.index()] {
                     if self.cells[to.index()].is_empty() {
                         self.carry(geometry, &sweeps[sweep], is_source, face, to)?;
-                        // Where its edges are closer together than those of the first one, cells got narrow.
-                        mesh_surface::even(geometry, &mut self.skin, to, &self.cells[to.index()], by_edge)?;
+                        // Where its edges are closer together than those of the first one, cells got narrow. The others stay across from theirs.
+                        let worths = mesh_surface::worths(geometry, &self.skin, face, &self.cells[face.index()], by_edge);
+                        let goals: Vec<f64> = worths.iter().map(|worth| KEPT * worth).collect();
+                        mesh_surface::even(geometry, &mut self.skin, to, &self.cells[to.index()], by_edge, Some(&goals))?;
                         queue.push(to);
                     }
                 }

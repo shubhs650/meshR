@@ -88,7 +88,7 @@ impl Draft {
     fn measure_all(&mut self, needed: &Needed) -> Result<(), Fault> {
         let centre = self.centre.unwrap_or_else(|| {
             let edges = self.edges.iter().zip(&needed.edges).filter(|(_, is_needed)| **is_needed);
-            let [low, high] = around(edges.flat_map(|(edge, _)| edge.path.parameters().into_iter().map(|t| edge.path.at(t).point)));
+            let [low, high] = around(edges.flat_map(|(edge, _)| edge.path.points().into_iter()));
             if low[0] <= high[0] { scale(add(low, high), 0.5) } else { [0.0; 3] }
         });
         self.centre = Some(centre);
@@ -237,7 +237,7 @@ impl Draft {
         let mut trace = trace(surface, &|edge| &self.edges[edge].path, loops);
         let points = loops.iter().flatten().flat_map(|&(edge, _)| {
             let path = &self.edges[edge].path;
-            path.parameters().into_iter().map(|t| path.at(t).point)
+            path.points().into_iter()
         });
         let box_of_loops = around(points);
         let size_of_loops = diagonal(box_of_loops);

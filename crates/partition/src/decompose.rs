@@ -211,13 +211,13 @@ fn turned(way: Vector, axis: &Place, from: Vector, to: Vector) -> Vector {
 }
 
 fn path_size(path: &Path) -> f64 {
-    path.parameters().windows(2).map(|pair| distance(path.at(pair[0]).point, path.at(pair[1]).point)).sum()
+    path.parameters().windows(2).map(|pair| distance(path.point(pair[0]), path.point(pair[1]))).sum()
 }
 
 /// Whether another surface goes along paths on this one
 fn is_same(surface: &Surface, other: &Surface, paths: &[Path], near: f64) -> bool {
     let normal = |surface: &Surface, at: Vector| unit(surface.at(surface.project(at).uv).normal);
-    paths.iter().all(|path| path.parameters().into_iter().map(|t| path.at(t).point).all(|at| {
+    paths.iter().all(|path| path.points().into_iter().all(|at| {
         other.project(at).distance <= near && matches!((normal(surface, at), normal(other, at)), (Some(a), Some(b)) if dot(a, b).abs() > 0.999_999)
     }))
 }
@@ -239,7 +239,7 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
                 continue;
             }
             let path = &draft.edges[edge].path;
-            let at = path.at(middle(path)).point;
+            let at = path.point(middle(path));
             let normals = faces.map(|face| unit(draft.faces[face].surface.at(draft.faces[face].surface.project(at).uv).normal).unwrap_or([0.0; 3]));
             let way = |face: usize| {
                 let step = draft.faces[face].loops.iter().flatten().find(|step| step.0 == edge)?;
@@ -368,10 +368,16 @@ impl Search<'_> {
         let mut best: Vec<(Judged, String)> = Vec::new();
         for start in &self.starts {
             let cutter = Cutter::new(&now.draft, body, &start.surface);
+            // A path is no further from its points than half the way between two of them.
+            let is_far = |from: &Path, at: Vector| {
+                let points = from.points();
+                let gap = points.windows(2).map(|pair| distance(pair[0], pair[1])).fold(0.0, f64::max);
+                points.iter().all(|&point| distance(point, at) > gap + cutter.near)
+            };
             let on = |from: &Path, edge: usize| {
                 let path = &now.draft.edges[edge].path;
-                let places = [0.2, 0.5, 0.8].map(|part| path.at(path.range().low + part * (path.range().high - path.range().low)).point);
-                places.iter().all(|&at| from.project(at).distance <= cutter.near)
+                let places = [0.2, 0.5, 0.8].map(|part| path.point(path.range().low + part * (path.range().high - path.range().low)));
+                places.iter().all(|&at| !is_far(from, at) && from.project(at).distance <= cutter.near)
             };
             let edges: Vec<usize> = cutter.edges().into_iter().filter(|&edge| start.paths.iter().any(|from| on(from, edge))).collect();
             let towards: Vec<usize> = start.towards.iter().flat_map(|to| cutter.edges().into_iter().filter(|&edge| on(to, edge))).collect();
@@ -381,7 +387,7 @@ impl Search<'_> {
             // Or from where it ended, on what a cut before this one parted from it
             let is_end = |vertex: &usize| {
                 let at = now.draft.vertices[*vertex].point;
-                let ends = start.paths.iter().filter(|path| path.range().period.is_none()).flat_map(|path| [path.range().low, path.range().high].map(|t| path.at(t).point));
+                let ends = start.paths.iter().filter(|path| path.range().period.is_none()).flat_map(|path| [path.range().low, path.range().high].map(|t| path.point(t)));
                 ends.into_iter().any(|end| distance(end, at) <= cutter.near)
             };
             let mut vertices: Vec<usize> = if edges.is_empty() { cutter.edges().into_iter().flat_map(|edge| now.draft.edges[edge].ends).filter(is_end).collect() } else { Vec::new() };

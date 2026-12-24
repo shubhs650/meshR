@@ -12,6 +12,8 @@ use skin::{Skin, Spot};
 
 /// Corners this good are left alone: the sine of their angle.
 const GOOD: f64 = 0.75;
+/// No goal is lower than this.
+const LEAST: f64 = 0.05;
 /// Up to this many times as long as wide, a cell loses nothing.
 const LONG: f64 = 4.0;
 const ROUNDS: usize = 30;
@@ -49,27 +51,42 @@ impl Net<'_> {
     }
 }
 
-/// Improves the cells of a face, which turn counterclockwise as seen with its normal towards the eye. `by_edge` has the segments of each edge.
-pub fn even(geometry: &dyn Geometry, skin: &mut Skin, face: Id<Face>, cells: &[Vec<u32>], by_edge: &[Vec<[u32; 2]>]) -> Result<(), Fault> {
-    let normal = |point: Vector| {
-        let on = geometry.project_to_face(face, point);
-        geometry.on_face(face, on.uv).normal
-    };
-    let nodes: BTreeSet<u32> = cells.iter().flatten().copied().collect();
-    let points: HashMap<u32, Vector> = nodes.iter().map(|&node| (node, skin.position(node))).collect();
-    let normals = points.iter().map(|(&node, &point)| (node, normal(point))).collect();
-    let mut net = Net { cells, points, normals, along: BTreeMap::new() };
-    let edges: BTreeSet<Id<Edge>> = geometry.topology().faces[face].loops.iter().flat_map(|ring| &ring.edges).map(|step| step.edge).collect();
-    for edge in edges {
-        for &[a, b] in &by_edge[edge.index()] {
-            for [from, to] in [[a, b], [b, a]] {
-                if let (Some(&start), Some(&end)) = (net.points.get(&from), net.points.get(&to)) {
-                    let first = geometry.on_edge(edge, geometry.project_to_edge(edge, start).t).first;
-                    net.along.insert([from, to], if dot(first, sub(end, start)) < 0.0 { scale(first, -1.0) } else { first });
+impl<'a> Net<'a> {
+    fn new(geometry: &dyn Geometry, skin: &Skin, face: Id<Face>, cells: &'a [Vec<u32>], by_edge: &[Vec<[u32; 2]>]) -> Net<'a> {
+        let normal = |point: Vector| {
+            let on = geometry.project_to_face(face, point);
+            geometry.on_face(face, on.uv).normal
+        };
+        let nodes: BTreeSet<u32> = cells.iter().flatten().copied().collect();
+        let points: HashMap<u32, Vector> = nodes.iter().map(|&node| (node, skin.position(node))).collect();
+        let normals = points.iter().map(|(&node, &point)| (node, normal(point))).collect();
+        let mut net = Net { cells, points, normals, along: BTreeMap::new() };
+        let edges: BTreeSet<Id<Edge>> = geometry.topology().faces[face].loops.iter().flat_map(|ring| &ring.edges).map(|step| step.edge).collect();
+        for edge in edges {
+            for &[a, b] in &by_edge[edge.index()] {
+                for [from, to] in [[a, b], [b, a]] {
+                    if let (Some(&start), Some(&end)) = (net.points.get(&from), net.points.get(&to)) {
+                        let first = geometry.on_edge(edge, geometry.project_to_edge(edge, start).t).first;
+                        net.along.insert([from, to], if dot(first, sub(end, start)) < 0.0 { scale(first, -1.0) } else { first });
+                    }
                 }
             }
         }
+        net
     }
+}
+
+/// What the cells of a face are worth: 1 for a square, and nothing or less for one that is flat or turned over
+pub fn worths(geometry: &dyn Geometry, skin: &Skin, face: Id<Face>, cells: &[Vec<u32>], by_edge: &[Vec<[u32; 2]>]) -> Vec<f64> {
+    let net = Net::new(geometry, skin, face, cells, by_edge);
+    (0..cells.len()).map(|cell| net.worth(cell)).collect()
+}
+
+/// Improves the cells of a face, which turn counterclockwise as seen with its normal towards the eye. `by_edge` has the segments of each edge. Cells
+/// that are worth as much as their `goal`, or are good without one, are left alone.
+pub fn even(geometry: &dyn Geometry, skin: &mut Skin, face: Id<Face>, cells: &[Vec<u32>], by_edge: &[Vec<[u32; 2]>], goals: Option<&[f64]>) -> Result<(), Fault> {
+    let mut net = Net::new(geometry, skin, face, cells, by_edge);
+    let goal = |cell: usize| goals.map_or(GOOD, |goals| goals[cell].clamp(LEAST, GOOD));
     let mut around: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for (number, cell) in cells.iter().enumerate() {
         for &node in cell {
@@ -81,9 +98,9 @@ pub fn even(geometry: &dyn Geometry, skin: &mut Skin, face: Id<Face>, cells: &[V
     for _ in 0..ROUNDS {
         let mut is_done = true;
         for (&node, own) in &around {
-            let worst = |net: &Net| own.iter().map(|&cell| net.worth(cell)).fold(1.0, f64::min);
+            let worst = |net: &Net| own.iter().map(|&cell| net.worth(cell) / goal(cell)).fold(1.0, f64::min);
             let now = worst(&net);
-            if now >= GOOD {
+            if now >= 1.0 {
                 continue;
             }
             let (at, up) = (net.points[&node], net.normals[&node]);

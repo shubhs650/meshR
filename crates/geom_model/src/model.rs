@@ -68,7 +68,7 @@ impl Model {
 
     /// A box around samples of all edges, and of all faces within their loops, with some room for what is between them
     pub(crate) fn find_bounds(&mut self) {
-        let edges = self.edges.iter().flat_map(|edge| edge.path.parameters().into_iter().map(|t| edge.path.at(t).point));
+        let edges = self.edges.iter().flat_map(|edge| edge.path.points().into_iter());
         let mut all = around(edges);
         for shape in &self.faces {
             if let Surface::Basic(Basic { kind: Kind::Plane, .. }) = shape.surface {

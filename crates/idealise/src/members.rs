@@ -60,7 +60,7 @@ fn points_of(draft: &Draft, face: usize) -> Vec<Vector> {
     let mut points: Vec<Vector> = Vec::new();
     for &(edge, _) in shape.loops.iter().flatten() {
         let path = &draft.edges[edge].path;
-        points.extend(path.parameters().into_iter().map(|t| path.at(t).point));
+        points.extend(path.points().into_iter());
     }
     points
 }
@@ -124,7 +124,7 @@ fn cut(draft: &Draft, faces: &[(usize, bool)], [x, y, z]: [Vector; 3]) -> Result
         let mut crossed: Vec<usize> = Vec::new();
         for &(edge, _) in shape.loops.iter().flatten() {
             let path = &draft.edges[edge].path;
-            let heights: Vec<f64> = path.parameters().into_iter().map(|t| dot(path.at(t).point, z)).collect();
+            let heights: Vec<f64> = path.parameters().into_iter().map(|t| dot(path.point(t), z)).collect();
             if heights.windows(2).any(|pair| (pair[0] - middle) * (pair[1] - middle) <= 0.0) {
                 if !matches!(path.curve(), Curve::Line { direction, .. } if length(cross(*direction, z)) < PARALLEL * length(*direction)) {
                     return no("has an edge that crosses the middle and isn't parallel to the member");
@@ -138,7 +138,7 @@ fn cut(draft: &Draft, faces: &[(usize, bool)], [x, y, z]: [Vector; 3]) -> Result
             (&[a, b], round) => {
                 let [p, q] = [a, b].map(|edge| {
                     let path = &draft.edges[edge].path;
-                    flat(path.at(path.range().low).point)
+                    flat(path.point(path.range().low))
                 });
                 // Counterclockwise around the material, which is to the left of z times the normal
                 let is_first = match round {

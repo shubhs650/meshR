@@ -160,6 +160,20 @@ impl Curve {
         }
     }
 
+    /// The same point as that of `at`, which takes a third of the time where derivatives come from more points
+    pub fn point(&self, t: f64) -> Vector {
+        match self {
+            Curve::Crossing(crossing) => crossing.point(t),
+            Curve::Onto(onto) => onto.point(t),
+            Curve::Chain(pieces) => {
+                let k = (t.max(0.0) as usize).min(pieces.len() - 1);
+                let Piece { curve, ends: [from, to] } = &pieces[k];
+                curve.point(from + (t - k as f64) * (to - from))
+            }
+            _ => self.at(t).point,
+        }
+    }
+
     /// After a change that keeps the form of all lengths, which `to` applies to points and `size` to lengths. Curves that surfaces define
     /// come from our own changes, later than this.
     pub fn moved(&self, to: &Place, size: f64) -> Curve {
@@ -372,7 +386,7 @@ impl Path {
         };
         let is_break = |t: f64| breaks[if closes { 0 } else { 1 }..breaks.len() - 1].contains(&t);
         path.corners = (0..samples.len()).filter(|&k| is_break(samples[k]) && is_corner(samples[k])).collect();
-        path.samples = samples.iter().map(|&t| (t, path.seen_at(t).point)).collect();
+        path.samples = samples.iter().map(|&t| (t, path.seen.point(path.point(t)))).collect();
         path
     }
 
@@ -402,7 +416,7 @@ impl Path {
             return Some(self.clone());
         }
         let Range { low, high, period } = self.range;
-        let place = |k: usize| self.at(low + (high - low) * k as f64 / 24.0).point;
+        let place = |k: usize| self.point(low + (high - low) * k as f64 / 24.0);
         let points: Vec<Vector> = (0..=24).map(place).collect();
         let (start, end) = (points[0], points[24]);
         let fits = |path: &Path| points.iter().all(|&point| path.project(point).distance <= near);
@@ -516,24 +530,50 @@ impl Path {
         if t >= self.range.low && t < self.range.high { t } else { self.range.low }
     }
 
-    pub fn at(&self, t: f64) -> CurvePoint {
-        // An ellipse repeats itself, and a spline or a chain doesn't.
+    /// The parameter for the curve. An ellipse repeats itself, and a spline or a chain doesn't.
+    fn repeated(&self, t: f64) -> f64 {
         match self.curve {
-            Curve::Spline(_) | Curve::Chain(_) if t < self.range.low || t > self.range.high => self.curve.at(self.wrapped(t)),
-            _ => self.curve.at(t),
+            Curve::Spline(_) | Curve::Chain(_) if t < self.range.low || t > self.range.high => self.wrapped(t),
+            _ => t,
         }
+    }
+
+    pub fn at(&self, t: f64) -> CurvePoint {
+        self.curve.at(self.repeated(t))
+    }
+
+    /// The point alone, which is quicker than `at`
+    pub fn point(&self, t: f64) -> Vector {
+        // Most are asked for again and again, and some take long.
+        if let (Seen::All, Curve::Crossing(_) | Curve::Onto(_)) = (self.seen, &self.curve) {
+            if let Ok(known) = self.samples.binary_search_by(|sample| sample.0.total_cmp(&t)) {
+                return self.samples[known].1;
+            }
+        }
+        self.curve.point(self.repeated(t))
+    }
+
+    /// The points at `parameters`
+    pub fn points(&self) -> Vec<Vector> {
+        let mut points: Vec<Vector> = match self.seen {
+            Seen::All => self.samples.iter().map(|sample| sample.1).collect(),
+            _ => Vec::new(),
+        };
+        // The end is not among the samples if it is the start.
+        points.extend(self.parameters().into_iter().skip(points.len()).map(|t| self.point(t)));
+        points
     }
 
     pub fn project(&self, point: Vector) -> OnCurve {
         let t = self.nearest(self.seen.point(point));
-        let at = self.at(t).point;
+        let at = self.point(t);
         OnCurve { t, point: at, distance: distance(at, point) }
     }
 
     /// `point` as it is seen
     pub(crate) fn nearest(&self, point: Vector) -> f64 {
         let Range { low, high, period } = self.range;
-        let away = |t: f64| distance(self.seen_at(t).point, point);
+        let away = |t: f64| distance(self.seen.point(self.point(t)), point);
         let nearer = |a: f64, b: f64| if away(b) < away(a) { b } else { a };
         match &self.curve {
             Curve::Line { start, direction } if self.has_formula() => {
@@ -548,12 +588,18 @@ impl Path {
             _ => {
                 let count = self.samples.len();
                 let gaps: Vec<f64> = self.samples.iter().map(|sample| distance(sample.1, point)).collect();
+                let nearest = gaps.iter().fold(f64::INFINITY, |least, &gap| least.min(gap));
                 let (mut best, mut least) = (low, f64::INFINITY);
                 for k in 0..count {
                     let before = if k > 0 { Some(k - 1) } else { period.map(|_| count - 1) };
                     let after = if k + 1 < count { Some(k + 1) } else { period.map(|_| 0) };
                     let is_least = !([before, after].iter().flatten().any(|&other| gaps[other] < gaps[k]));
                     if !is_least && !self.corners.contains(&k) {
+                        continue;
+                    }
+                    // The steps beside it turn little, so nothing on them is much further from it than their ends.
+                    let reach = [before, after].iter().flatten().map(|&other| distance(self.samples[other].1, self.samples[k].1)).fold(0.0, f64::max);
+                    if gaps[k] - 1.1 * reach > nearest {
                         continue;
                     }
                     let t = self.samples[k].0;
@@ -581,7 +627,8 @@ impl Path {
     fn descend(&self, point: Vector, ends: [f64; 2]) -> f64 {
         let (mut low, mut high) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
         let mut t = (low + high) / 2.0;
-        let tiny = 1e-16 * (self.range.high - self.range.low);
+        let whole = self.range.high - self.range.low;
+        let mut last = f64::INFINITY;
         for _ in 0..60 {
             let at = self.seen_at(t);
             let gap = sub(at.point, point);
@@ -591,9 +638,11 @@ impl Path {
             let next = if bend > 0.0 && newton >= low && newton <= high { newton } else { (low + high) / 2.0 };
             let moved = (next - t).abs();
             t = next;
-            if moved <= tiny {
+            // It gets no better than rounding.
+            if moved <= 1e-16 * whole || moved >= last && moved < 1e-11 * whole {
                 break;
             }
+            last = moved;
         }
         t
     }

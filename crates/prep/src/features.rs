@@ -65,7 +65,7 @@ fn is_inner(draft: &Draft, (face, ring): Ring) -> bool {
 fn wide(draft: &Draft, (face, ring): Ring) -> f64 {
     let points = draft.faces[face].loops[ring].iter().flat_map(|&(edge, _)| {
         let path = &draft.edges[edge].path;
-        path.parameters().into_iter().map(|t| path.at(t).point)
+        path.points().into_iter()
     });
     diagonal(around(points)) / 2f64.sqrt()
 }
@@ -136,7 +136,7 @@ fn turn_of(draft: &Draft, (face, ring): Ring) -> (Vector, Vector) {
         let count = 32;
         (0..count).map(move |k| {
             let part = k as f64 / count as f64;
-            path.at(if is_forward { low + part * (high - low) } else { high - part * (high - low) }).point
+            path.point(if is_forward { low + part * (high - low) } else { high - part * (high - low) })
         })
     }).collect();
     let middle = scale(points.iter().fold([0.0; 3], |sum, &point| add(sum, point)), 1.0 / points.len() as f64);

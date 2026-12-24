@@ -22,10 +22,10 @@ pub struct Rim<'a> {
 impl Rim<'_> {
     /// How near it can be to a point, and the least distance from which its straight steps say on which side of it a point is
     fn least(&self, point: Vector) -> [f64; 2] {
-        // An arc of up to a quarter of a turn is less than a quarter of its chord away from it.
+        // Between two points it turns by up to a sixteenth of a turn, so it is less than a tenth of the way between them away from the straight step.
         self.points.windows(2).fold([f64::INFINITY, 0.0], |[least, off], pair| {
-            let bend = 0.25 * distance(pair[0], pair[1]);
-            [least.min(to_segment(point, [pair[0], pair[1]]) - bend), off.max(2.0 * bend)]
+            let bend = 0.1 * distance(pair[0], pair[1]);
+            [least.min(to_segment(point, [pair[0], pair[1]]) - bend), off.max(5.0 * bend)]
         })
     }
 }
@@ -48,13 +48,13 @@ fn to_segment(point: Vector, [a, b]: [Vector; 2]) -> f64 {
 pub fn traced<'a>(draft: &'a Draft, surface: &Surface, loops: &[Vec<(usize, bool)>]) -> (Trace, Vec<Rim<'a>>) {
     let rims: Vec<Rim> = loops.iter().flatten().map(|&(edge, is_forward)| {
         let path = &draft.edges[edge].path;
-        Rim { edge, path, is_forward, points: path.parameters().into_iter().map(|t| path.at(t).point).collect() }
+        Rim { edge, path, is_forward, points: path.points() }
     }).collect();
     // Straight steps along one edge may not cross those along another one.
     let is_far = |edge: usize, [from, to]: [f64; 2]| {
         let path = &draft.edges[edge].path;
-        let at = path.at((from + to) / 2.0).point;
-        let bend = to_segment(at, [from, to].map(|t| path.at(t).point));
+        let at = path.point((from + to) / 2.0);
+        let bend = to_segment(at, [from, to].map(|t| path.point(t)));
         rims.iter().filter(|rim| rim.edge != edge).any(|rim| bend > 0.1 * rim.least(at)[0] && bend > 0.1 * rim.path.project(at).distance)
     };
     let trace = draft.fine_trace(loops, surface, &is_far);

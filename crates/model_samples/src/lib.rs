@@ -96,7 +96,7 @@ impl Maker {
             let is_same = edge.ends == ends || edge.ends == [ends[1], ends[0]];
             if is_same && distance(middle(&edge.path), middle(&path)) < 1e-9_f64.max(2.0 * self.gap) {
                 let is_forward = if ends[0] == ends[1] {
-                    let at = edge.path.project(path.at(path.range().low).point).t;
+                    let at = edge.path.project(path.point(path.range().low)).t;
                     dot(edge.path.at(at).first, path.at(path.range().low).first) > 0.0
                 } else {
                     edge.ends == ends
@@ -106,7 +106,7 @@ impl Maker {
         }
         let name = format!("e{}", self.draft.edges.len());
         let range = path.range();
-        let off = [(range.low, ends[0]), (range.high, ends[1])].map(|(t, end)| distance(path.at(t).point, self.draft.vertices[end].point));
+        let off = [(range.low, ends[0]), (range.high, ends[1])].map(|(t, end)| distance(path.point(t), self.draft.vertices[end].point));
         self.draft.edges.push(DraftEdge { name, ends, path, off: off[0].max(off[1]), from: Vec::new(), length: None });
         (self.draft.edges.len() - 1, true)
     }
@@ -137,7 +137,7 @@ impl Maker {
     pub fn strip(&mut self, curve: Curve, range: [f64; 2], height: f64) -> Vec<Step> {
         let mut along = |by: Vector| {
             let path = Path::new(curve.moved(&Place::at(by), 1.0), range, false);
-            let ends = range.map(|t| self.vertex(path.at(t).point));
+            let ends = range.map(|t| self.vertex(path.point(t)));
             self.edge(ends, path)
         };
         let [low, high] = [along([0.0; 3]), along([0.0, 0.0, height])];

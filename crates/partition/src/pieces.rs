@@ -49,11 +49,11 @@ fn draw(draft: &mut Draft, meeting: &Meeting, lines: &[usize], rings: &BTreeSet<
         let ends = match ends {
             Some(ends) => ends.map(|end| vertices[&end]),
             None => {
-                draft.vertices.push(DraftVertex { name: format!("on {}", names), point: path.at(path.range().low).point, from: Vec::new() });
+                draft.vertices.push(DraftVertex { name: format!("on {}", names), point: path.point(path.range().low), from: Vec::new() });
                 [draft.vertices.len() - 1; 2]
             }
         };
-        let off = [(path.range().low, ends[0]), (path.range().high, ends[1])].map(|(t, end)| distance(path.at(t).point, draft.vertices[end].point));
+        let off = [(path.range().low, ends[0]), (path.range().high, ends[1])].map(|(t, end)| distance(path.point(t), draft.vertices[end].point));
         let name = format!("{} on {}", names, draft.faces[*face].name);
         edges.insert(number, draft.edges.len());
         draft.edges.push(DraftEdge { name, ends, path: path.clone(), off: off[0].max(off[1]), from: Vec::new(), length: None });
@@ -114,7 +114,7 @@ fn new_faces(cutter: &Cutter, meeting: &Meeting, cut: &Cut) -> Result<(Surface, 
         let mut at = None;
         for &(edge, is_forward) in rings.iter().flatten() {
             let path = &all.edges[edge].path;
-            let place = path.at(middle(path)).point;
+            let place = path.point(middle(path));
             match cutter.has_material(meeting, line_of.get(&edge).copied(), edge, is_forward) {
                 Some(true) => sides[1] += 1,
                 Some(false) => {
@@ -154,7 +154,7 @@ fn divide(draft: &mut Draft, face: usize, new: &[usize]) -> Result<Vec<usize>, F
     let mut parts: Vec<Vec<Ring>> = parts.into_iter().filter(is_in).collect();
     let count = parts.iter().flatten().flatten().filter(|step| !new.contains(&step.0)).count();
     if parts.is_empty() || count != own.loops.iter().map(|ring| ring.len()).sum::<usize>() {
-        let at = draft.edges[new[0]].path.at(draft.edges[new[0]].path.range().low).point;
+        let at = draft.edges[new[0]].path.point(draft.edges[new[0]].path.range().low);
         return Err(Fault::new(CUT_UNCLEAR, Subject::Face(face as u32), format!("{} don't divide it into parts", what)).at(at));
     }
     // The first part stays where the face was.
@@ -266,7 +266,7 @@ fn shells(draft: &Draft, old: &[(usize, bool)], new: &[usize]) -> Result<Vec<Vec
             let edge = draft.faces[face].loops[0][0].0;
             let path = &draft.edges[edge].path;
             let detail = String::from("the same piece is on both sides of the new face, so more cuts have to part it at once");
-            return Err(Fault::new(NOT_PARTED, Subject::Request, detail).at(path.at(middle(path)).point));
+            return Err(Fault::new(NOT_PARTED, Subject::Request, detail).at(path.point(middle(path))));
         }
     }
     Ok(shells.into_values().collect())

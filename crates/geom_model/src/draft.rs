@@ -218,7 +218,7 @@ impl Model {
             let ends = entity.ends.map_or_else(
                 || {
                     // Something has to say where it starts, for as long as it can be cut.
-                    let point = shape.path.at(shape.path.range().low).point;
+                    let point = shape.path.point(shape.path.range().low);
                     draft.vertices.push(DraftVertex { name: format!("on {}", entity.name), point, from: Vec::new() });
                     [draft.vertices.len() - 1; 2]
                 },

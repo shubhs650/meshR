@@ -152,7 +152,7 @@ fn across(sides: &BTreeMap<usize, Side>, face: usize, from: Vector) -> Option<(u
 fn middle_of(draft: &Draft, edge: usize) -> Vector {
     let path = &draft.edges[edge].path;
     let range = path.range();
-    path.at((range.low + range.high) / 2.0).point
+    path.point((range.low + range.high) / 2.0)
 }
 
 /// How walls hang together

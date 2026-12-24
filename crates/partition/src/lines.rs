@@ -75,7 +75,7 @@ impl Trail {
         const PIECES: usize = 512;
         let range = path.range();
         let at = |k: usize| range.low + (range.high - range.low) * k as f64 / PIECES as f64;
-        Trail { path: path.clone(), points: (0..=PIECES).map(|k| (at(k), path.at(at(k)).point)).collect() }
+        Trail { path: path.clone(), points: (0..=PIECES).map(|k| (at(k), path.point(at(k)))).collect() }
     }
 
     /// Whether the curve comes as near as this to a place
@@ -95,7 +95,7 @@ impl Trail {
                 }
                 t = (t - dot(sub(on.point, place), on.first) / speed).clamp(low, high);
             }
-            distance(self.path.at(t).point, place) <= near
+            distance(self.path.point(t), place) <= near
         })
     }
 }
@@ -122,8 +122,7 @@ impl<'a> Cutter<'a> {
         let mut cutter = Cutter { draft, sides, surface, near: 0.0, size: 0.0 };
         let mut points: Vec<Vector> = Vec::new();
         for edge in cutter.edges() {
-            let path = &draft.edges[edge].path;
-            points.extend(path.parameters().into_iter().map(|t| path.at(t).point));
+            points.extend(draft.edges[edge].path.points());
         }
         // A whole ball has no edge.
         for own in cutter.sides.iter().map(|side| &draft.faces[side.0]).filter(|face| face.loops.is_empty()) {
@@ -178,10 +177,10 @@ impl<'a> Cutter<'a> {
         let entity = &self.draft.edges[edge];
         let path = &entity.path;
         let place = |t: f64| {
-            let at = path.at(t).point;
+            let at = path.point(t);
             (t, at, self.away(at))
         };
-        let samples: Vec<(f64, Vector, f64)> = path.parameters().into_iter().map(place).collect();
+        let samples: Vec<(f64, Vector, f64)> = path.parameters().into_iter().zip(path.points()).map(|(t, at)| (t, at, self.away(at))).collect();
         let whole: f64 = samples.windows(2).map(|pair| distance(pair[0].1, pair[1].1)).sum();
         let is_near = |t: f64| place(t).2.abs() <= self.near;
         let range = path.range();
@@ -352,7 +351,7 @@ impl<'a> Cutter<'a> {
                 Lie::Within => all.within.push(edge),
                 Lie::Through(places) => {
                     let path = &self.draft.edges[edge].path;
-                    all.spots.extend(places.into_iter().map(|t| Spot { on: On::Edge(edge), at: path.at(t).point }));
+                    all.spots.extend(places.into_iter().map(|t| Spot { on: On::Edge(edge), at: path.point(t) }));
                 }
             }
         }
@@ -405,7 +404,7 @@ impl<'a> Cutter<'a> {
                 }
                 let (points, end) = follow.to_goal(Touch { at: spot.at, way: start }, &goals).map_err(lost)?;
                 let path = follow.path(&points, end == number).ok_or_else(|| lost(spot.at))?;
-                let within = path.at(middle(&path)).point;
+                let within = path.point(middle(&path));
                 if !region.has(own.surface.project(within).uv) {
                     return Err(lost(within));
                 }
@@ -437,7 +436,7 @@ impl<'a> Cutter<'a> {
             let path = follow.path(&points, true).ok_or_else(|| lost(at))?;
             let is_free = |part: f64| {
                 let range = path.range();
-                region.has(own.surface.project(path.at(range.low + part * (range.high - range.low)).point).uv)
+                region.has(own.surface.project(path.point(range.low + part * (range.high - range.low))).uv)
             };
             if ![0.21, 0.43, 0.68, 0.9].into_iter().all(is_free) {
                 return Err(lost(at));
@@ -450,31 +449,46 @@ impl<'a> Cutter<'a> {
 
     /// Places where a face's surface goes through the cutting one, not too far from each other, and places where it only touches it
     fn crossings(&self, surface: &Surface, region: &Region) -> (Vec<Vector>, Vec<Vector>) {
-        let extent = region.extent();
-        let at = |u: f64, v: f64| {
-            let point = surface.at([u, v]).point;
-            (point, self.away(point))
-        };
+        let mut extent = region.extent();
+        for (own, range) in extent.iter_mut().zip(surface.range()) {
+            own[1] = range.period.map_or(own[1], |period| own[1].min(own[0] + period));
+        }
         let (mut found, mut touches) = (Vec::new(), Vec::new());
         const START: usize = 4;
-        let width = [0, 1].map(|k| (extent[k][1] - extent[k][0]) / START as f64);
-        if !width.iter().all(|width| width.is_finite() && *width > 0.0) {
+        if !extent.iter().all(|own| (own[1] - own[0]).is_finite() && own[1] > own[0]) {
             return (found, touches);
         }
+        let point = |i: f64, j: f64| {
+            let [u, v] = [(0, i), (1, j)].map(|(k, part)| extent[k][0] + (extent[k][1] - extent[k][0]) * part);
+            surface.at([u, v])
+        };
+        // The cells are about as wide as high in the end.
+        let places = [0.0, 0.25, 0.5, 0.75, 1.0];
+        let long = |at: &dyn Fn(f64) -> Vector| places.windows(2).map(|pair| distance(at(pair[0]), at(pair[1]))).sum::<f64>();
+        let size = [long(&|i| point(i, 0.4).point), long(&|j| point(0.4, j).point)];
+        let depth = size.map(|own| {
+            let times = size[0].max(size[1]) / own.max(f64::MIN_POSITIVE);
+            DEPTH - (times.log2().floor() as usize).min(DEPTH)
+        });
+        // The point, how far it is from the cutting surface, and how fast that changes at most on the way along the face
+        let whole = depth.map(|depth| (START << depth) as f64);
+        let at = |i: usize, j: usize| {
+            let own = point(i as f64 / whole[0], j as f64 / whole[1]);
+            let on = self.surface.project(own.point);
+            let normal = self.surface.at(on.uv).normal;
+            let away = if dot(sub(own.point, on.point), normal) < 0.0 { -on.distance } else { on.distance };
+            (own.point, away, length(sub(normal, scale(own.normal, dot(normal, own.normal)))))
+        };
+        let is_plain = [surface, self.surface].iter().all(|surface| matches!(surface, Surface::Basic(_) | Surface::Fan(_)));
         // Cells without a crossing, but close to the surface
         let mut close: Vec<[usize; 2]> = Vec::new();
-        let mut corners: BTreeMap<[usize; 2], (Vector, f64)> = BTreeMap::new();
-        let whole = START << DEPTH;
-        let mut todo: Vec<([usize; 2], usize)> = (0..START).flat_map(|i| (0..START).map(move |j| ([i << DEPTH, j << DEPTH], 1 << DEPTH))).collect();
-        while let Some(([i, j], wide)) = todo.pop() {
-            let mut place = |i: usize, j: usize| {
-                *corners.entry([i, j]).or_insert_with(|| {
-                    let [u, v] = [(0, i), (1, j)].map(|(k, n)| extent[k][0] + (extent[k][1] - extent[k][0]) * n as f64 / whole as f64);
-                    at(u, v)
-                })
-            };
-            let around = [place(i, j), place(i + wide, j), place(i + wide, j + wide), place(i, j + wide)];
-            if wide == 1 {
+        let mut corners: BTreeMap<[usize; 2], (Vector, f64, f64)> = BTreeMap::new();
+        let first = depth.map(|depth| 1 << depth);
+        let mut todo: Vec<([usize; 2], [usize; 2])> = (0..START).flat_map(|i| (0..START).map(move |j| ([i * first[0], j * first[1]], first))).collect();
+        while let Some(([i, j], [wide, high])) = todo.pop() {
+            let mut place = |i: usize, j: usize| *corners.entry([i, j]).or_insert_with(|| at(i, j));
+            let around = [place(i, j), place(i + wide, j), place(i + wide, j + high), place(i, j + high)];
+            if wide == 1 && high == 1 {
                 // Through one of its sides, clearly
                 let sides = [[0, 1], [1, 2]].map(|side| side.map(|k| around[k]));
                 for [a, b] in sides {
@@ -487,14 +501,23 @@ impl<'a> Cutter<'a> {
                 }
                 continue;
             }
-            let half = wide / 2;
-            let centre = place(i + half, j + half);
+            let half = [wide / 2, high / 2];
+            let centre = place(i + half[0], j + half[1]);
             // A part that bends goes a little further than its corners.
             let radius = 1.3 * around.iter().map(|corner| distance(corner.0, centre.0)).fold(0.0, f64::max);
             if centre.1.abs() > radius {
                 continue;
             }
-            todo.extend([[0, 0], [half, 0], [0, half], [half, half]].map(|[a, b]| ([i + a, j + b], half)));
+            // Nearly parallel surfaces stay apart. Plain ones don't change their way much within a cell.
+            let speed = around.iter().map(|corner| corner.2).fold(centre.2, f64::max);
+            let change = around.iter().map(|corner| (corner.1 - centre.1).abs()).fold(0.0, f64::max);
+            if is_plain && [wide, high] != first && centre.1.abs() > 1.5 * (radius * speed + change) + 10.0 * self.near {
+                continue;
+            }
+            let parts = |from: usize, wide: usize| if wide > 1 { vec![(from, wide / 2), (from + wide / 2, wide / 2)] } else { vec![(from, 1)] };
+            for (i, wide) in parts(i, wide) {
+                todo.extend(parts(j, high).into_iter().map(|(j, high)| ([i, j], [wide, high])));
+            }
         }
         for [i, j] in close {
             let own = corners[&[i, j]];

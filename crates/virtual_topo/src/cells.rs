@@ -86,7 +86,7 @@ fn rings_of(draft: &Draft, surface: &Surface, lines: &[usize], reason: Reason) -
         let normal = surface.at(surface.project(at).uv).normal;
         let long = steps.iter().map(|step| {
             let path = &draft.edges[step.0].path;
-            let points: Vec<Vector> = path.parameters().into_iter().map(|t| path.at(t).point).collect();
+            let points: Vec<Vector> = path.points();
             points.windows(2).map(|pair| distance(pair[0], pair[1])).sum::<f64>()
         });
         let far = 0.01 * long.fold(f64::INFINITY, f64::min);
@@ -154,7 +154,7 @@ fn turned(surface: &Surface, points: &[Vector]) -> Surface {
 pub fn cells(draft: &Draft, surface: &Surface, lines: &[usize], reason: Reason, what: &str) -> Result<(Surface, Vec<Vec<Ring>>), Fault> {
     let points: Vec<Vector> = lines.iter().flat_map(|&line| {
         let path = &draft.edges[line].path;
-        path.parameters().into_iter().map(|t| path.at(t).point)
+        path.points().into_iter()
     }).collect();
     let surface = turned(surface, &points);
     let rings = rings_of(draft, &surface, lines, reason)?;
