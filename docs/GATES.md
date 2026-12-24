@@ -2,6 +2,40 @@
 
 What was measured when each phase ended, as it was then. `STATUS.md` has the state of today.
 
+## Gate of phase 4
+
+The gate asks that every recipe works across its stated range, that anything outside is refused, and that second-order hexahedra pass the check of the
+whole element. "Refused" is read as: outside of a range a part gives a mesh that passes the checker, or a refusal with a place, and never a wrong mesh.
+
+| What | Command | Result |
+|---|---|---|
+| Recipes: shell, head, nozzle on a shell and on a head, weld neck and flat flange, skirt | `tools/rt test recipes_test` | 42 parts drawn from the ranges, 84 of 84 meshes valid in both orders, scaled Jacobians from 0.37 |
+| the same with other numbers | `build/recipes_test NAME 12 SEED` | 156 parts, 312 of 312 valid, from 0.33 |
+| Parts outside of the ranges | both of them | about 110 parts: a valid mesh or a refusal each. In a few very thick skirts and one head it is the checker that refuses |
+| 36 vessel parts from STEP files | `mesh_files.py --hex --held-out` | 33 meshed in both orders, up to 46,728 elements, 3 s usually and 25 s at most; **3 refused** |
+| 147 solids of the corpus, as `hex8`, `hex20` and `hex20 wedge15` | `run.py --hex --as drawn` | 123 meshed in all three ways, 24 refused, none wrong |
+| Beside the hexahedra | `mesh_files.py --held-out` | 420 runs on 210 files, 0 failed |
+| | `thin_files.py --held-out` | 112 runs, 0 failed |
+| | `try_files.py` | 201 files, 0 failed |
+
+**Five vessel parts were held back** until the engine was done: `v23`, `v26`, `v29`, `v32` and `v35`. Four of them meshed at the first try. `v32_support_bracket`, a
+plate with two ribs on a shell, is refused, and `mesh_files.py --hex` counts it as failed, so it ends with "2 failed". No recipe covers it, but a person could cut it into blocks. One
+more way to choose cuts was tried and didn't help, so it isn't in the code. All five have been seen now.
+
+**Refused**, each with a place and a hint what would work:
+
+- `v09_nozzle_tangential`: the wall between nozzle and shell gets as sharp as a knife. `v20_saddle`: webs, ribs and wear plate meet at angles for which no cuts are found.
+- In the corpus: balls, capsules, an egg, a bottle, boxes with all edges round, an equal wye, rods with cross holes, nozzles at 0.9 of the pipe or beside its axis, bellows, a cone, a pyramid, a tetrahedron and an
+  octahedron, a sponge, a maze, and a roof in one face.
+
+**From the STEP file to CalculiX**, by `python3 tests/outside/solve_files.py`: a closed vessel cut and filled with `hex20` under pressure has wall forces within
+0.24% of theory on average and 1.3% at the worst element. A shell that tapers has them within 0.01% and 1.1%.
+
+**Planted bugs**: 41 in the code for hexahedra. Four showed code that changed no result, which is out, and a test notices each of the others.
+
+`tools/rt gate 41`: proofs of all crates, 39 test programs, and 400,000 sign cases with 0 wrong passed. Its last part, `tools/rt outside`, stopped at a case from
+phase 3 that expected `elements hex8` to be `not-supported`. That case now asks for `pyramid5`, a new one meshes and checks `hex8` and `hex20`, and `tools/rt outside` passes.
+
 ## Gate of phase 3
 
 The gate asks for a vessel with heads, nozzles and skirt as shells, and a steel frame as beams, each connected throughout, with the right

@@ -198,3 +198,18 @@ S8R is right with few elements, unless they are more than about 100 times as wid
 
 **A stress right beside a tie is wrong**, by 18% for hexahedra on hexahedra and by up to 54% for others, and smaller elements don't help there: a tie moves the nodes of one side only and doesn't balance the
 stress on each element. The displacements are fine. So bodies should share faces where one reads stresses, and a tie belongs a wall's thickness or two away from there.
+
+**Whole vessels**, on 2026-12-24 (`tests/outside/whole_files.py`), from STEP files of 13, 22 and 1 solids. Each is held at its lowest nodes and carries its weight, and then a pressure inside.
+
+| Vessel | Elements | The supports hold, of the weight in the file | Under pressure |
+|---|---|---|---|
+| `w01_on_legs`: S8R and S6, B32R, C3D20R, C3D15, C3D10 | 68,462 | 100.08% | the supports hold 0.26% of what presses on a head, where 0 is right. Force around the shell -0.86% on average and -2.5% at worst, along it +0.11% |
+| `w02_on_saddles`: S8R and S6 | 1,494 | 100.76% | |
+| `w03_with_zone`: C3D10 linked to S8R | 65,503 | 100.00% | grows by 100.21% of Lame's solution. Force around the shell -0.21% on average and -2.1% at worst |
+| the same, C3D10 tied to C3D20R | 67,170 | 100.00% | grows by 99.97% |
+| the same, C3D4 with pyramids to C3D8 | 70,285 | 99.99% | grows by 99.93%, and by 101.5% with elements twice as large |
+
+Walls that meet have the joint twice, which makes the drum on saddles 0.76% too heavy.
+
+**CalculiX's reactions can't be trusted at beams and shells.** For one fixed bar of B32R that is pulled by 1000 and pushed aside by 100, it prints 932 to 1038 for the pull by its section, and 111 to 599 in the third direction,
+where nothing acts. The test lets each held node stand on a short stiff beam on springs instead, and reads how far those give way.

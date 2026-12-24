@@ -138,7 +138,7 @@ compared with.
 
 | Set | What it tests | Run by |
 |---|---|---|
-| Files with bodies that share faces, ties, links, springs and pyramids, and 207 ways to break them | the checker | `tools/rt test joined_test` |
+| Files with bodies that share faces, ties, links, springs and pyramids, and 208 ways to break them | the checker | `tools/rt test joined_test` |
 | Patch tests of pyramids; bars of two shapes; tied blocks and pipes; beams and shells that go on from a solid; posts and plates on a block | each kind of joint in CalculiX | `tests/outside/solve_joined.py`, by `tools/rt outside` |
 | Blocks, rings, pads, balls and tubes that touch in whole, in part, at an edge, nearly and not at all | `share`, `tie`, `unite` | `tools/rt test assembly_test` |
 | Every one of those with hexahedra in some bodies and tetrahedra in the others | pyramids, and faces with common nodes | `tools/rt test mixed_test` |

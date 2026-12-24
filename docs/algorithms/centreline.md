@@ -40,7 +40,7 @@ The faces around a member and the edges along it become its edges, and everythin
 ## What it can't do
 
 - Members that are one solid together, bent members, and tapered ones.
-- Joints of members with a gap between them, or of a member and a plate: phase 5 has rigid couplings.
+- Joints of members with a gap between them. The end of a member on a plate or a solid is a link: [links.md](links.md).
 - Haunches, stiffeners and end plates are no members. Leave them out.
 - Whether a joint is stiff or hinged. All are stiff.
 
