@@ -12,7 +12,7 @@ use size_field::Sizes;
 use skin::{Quad, Segment, Skin, Spot, Triangle};
 
 use crate::arc::Arc;
-use crate::counts::{Counts, count};
+use crate::counts::{Counts, Rule, count};
 use crate::spread::Spread;
 use crate::sweep::{Pair, Sweep};
 use crate::turn::{Turn, turned};
@@ -116,39 +116,100 @@ fn across(geometry: &dyn Geometry, face: Id<Face>) -> Option<Vec<Pair>> {
     }
 }
 
+/// How a source is meshed that leads others
+enum Method {
+    /// Between four sides or two rings, whose edges have to fit
+    Net(Vec<Pair>),
+    /// A square with rings around it
+    Disc,
+    /// In rows, and cut in four if it has to be quadrilaterals alone
+    Free,
+}
+
+fn first_method(geometry: &dyn Geometry, face: Id<Face>) -> Method {
+    match across(geometry, face) {
+        Some(pairs) => Method::Net(pairs),
+        None if mesh_surface::disc(geometry, face).is_some() => Method::Disc,
+        None => Method::Free,
+    }
+}
+
+/// The sources that lead others, and how they are meshed. The largest face of each group leads, unless some body uses one as a band.
+fn leaders(geometry: &dyn Geometry, sweeps: &[Sweep], links: &Links) -> BTreeMap<Id<Face>, Method> {
+    let bands: BTreeSet<Id<Face>> = sweeps.iter().flat_map(|sweep| &sweep.rims).flat_map(|rim| rim.steps.iter().flatten()).map(|band| band.face).collect();
+    links.groups.iter().filter(|group| !group.iter().any(|face| bands.contains(face))).map(|group| {
+        let area = |face: Id<Face>| geometry.area(face).value;
+        let leader = group.iter().copied().fold(group[0], |best, face| if area(face) > area(best) * (1.0 + 1e-9) { face } else { best });
+        (leader, first_method(geometry, leader))
+    }).collect()
+}
+
+fn counts_for(
+    geometry: &dyn Geometry, sizes: &dyn Sizes, sweeps: &[Sweep], methods: &BTreeMap<Id<Face>, Method>, through: usize, has_wedges: bool,
+) -> Result<Counts, Fault> {
+    let topology = geometry.topology();
+    let pairs: Vec<Pair> = methods.values().filter_map(|method| if let Method::Net(pairs) = method { Some(pairs) } else { None }).flatten().copied().collect();
+    let mut rules = Vec::new();
+    for (&face, method) in methods {
+        for ring in &topology.faces[face].loops {
+            let edges = ring.edges.len();
+            let (multiple, least) = match method {
+                // The whole loop needs a multiple of 4, and at least 8.
+                Method::Disc => (if edges % 4 == 0 { 1 } else if edges % 2 == 0 { 2 } else { 4 }, 8usize.div_ceil(edges)),
+                // With half of the segments, a loop still needs three.
+                Method::Free if !has_wedges => (2, 2 * 3usize.div_ceil(edges)),
+                _ => continue,
+            };
+            rules.extend(ring.edges.iter().map(|step| Rule { edge: step.edge, multiple, least }));
+        }
+    }
+    count(geometry, sizes, sweeps, &pairs, &rules, through)
+}
+
+/// Two triangles cover about as much as a quadrilateral.
+const PER_TRIANGLE: f64 = 0.5;
+
+/// How many quadrilaterals a net on a disc has, for the square of the segments along its loop
+const ON_DISC: f64 = 0.14;
+
+/// About how many elements there will be, by the numbers of triangles that faces would have
+pub fn estimate(
+    geometry: &dyn Geometry, sizes: &dyn Sizes, sweeps: &[Sweep], through: usize, has_wedges: bool, triangles: &[f64],
+) -> Result<f64, Fault> {
+    let methods = leaders(geometry, sweeps, &links(geometry, sweeps));
+    let counts = counts_for(geometry, sizes, sweeps, &methods, through, has_wedges)?;
+    let long = |side: &Side| side.iter().map(|step| counts.segments(step.0)).sum::<usize>() as f64;
+    let on_face = |face: Id<Face>| match mesh_surface::outline(geometry, face) {
+        Some(Outline::Corners([a, b, c, d])) => long(&a).max(long(&c)) * long(&b).max(long(&d)),
+        None if let Some(side) = mesh_surface::disc(geometry, face) => ON_DISC * long(&side).powi(2),
+        _ => PER_TRIANGLE * triangles[face.index()],
+    };
+    Ok(sweeps.iter().zip(&counts.layers).map(|(sweep, &layers)| {
+        layers as f64 * sweep.caps.iter().map(|cap| on_face(cap[0]).max(on_face(cap[1]))).sum::<f64>()
+    }).sum())
+}
+
 /// Meshes all edges and faces. `has_wedges` lets triangles stay on faces that can't be mapped.
 pub fn mesh(
     geometry: &dyn Geometry, sizes: &dyn Sizes, frame: Frame, sweeps: &[Sweep], through: usize, has_wedges: bool,
 ) -> Result<Faces, Fault> {
     let topology = geometry.topology();
-    let bands: BTreeSet<Id<Face>> = sweeps.iter().flat_map(|sweep| &sweep.rims).flat_map(|rim| rim.steps.iter().flatten()).map(|band| band.face).collect();
     let links = links(geometry, sweeps);
-    // The largest face of each group leads, unless some body uses one as a band.
-    let leaders: Vec<Id<Face>> = links.groups.iter().filter(|group| !group.iter().any(|face| bands.contains(face))).map(|group| {
-        let area = |face: Id<Face>| geometry.area(face).value;
-        group.iter().copied().fold(group[0], |best, face| if area(face) > area(best) * (1.0 + 1e-9) { face } else { best })
-    }).collect();
-    let mut nets: BTreeMap<Id<Face>, Vec<Pair>> = leaders.iter().filter_map(|&face| Some((face, across(geometry, face)?))).collect();
+    let mut methods = leaders(geometry, sweeps, &links);
     loop {
-        let pairs: Vec<Pair> = nets.values().flatten().copied().collect();
-        let of_others = leaders.iter().filter(|face| !has_wedges && !nets.contains_key(face));
-        // With half of the segments, a loop still needs three.
-        let least = |edges: usize| 2 * 3usize.div_ceil(edges);
-        let even: Vec<(Id<Edge>, usize)> = of_others
-            .flat_map(|&face| &topology.faces[face].loops)
-            .flat_map(|ring| ring.edges.iter().map(move |step| (step.edge, least(ring.edges.len()))))
-            .collect();
-        let counts = count(geometry, sizes, sweeps, &pairs, &even, through)?;
+        let counts = counts_for(geometry, sizes, sweeps, &methods, through, has_wedges)?;
         let (skin, strung) = string(geometry, frame.clone(), &counts)?;
         let mut faces = Faces { skin, strung, cells: vec![Vec::new(); topology.faces.len()], counts };
         faces.add_bands(geometry, sweeps)?;
         let by_edge = faces.by_edge(topology.edges.len());
         let mut bad = None;
-        for &face in &leaders {
-            if !nets.contains_key(&face) {
-                continue;
-            }
-            match mesh_surface::map(geometry, sizes, &mut faces.skin, face, &by_edge) {
+        for (&face, method) in &methods {
+            let cells = match method {
+                Method::Net(_) => mesh_surface::map(geometry, sizes, &mut faces.skin, face, &by_edge),
+                Method::Disc => mesh_surface::map_disc(geometry, sizes, &mut faces.skin, face, &by_edge),
+                Method::Free => continue,
+            };
+            match cells {
                 Some(cells) => faces.cells[face.index()] = cells.into_iter().map(|cell| cell.to_vec()).collect(),
                 None => {
                     bad = Some(face);
@@ -158,10 +219,10 @@ pub fn mesh(
         }
         // Its cells aren't good, so it is meshed in the other way, which needs other counts.
         if let Some(face) = bad {
-            nets.remove(&face);
+            methods.insert(face, Method::Free);
             continue;
         }
-        for &face in leaders.iter().filter(|face| !nets.contains_key(face)) {
+        for (&face, _) in methods.iter().filter(|(_, method)| matches!(method, Method::Free)) {
             faces.fill(geometry, sizes, face, &by_edge, has_wedges)?;
         }
         faces.follow(geometry, sweeps, &links)?;

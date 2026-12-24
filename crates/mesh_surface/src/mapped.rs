@@ -2,7 +2,7 @@
 
 use arena::Id;
 use fault::{Fault, INTERNAL, Subject};
-use geom_api::vector::{Vector, add, cross, distance, dot, scale, sub, unit};
+use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
 use geom_api::{BodyKind, Edge, Face, Geometry, OnSurface};
 use size_field::Sizes;
 use skin::{Skin, Spot};
@@ -181,7 +181,7 @@ fn parts(points: &[Vector]) -> Vec<f64> {
 struct Net {
     /// Along a row
     width: usize,
-    points: Vec<(Vector, [f64; 2], Option<u32>)>,
+    points: Vec<NetPoint>,
     /// Whether the last point of a row is next to the first one
     is_ring: bool,
 }
@@ -194,23 +194,180 @@ pub fn map(
         Outline::Corners(sides) => rectangle(geometry, skin, face, sides.map(|side| nodes_along(&side, by_edge))),
         Outline::Rings(rings) => ring(geometry, sizes, skin, face, rings.map(|side| nodes_along(&side, by_edge))),
     }?;
-    let normals: Vec<Vector> = net.points.iter().map(|point| geometry.on_face(face, point.1).normal).collect();
-    let own_sizes: Vec<f64> = net.points.iter().map(|point| sizes.on_face(face, &geometry.on_face(face, point.1))).collect();
-    for cell in net.cells() {
-        let corners = cell.map(|k| net.points[k].0);
+    if !are_good(geometry, sizes, face, &net.points, &net.cells()) {
+        return None;
+    }
+    net.add(skin, face).ok()
+}
+
+/// A point of a face with its parameters, and its node if it has one already
+type NetPoint = (Vector, [f64; 2], Option<u32>);
+
+/// Whether cells are neither too large for the wanted sizes nor too crooked
+fn are_good(geometry: &dyn Geometry, sizes: &dyn Sizes, face: Id<Face>, points: &[NetPoint], cells: &[[usize; 4]]) -> bool {
+    let normals: Vec<Vector> = points.iter().map(|point| geometry.on_face(face, point.1).normal).collect();
+    let own_sizes: Vec<f64> = points.iter().map(|point| sizes.on_face(face, &geometry.on_face(face, point.1))).collect();
+    cells.iter().all(|cell| {
+        let corners = cell.map(|k| points[k].0);
         let is_small = (0..4).all(|k| {
             let next = (k + 1) % 4;
             // Segments on edges are as they are.
-            let is_given = net.points[cell[k]].2.is_some() && net.points[cell[next]].2.is_some();
+            let is_given = points[cell[k]].2.is_some() && points[cell[next]].2.is_some();
             is_given || distance(corners[k], corners[next]) <= LONGEST * own_sizes[cell[k]].max(own_sizes[cell[next]])
         });
         // The normals themselves may not turn too far either.
         let turns = (0..4).any(|k| dot(normals[cell[k]], normals[cell[(k + 1) % 4]]) < 0.5);
-        if !is_small || turns || sines(&corners, &cell.map(|k| Some(normals[k]))) < LEAST {
-            return None;
+        is_small && !turns && sines(&corners, &cell.map(|k| Some(normals[k]))) >= LEAST
+    })
+}
+
+/// Adds the points that aren't nodes yet, and gives the nodes of all.
+fn numbered(points: Vec<NetPoint>, skin: &mut Skin, face: Id<Face>) -> Result<Vec<u32>, Fault> {
+    points.into_iter().map(|(at, uv, node)| match node {
+        Some(node) => Ok(node),
+        None => skin.add_node(at, Spot::Face(face, uv)),
+    }).collect()
+}
+
+/// The outline of a face with one loop that goes straight on everywhere, like a disc
+pub fn disc(geometry: &dyn Geometry, face: Id<Face>) -> Option<Side> {
+    let own = &geometry.topology().faces[face];
+    let [ring] = &own.loops[..] else { return None };
+    let steps: Side = ring.edges.iter().map(|step| (step.edge, step.is_forward)).collect();
+    let is_ring = steps.len() == 1 && geometry.topology().edges[steps[0].0].ends.is_none();
+    let goes_on = |k: usize| is_corner(geometry, face, steps[(k + steps.len() - 1) % steps.len()], steps[k]) == Some(false);
+    (own.points.is_empty() && (is_ring || (0..steps.len()).all(goes_on))).then_some(steps)
+}
+
+/// Half of the diagonal of the square in the middle of a disc, and how far its sides are bent outwards, as parts of the radius
+const SQUARE: f64 = 0.62;
+const BULGE: f64 = 0.12;
+
+/// How many pieces a spoke has
+const SPOKE: usize = 16;
+
+/// Ways on a face like a disc from its middle to each place along its loop. The face may be as deep as a dished head, or deeper than half a ball.
+fn spokes(geometry: &dyn Geometry, face: Id<Face>, around: &[Vector]) -> Vec<Vec<Vector>> {
+    let count = around.len();
+    let middle = scale(around.iter().fold([0.0; 3], |sum, &at| add(sum, at)), 1.0 / count as f64);
+    // At the loop of a deep face, the ways into it have a direction in common. Its middle lies there.
+    let inward = (0..count).fold([0.0; 3], |sum, k| {
+        let along = sub(around[(k + 1) % count], around[(k + count - 1) % count]);
+        let normal = geometry.on_face(face, geometry.project_to_face(face, around[k]).uv).normal;
+        let inward = cross(normal, along);
+        add(sum, scale(inward, 1.0 / (length(inward) * count as f64)))
+    });
+    let middle = geometry.project_to_face(face, add(middle, scale(inward, geometry.area(face).value.sqrt()))).point;
+    around.iter().map(|&end| {
+        // The surface is nearer to a straight way than its other side is, unless the face is almost a whole ball.
+        let on = |piece: usize| geometry.project_to_face(face, add(middle, scale(sub(end, middle), piece as f64 / SPOKE as f64))).point;
+        std::iter::once(middle).chain((1..SPOKE).map(on)).chain([end]).collect()
+    }).collect()
+}
+
+/// The place at a part of a way's length
+fn place_at(way: &[Vector], part: f64) -> Vector {
+    let parts = parts(way);
+    let piece = parts.partition_point(|&at| at < part).clamp(1, way.len() - 1);
+    let [low, high] = [parts[piece - 1], parts[piece]];
+    let t = if high > low { (part - low) / (high - low) } else { 0.0 };
+    add(scale(way[piece - 1], 1.0 - t), scale(way[piece], t))
+}
+
+/// Adds the cells of a face like a disc, if all of them are good: a square in the middle, and rings around it. The number of nodes along its loop has
+/// to be a multiple of 4.
+pub fn map_disc(
+    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>],
+) -> Option<Vec<[u32; 4]>> {
+    let mut ring = nodes_along(&disc(geometry, face)?, by_edge);
+    ring.pop();
+    let count = ring.len();
+    if count % 4 != 0 || count < 8 {
+        return None;
+    }
+    let across = count / 4;
+    let around: Vec<Vector> = ring.iter().map(|&node| skin.position(node)).collect();
+    let spokes = spokes(geometry, face, &around);
+    // The place at a part of the way from the middle to the loop, and at so many nodes along the loop
+    let place = |part: f64, along: f64| {
+        let along = along.rem_euclid(count as f64);
+        let k = (along.floor() as usize).min(count - 1);
+        let [one, other] = [&spokes[k], &spokes[(k + 1) % count]].map(|spoke| place_at(spoke, part));
+        geometry.project_to_face(face, add(scale(one, 1.0 - (along - k as f64)), scale(other, along - k as f64)))
+    };
+    // Of a node of the square, whose corners are across from the first node and each quarter of the loop after it
+    let quarter = across as f64;
+    let in_square = |i: usize, j: usize| {
+        let [x, y] = [i, j].map(|k| 2.0 * k as f64 / quarter - 1.0);
+        // The sides bend outwards, most in their middle.
+        let half = SQUARE / std::f64::consts::SQRT_2;
+        let (u, v) = (half * x * (1.0 + BULGE * (1.0 - y * y)), half * y * (1.0 + BULGE * (1.0 - x * x)));
+        let part = u.hypot(v);
+        // The corner at -1, -1 is the first one.
+        let angle = (v.atan2(u) + 0.75 * std::f64::consts::PI) / std::f64::consts::TAU;
+        (part, angle * count as f64)
+    };
+    // The places around the square, in the order of the loop
+    let edge_of_square = |k: usize| {
+        let (side, step) = (k / across, k % across);
+        match side {
+            0 => (step, 0),
+            1 => (across, step),
+            2 => (across - step, across),
+            _ => (0, across - step),
+        }
+    };
+    let radius = spokes.iter().map(|spoke| spoke.windows(2).map(|pair| distance(pair[0], pair[1])).sum::<f64>()).sum::<f64>() / count as f64;
+    let size = around.iter().map(|&at| {
+        let on = geometry.project_to_face(face, at);
+        sizes.on_face(face, &geometry.on_face(face, on.uv))
+    }).sum::<f64>() / count as f64;
+    let rows = ((0.9 * (1.0 - SQUARE * 0.75) * radius / size).round() as usize).max(1);
+
+    // Numbers: the loop, the rings inside of it, and then the square with its border
+    let mut points: Vec<NetPoint> = Vec::new();
+    points.extend(ring.iter().zip(&around).map(|(&node, &at)| (at, geometry.project_to_face(face, at).uv, Some(node))));
+    for row in 1..rows {
+        for k in 0..count {
+            let (i, j) = edge_of_square(k);
+            let (part, along) = in_square(i, j);
+            // Angles in the square are a little off those of the loop.
+            let along = along + count as f64 * ((k as f64 - along) / count as f64).round();
+            let t = row as f64 / rows as f64;
+            let on = place(1.0 + t * (part - 1.0), k as f64 + t * (along - k as f64));
+            points.push((on.point, on.uv, None));
         }
     }
-    net.add(skin, face).ok()
+    let first = points.len();
+    for j in 0..=across {
+        for i in 0..=across {
+            let (part, along) = in_square(i, j);
+            let on = place(part, along);
+            points.push((on.point, on.uv, None));
+        }
+    }
+    let square = |i: usize, j: usize| first + j * (across + 1) + i;
+    let on_ring = |row: usize, k: usize| {
+        let k = k % count;
+        if row == rows {
+            let (i, j) = edge_of_square(k);
+            square(i, j)
+        } else {
+            row * count + k
+        }
+    };
+    let mut cells: Vec<[usize; 4]> = Vec::new();
+    for row in 0..rows {
+        cells.extend((0..count).map(|k| [on_ring(row, k), on_ring(row, k + 1), on_ring(row + 1, k + 1), on_ring(row + 1, k)]));
+    }
+    for j in 0..across {
+        cells.extend((0..across).map(|i| [square(i, j), square(i + 1, j), square(i + 1, j + 1), square(i, j + 1)]));
+    }
+    if !are_good(geometry, sizes, face, &points, &cells) {
+        return None;
+    }
+    let numbers = numbered(points, skin, face).ok()?;
+    Some(cells.into_iter().map(|cell| cell.map(|k| numbers[k])).collect())
 }
 
 /// The net between four sides, which follow each other
@@ -341,14 +498,9 @@ impl Net {
 
     /// Adds the points that aren't nodes yet, and gives the cells by nodes.
     fn add(self, skin: &mut Skin, face: Id<Face>) -> Result<Vec<[u32; 4]>, Fault> {
-        let mut numbers = Vec::with_capacity(self.points.len());
-        for &(at, uv, node) in &self.points {
-            numbers.push(match node {
-                Some(node) => node,
-                None => skin.add_node(at, Spot::Face(face, uv))?,
-            });
-        }
-        Ok(self.cells().into_iter().map(|cell| cell.map(|k| numbers[k])).collect())
+        let cells = self.cells();
+        let numbers = numbered(self.points, skin, face)?;
+        Ok(cells.into_iter().map(|cell| cell.map(|k| numbers[k])).collect())
     }
 }
 

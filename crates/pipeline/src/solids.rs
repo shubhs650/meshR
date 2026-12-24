@@ -53,11 +53,7 @@ fn elements(
             (mesh, Some(outcome))
         }
     };
-    mesh.groups = request.groups.clone();
-    mesh.materials = request.materials.clone();
-    for &(body, material) in &request.bodies {
-        mesh.regions.iter_mut().filter(|region| region.body == body.number()).for_each(|region| region.material = material);
-    }
+    request.give_to(&mut mesh);
     let given: Vec<(u32, f64)> = curved.iter().flat_map(|outcome| &outcome.given).map(|given| (given.node, given.distance)).collect();
     let furthest = fit::check(geometry, &mesh, closeness(geometry, &mesh), &given)?;
     Ok((mesh, curved, furthest))

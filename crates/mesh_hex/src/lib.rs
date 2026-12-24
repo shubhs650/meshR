@@ -35,6 +35,11 @@ pub struct Options {
     pub is_second_order: bool,
 }
 
+/// About how many elements a mesh will have. `triangles` is how many each face would have.
+pub fn estimate(geometry: &dyn Geometry, sizes: &dyn Sizes, sweeps: &[Sweep], options: Options, triangles: &[f64]) -> Result<f64, Fault> {
+    faces::estimate(geometry, sizes, sweeps, options.through, options.has_wedges, triangles)
+}
+
 /// The mesh of all bodies, with the material and the groups still to be set
 pub struct Swept {
     pub mesh: Mesh,

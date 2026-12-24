@@ -220,10 +220,19 @@ fn cut(wish: &Wish, count: usize) -> Vec<f64> {
     }).collect()
 }
 
-/// Finds numbers that fit all sweeps. `across` are pairs of edges on both sides of mapped sources, `even` the edges that need an even number
-/// and at least which, and `through` the least number of layers.
+/// What a source that isn't a simple net asks for on one of its edges
+#[derive(Clone, Copy, Debug)]
+pub struct Rule {
+    pub edge: Id<Edge>,
+    /// 1, 2 or 4
+    pub multiple: usize,
+    pub least: usize,
+}
+
+/// Finds numbers that fit all sweeps. `across` are pairs of edges on both sides of mapped sources, `rules` the edges whose number has to
+/// be a multiple of 2 or 4 and at least another one, and `through` the least number of layers.
 pub fn count(
-    geometry: &dyn Geometry, sizes: &dyn Sizes, sweeps: &[Sweep], across: &[Pair], even: &[(Id<Edge>, usize)], through: usize,
+    geometry: &dyn Geometry, sizes: &dyn Sizes, sweeps: &[Sweep], across: &[Pair], rules: &[Rule], through: usize,
 ) -> Result<Counts, Fault> {
     let topology = geometry.topology();
     let edges = topology.edges.len();
@@ -307,30 +316,28 @@ pub fn count(
         if members.is_empty() { Vec::new() } else { joined(members, classes.is_two_way[item]) }
     }).collect();
     let wanted: Vec<f64> = joined.iter().map(|wish| wish.last().map_or(0.0, |last| last.1)).collect();
-    let mut is_even = vec![false; wanted.len()];
-    for &(edge, most) in even {
-        let (first, _) = classes.first(edge.index());
-        is_even[first] = true;
-        least[first] = least[first].max(most);
+    let mut multiples = vec![1; wanted.len()];
+    for rule in rules {
+        let (first, _) = classes.first(rule.edge.index());
+        multiples[first] = multiples[first].max(rule.multiple);
+        least[first] = least[first].max(rule.least);
     }
     let mut counts: Vec<usize> = wanted.iter().zip(&least).map(|(&wanted, &least)| whole(wanted).max(least)).collect();
     let ladders: Vec<Ladder> = ladders.into_iter().map(|ladder| Ladder { items: ladder.items.iter().map(|&item| classes.first(item).0).collect(), ..ladder }).collect();
-    let layers = fit(&mut counts, &wanted, &is_even, &ladders, sweeps, through)?;
+    let layers = fit(&mut counts, &wanted, &multiples, &ladders, sweeps, through)?;
     let parts = joined.iter().zip(&counts).map(|(wish, &count)| if wish.is_empty() { Vec::new() } else { cut(wish, count) }).collect();
     Ok(Counts { classes, parts, layers, rows })
 }
 
-/// Raises counts until all are even that have to be, and all ways up through a body have the same sum. Gives the numbers of layers.
+/// Raises counts until all are multiples of what they have to be, and all ways up through a body have the same sum. Gives the numbers of layers.
 fn fit(
-    counts: &mut [usize], wanted: &[f64], is_even: &[bool], ladders: &[Ladder], sweeps: &[Sweep], through: usize,
+    counts: &mut [usize], wanted: &[f64], multiples: &[usize], ladders: &[Ladder], sweeps: &[Sweep], through: usize,
 ) -> Result<Vec<usize>, Fault> {
     let most: Vec<usize> = counts.iter().map(|&count| MOST * (count + through + 1)).collect();
     loop {
         let mut is_done = true;
-        for (count, &is_even) in counts.iter_mut().zip(is_even) {
-            if is_even && *count % 2 == 1 {
-                *count += 1;
-            }
+        for (count, multiple) in counts.iter_mut().zip(multiples) {
+            *count = count.next_multiple_of(*multiple);
         }
         let mut layers = vec![through.max(1); sweeps.len()];
         for ladder in ladders {

@@ -11,6 +11,7 @@ rattle_library(
         "//crates/geom_api",
         "//crates/high_order",
         "//crates/mesh_core",
+        "//crates/mesh_hex",
         "//crates/mesh_line",
         "//crates/mesh_surface",
         "//crates/mesh_tet",

@@ -188,7 +188,7 @@ pub fn request(job: &Job, prepared: &Prepared) -> Result<Request, Fault> {
         _ => None,
     };
     let groups = prepared.work.groups().iter().map(|group| Group { name: group.name.clone(), members: group.members.iter().filter_map(entity).collect() });
-    let mut request = Request { order: job.order, cells: job.cells, limit: job.limit, groups: groups.collect(), ..Request::with(wishes) };
+    let mut request = Request { order: job.order, cells: job.cells, filling: job.filling, limit: job.limit, groups: groups.collect(), ..Request::with(wishes) };
     give_sections(job, prepared, &mut request)?;
     Ok(request)
 }
