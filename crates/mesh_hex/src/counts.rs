@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use arena::Id;
 use fault::{Fault, Reason, Subject};
-use geom_api::vector::{distance, scale};
-use geom_api::{Edge, Face, Geometry};
+use geom_api::vector::{Vector, distance, scale};
+use geom_api::{Edge, Face, Geometry, SurfacePoint};
 use mesh_line::{Course, whole};
 use mesh_surface::{Outline, Side, Way};
 use size_field::Sizes;
@@ -188,6 +188,58 @@ fn wish_of_rings(geometry: &dyn Geometry, sizes: &dyn Sizes, face: Id<Face>, low
     wish_across(&ways)
 }
 
+/// Where wishes are measured between opposite sides of a face that gets a net, as parts of the way from one to the other
+const INSIDE: [f64; 3] = [0.25, 0.5, 0.75];
+
+/// What the inside of a face asks for along its sides, if those across from each other have the same segments: a hill may be there that no edge knows
+/// of. Sizes don't tell in which direction a face bends, and a round hole needs no more segments along its axis. So a row counts only as much as it
+/// bends itself. Each wish comes with the edge whose parts it is measured by.
+fn wishes_inside(geometry: &dyn Geometry, sizes: &dyn Sizes, classes: &Classes, face: Id<Face>) -> Vec<(Id<Edge>, Wish)> {
+    let opposite: Vec<[Side; 2]> = match mesh_surface::outline(geometry, face) {
+        Some(Outline::Corners([a, b, c, d])) => vec![[a, c], [b, d]],
+        Some(Outline::Rings([one, other])) => vec![[one, other]],
+        None => return Vec::new(),
+    };
+    let way = Way::new(geometry, face);
+    let mut wishes = Vec::new();
+    for [one, other] in opposite {
+        for &(edge, is_forward) in &one {
+            let (first, turn) = classes.first(edge.index());
+            // The sides of a ring may have several edges in one class. The one across is that which is the nearest.
+            let from = Arc::new(geometry, edge);
+            let across = other.iter().filter(|step| classes.first(step.0.index()).0 == first).map(|step| {
+                let (to, back) = (Arc::new(geometry, step.0), classes.first(step.0.index()).1.back());
+                let ends: Vec<Vector> = (0..=PIECES).map(|piece| to.point(back.of(turn.of(piece as f64 / PIECES as f64)))).collect();
+                (distance(from.point(0.5), ends[PIECES / 2]), ends)
+            }).min_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((_, ends)) = across else { continue };
+            let ways: Vec<_> = ends.into_iter().enumerate().map(|(piece, end)| {
+                let part = piece as f64 / PIECES as f64;
+                let along = scale(from.along(part), if is_forward { 1.0 } else { -1.0 });
+                (way.start(from.point(part), along), way.on(end))
+            }).collect();
+            wishes.extend(INSIDE.iter().map(|&inside| {
+                let row: Vec<(SurfacePoint, f64)> = ways.iter().map(|(start, end)| {
+                    let at = geometry.on_face(face, way.at(start, end, inside).1);
+                    let size = sizes.on_face(face, &at);
+                    (at, size)
+                }).collect();
+                let bend = |at: &SurfacePoint| at.bends().map_or(0.0, |[a, b]| a.abs().max(b.abs()));
+                let mut wish = vec![(0.0, 0.0)];
+                for (piece, pair) in row.windows(2).enumerate() {
+                    let [(a, one), (b, other)] = pair else { break };
+                    // As long as a way that turns as much where the face bends the most
+                    let long = distance(a.normal, b.normal) / bend(a).max(bend(b));
+                    let steps = if long.is_finite() { 2.0 * long.min(distance(a.point, b.point)) / (one + other) } else { 0.0 };
+                    wish.push(((piece + 1) as f64 / PIECES as f64, wish[piece].1 + steps));
+                }
+                (edge, wish)
+            }));
+        }
+    }
+    wishes
+}
+
 /// Between two closed surfaces
 fn wish_of_wall(geometry: &dyn Geometry, sizes: &dyn Sizes, sweep: &Sweep) -> Wish {
     let mut ways = Vec::new();
@@ -325,6 +377,10 @@ fn join_rows_across(geometry: &dyn Geometry, sweeps: &[Sweep], classes: &mut Cla
     }
 }
 
+fn has_edge(geometry: &dyn Geometry, face: Id<Face>, edge: Id<Edge>) -> bool {
+    geometry.topology().faces[face].loops.iter().flat_map(|ring| &ring.edges).any(|step| step.edge == edge)
+}
+
 /// Finds numbers that fit all sweeps. `across` are pairs of edges on both sides of mapped sources, `rules` the edges whose number has to
 /// be a multiple of 2 or 4 and at least another one, and `through` the least number of layers.
 pub fn count(
@@ -419,6 +475,13 @@ pub fn count(
             }
         };
         members[first].push((turn, classes.is_ring[item], wish));
+    }
+    let is_band = |face: Id<Face>| sweeps.iter().any(|sweep| sweep.rims.iter().any(|rim| rim.steps.iter().flatten().any(|band| band.face == face)));
+    for face in topology.faces.ids().filter(|&face| is_band(face) || across.iter().any(|pair| has_edge(geometry, face, pair.edges[0]))) {
+        for (edge, wish) in wishes_inside(geometry, sizes, &classes, face) {
+            let (first, turn) = classes.first(edge.index());
+            members[first].push((turn, classes.is_ring[edge.index()], wish));
+        }
     }
     let joined: Vec<Wish> = members.iter().enumerate().map(|(item, members)| {
         if members.is_empty() { Vec::new() } else { joined(members, classes.is_two_way[item]) }

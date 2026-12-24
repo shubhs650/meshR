@@ -238,7 +238,27 @@ pub fn disc(geometry: &dyn Geometry, face: Id<Face>) -> Option<Side> {
     let steps: Side = ring.edges.iter().map(|step| (step.edge, step.is_forward)).collect();
     let is_ring = steps.len() == 1 && geometry.topology().edges[steps[0].0].ends.is_none();
     let goes_on = |k: usize| is_corner(geometry, face, steps[(k + steps.len() - 1) % steps.len()], steps[k]) == Some(false);
-    (own.points.is_empty() && (is_ring || (0..steps.len()).all(goes_on))).then_some(steps)
+    (own.points.is_empty() && (is_ring || (0..steps.len()).all(goes_on)) && bends_one_way(geometry, face, &steps)).then_some(steps)
+}
+
+/// Where a loop bends out of its face more than this part of what it bends into it, rings don't follow it any more, as with a star.
+const DENT: f64 = 0.2;
+
+/// Whether a loop turns to the same side everywhere, seen on the face. Around a face deeper than half a ball it is the outer side.
+fn bends_one_way(geometry: &dyn Geometry, face: Id<Face>, side: &Side) -> bool {
+    const PLACES: usize = 24;
+    let bends = side.iter().flat_map(|&(edge, is_forward)| {
+        let range = geometry.edge_range(edge);
+        (0..PLACES).filter_map(move |k| {
+            let at = geometry.on_edge(edge, range.low + (range.high - range.low) * (k as f64 + 0.5) / PLACES as f64);
+            let normal = geometry.on_face(face, geometry.project_to_face(face, at.point).uv).normal;
+            let inward = cross(normal, scale(at.first, if is_forward { 1.0 } else { -1.0 }));
+            let bend = dot(at.second, inward) / length(at.first).powi(3);
+            bend.is_finite().then_some(bend)
+        })
+    });
+    let [least, most] = bends.fold([0.0f64; 2], |[least, most], bend| [least.min(bend), most.max(bend)]);
+    -least <= DENT * most || most <= -DENT * least
 }
 
 /// Half of the diagonal of the square in the middle of a disc, and how far its sides are bent outwards, as parts of the radius
