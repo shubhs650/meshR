@@ -33,7 +33,6 @@ It holds the mesh and names for its parts, and no materials:
 | `E_BODY_b` | the elements of a body |
 | `N_FACE_f` | the nodes on a CAD face, with middles |
 | `S_FACE_f` | the element faces on a CAD face, for pressure and contact. Between two bodies they belong to the one behind the face |
-
 | the name of a group | the elements of its bodies as a set, the nodes on its faces, edges and vertices as another, and the element faces on its faces as a surface |
 
 Include it first, then define materials and give each `E_REGION_r` a section. Node n and element e of the native file, counted from 0, are
@@ -54,8 +53,8 @@ as fit. The rest has to be under a quarter of a grid step, so that every node ca
 
 ## The VTK file
 
-Legacy text format, version 3.0, with body, region, material and section of each element, and for each group whether a node is in it. It is for looking at, and `meshcheck` doesn't
-read it. [Format](https://docs.vtk.org/en/latest/vtk_file_formats/vtk_legacy_file_format.html).
+Legacy text format, version 3.0, with body, region, material and section of each element, and for each group whether a node is in it. It is
+for looking at, and `meshcheck` doesn't read it. [Format](https://docs.vtk.org/en/latest/vtk_file_formats/vtk_legacy_file_format.html).
 
 ## What is checked
 

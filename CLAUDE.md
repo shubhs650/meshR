@@ -13,6 +13,15 @@ tools/rt prove [CRATE...] check proofs
 tools/rt dev CRATE        check proofs while writing them
 tools/rt outside          let CalculiX and VTK read our files (tools/setup.sh --outside installs them)
 tools/rt gate [SEED]      proofs, tests, the sign fuzz and outside; has to pass before every merge
+build/meshr COMMAND       after tools/rt build meshr: inspect, prepare, plan, mesh and check, for job files (docs/FORMAT.md)
+```
+
+After changing how geometry is read, prepared or meshed, also run all test files, which `tools/fetch-benchmarks.sh` and
+`tests/outside/vessel_parts.py` put in `/opt/meshr-data`:
+
+```
+python3 tests/outside/mesh_files.py --held-out   mesh each file in both orders, 8 min; --only TEXT takes some of them
+python3 tests/outside/try_files.py               every step of preparation on each file, 1 min
 ```
 
 There is no CI for Rattle. Run the gate locally, put its result in the pull request, and merge it yourself.
