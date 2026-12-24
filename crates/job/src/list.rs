@@ -7,7 +7,9 @@ use geom_shape::{Basic, Curve, Surface};
 use crate::Prepared;
 use crate::select::{Kind, body, edge, face, name_of, place_of, vertex};
 
-fn at([x, y, z]: Vector) -> String {
+fn at(point: Vector) -> String {
+    // Rounding leaves no zero with a sign.
+    let [x, y, z] = point.map(|x| if x.abs() < 5e-7 { 0.0 } else { x });
     format!("{:.6} {:.6} {:.6}", x, y, z)
 }
 

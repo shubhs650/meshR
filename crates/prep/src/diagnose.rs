@@ -230,23 +230,22 @@ impl Cell {
         least
     }
 
-    /// Whether the surface turns by more than 90 degrees along a side, or can't be seen as a whole from any direction
+    /// Whether no direction shows all of the cell from its front, as at a fold. A sharp ridge still can be seen as a whole.
     fn is_folded(&self) -> bool {
-        if (0..4).any(|k| dot(self.normals[k], self.normals[(k + 1) % 4]) < -1e-6) {
-            return true;
-        }
-        // Rosenblatt's perceptron finds a direction with all normals on its side, if there is one by some margin.
+        // Rosenblatt's perceptron finds a direction with all normals on its side, if there is one by some margin. Beside a cusp there is one
+        // by next to nothing.
         let mut way = [0.0; 3];
-        for _ in 0..400 {
-            let Some(hidden) = self.normals.iter().find(|&&normal| dot(way, normal) <= 0.0) else { return false };
+        for _ in 0..1000 {
+            let Some(hidden) = self.normals.iter().find(|&&normal| dot(way, normal) <= 0.02 * length(way)) else { return false };
             way = add(way, *hidden);
         }
         true
     }
 }
 
-/// How often a cell is cut in four. A turn that is left in so small a part of a surface doesn't come from a bend.
-const DEEP: usize = 26;
+/// How often a cell is cut in four. A turn that is left in so small a part of a surface doesn't come from a bend. In much smaller cells around
+/// a point where `du` is 0, a surface takes its normal from beside them.
+const DEEP: usize = 18;
 /// Cells that are followed at once. Along a crease there would be more and more.
 const FOLLOWED: usize = 64;
 

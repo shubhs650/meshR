@@ -329,6 +329,26 @@ fn broken_meshes_are_refused() -> usize {
         let corners: Vec<u32> = d.points.iter().map(|point| point.1).collect();
         d.points.push((8, d.segments[first].1.into_iter().find(|node| !corners.contains(node)).unwrap()));
     }));
+    add("a node at two vertices", "duplicate-point", damaged(&block, &|d| d.points.push((8, d.points[5].1))));
+    add("a segment behind all sides", "segment-without-facet", damaged(&block, &|d| {
+        // The node in the middle of the body gets the largest number, so the segment to it comes after all sides.
+        let (old, new) = (middle as u32, d.nodes.len() as u32 - 1);
+        let other = |node: &mut u32| *node = if *node == old { new } else if *node == new { old } else { *node };
+        d.nodes.swap(middle, new as usize);
+        d.tets.iter_mut().flat_map(|tet| tet.1.iter_mut()).for_each(other);
+        d.facets.iter_mut().flat_map(|facet| facet.3.iter_mut()).for_each(other);
+        d.segments.iter_mut().flat_map(|segment| segment.1.iter_mut()).for_each(other);
+        d.points.iter_mut().for_each(|point| other(&mut point.1));
+        assert_eq!(reason(&d.text()), "valid");
+        d.segments.push((12, [new - 1, new]));
+    }));
+    add("all edges as one", "broken-edge", damaged(&block, &|d| d.segments.iter_mut().for_each(|segment| segment.0 = 0)));
+    add("three facets of one face at a side", "side-without-segment", damaged(&two, &|d| {
+        d.close();
+        assert!(!d.segments.is_empty() && reason(&d.text()) == "valid");
+        d.segments.clear();
+        d.points.clear();
+    }));
     let around: Vec<u32> = ring.segments.iter().filter(|segment| segment.0 == 0).map(|segment| segment.1[0]).collect();
     assert!(ring.points.is_empty() && around.len() > 4, "both edges of a cylinder close on themselves");
     add("a ring with two points", "point-within-edge", damaged(&ring, &|d| d.points = vec![(0, around[0]), (1, around[3])]));

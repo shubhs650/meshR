@@ -168,9 +168,6 @@ fn set<T: PartialEq>(sizes: &mut Vec<(T, f64)>, entity: T, size: f64) {
 
 /// Meshes the prepared model. Only what the checker accepts comes back.
 pub fn mesh(job: &Job, prepared: &Prepared) -> Result<Checked, Trouble> {
-    if let Some(open) = prepared.work.open().first() {
-        return Err(Trouble::Fault(named(prepared.model(), open.clone())));
-    }
     let request = request(job, prepared).map_err(Trouble::Fault)?;
     mesh_checked(prepared.model(), &request).map_err(|trouble| explained(prepared.model(), trouble))
 }

@@ -115,6 +115,17 @@ def main():
         assert states == {0: elements}, (name, states)
         bodies = {int(grid.GetCellData().GetArray("body").GetTuple1(k)) for k in range(elements)}
         shown.append(f"{name}: {elements} cells, bodies {sorted(bodies)}, volume {found:.6f}")
+    # The groups of `command_line.py`: the same nodes as in the Abaqus file
+    for name in ["plate_tet4", "plate_tet10"]:
+        data, groups = read(f"{folder}/{name}.vtk").GetPointData(), 0
+        for part in open(f"{folder}/{name}.inp").read().split("*NSET, NSET=")[1:]:
+            group, _, rest = part.partition("\n")
+            if not group.startswith("N_FACE_"):
+                nodes = {int(item) for item in rest.split("*")[0].replace("\n", ",").split(",") if item}
+                array = data.GetArray(group)
+                assert nodes == {k + 1 for k in range(array.GetNumberOfTuples()) if array.GetTuple1(k)}, (name, group)
+                groups += 1
+        assert groups == 5 and data.GetArray("PART").GetRange() == (1.0, 1.0), name
     print("VTK", vtk.vtkVersion().GetVTKVersion(), "reads our files: " + "; ".join(shown))
 
 

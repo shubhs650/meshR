@@ -546,12 +546,15 @@ fn close_calls() {
         assert!(all.is_empty(), "{}: {:?}", name, all);
     }
 
-    // A strip whose profile folds back sharply has a crease, and one that only bends has none.
-    for (lift, is_creased) in [(0.0, true), (0.3, false)] {
-        // The control points of a cubic: where the outer ones lie on each other's side, it has a cusp.
-        let points = [[0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0], [1.0, lift, 0.0]];
-        let points = if is_creased { points } else { [points[0], [0.2, 1.0, 0.0], [0.8, 1.0, 0.0], points[3]] };
-        let curve = SplineCurve::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], &points, None).unwrap();
+    // A strip whose profile folds back sharply has a crease, and one that only bends has none. Neither has a ridge, however sharp it is.
+    // The control points of a cubic: where the outer ones lie on each other's side, it has a cusp.
+    let cubic = |points: [Vector; 4]| SplineCurve::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], &points, None).unwrap();
+    let ridge = SplineCurve::new(1, vec![0.0, 0.0, 0.5, 1.0, 1.0], &[[0.0; 3], [0.5, 1.5, 0.0], [1.0, 0.0, 0.0]], None).unwrap();
+    for (curve, is_creased) in [
+        (cubic([[0.0; 3], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]), true),
+        (cubic([[0.0; 3], [0.2, 1.0, 0.0], [0.8, 1.0, 0.0], [1.0, 0.3, 0.0]]), false),
+        (ridge, false),
+    ] {
         let mut maker = Maker::default();
         let steps = maker.strip(Curve::Spline(curve.clone()), [0.0, 1.0], 1.0);
         maker.face("strip", Surface::Swept(Box::new(Swept::new(Curve::Spline(curve), Z, [0.0, 1.0], false).unwrap())), vec![steps]);
@@ -560,21 +563,23 @@ fn close_calls() {
         assert_eq!(all.iter().any(|found| found.0 == "creased-surface"), is_creased, "{:?}", all);
     }
 
-    // Whitney's umbrella (u², uv, v) goes through itself from the origin on. Here u runs from -1 to 0.8, and v around some other value.
-    let umbrella = |[low, high]: [f64; 2]| -> Vec<Vec<Vector>> {
-        [(1.0, -1.0), (-0.8, -0.1), (0.64, 0.8)].iter().map(|&(square, u)| [low, high].map(|v| [square, u * v, v]).to_vec()).collect()
+    // Whitney's umbrella (u², uv, v) goes through itself from the origin on, wherever that is in the ranges of u and v.
+    let umbrella = |[a, b]: [f64; 2], [low, high]: [f64; 2]| -> Vec<Vec<Vector>> {
+        [(a * a, a), (a * b, (a + b) / 2.0), (b * b, b)].iter().map(|&(square, u)| [low, high].map(|v| [square, u * v, v]).to_vec()).collect()
     };
     // A hill that is steep on all sides has all directions, and looks fine from above.
     let hill = |high: f64| -> Vec<Vec<Vector>> {
         (0..5).map(|i| (0..5).map(|j| [i as f64, j as f64, if i == 2 && j == 2 { high } else { 0.0 }]).collect()).collect()
     };
     for (name, points, at) in [
-        ("umbrella", umbrella([-1.0, 0.7]), Some([0.0; 3])),
-        ("umbrella nearly beside itself", umbrella([-0.013, 1.0]), Some([0.0; 3])),
-        ("umbrella without its point", umbrella([0.05, 1.0]), None),
+        ("umbrella nearly beside itself", umbrella([-1.0, 0.8], [-0.013, 1.0]), Some([0.0; 3])),
+        ("umbrella without its point", umbrella([-1.0, 0.8], [0.05, 1.0]), None),
         ("hill", hill(3.0), None),
         ("needle", hill(300.0), None),
-    ] {
+    ].into_iter().chain((0..40).map(|k| {
+        let [a, b] = [0.3 + 0.017 * k as f64, 0.3 + (0.31 * k as f64) % 0.7];
+        ("umbrella", umbrella([-a, 1.0 - 0.5 * a], [-b, 5.0 * (1.0 - b)]), Some([0.0; 3]))
+    })) {
         let mut maker = Maker::default();
         maker.patch(name, &points);
         maker.body(name, BodyKind::Sheet, &[]);
@@ -586,6 +591,20 @@ fn close_calls() {
             assert!(distance(creased.fault.place.unwrap(), at) < 1e-6, "{}: {}", name, creased.fault);
         }
     }
+
+    // A face that goes around the origin on one side of it, where the surface is fine
+    let corners = [[-0.8, 0.1], [0.2, 0.1], [0.2, -1.0], [0.8, -1.0], [0.8, 1.0], [-0.8, 1.0]];
+    let sides: Vec<Vec<Vector>> = (0..6)
+        .map(|k| {
+            let [[a, low], [b, high]] = [corners[k], corners[(k + 1) % 6]];
+            if a == b { umbrella([a, a], [low, high])[0].clone() } else { umbrella([a, b], [low, low]).iter().map(|line| line[0]).collect() }
+        })
+        .collect();
+    let mut maker = Maker::default();
+    maker.part_of_patch("half", &umbrella([-1.0, 1.0], [-1.0, 1.0]), &sides);
+    maker.body("half", BodyKind::Sheet, &[]);
+    let all = found(&work(maker), LIMITS);
+    assert!(all.iter().all(|found| found.0 != "creased-surface"), "{:?}", all);
 }
 
 /// Whether a place is within a loop whose edges go a little too far, so that it goes back at each corner

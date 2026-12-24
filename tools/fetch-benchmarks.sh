@@ -36,6 +36,6 @@ fi
 
 {
     find step-conformance/corpus nist -iname "*.st*p" -type f
-    find mambo/models/basic mambo/models/simple mambo/models/medium -iname "*.st*p" -type f
+    find mambo/models -iname "*.st*p" -type f
 } | LC_ALL=C sort >list.txt
 echo "$(wc -l <list.txt) STEP files are listed in $folder/list.txt"

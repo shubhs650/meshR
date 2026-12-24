@@ -46,8 +46,9 @@ Version 1 had no DIFFERENCE, and version 2 had no segments and points. Nothing r
 
 ## The job file, version 1
 
-It says what to mesh and how. Each line is a statement, words are separated by spaces, `"` starts and ends a word with spaces in it, and
-`#` starts a comment. Lines are done in their order where that matters: groups and steps. Everything else may stand anywhere, once.
+It says what to mesh and how. Each line is a statement, words are separated by spaces, `"` starts and ends a word with spaces in it, and a
+word that starts with `#` begins a comment. Lines are done in their order where that matters: groups and steps. Everything else may stand anywhere,
+once.
 
 ```
 meshr-job 1

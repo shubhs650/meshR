@@ -35,7 +35,7 @@ fn prepared(lines: &str) -> Prepared {
 }
 
 fn is_close(what: &str, found: f64, should: f64) {
-    assert!((found - should).abs() <= 1e-9 * should.abs().max(1.0), "{}: {} and not {}", what, found, should);
+    assert!((found - should).abs() <= 1e-9 * should.abs(), "{}: {} and not {}", what, found, should);
 }
 
 /// Everything in the documentation's example, and each statement once
@@ -88,6 +88,15 @@ fn good_files() {
     assert_eq!((all.growth, all.turn, all.through, all.across), (Some(0.5), Some(20.0), Some(0.0), Some(2.5)));
     assert_eq!((all.order, all.limit), (Order::First, 1000));
     assert_eq!(all.outputs, [(String::from("a b.mesh"), Kinds::Native)]);
+    // Within a word a `#` starts no comment, and a box has any two corners.
+    let odd = job("output a#1.inp #x\ngroup A faces named \"#17 # 3\" #x\ngroup B vertices in box 3 0 5 1 2 4");
+    assert_eq!(odd.outputs, [(String::from("a#1.inp"), Kinds::Abaqus)]);
+    let group = |name: &str, selection: Selection| Step::Group { name: String::from(name), selection };
+    let steps: Vec<Step> = odd.steps.into_iter().map(|step| step.1).collect();
+    assert_eq!(steps, [
+        group("A", faces(Rule::Named(String::from("#17 # 3")))),
+        group("B", Selection { kind: Kind::Vertex, rule: Rule::Box([[1.0, 0.0, 4.0], [3.0, 2.0, 5.0]]) }),
+    ]);
     let steps: Vec<Step> = all.steps.into_iter().map(|step| step.1).collect();
     assert_eq!(steps, [
         Step::Sew(0.1), Step::RemoveShortEdges(1.0), Step::RemoveSlivers(2.0), Step::MergeEdges(3.0), Step::MergeFaces(4.0), Step::RemoveBosses(5.0),
@@ -170,6 +179,10 @@ fn selections() -> usize {
             let beside = select(model, &[], &Selection { kind: Kind::Face, rule: cylinder(28.0, 15.0, 5.01) });
             assert_eq!(beside.unwrap_err().reason, NOTHING_SELECTED);
         }
+        // Both rims of a hole are on a sphere, and what is between them isn't.
+        let ball = || Rule::Sphere { centre: at([28.0, 15.0, 5.0]), radius: 50.0f64.sqrt() };
+        assert_eq!(edges(ball()).len(), 2);
+        assert_eq!(select(model, &[], &Selection { kind: Kind::Face, rule: ball() }).unwrap_err().reason, NOTHING_SELECTED);
         // The corners of the plate are on a sphere around its middle.
         let far = distance([0.0; 3], [20.0, 15.0, 5.0]);
         assert_eq!(vertices(Rule::Sphere { centre: at([20.0, 15.0, 5.0]), radius: far }).len(), 8);
@@ -191,7 +204,15 @@ fn selections() -> usize {
             let (low, high) = ([-1.0, -1.0, -1.0], [15.0, 15.0, 11.0]);
             assert_eq!(faces(Rule::Box([low, high])), ["hole 0"]);
             assert_eq!(edges(Rule::Box([low, high])).len(), 3, "two circles and a post");
+            assert_eq!(faces(Rule::Box([[20.0, 5.0, -1.0], [45.0, 35.0, 11.0]])), ["hole 1"]);
             assert_eq!(faces(Rule::Box([[0.0; 3], [40.0, 30.0, 0.0]])), ["below"]);
+        }
+
+        // A place that is stated for a face is well within it.
+        for number in 0..8 {
+            let place = place_of(model, Kind::Face, number);
+            let free = all.edges.ids().map(|edge| model.project_to_edge(edge, place).distance).fold(f64::INFINITY, f64::min);
+            assert!(free > 3.5, "face {} is said to be at {:?}, {} from an edge", number, place, free);
         }
 
         // Each entity is found again by the place that is stated for it, unless it is a body.
@@ -281,6 +302,7 @@ fn meshes() -> usize {
             }).collect();
             let job = job(&format!("{}\nunit {}\nelements {}", lines.join("\n"), unit, shape));
             let ready = prepare(&job, &sample(0).1).unwrap_or_else(|fault| panic!("in {}: {}", unit, fault));
+            is_close("how exact the file is", ready.uncertainty, 1e-6 * scale);
             let checked = job::mesh(&job, &ready).unwrap_or_else(|trouble| panic!("in {}: {}", unit, trouble));
             let mesh = &checked.made.mesh;
             assert_eq!(checked.accepted.is_second_order, order == Order::Second);
