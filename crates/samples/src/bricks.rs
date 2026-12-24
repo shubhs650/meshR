@@ -274,6 +274,18 @@ impl BrickDraft {
         out + "end\n"
     }
 
+    /// With all middles halfway between the corners
+    pub fn straightened(&self) -> BrickDraft {
+        let mut straight = self.clone();
+        for (_, nodes) in &self.bricks {
+            for (&[a, b], &middle) in edges(nodes.len()).iter().zip(&nodes[corners(nodes.len())..]) {
+                let (p, q) = (self.nodes[nodes[a] as usize], self.nodes[nodes[b] as usize]);
+                straight.nodes[middle as usize] = [0, 1, 2].map(|k| (p[k] + q[k]) / 2);
+            }
+        }
+        straight
+    }
+
     /// As the engine has it, with places that are the draft's steps times `unit`, and measures that allow everything
     pub fn mesh(&self, unit: f64) -> Mesh {
         let places: Vec<[f64; 3]> = self.nodes.iter().map(|node| node.map(|x| x as f64 * unit)).collect();

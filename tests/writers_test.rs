@@ -243,7 +243,7 @@ fn long_numbers() {
 /// Every solid shape in one file: types, numbers through all of them, and the sides that the manual names
 fn each_shape() {
     let shapes = [Shape::Hex20, Shape::Tet4, Shape::Wedge6, Shape::Pyramid5, Shape::Hex8, Shape::Wedge15, Shape::Tet10];
-    let types = ["C3D20", "C3D4", "C3D6", "C3D5", "C3D8", "C3D15", "C3D10"];
+    let types = ["C3D20R", "C3D4", "C3D6", "C3D5", "C3D8", "C3D15", "C3D10"];
     let mesh = samples::one_of_each(&shapes);
     let input = io::abaqus(&mesh, Solver::Abaqus).unwrap();
     let mut rest = input.as_str();

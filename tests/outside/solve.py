@@ -163,6 +163,22 @@ def thin(folder, shape):
     return f"{shape} under pressure: stress {mean:.2%} off on average, {worst:.2%} at worst"
 
 
+def inner_face(folder, name, radius):
+    """The CAD face of a pipe whose nodes all have this distance from the axis"""
+    nodes, _, on_face = mesh(folder, name)
+    (face,) = (face for face, own in on_face.items() if all(abs(math.hypot(*nodes[node][:2]) - radius) < 1e-6 for node in own))
+    return face
+
+
+def bricks(folder, shape, inner, order, sizes, allowed):
+    """Hexahedra, and wedges in some, in pipes: how far the stress is off on average with each size, and by how much it gets better"""
+    errors = [pressurized(folder, name, inner_face(folder, name, inner), inner, 1.0, 2)[0] for name in (f"{shape}_{order}_{size}" for size in sizes)]
+    assert errors[-1] < allowed, f"{shape}, order {order}: {errors[-1]:.2%} off, and {allowed:.2%} is allowed"
+    least = [1.7, 3.0][order - 1]
+    assert len(sizes) < 2 or errors[0] / errors[1] > least, f"{shape}, order {order}: half the size leaves {errors[1]:.2%} of {errors[0]:.2%}"
+    return f"{shape} under pressure, order {order}: stress {', '.join(f'{error:.3%}' for error in errors)} off"
+
+
 def converging(folder, shape, order):
     """Half the size has to leave about a half of the error with first-order elements, and a quarter with second-order ones."""
     coarse, fine = (pressurized(folder, f"{shape}_{order}_{size}", *SHAPES[shape])[0] for size in ("coarse", "fine"))
@@ -176,6 +192,14 @@ def cases():
     yield sides, ("each",)
     for name in ["each", "block_1", "block_2", "flange_1", "nozzle_1"]:
         yield squeezed, (name, exact)
+    for name in ["hexes_1_3", "hexes_2_3", "bricks_2_3"]:
+        yield squeezed, (name, exact)
+    # CalculiX has two integration points in a C3D6, which isn't enough for one whose sides aren't flat.
+    yield squeezed, ("bricks_1_3", 0.03)
+    yield bricks, ("brick_pipe", 0.5, 1, [4, 8], 0.07)
+    yield bricks, ("brick_pipe", 0.5, 2, [4, 8], 0.0015)
+    yield bricks, ("brick_tube", 10 / 11, 1, [2], 0.05)
+    yield bricks, ("brick_tube", 10 / 11, 2, [1], 0.0002)
     for name in ["flange_2", "nozzle_2"]:
         yield squeezed, (name, curved)
     for shape in ["tube", "hollow_ball"]:

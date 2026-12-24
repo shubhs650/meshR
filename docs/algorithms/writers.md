@@ -19,11 +19,15 @@ that is the order of Abaqus, CalculiX and VTK, so the writers don't reorder anyt
 | tet4, tet10 | C3D4, C3D10 | 10, 24 |
 | pyramid5 | C3D5, which CalculiX doesn't have | 14 |
 | wedge6, wedge15 | C3D6, C3D15 | 13, 26 |
-| hex8, hex20 | C3D8, C3D20 | 12, 25 |
+| hex8, hex20 | C3D8, C3D20R | 12, 25 |
 | tri3, quad4, quad8 | shells S3, S4, S8R; 2D elements CPS3, CPS4, CPS8, and CPE and CAX alike | 5, 9, 23 |
 | tri6 | STRI65, which CalculiX calls S6; CPS6, CPE6, CAX6 | 22 |
 | line2 | B31, T3D2 | 3 |
 | line3 | B32, T3D3, **with the middle node second**; B32R in CalculiX for pipes and boxes | 21 |
+
+**hex20 is C3D20R**, with reduced integration, in both dialects. The CalculiX manual (section 6.2.5) calls it the one element to take if you may take
+only one, and it was two times closer to the exact stress than C3D20 below. C3D8 is stiff in bending. C3D8I bends better, has the same nodes, and may be written
+in its place by hand.
 
 ## Sections
 
@@ -114,6 +118,18 @@ The test wants a factor of at least 1.7 and 3. For the cylinder with C3D10 it ri
 | Sphere, radii 0.9 and 1 | C3D10 | 8,700 | 0.36% | 0.99% |
 | Cylinder, radii 1 and 1.1 | C3D4 | 9,300 | 7.8% | 17% |
 | Sphere, radii 0.9 and 1 | C3D4 | 8,700 | 11.3% | 23% |
+
+**Hexahedra and wedges**, on 2026-12-24, from `samples::bricks`. The patch test is exact for C3D8, C3D20R and C3D15 in a crooked block, to 2e-10. C3D6 is 2% off there,
+since CalculiX has two integration points in it, and exact if its sides are flat. Under pressure:
+
+| Pipe | Elements | Through the wall | Error | Twice as many | Factor | Theory |
+|---|---|---|---|---|---|---|
+| Radii 0.5 and 1 | C3D8 and C3D6 | 4 | 11.7% | 6.3% | 1.9 | 2 |
+| Radii 0.5 and 1 | C3D20R and C3D15 | 4 | 0.49% | 0.14% | 3.6 | 4 |
+| Radii 1 and 1.1 | C3D8, 32 around | 1 | 4.3% | | | |
+| Radii 1 and 1.1 | C3D20R, 16 around | 1 | 0.004% | | | |
+
+The last row has 32 elements, where C3D10 above needs 9,300 for 0.23%.
 
 **So first-order tetrahedra are a poor choice for vessel walls**: their flat sides bend a thin wall. The planner has to say so.
 

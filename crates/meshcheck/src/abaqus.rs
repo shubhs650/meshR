@@ -53,7 +53,7 @@ fn nodes_of(kind: &str) -> Option<usize> {
         "C3D8" => 8,
         "C3D10" => 10,
         "C3D15" => 15,
-        "C3D20" => 20,
+        "C3D20R" => 20,
         _ => return None,
     })
 }
@@ -224,7 +224,7 @@ impl Reader<'_> {
         let (its_type, should): (&str, Vec<u32>) = match (tet, middles, self.file.bricks.get(element as usize)) {
             (Some(tet), Some(middles), _) => ("C3D10", tet.iter().chain(middles).copied().collect()),
             (Some(tet), None, _) => ("C3D4", tet.to_vec()),
-            (_, _, Some(brick)) => (match brick.nodes().len() { 6 => "C3D6", 8 => "C3D8", 15 => "C3D15", _ => "C3D20" }, brick.nodes().to_vec()),
+            (_, _, Some(brick)) => (match brick.nodes().len() { 6 => "C3D6", 8 => "C3D8", 15 => "C3D15", _ => "C3D20R" }, brick.nodes().to_vec()),
             _ => self.thin.expected(element, self.is_calculix),
         };
         if kind != its_type {
