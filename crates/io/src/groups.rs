@@ -12,8 +12,10 @@ pub const BAD_NAME: Reason = Reason("bad-name");
 const LONGEST: usize = 50;
 
 /// How the names start that every file has
-const TAKEN: [&str; 9] =
-    ["E_REGION_", "E_BODY_", "E_FACE_", "E_EDGE_", "N_FACE_", "N_EDGE_", "S_FACE_", "S_BACK_", "S_EDGE_"];
+const TAKEN: [&str; 16] = [
+    "E_REGION_", "E_BODY_", "E_FACE_", "E_EDGE_", "E_LINK_", "E_SPRING_", "E_MASS_", "N_FACE_", "N_EDGE_", "N_LINK_", "S_FACE_", "S_BACK_",
+    "S_EDGE_", "S_TIE_", "S_LINK_", "MESHR_",
+];
 
 /// Whether all solvers would take the name as it is
 pub fn check_name(name: &str) -> Result<(), Fault> {

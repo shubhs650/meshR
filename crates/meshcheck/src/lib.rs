@@ -6,6 +6,7 @@
 //! that is a crate of its own because it is proved, and the engine doesn't use it.
 
 mod abaqus;
+mod abaqus_joined;
 mod abaqus_thin;
 mod apart;
 mod around;

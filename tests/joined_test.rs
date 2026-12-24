@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use mesh_core::{Corner, Entity, Frame, Group, Hold, Link, Mesh, PointMass, Reach, Section, Shape, Spring, Tie};
+use samples::joined::{Continued, NEXT, block, both, faces_where, in_frame, loaded, moved, near, post, rolled, same, stack};
 use samples::{BrickDraft, Fill, Mixture, Random, Sheets, pipe, shell};
 
 type Vector = [f64; 3];
@@ -193,81 +194,6 @@ fn broken_mixtures() -> usize {
 
 // Parts that are tied
 
-/// A frame that holds all of these tests
-fn frame() -> Frame {
-    Frame::for_curves([-3.0; 3], [3.0; 3]).unwrap()
-}
-
-/// A block between two corners, bent afterwards
-fn block(fill: Fill, is_second_order: bool, cells: [usize; 3], low: Vector, high: Vector, place: &dyn Fn(Vector) -> Vector) -> Mesh {
-    let at = |at: Vector| place([0, 1, 2].map(|k| low[k] + (high[k] - low[k]) * at[k] / cells[k] as f64)).map(|x| x * SIZE);
-    Mixture { cells, fill: &|_| Some((fill, 0)), is_second_order, place: &at }.draft().mesh_in(frame(), 1.0 / SIZE)
-}
-
-/// Numbers for the second mesh that the first one doesn't have
-const NEXT: u32 = 100;
-
-fn moved(entity: Entity) -> Entity {
-    match entity {
-        Entity::Body(id) => Entity::Body(id + NEXT),
-        Entity::Face(id) => Entity::Face(id + NEXT),
-        Entity::Edge(id) => Entity::Edge(id + NEXT),
-        Entity::Vertex(id) => Entity::Vertex(id + NEXT),
-        Entity::Back(id) => Entity::Back(id + NEXT),
-    }
-}
-
-fn both(one: &Mesh, other: &Mesh) -> Mesh {
-    let mut all = one.clone();
-    all.append(other, &moved);
-    all
-}
-
-/// The faces of a mesh whose facets all have their corners where something holds
-fn faces_where(mesh: &Mesh, holds: &dyn Fn(Vector) -> bool) -> Vec<u32> {
-    let mut faces: BTreeMap<u32, bool> = BTreeMap::new();
-    for facet in &mesh.facets {
-        let is_there = facet.corners().iter().all(|&node| holds(mesh.position(node)));
-        *faces.entry(facet.face).or_insert(true) &= is_there;
-    }
-    faces.into_iter().filter(|(_, is_there)| *is_there).map(|(face, _)| face).collect()
-}
-
-fn near(x: f64, y: f64) -> bool {
-    (x - y).abs() < 1e-6
-}
-
-/// A small block on a large one, with the small one's lower face tied. `lift` is how far it is above. Unless its width is a round one, it is a
-/// bit off the middle, so that no nodes of both are in one place.
-fn stack(fills: [Fill; 2], is_second_order: bool, cells: [[usize; 3]; 2], width: f64, lift: f64, place: &dyn Fn(Vector) -> Vector) -> Mesh {
-    let lower = block(fills[0], is_second_order, cells[0], [-1.0, -1.0, 0.0], [1.0, 1.0, 1.0], &|at| at);
-    let off = if width == 0.55 { 0.02 } else { 0.0 };
-    let (low, high) = ([-width, off - width, 1.0 + lift], [width - off, width, 2.0 + lift]);
-    let upper = block(fills[1], is_second_order, cells[1], low, high, &|at| at);
-    let second = faces_where(&lower, &|at| near(at[2], 1.0));
-    let first = faces_where(&upper, &|at| near(at[2], 1.0 + lift));
-    // The same nodes, bent
-    let (lower, upper) = if place([0.5; 3]) == [0.5; 3] { (lower, upper) } else {
-        (block(fills[0], is_second_order, cells[0], [-1.0, -1.0, 0.0], [1.0, 1.0, 1.0], place),
-         block(fills[1], is_second_order, cells[1], low, high, place))
-    };
-    let mut all = both(&lower, &upper);
-    let first = first.into_iter().map(|face| face + NEXT).collect();
-    all.ties.push(Tie { first, second, tolerance: 1e-3 });
-    all.parts = Some(1);
-    all
-}
-
-fn same(at: Vector) -> Vector {
-    at
-}
-
-/// Around the axis of y, with z as the radius from there and x as the angle
-fn rolled([x, y, z]: Vector) -> Vector {
-    let (radius, angle) = (z + 0.5, 0.8 * x);
-    [radius * angle.sin(), y, radius * angle.cos()]
-}
-
 fn good_ties() -> usize {
     let mut count = 0;
     let firsts = [Fill::Hex, Fill::Wedges, Fill::Tets, Fill::Between];
@@ -370,62 +296,10 @@ fn broken_ties() -> usize {
 
 // Links, springs and masses
 
-/// A block with a beam or a shell that goes on from its end, held by links to the nodes that are near
+/// Short ones, as tests of the checker need them
 fn held(flat: Option<Shape>, line: Option<Shape>, is_second_order: bool, start: f64) -> Mesh {
-    let solid = block(Fill::Hex, is_second_order, [2, 3, 3], [-1.0, -0.5, -0.1], [0.0, 0.5, 0.1], &same);
-    let mut sheets = Sheets::new([-3.0; 3], [3.0; 3]);
-    if let Some(shape) = flat {
-        sheets.patch(0, &shell(0.2), shape, [3, 2], 1.0, [0, 1, 2, 3].map(|edge| Some((edge, true))), &|[u, v]| [start + u, v - 0.5, 0.0]);
-    }
-    if let Some(shape) = line {
-        sheets.bar(4, &pipe([0.0, 1.0, 0.0]), shape, 3, 1.0, &|t| [start + t, 0.0, 0.0]);
-    }
-    let thin = sheets.finish();
-    let mut placed = Mesh::new(frame());
-    let ends: Vec<u32> = (0..thin.nodes().len() as u32).filter(|&node| near(thin.position(node)[0], start)).collect();
-    let thin = in_frame(&thin);
-    placed.append(&thin, &|entity| entity);
-    let mut all = both(&solid, &placed);
-    let count = solid.nodes().len() as u32;
-    let end: Vec<u32> = (0..count).filter(|&node| near(solid.position(node)[0], 0.0)).collect();
-    let mut reach: Vec<Vec<u32>> = vec![Vec::new(); ends.len()];
-    for node in end {
-        let [_, y, _] = solid.position(node);
-        let far = |k: usize| (thin.position(ends[k])[1] - y).abs();
-        let nearest = (0..ends.len()).min_by(|&a, &b| far(a).total_cmp(&far(b))).unwrap();
-        reach[nearest].push(node);
-    }
-    for (&node, nodes) in ends.iter().zip(reach) {
-        all.links.push(Link { hold: Hold::Rigid, node: count + node, reach: Reach::Nodes(nodes) });
-    }
-    all.parts = Some(1);
-    all
-}
-
-/// The same mesh in the frame of all these tests
-fn in_frame(mesh: &Mesh) -> Mesh {
-    let mut other = mesh.clone();
-    other.frame = frame();
-    for node in 0..mesh.nodes().len() as u32 {
-        let point = other.frame.snap(mesh.position(node)).unwrap();
-        other.set_node(node, point);
-    }
-    other
-}
-
-/// A block with a node above it that holds its upper face
-fn loaded(hold: Hold) -> Mesh {
-    let mut mesh = block(Fill::Hex, false, [2, 2, 1], [-1.0, -1.0, 0.0], [1.0, 1.0, 1.0], &same);
-    let faces = faces_where(&mesh, &|at| near(at[2], 1.0));
-    let point = mesh.frame.snap([0.2, 0.0, 2.0]).unwrap();
-    let node = mesh.add_node(point);
-    mesh.corners.push(Corner { vertex: 50, node });
-    mesh.groups.push(Group { name: "LOAD".to_string(), members: vec![Entity::Vertex(50)] });
-    mesh.links.push(Link { hold, node, reach: Reach::Faces(faces) });
-    mesh.masses.push(PointMass { node, mass: 12.5 });
-    mesh.springs.push(Spring { node, other: None, stiffness: [0.0, 0.0, 1e3] });
-    mesh.parts = Some(1);
-    mesh
+    let line = line.map(|shape| (shape, pipe([0.0, 1.0, 0.0])));
+    Continued { flat, line, is_second_order, start, long: 1.0, cells: [2, 3, 3] }.mesh()
 }
 
 fn good_links() -> usize {
@@ -459,21 +333,6 @@ fn good_links() -> usize {
     apart.springs.push(Spring { node: 1, other: Some(9), stiffness: [1.0; 3] });
     check("a spring between blocks", &apart, 0);
     count
-}
-
-/// A plate and a column on it, which starts at the middle of an element and holds that one's nodes
-fn post(x: f64) -> Mesh {
-    let mut sheets = Sheets::new([-3.0; 3], [3.0; 3]);
-    sheets.patch(0, &shell(0.02), Shape::Quad4, [3, 3], 4.0, [0, 1, 2, 3].map(|edge| Some((edge, true))), &|[u, v]| [2.0 * u - 1.0, 2.0 * v - 1.0, 0.0]);
-    let plate = sheets.finish();
-    let mut sheets = Sheets::new([-3.0; 3], [3.0; 3]);
-    sheets.bar(0, &pipe([0.0, 1.0, 0.0]), Shape::Line2, 2, 1.0, &|t| [x, 0.0, t]);
-    let mut all = both(&plate, &sheets.finish());
-    let node = (0..all.nodes().len() as u32).find(|&node| all.position(node) == [x, 0.0, 0.0]).unwrap();
-    let nodes = (0..plate.nodes().len() as u32).filter(|&node| { let [a, b, _] = plate.position(node); a.abs() < 0.4 && b.abs() < 0.4 }).collect();
-    all.links.push(Link { hold: Hold::Rigid, node, reach: Reach::Nodes(nodes) });
-    all.parts = Some(1);
-    all
 }
 
 fn broken_links() -> usize {

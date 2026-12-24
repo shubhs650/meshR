@@ -4,6 +4,7 @@
 mod bricks;
 mod draft;
 mod flat;
+pub mod joined;
 mod mixed;
 mod shapes;
 mod sheets;

@@ -33,7 +33,7 @@ type Nodes = BTreeSet<u32>;
 
 /// All that is held, in the order of the file
 pub(crate) struct Held {
-    links: Vec<Nodes>,
+    pub links: Vec<Nodes>,
 }
 
 /// The nodes on faces, with those in the middle of sides
