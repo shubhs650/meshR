@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 def read(folder, name):
     """The nodes, and what each set of nodes and elements has"""
-    nodes, sets, part = {}, {}, None
+    nodes, sets, part, goes_on = {}, {}, None, False
     for line in open(f"{folder}/{name}.inp"):
         line = line.strip()
         if line.startswith("**"):
@@ -30,7 +30,12 @@ def read(folder, name):
         elif part[0] == "*NSET":
             sets.setdefault(part[1], []).extend(int(item) for item in items)
         elif part[0] == "*ELEMENT":
-            sets.setdefault(part[1], []).append([int(item) for item in items])
+            numbers = [int(item) for item in items]
+            if goes_on:
+                sets[part[1]][-1] += numbers
+            else:
+                sets.setdefault(part[1], []).append(numbers)
+            goes_on = line.endswith(",")
     return nodes, sets
 
 

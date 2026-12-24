@@ -115,11 +115,11 @@ class Frame(Part):
         return f"v{whole}"
 
     def member(self, section, start, end, up, line, less=()):
-        """Adds a member, without the solids in `less`. Its line should go from one point of `line` to the other."""
+        """Adds a member, without the solids in `less`. Its line should go from one point of `line` to the other, and `up` is where its height goes."""
         solid = self.bar(section, start, end, up)
         if less:
             solid = self.cut(solid, *less)
-        self.members.append({"profile": section["name"], "sizes": section["sizes"], "line": line})
+        self.members.append({"profile": section["name"], "sizes": section["sizes"], "line": line, "up": up})
         return solid
 
     def block(self, low, high):
