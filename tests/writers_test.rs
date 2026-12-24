@@ -578,6 +578,15 @@ fn joints() -> [usize; 2] {
     let as_if = io::abaqus(&above, Solver::CalculiX).unwrap().replace("*KINEMATIC\n1,3\n", "*DISTRIBUTING\n1,6\n");
     let found = check_with_abaqus(io::native(&spread).as_bytes(), as_if.as_bytes()).err().expect("the mass counts for nothing there");
     assert_eq!(found.first[0].reason, "input-surface-differs", "no surface is needed for a link that the solver can't have");
+    // Either of them alone is lost there as well.
+    let [mut only_mass, mut only_spring] = [spread.clone(), spread.clone()];
+    only_mass.springs.clear();
+    only_spring.masses.clear();
+    for alone in [&only_mass, &only_spring] {
+        let found = check_with_abaqus(io::native(alone).as_bytes(), as_if.as_bytes()).err().expect("it counts for nothing there");
+        assert_eq!(found.first[0].reason, "input-surface-differs", "no surface is needed for a link that the solver can't have");
+        assert_eq!(io::abaqus(alone, Solver::CalculiX).unwrap_err().reason, NOT_SUPPORTED);
+    }
     check("a node with loads", &spread, Solver::Abaqus, &["*DISTRIBUTING\n1,6\n"]);
     assert_eq!(io::abaqus(&spread, Solver::CalculiX).unwrap_err().reason, NOT_SUPPORTED);
     spread.masses.clear();

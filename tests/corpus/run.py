@@ -121,12 +121,16 @@ class Judge:
         self.elements = self.shapes[0]
         self.is_shell = any(line[0] in ("shell", "idealise") for line in words)
         self.is_cut = truth.get("bodies") == 1 and any(line[0] == "cut" for line in words)
-        self.is_shared, self.is_linked = (any(line[0] == word for line in words) for word in ("share", "link"))
-        second = any(self.elements[0] == shape for shape in ("tet10", "hex20", "wedge15", "tri6", "quad8", "line3"))
+        self.is_shared, self.is_linked = (any(line[0] in names for line in words) for names in (("share", "auto"), ("link",)))
+        self.is_auto = self.elements[0] == "auto"
+        second = self.elements == ["auto"] or any(self.elements[0] == shape for shape in ("tet10", "hex20", "wedge15", "tri6", "quad8", "line3"))
         # Chords that turn by t lose t^2 / 6 of what is inside an arc, and parabolas t^4 / 480. A ball loses that in two ways, and some sides turn by
         # more than was asked for, since three of them make a triangle.
         rad = math.radians(turn)
         self.bent = rad ** 4 / 60 if second else rad ** 2 / 3
+        if self.is_auto and any(sf.SOLIDS.get(shape, "")[:1] == ("hex",) for shape, *_ in mesh.elements):
+            # A quadrilateral whose sides turn by t each way is t^2 / 12 below a ball in both, which is t^2 / 2 of the volume.
+            self.bent *= 1.5
 
     def compare(self, name, found, known, allowed):
         """Allowed is a part of what is known"""
@@ -269,6 +273,15 @@ class Judge:
             self.compare(f"the length of {form}", lengths[form], known, 1e-6 if not truth.get("curved") else self.bent)
         self.same("the number of parts that hang together", sf.pieces(len(mesh.points), *nodes_of)[0], truth["parts"])
 
+    def chosen(self):
+        """Shells or beams in place of a solid, whose volume they have up to what `idealise` allows. The checker sees that all hangs together."""
+        own = re.search(rf"^volume of the geometry ({NUMBER})", self.log, re.M)
+        self.compare("the volume with all thicknesses and sections", float(own[1]), self.truth["volume"], 0.1 + self.allowed(self.truth["curved"]))
+        if any(shape in sf.FLAT for shape, *_ in self.mesh.elements):
+            # Where walls meet, three elements or more have a side in common.
+            self.is_shell = True
+            self.flat({"curved": self.truth["curved"]})
+
     def together(self, truth):
         """How many parts there are if ties and links count, and how many of those there are"""
         mesh = self.mesh
@@ -288,10 +301,11 @@ class Judge:
 
     def all(self):
         kinds = {shape for shape, *_ in self.mesh.elements}
-        family = {"tet": sf.TETS, "hex": sf.SOLIDS, "tri": sf.FLAT, "qua": sf.FLAT, "lin": sf.LINES}[self.elements[0][:3]]
-        if self.is_linked:
+        self.is_auto = self.is_auto and not kinds <= sf.SOLIDS.keys()
+        family = {"aut": sf.SOLIDS, "tet": sf.TETS, "hex": sf.SOLIDS, "tri": sf.FLAT, "qua": sf.FLAT, "lin": sf.LINES}[self.elements[0][:3]]
+        if self.is_linked or self.is_auto:
             family = {**sf.SOLIDS, **sf.FLAT, **sf.LINES}
-        elif "joined" in self.truth:
+        elif "joined" in self.truth and self.elements[0] != "auto":
             family = sf.SOLIDS
             forms = {sf.SOLIDS[shape][0] for shape in kinds & family.keys()}
             self.same("the kinds of elements", sorted({"swept" if form in ("hex", "wedge") else "tet" for form in forms - {"pyramid"}}), sorted({"tet" if line[0] in ("tet4", "tet10") else "swept" for line in self.shapes}))
@@ -307,6 +321,9 @@ class Judge:
         self.same("the number of nodes that an element uses", len(used), len(self.mesh.points))
         if "materials" in self.truth:
             self.same("the materials", sorted(self.mesh.materials), self.truth["materials"])
+        if self.is_auto:
+            self.chosen()
+            return
         if "joined" in self.truth:
             self.together(self.truth)
         if self.is_linked:
@@ -425,12 +442,27 @@ def as_hexes(case):
     return {**case, "runs": [{"job": [size, "cut corners", f"elements {shape}"], "expect": expect} for size in list(sizes)[:1] for shape in ("hex8", "hex20", "hex20 wedge15")]}
 
 
+def left_to_the_planner(case):
+    """Leaves every choice to the planner, for solids of which the case says that they can be filled with tetrahedra. Then there has to be a mesh."""
+    plain = next((one for one in case["runs"] if one["expect"].get("meshed") and any(line.startswith("elements tet") for line in one["job"])), None)
+    if plain is None or "volume" not in {**case["truth"], **plain.get("truth", {})}:
+        return None
+    lines = [line for line in plain["job"] if not line.startswith("elements")]
+    # What joins the bodies there, and then what the planner has to find by itself
+    own = [line for line in lines if line.split()[0] not in ("share", "unite", "tie", "idealise", "link")]
+    jobs = [[*own, "auto"]] if any(line.startswith("idealise") for line in lines) else [lines, [*own, "auto"]]
+    truth = {**plain.get("truth", {}), **({"volume": case["truth"]["whole"]} if "whole" in case["truth"] else {})}
+    joined = {key: value for key, value in truth.items() if key != "joined"} | ({"joined": 1} if "joined" in {**case["truth"], **truth} else {})
+    return {**case, "runs": [{**plain, "truth": joined, "job": [*job, f"elements auto{order}"]} for job in jobs for order in ("", " first-order")]}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--only", nargs="+", default=[], help="cases or families with one of these texts in their names")
     parser.add_argument("--as", nargs="+", choices=VARIANTS, dest="variants")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--hex", action="store_true")
+    parser.add_argument("--auto", action="store_true", help="leave every choice to the planner")
     parser.add_argument("--report", type=pathlib.Path, help="a file for all results, as JSON")
     parser.add_argument("--keep", help="a folder for the files, job and log of each failure")
     parser.add_argument("--processes", type=int, default=os.cpu_count())
@@ -440,8 +472,10 @@ def main():
     cases = [case for case in json.loads((HERE / "cases.json").read_text()) if not given.only or any(text in f"{case['family']}/{case['name']}" for text in given.only)]
     if given.hex:
         cases = [case for case in map(as_hexes, cases) if case]
+    if given.auto:
+        cases = [case for case in map(left_to_the_planner, cases) if case]
     # Each bug has its jobs, and each of them the variants that fail.
-    bugs = {} if given.hex else {one["bug"]: one for one in json.loads((HERE / "open.json").read_text())}
+    bugs = {} if given.hex or given.auto else {one["bug"]: one for one in json.loads((HERE / "open.json").read_text())}
     known = {(case, job, variant): bug for bug, one in bugs.items() for case, job, *failing in one["jobs"] for variant in failing}
     jobs = {(case, job): bug for (case, job, _), bug in known.items()}
     start, rows = time.time(), []

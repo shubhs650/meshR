@@ -10,6 +10,7 @@ python3 tests/corpus/run.py --as drawn               the files as they are, 15 m
 python3 tests/corpus/run.py --only vessels/ nozzle   families or cases by a part of their name
 python3 tests/corpus/run.py --keep FOLDER            also keeps file, job and log of each failure
 python3 tests/corpus/run.py --hex --as drawn         asks for hexahedra in every solid that says how they could fill it
+python3 tests/corpus/run.py --auto --as drawn        leaves the choice of elements and joints to the planner, for all solids that tetrahedra can fill
 python3 tests/corpus/planted.py                      breaks good meshes in 61 ways, all of which the judge has to notice
 python3 tests/corpus/make.py --check                 whether the files are what makers/ gives
 ```

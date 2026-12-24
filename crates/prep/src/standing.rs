@@ -141,7 +141,12 @@ impl Work {
         let change = Change {
             what: String::from(what), volume: [volume, new_volume], area: [area, new_area], deviation: standing.deviation, joined, removed, added,
         };
-        Ok(self.record(State { model: finished.model, groups, open: Vec::new(), faces, edges, ties, touched }, change))
+        let of_body = |body: usize| -> Vec<usize> {
+            let is_it = |new: &Subject| *new == Subject::Body(body as u32);
+            pairs.iter().filter(|pair| is_it(&pair.1)).filter_map(|pair| if let Subject::Body(old) = pair.0 { Some(old as usize) } else { None }).collect()
+        };
+        let followed = (0..new.topology().bodies.len()).map(|body| self.first_of(&of_body(body))).collect();
+        Ok(self.record(State { model: finished.model, groups, open: Vec::new(), faces, edges, ties, touched, followed }, change))
     }
 
     /// The thickness of what a face of a sheet stands for, if a step found it

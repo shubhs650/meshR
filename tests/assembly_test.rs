@@ -9,8 +9,8 @@ use fault::{Fault, Subject};
 use geom_api::Geometry;
 use geom_api::vector::Vector;
 use geom_model::Model;
-use geom_shape::Place;
-use model_samples::{X, Y, Z, bar, boxed, changed, counts, fits, holed, is_close, state, together, touching, volume, whole_ball};
+use geom_shape::{Free, Place, SplineSurface, Surface};
+use model_samples::{X, Y, Z, bar, boxed, changed, counts, fits, holed, is_close, plugged, state, together, touching, volume, whole_ball};
 use prep::Work;
 
 fn all_bodies(work: &Work) -> Vec<usize> {
@@ -300,13 +300,50 @@ fn gaps() {
 /// A corner that points at an edge from a little further away than the tolerance stays apart from it. One that is nearer is on it.
 fn corners() {
     // Edges and vertices: the block's edge has the corner on it, or two cuts.
-    for (away, count) in [(5e-3, [24, 16]), (0.5e-3, [25, 16]), (-5e-3, [28, 18])] {
+    for (away, tolerance, count) in [(5e-3, 1e-3, [24, 16]), (5e-6, 1e-6, [24, 16]), (0.5e-3, 1e-3, [25, 16]), (-5e-3, 1e-3, [28, 18])] {
         // The square stands on its corner at x = 2 - away, beside the edge of the block's top.
         let half = 0.5f64.sqrt() / 2.0;
         let square = changed(&boxed("square", &[[[-0.25; 3], [0.25; 3]]]), &Place::along([2.0 - away - half, 1.0, 1.25], Z, [1.0, 1.0, 0.0]).expect("a place"), 1.0, 0);
         let mut work = Work::new(together(&[boxed("block", &[[[0.0; 3], [2.0, 2.0, 1.0]]]), square]), Vec::new());
-        share(&mut work, &[0, 1], 1e-3).unwrap_or_else(|fault| panic!("{} away: {}", away, fault));
+        share(&mut work, &[0, 1], tolerance).unwrap_or_else(|fault| panic!("{} away: {}", away, fault));
         assert_eq!(counts(work.model())[1..], count, "{} away", away);
+    }
+}
+
+/// A small face whose surface ends with it lies on a large one, on which the large one's own places can't tell that.
+fn small_on_large() {
+    let (small, large) = (boxed("small", &[[[30.0, 30.0, 1.0], [31.0, 31.0, 2.0]]]), boxed("large", &[[[0.0; 3], [100.0, 100.0, 1.0]]]));
+    for bodies in [[small.clone(), large.clone()], [large, small]] {
+        small_on_large_among(&bodies);
+    }
+}
+
+fn small_on_large_among(bodies: &[Model]) {
+    let mut draft = together(bodies).draft();
+    let foot = (0..draft.faces.len()).find(|&face| {
+        let edges = draft.faces[face].loops.iter().flatten().map(|step| step.0);
+        edges.flat_map(|edge| draft.edges[edge].ends).all(|end| draft.vertices[end].point[0] > 29.0 && draft.vertices[end].point[2] == 1.0 && draft.vertices[end].point[0] < 32.0)
+    }).expect("the small block has a foot");
+    let up = draft.faces[foot].surface.at([0.0; 2]).normal[2];
+    let corner = |u: f64, v: f64| if up > 0.0 { [30.0 + u, 30.0 + v, 1.0] } else { [30.0 + v, 30.0 + u, 1.0] };
+    let knots = || vec![0.0, 0.0, 1.0, 1.0];
+    let points = [vec![corner(0.0, 0.0), corner(0.0, 1.0)], vec![corner(1.0, 0.0), corner(1.0, 1.0)]];
+    draft.faces[foot].surface = Surface::Free(Box::new(Free::new(SplineSurface::new([1, 1], [knots(), knots()], &points, None).expect("a surface"), [false; 2])));
+    draft.faces[foot].known = None;
+    let mut work = Work::new(draft.finish().expect("a model").model, Vec::new());
+    shared(&mut work).unwrap_or_else(|fault| panic!("a small face on a large one: {}", fault));
+    is_close("the common area", common_area(work.model()), 1.0);
+}
+
+/// The tips of two cones that become one face are one vertex, and a group that has either of them has that.
+fn tips() {
+    let model = together(&plugged());
+    assert_eq!(model.topology().vertices.len(), 2, "each cone has a tip");
+    for tip in 0..2 {
+        let mut work = Work::new(model.clone(), Vec::new());
+        work.add_to_group("TIP", &[Subject::Vertex(tip)]).expect("there is such a vertex");
+        shared(&mut work).unwrap_or_else(|fault| panic!("tip {}: {}", tip, fault));
+        assert_eq!(work.groups()[0].members, [Subject::Vertex(0)]);
     }
 }
 
@@ -407,6 +444,8 @@ fn main() {
     groups();
     gaps();
     corners();
+    small_on_large();
+    tips();
     let refused = refusals();
     let cut = round_trip();
     let united = unions();

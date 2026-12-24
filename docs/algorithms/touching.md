@@ -84,5 +84,6 @@ that is `touching-bodies` too. If they only do so through others, the output say
 
 ## Sources
 
-Our own argument, from the distances used in [cut.md](cut.md). That all lines are cut together before any face is divided is the usual order for regions in a plane: de Berg, Cheong, van Kreveld,
-Overmars, *Computational Geometry*, chapter 2.3 on the overlay of two subdivisions.
+Our own argument, from the distances used in [cut.md](cut.md). That all lines are cut together before any face is divided is the usual order for regions in a plane: M. de Berg, M. van Kreveld,
+M. Overmars, O. Schwarzkopf, *Computational Geometry*, 2nd edition, 2000, chapter 2 "Line Segment Intersection", [doi:10.1007/978-3-662-04245-8_2](https://doi.org/10.1007/978-3-662-04245-8_2),
+looked up on 2026-12-24. We know of the overlay of two subdivisions in it from general knowledge and didn't read it again.

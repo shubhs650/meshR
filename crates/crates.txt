@@ -28,6 +28,7 @@ optimise exact geom_api mesh_tet
 high_order arena exact fault geom_api mesh_core skin mesh_tet optimise
 fit arena fault geom_api mesh_core
 pipeline arena exact fault geom_api size_field mesh_core skin mesh_line mesh_surface survey mesh_hex mesh_tet optimise high_order fit mesh_mixed
+planner section arena fault geom_api geom_model prep idealise assembly mesh_core mesh_tet pipeline
 io exact fault mesh_core
 # Separate from the engine: the checker may use exact and nothing else of ours, and only `checked` may use it. tet_rules
 # is its proved part.
@@ -36,7 +37,7 @@ meshcheck exact tet_rules
 # The engine and the checker together, with nothing but a file between them
 checked fault geom_api pipeline io meshcheck
 # What a job file says, from the geometry to the mesh
-job section arena fault geom_api geom_shape geom_model geom_source virtual_topo prep idealise partition assembly mesh_core survey pipeline io meshcheck checked
+job section arena fault geom_api geom_shape geom_model geom_source virtual_topo prep idealise partition assembly mesh_core mesh_tet survey pipeline planner io meshcheck checked
 # Not part of the engine: only tests use it.
 samples arena exact geom_api geom_analytic mesh_core skin io
 step_samples geom_api geom_shape

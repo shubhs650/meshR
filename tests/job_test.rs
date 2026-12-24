@@ -1,4 +1,4 @@
-//! crates: section arena fault geom_api geom_model prep idealise partition assembly mesh_hex pipeline io mesh_core survey meshcheck checked job step_samples
+//! crates: section arena fault geom_api geom_model prep idealise partition assembly mesh_hex pipeline io mesh_core survey meshcheck checked job planner step_samples
 //! build: release
 //! Job files: what they say, what they select, and that the mesh is the one that was asked for. The example in `docs/FORMAT.md` is read as well.
 
@@ -8,7 +8,7 @@ use checked::Trouble;
 use fault::{NOT_SUPPORTED, Subject};
 use geom_api::Geometry;
 use geom_api::vector::{Vector, distance};
-use job::{BAD_JOB, Cutter, Job, Joint, Kind, Kinds, Length, NOT_CLEAR, NOTHING_SELECTED, Prepared, Role, Rule, Selection, Step, place_of, prepare, read, select, words};
+use job::{BAD_JOB, Cutter, Job, Joint, Kind, Kinds, Length, NOT_CLEAR, NOTHING_SELECTED, Prepared, Role, Rule, Selection, Step, load, place_of, prepare, read, select, words};
 use io::Solver;
 use mesh_core::{Entity, Hold, Link, Mesh, Reach, Region, Shape};
 use pipeline::{Cells, Filling, Order};
@@ -79,7 +79,7 @@ fn good_files() {
         assert!(fault.reason == BAD_JOB && !fault.detail.contains("is no statement"), "{}: {}", word, fault);
         statements += 1;
     }
-    assert_eq!(statements, 48);
+    assert_eq!(statements, 50);
 
     let all = job(
         "# nothing\n\n  \"unit\"   in # inches\nsmallest 1/400\nsize 1/20 # of the diagonal\ngrowth 0.5\nturn 20\nthrough 0\nacross 2.5\nelements tet4\n\
@@ -122,6 +122,13 @@ fn good_files() {
     assert_eq!((joined.order, joined.filling, joined.shaped), (Order::First, Filling::Tets, [true, true, false]));
     let in_group = Selection { kind: Kind::Body, rule: Rule::Group(String::from("A")) };
     assert_eq!(joined.fillings, [(9, Filling::HexesAndWedges, some(Kind::Body, 1, 1)), (11, Filling::Hexes, in_group)]);
+    let chosen = job("auto\nauto within 0.1 bodies 1-2\nelements auto\nelements hex20 bodies 1\n");
+    let steps: Vec<Step> = chosen.steps.into_iter().map(|step| step.1).collect();
+    assert_eq!(steps, [Step::Auto { within: None, selection: None }, Step::Auto { within: Some(0.1), selection: Some(some(Kind::Body, 1, 2)) }]);
+    assert_eq!((chosen.order, chosen.shaped, chosen.is_auto, chosen.fillings.len()), (Order::Second, [true; 3], true, 1));
+    let chosen = job("elements auto first-order\nelements hex8 bodies 1\n");
+    assert!(chosen.order == Order::First && chosen.is_auto);
+    assert!(!joined.is_auto);
     let held = job(
         "link\nlink within 0.5 bodies 1-2 to faces 3\nlink edges 4 to body 0\npoint P 1 2 3\npoint Q 0 0 9\ncouple rigid P to faces 5\ncouple distributing Q to face 6\nmass 2.5 P\n\
          spring 1 0 2 P\nspring 3 3 3 P to Q\n",
@@ -264,6 +271,9 @@ fn bad_files() -> usize {
         ("tie edges 0 to faces 1", "bad-job"), ("tie faces 0 to vertices 1", "bad-job"), ("tie bodies 0 to bodies 1 2 x", "bad-job"),
         ("elements hex8 bodies", "bad-job"), ("elements quad4 bodies 1", "bad-job"), ("elements hex8 quad4 bodies 1", "bad-job"),
         ("elements tet4\nelements hex20 bodies 1", "bad-job"), ("elements hex8 bodies 1\nelements tet10", "bad-job"), ("elements hex8 faces 1", "bad-job"),
+        ("auto within", "bad-job"), ("auto within 0", "bad-job"), ("auto faces 1", "bad-job"), ("auto shells", "bad-job"), ("elements auto bodies 1", "bad-job"),
+        ("elements auto tet10", "bad-job"), ("elements auto second-order", "bad-job"), ("elements auto first-order\nelements hex20 bodies 1", "bad-job"),
+        ("elements auto\nelements tet10", "bad-job"),
         ("unite within", "bad-job"), ("unite faces 1", "bad-job"), ("unite bodies 1 to bodies 2", "bad-job"),
         ("link within", "bad-job"), ("link within 0", "bad-job"), ("link bodies 1", "bad-job"), ("link bodies 1 bodies 2", "bad-job"),
         ("link faces 1 to bodies 2", "bad-job"), ("link edges 1 to edges 2", "bad-job"), ("link vertices 1 to vertices 2", "bad-job"), ("link 1", "bad-job"),
@@ -888,6 +898,65 @@ fn links() -> usize {
     elements
 }
 
+/// What the planner chooses, and that the lines which it prints give the same mesh when they stand in the job
+fn choices() -> usize {
+    // Each file with the words of its steps, and how many of its solids get hexahedra in second order
+    let cases = [
+        ("can_in_courses", "unite merge-faces idealise-shells", 0), ("post_on_floor", "idealise-shells idealise-beams link", 0), ("can_on_ring", "idealise-shells link", 1),
+        ("panel_of_plates", "share", 4), ("tower", "share", 0), ("flanges", "share", 2), ("round_pad", "share", 0),
+    ];
+    let mut elements = 0;
+    for (file, steps, swept) in cases {
+        let text = std::fs::read(&format!("tests/corpus/parts/joined/{}.step", file)).expect("the tests run in the repository");
+        let made = |lines: &str| {
+            let job = job(&format!("size 1/12\n{}", lines));
+            let ready = prepare(&job, &text).unwrap_or_else(|fault| panic!("{}, {}: {}", file, lines, fault));
+            let (made, filled, changed) = job::mesh_and_tell(&job, &ready).unwrap_or_else(|trouble| panic!("{}, {}: {}", file, lines, trouble));
+            assert!(changed.is_empty(), "{}: {} had to change", file, changed.len());
+            (ready, made.made.mesh, filled)
+        };
+        for (order, hexes, others) in [("", "hex20 wedge15", "tet10 quad8 line3"), (" first-order", "hex8 wedge6", "tet4 quad4 line2")] {
+            let (ready, mesh, filled) = made(&format!("auto\nelements auto{}", order));
+            // `share bodies 0-3`: what it did
+            let mut lines: Vec<&str> = ready.done.iter().filter(|done| done.what.starts_with('`')).map(|done| done.what[1..].split('`').next().unwrap()).collect();
+            let words = |line: &&str| if line.starts_with("idealise") { line.split(' ').take(2).collect::<Vec<&str>>().join("-") } else { String::from(line.split(' ').next().unwrap()) };
+            assert_eq!(lines.iter().map(words).collect::<Vec<String>>().join(" "), steps, "{}", file);
+            let bodies = ready.done.iter().filter(|done| done.what.starts_with("body ")).count();
+            assert_eq!(bodies, load(&text, None).expect("a model").model().topology().bodies.len(), "{}: each body has a reason", file);
+            if order.is_empty() {
+                assert_eq!(filled.iter().filter(|own| own.filling != Filling::Tets).count(), swept, "{}", file);
+            }
+            let shapes = format!("elements {}", others);
+            let own: Vec<String> = filled.iter().filter(|own| own.filling != Filling::Tets).map(|own| format!("elements {} bodies {}", hexes, own.body.number())).collect();
+            lines.push(&shapes);
+            lines.extend(own.iter().map(String::as_str));
+            let (_, same, filled) = made(&lines.join("\n"));
+            assert!(filled.is_empty(), "the job says all by itself");
+            assert!(io::native(&mesh) == io::native(&same), "{}: another mesh from\n{}", file, lines.join("\n"));
+            elements += mesh.element_count();
+        }
+    }
+
+    // Shapes for some bodies stand as they are, and the planner chooses around them.
+    let text = std::fs::read("tests/corpus/parts/joined/flanges.step").expect("the tests run in the repository");
+    let job_ = job("size 1/12\nauto\nelements auto\nelements tet10 bodies 1");
+    let ready = prepare(&job_, &text).expect("two flanges");
+    let (_, filled, _) = job::mesh_and_tell(&job_, &ready).unwrap_or_else(|trouble| panic!("{}", trouble));
+    assert!(filled.len() == 1 && filled[0].filling == Filling::Tets && filled[0].why.contains("shares a face"), "{:?}", filled);
+    // `auto` for one body leaves the others to other lines.
+    for (more, ties) in [("", None), ("tie bodies 0 to bodies 1\n", Some(1)), ("share\n", Some(0))] {
+        let job_ = job(&format!("size 1/12\nauto bodies 0\n{}elements auto", more));
+        let ready = prepare(&job_, &text).unwrap_or_else(|fault| panic!("one flange, {}: {}", more, fault));
+        match (job::mesh(&job_, &ready), ties) {
+            (Ok(made), Some(ties)) => assert_eq!(made.made.mesh.ties.len(), ties),
+            (Err(Trouble::Fault(fault)), None) => assert!(fault.reason == assembly::TOUCHING_BODIES, "{}", fault),
+            (Err(trouble), _) => panic!("one flange, {}: {}", more, trouble),
+            (Ok(_), None) => panic!("the other flange isn't joined"),
+        }
+    }
+    elements
+}
+
 fn main() {
     assert_eq!(NOT_SUPPORTED.0, "not-supported");
     good_files();
@@ -895,6 +964,6 @@ fn main() {
     let found = selections();
     steps();
     open_solids();
-    let elements = meshes() + thin_meshes() + cuts() + joints() + links();
+    let elements = meshes() + thin_meshes() + cuts() + joints() + links() + choices();
     println!("job: ok, {} wrong files refused, {} entities found by their places, {} elements", bad, found, elements);
 }

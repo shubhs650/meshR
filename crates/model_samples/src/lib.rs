@@ -15,7 +15,7 @@ pub use sheets::{SheetSample, sheets};
 pub use standing::{Standing, can, flat, line, moved, standing, tube_beam, wall};
 pub use sweeps::{Bend, SweepSample, head, head_solid, no_sweeps, sweeps};
 pub use thin::{ThinSample, thick_solids, thin_solids};
-pub use touching::{Touching, alone, bar, boxed, halved_bar, hollowed, holed, together, touching, whole_ball};
+pub use touching::{Touching, alone, bar, boxed, halved_bar, hollowed, holed, together, touching, whole_ball, plugged};
 pub use vessels::{Flange, Neck, flange, head_with_neck, head_with_skirt, shell_with_neck};
 
 use std::f64::consts::{FRAC_PI_2, TAU};

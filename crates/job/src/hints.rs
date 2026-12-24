@@ -14,7 +14,9 @@ const THIN: f64 = 0.05;
 /// Advice on a plan, a sentence each. It names only what was tried: steps that work for all solids, with the elements that they would leave.
 pub fn hints(job: &Job, prepared: &Prepared, planned: &Plan) -> Vec<String> {
     let mut hints = Vec::new();
-    if planned.makeup != Makeup::Thin {
+    // The planner has said already why a solid isn't thin.
+    let is_chosen = job.steps.iter().any(|step| matches!(step.1, Step::Auto { .. }));
+    if planned.makeup != Makeup::Thin && !is_chosen {
         let [low, high] = prepared.model().bounds();
         let is_thin = planned.thinnest.as_ref().is_some_and(|wall| wall.thickness < THIN * distance(low, high));
         let steps = [("shells", "by the middles of their walls"), ("beams", "along the middles of members")];
@@ -43,12 +45,12 @@ fn idealised(job: &Job, prepared: &Prepared, is_shells: bool) -> Option<f64> {
     let step = if is_shells { idealise::shells } else { idealise::beams };
     step(&mut work, &bodies, &Limits::default()).ok()?;
     let then = Prepared {
-        work, unit: prepared.unit.clone(), metres: prepared.metres, uncertainty: prepared.uncertainty, notes: Vec::new(), done: Vec::new(),
+        work, unit: prepared.unit.clone(), metres: prepared.metres, uncertainty: prepared.uncertainty, notes: Vec::new(), done: Vec::new(), joints: Vec::new(),
     };
     // What names entities of the solids says nothing about their sheets.
     let job = Job {
         steps: Vec::new(), sizes: Vec::new(), sections: Vec::new(), materials: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads,
-        fillings: Vec::new(), shaped: [true; 3], ..job.clone()
+        fillings: Vec::new(), is_auto: false, shaped: [true; 3], ..job.clone()
     };
     Some(plan(then.model(), &request(&job, &then).ok()?).ok()?.estimate)
 }
@@ -60,7 +62,7 @@ pub fn offers(job: &Job, geometry: &[u8]) -> Vec<String> {
     }
     let planned = |job: &Job| {
         let prepared = prepare(job, geometry).ok()?;
-        let plan = plan(prepared.model(), &ready(job, &prepared).ok()?).ok()?;
+        let plan = plan(prepared.model(), &ready(job, &prepared).ok()?.request).ok()?;
         Some((prepared.model().topology().bodies.len(), plan.estimate))
     };
     let mut offers = Vec::new();
@@ -74,7 +76,7 @@ pub fn offers(job: &Job, geometry: &[u8]) -> Vec<String> {
     }
     // Uncut, since tetrahedra don't need it
     let steps = job.steps.iter().filter(|step| !is_cut(step)).cloned().collect();
-    if let Some((_, estimate)) = planned(&Job { steps, filling: Filling::Tets, fillings: Vec::new(), ..job.clone() }) {
+    if let Some((_, estimate)) = planned(&Job { steps, filling: Filling::Tets, is_auto: false, fillings: Vec::new(), ..job.clone() }) {
         let shape = if job.order == Order::First { "tet4" } else { "tet10" };
         offers.push(format!("`elements {}` would fill it with about {:.0} tetrahedra", shape, estimate));
     }

@@ -3,6 +3,7 @@
 mod cells;
 mod joints;
 mod lines;
+mod measure;
 mod members;
 mod outline;
 mod step;
@@ -15,6 +16,7 @@ use geom_api::vector::Vector;
 use geom_api::{BodyKind, Geometry};
 use geom_model::{Draft, DraftBody, DraftFace, Model};
 
+pub use crate::measure::{Plank, Slender, Walled, slender, walled};
 pub use crate::step::{beams, shells};
 
 use crate::lines::Lines;
@@ -67,6 +69,8 @@ pub struct Plate {
     pub back: Vec<usize>,
     /// A place on it
     pub at: Vector,
+    /// Plates with the same number go on into each other.
+    pub run: usize,
 }
 
 /// A sheet in place of a solid. The faces, edges and vertices of the draft have the numbers of these lists.
@@ -127,13 +131,13 @@ pub fn thin(model: &Model, body: usize, limits: &Limits) -> Result<Thinned, Faul
     sheet.bodies[0].shells[0].iter_mut().for_each(|side| side.1 = !is_turned[side.0]);
 
     let plates: Vec<Plate> = cells.iter().zip(&is_turned).map(|((_, cell), &is_turned)| {
-        let Wall { thickness, range, .. } = walls.walls[cell.wall];
+        let Wall { thickness, range, run, .. } = walls.walls[cell.wall];
         let below = walls.walls[cell.wall].below(cell_front(&walls, cell));
         let offset = 0.5 - below / thickness;
         let offset = if offset.abs() < 1e-9 { 0.0 } else if is_turned { -offset } else { offset };
         let (front, back) = (cell.front.clone(), cell.back.clone());
         let [front, back] = if is_turned { [back, front] } else { [front, back] };
-        Plate { thickness, range, offset, front, back, at: cell.at }
+        Plate { thickness, range, offset, front, back, at: cell.at, run }
     }).collect();
     let area = |face: usize| sheet.faces[face].known.as_ref().map_or(0.0, |known| known.area.value);
     let own: f64 = plates.iter().enumerate().map(|(face, plate)| area(face) * plate.thickness).sum();

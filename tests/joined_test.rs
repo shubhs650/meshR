@@ -3,7 +3,7 @@
 //! Solids of several shapes in one mesh, and parts that ties, links and springs hold together. The checker accepts good ones, agrees with a second
 //! look at many points, and names what is wrong with the others.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mesh_core::{Corner, Entity, Frame, Group, Hold, Link, Mesh, PointMass, Reach, Section, Shape, Spring, Tie};
 use samples::joined::{Continued, NEXT, block, both, faces_where, in_frame, loaded, moved, near, plug, post, rolled, same, stack};
@@ -229,6 +229,18 @@ fn good_ties() -> usize {
                     let what = format!("{} of {:?} in {:?}, second order {}", what, upper, lower, is_second_order);
                     let found = accepted(&what, &plug([lower, upper], is_second_order, true, tolerance, place));
                     assert!(found.parts == 1, "{}: {}", what, found.parts);
+                    count += 1;
+                }
+                if !is_second_order {
+                    // Its corners are a little within the material around it, as far as the tie allows, so none of them says anything about its place.
+                    let mut tight = plug([lower, upper], false, true, 1e-3, &same);
+                    let inner: BTreeSet<u32> = tight.facets.iter().filter(|facet| tight.ties[0].first.contains(&facet.face)).flat_map(|facet| facet.corners().to_vec()).collect();
+                    for node in inner {
+                        let at = tight.position(node).map(|x| 1.0004 * x);
+                        let place = tight.frame.snap(at).unwrap();
+                        tight.set_node(node, place);
+                    }
+                    accepted(&format!("a tight plug of {:?} in {:?}", upper, lower), &tight);
                     count += 1;
                 }
             }
@@ -459,6 +471,16 @@ fn broken_links() -> usize {
             set(mesh, link, row);
         }
     });
+    // Each of its nodes holds two of the row or more, which would do for a wall that isn't along them.
+    let long_wall = Continued { flat: Some(Shape::Quad4), line: None, is_second_order: false, start: 0.0, long: 1.0, cells: [2, 6, 3] }.mesh();
+    accepted("a wall on a block with more nodes", &long_wall);
+    add("a wall on one row of nodes, several for each of its own", "loose-link", &long_wall, &|mesh| {
+        for link in 0..mesh.links.len() {
+            let row: Vec<u32> = nodes(mesh, link).into_iter().filter(|&node| mesh.position(node)[2] > 0.09).collect();
+            assert!(row.len() > 1);
+            set(mesh, link, row);
+        }
+    });
     add("a wall of which two of three nodes hold nothing", "solid-pierced", &wall, &|mesh| {
         // Those at one end and in the middle
         mesh.links = mesh.links.iter().filter(|link| mesh.position(link.node)[1] > 0.1).cloned().collect();
@@ -513,6 +535,9 @@ fn broken_links() -> usize {
         mesh
     }, &|_| {});
     add("a beam on a plate that nothing holds", "surface-crosses", &post(0.0), &|mesh| { mesh.links.clear(); mesh.parts = None; });
+    for (what, mesh) in [("a body of a solid and a sheet", &wall), ("a body of a solid and a beam", &beam)] {
+        add(what, "wrong-entity", mesh, &|mesh| mesh.regions.iter_mut().for_each(|region| region.body = 0));
+    }
     add("a face with one number in a solid and in a sheet", "wrong-entity", &wall, &|mesh| {
         let face = mesh.facets[0].face;
         let solid = held(Some(Shape::Quad4), None, false, 0.0);

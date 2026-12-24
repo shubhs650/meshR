@@ -1,0 +1,215 @@
+//! crates: arena assembly fault geom_api geom_model geom_shape model_samples pipeline planner prep survey
+//! build: release
+//! What the planner chooses for each body, why, and what it does when that doesn't work out
+
+use assembly::BODIES_OVERLAP;
+use fault::Subject;
+use geom_api::Geometry;
+use geom_api::vector::Vector;
+use geom_model::Model;
+use geom_shape::Place;
+use model_samples::{Maker, X, Z, alone, bar, boxed, changed, holed, together, touching};
+use pipeline::{Filling, Order, Request};
+use planner::{Action, Choice, Filled, Method, Planned, fill, fill_otherwise, plan_bodies};
+use prep::Work;
+
+use Method::{Beam, Shell, Solid};
+
+fn block(name: &str, from: Vector, size: Vector) -> Model {
+    boxed(name, &[[from, [0, 1, 2].map(|k| from[k] + size[k])]])
+}
+
+/// A tube along z, or a cup if it has a flat bottom of the same thickness
+fn round(name: &str, from: f64, height: f64, radius: f64, wall: f64, is_cup: bool) -> Model {
+    let tube = alone(name, &|maker: &mut Maker| {
+        let inner = radius - wall;
+        let circle = |maker: &mut Maker, z: f64, radius: f64| maker.circle([0.0, 0.0, z], Z, radius);
+        let [low, high, top] = [(0.0, radius), (height, radius), (height, inner)].map(|(z, radius)| circle(maker, z, radius));
+        let floor = if is_cup { wall } else { 0.0 };
+        let bottom = circle(maker, floor, inner);
+        let back = model_samples::reversed;
+        let down = |maker: &mut Maker, loops| maker.face("below", model_samples::plane([0.0; 3], [0.0, 0.0, -1.0]), loops);
+        if is_cup {
+            down(maker, vec![back(&[low])]);
+            maker.face("floor", model_samples::plane([0.0, 0.0, wall], Z), vec![vec![bottom]]);
+        } else {
+            down(maker, vec![back(&[low]), vec![bottom]]);
+        }
+        maker.face("above", model_samples::plane([0.0, 0.0, height], Z), vec![vec![high], back(&[top])]);
+        maker.face("outside", model_samples::cylinder([0.0; 3], Z, radius), vec![vec![low], back(&[high])]);
+        let inside = maker.face("inside", model_samples::cylinder([0.0; 3], Z, inner), vec![vec![bottom], back(&[top])]);
+        maker.body(name, geom_api::BodyKind::Solid, &[inside]);
+    });
+    changed(&tube, &Place::at([0.0, 0.0, from]), 1.0, 0)
+}
+
+fn all(work: &Work) -> Vec<usize> {
+    (0..work.model().topology().bodies.len()).collect()
+}
+
+fn planned(models: &[Model]) -> Result<Planned, fault::Fault> {
+    let work = Work::new(together(models), Vec::new());
+    plan_bodies(&work, &all(&work), None)
+}
+
+/// What is chosen for models whose shape says it, with the steps
+fn shapes() -> usize {
+    let long = |name: &str, length: f64| block(name, [0.0; 3], [length, 1.0, 1.0]);
+    let wall = |thickness: f64| round("tube", 0.0, 4.0, 1.0, thickness, false);
+    let floor = |at: f64| block("floor", [-5.0, -5.0, at - 0.5], [10.0, 10.0, 0.5]);
+    let stepped = |far: f64| boxed("stepped", &[[[0.0; 3], [10.0, 10.0, 0.9]], [[10.0, 0.0, 0.0], [10.0 + far, 10.0, 2.4]]]);
+    let square = |name: &str, from: f64, to: f64, is_cup: bool| {
+        let wall = |low: [f64; 2], high: [f64; 2]| [[low[0], low[1], from], [high[0], high[1], to]];
+        let mut blocks = vec![wall([0.0, 0.0], [2.0, 0.05]), wall([0.0, 1.95], [2.0, 2.0]), wall([0.0, 0.05], [0.05, 1.95]), wall([1.95, 0.05], [2.0, 1.95])];
+        if is_cup {
+            blocks.push([[0.05, 0.05, from], [1.95, 1.95, from + 0.05]]);
+        }
+        boxed(name, &blocks)
+    };
+    let cases: Vec<(&str, Vec<Model>, Vec<Method>, Vec<Action>, bool)> = vec![
+        ("a bar that is long enough", vec![long("bar", 10.05)], vec![Beam], vec![Action::Beams(vec![0])], false),
+        ("a bar that isn't", vec![long("bar", 9.95)], vec![Solid], vec![], false),
+        ("a plate that is thin enough", vec![block("plate", [0.0; 3], [10.0, 12.0, 0.99])], vec![Shell], vec![Action::Shells(vec![0])], false),
+        ("a plate that isn't", vec![block("plate", [0.0; 3], [10.0, 12.0, 1.01])], vec![Solid], vec![], false),
+        // The thin part has a volume of 90, and the thick one 24 for each unit that it is long.
+        ("a plate with a thick end that is short enough", vec![stepped(3.65)], vec![Shell], vec![Action::Shells(vec![0])], false),
+        ("a plate with a thick end that isn't", vec![stepped(3.85)], vec![Solid], vec![], false),
+        // The middle of the wall bends with a radius of 1 less half of its thickness.
+        ("a tube that is thin enough", vec![wall(0.095)], vec![Shell], vec![Action::Shells(vec![0])], false),
+        ("a tube that isn't", vec![wall(0.0953)], vec![Solid], vec![], false),
+        ("a long tube", vec![round("tube", 0.0, 20.1, 1.0, 0.05, false)], vec![Beam], vec![Action::Beams(vec![0])], false),
+        ("a long tube that goes on into a cup", vec![changed(&round("cup", 0.0, 2.0, 1.0, 0.05, true), &Place::along([0.0, 0.0, 22.1], [0.0, 0.0, -1.0], X).unwrap(), 1.0, 0), round("tube", 0.0, 20.1, 1.0, 0.05, false)],
+            vec![Shell, Shell], vec![Action::Unite(vec![0, 1]), Action::Shells(vec![0])], false),
+        ("two long tubes in a row", vec![round("far", 0.0, 20.1, 1.0, 0.05, false), round("near", 20.1, 20.1, 1.0, 0.05, false)], vec![Beam, Beam], vec![Action::Beams(vec![0, 1])], false),
+        ("a long square tube that goes on into a square cup", vec![square("cup", -2.0, 0.0, true), square("tube", 0.0, 20.1, false)], vec![Shell, Shell], vec![Action::Unite(vec![0, 1]), Action::Shells(vec![0])], false),
+        ("two long tubes that go on into a cup", vec![changed(&round("cup", 0.0, 2.0, 1.0, 0.05, true), &Place::along([0.0, 0.0, 42.2], [0.0, 0.0, -1.0], X).unwrap(), 1.0, 0), round("far", 0.0, 20.1, 1.0, 0.05, false), round("near", 20.1, 20.1, 1.0, 0.05, false)],
+            vec![Shell; 3], vec![Action::Unite(vec![0, 1, 2]), Action::Shells(vec![0])], false),
+        ("a tube with a lid", vec![wall(0.05), bar("lid", [0.0, 0.0, 4.0], 1.0, 0.05)], vec![Shell, Shell], vec![Action::Unite(vec![0, 1]), Action::MergeFaces(0.0), Action::Shells(vec![0])], false),
+        ("a long tube on a thin floor", vec![floor(0.0), round("tube", 0.0, 20.1, 1.0, 0.05, false)], vec![Shell, Beam], vec![Action::Shells(vec![0]), Action::Beams(vec![0])], true),
+        ("a short bar on a long one", vec![block("long", [0.0; 3], [1.0, 1.0, 12.0]), block("short", [1.0, 0.0, 0.0], [5.1, 1.0, 1.0])], vec![Beam, Beam], vec![Action::Beams(vec![0, 1])], false),
+        ("a short tube on a long bar", vec![block("long", [-6.0, -0.5, -1.0], [12.0, 1.0, 1.0]), round("tube", 0.0, 5.1, 0.4, 0.03, false)], vec![Beam, Beam], vec![Action::Beams(vec![0, 1])], false),
+        ("a short bar on a thin floor", vec![floor(0.0), block("short", [0.0; 3], [0.5, 0.5, 3.0])], vec![Solid, Solid], vec![Action::Share(vec![0, 1])], false),
+        ("a bar on a long one that is too short", vec![block("long", [0.0; 3], [1.0, 1.0, 12.0]), block("short", [1.0, 0.0, 0.0], [4.9, 1.0, 1.0])], vec![Solid, Solid], vec![Action::Share(vec![0, 1])], false),
+        ("a bar that lies on a thin floor", vec![floor(0.0), block("bar", [-4.0, 0.0, 0.0], [8.0, 0.5, 0.5])], vec![Solid, Solid], vec![Action::Share(vec![0, 1])], false),
+        ("a wall and a post on a block", vec![block("foot", [-5.0; 3], [10.0, 10.0, 5.0]), block("wall", [-4.0, 0.0, 0.0], [8.0, 0.2, 4.0]), block("post", [2.0, 3.0, 0.0], [0.2, 0.2, 4.0])],
+            vec![Solid, Shell, Beam], vec![Action::Shells(vec![1]), Action::Beams(vec![1])], true),
+        ("blocks apart", vec![block("one", [0.0; 3], [1.0; 3]), block("two", [2.0; 3], [1.0; 3])], vec![Solid, Solid], vec![], false),
+        ("a block between two bars that touch it", vec![block("one", [0.0; 3], [2.0; 3]), block("two", [2.0, 0.0, 0.0], [2.0; 3])], vec![Solid, Solid], vec![Action::Share(vec![0, 1])], false),
+    ];
+    let count = cases.len();
+    for (what, models, methods, actions, has_ends) in cases {
+        let plan = planned(&models).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+        let found: Vec<Method> = plan.choices.iter().map(|choice| choice.method).collect();
+        assert_eq!(found, methods, "{}: {:?}", what, plan.choices);
+        // How far faces may be apart that are merged depends on the model's size.
+        let steps: Vec<Action> = plan.actions.iter().map(|step| if let Action::MergeFaces(_) = step { Action::MergeFaces(0.0) } else { step.clone() }).collect();
+        assert_eq!((steps, plan.has_ends), (actions, has_ends), "{}", what);
+        assert!(plan.choices.iter().all(|choice| !choice.why.is_empty() && !choice.name.is_empty()) && plan.notes.is_empty(), "{}: {:?}", what, plan);
+    }
+    count
+}
+
+/// Why something isn't what its shape allows
+fn reasons() {
+    let why = |models: &[Model], body: usize| planned(models).unwrap_or_else(|fault| panic!("{}", fault)).choices[body].to_string();
+    let has = |text: String, parts: &[&str]| parts.iter().for_each(|part| assert!(text.contains(part), "`{}` isn't in `{}`", part, text));
+    let floor = block("floor", [-5.0, -5.0, -0.5], [10.0, 10.0, 0.5]);
+    has(why(&[floor.clone(), block("bar", [-4.0, 0.0, 0.0], [8.0, 0.5, 0.5])], 1), &["body 1 bar: solid elements, since beams wouldn't do: touching-bodies", "nothing would join floor and bar"]);
+    has(why(&[floor, block("bar", [-4.0, 0.0, 0.0], [8.0, 0.5, 0.5])], 0), &["body 0 floor: solid elements, since shells wouldn't do: touching-bodies"]);
+    has(why(&[block("bar", [0.0; 3], [12.0, 1.0, 1.0])], 0), &["body 0 bar: beams, since it is a straight member with the profile `rectangle`, 12.0 times as long as wide"]);
+    has(why(&[block("bar", [0.0; 3], [7.0, 1.0, 1.0])], 0), &["solid elements, since it isn't all walls", "only 7.0 times as long as wide"]);
+    let cup = round("cup", 0.0, 2.0, 1.0, 0.05, true);
+    let cup = changed(&cup, &Place::along([0.0, 0.0, 22.1], [0.0, 0.0, -1.0], X).unwrap(), 1.0, 0);
+    has(why(&[cup, round("tube", 0.0, 20.1, 1.0, 0.05, false)], 1), &["body 1 tube: shells, since its end goes on into a wall of cup"]);
+    // A strip that goes on from a plate's edge, and a bar there, which can't be a wall
+    let plate = block("plate", [0.0; 3], [10.0, 10.0, 0.3]);
+    has(why(&[plate.clone(), block("strip", [10.0, 0.0, 0.0], [40.0, 3.5, 0.3])], 1), &["body 1 strip: shells, since its end goes on into a wall of plate"]);
+    has(why(&[plate, block("bar", [10.0, 0.0, 0.0], [4.0, 0.3, 0.3])], 1), &["body 1 bar: beams, since it is a straight member"]);
+    // What two solids can't both be, nothing joins.
+    let fault = planned(&[block("one", [0.0; 3], [2.0; 3]), block("two", [0.5, 0.5, 1.0], [1.0; 3])]).unwrap_err();
+    assert_eq!(fault.reason, BODIES_OVERLAP, "{}", fault);
+}
+
+/// Solids that have common faces already count as touching.
+fn shared_before() {
+    let cup = changed(&round("cup", 0.0, 2.0, 1.0, 0.05, true), &Place::along([0.0, 0.0, 22.1], [0.0, 0.0, -1.0], X).unwrap(), 1.0, 0);
+    let mut work = Work::new(together(&[cup, round("tube", 0.0, 20.1, 1.0, 0.05, false)]), Vec::new());
+    let tolerance = assembly::tolerance_of(work.model());
+    assembly::share(&mut work, &[0, 1], tolerance).unwrap();
+    let plan = plan_bodies(&work, &[0, 1], None).unwrap_or_else(|fault| panic!("{}", fault));
+    assert_eq!(plan.actions, [Action::Unite(vec![0, 1]), Action::Shells(vec![0])], "{:?}", plan.choices);
+    assert!(plan.choices[1].why.contains("goes on into a wall of cup"), "{}", plan.choices[1]);
+    // Nothing is left to do for blocks.
+    let mut work = Work::new(together(&[block("one", [0.0; 3], [1.0; 3]), block("two", [1.0, 0.0, 0.0], [1.0; 3])]), Vec::new());
+    assembly::share(&mut work, &[0, 1], tolerance).unwrap();
+    assert!(plan_bodies(&work, &[0, 1], None).unwrap_or_else(|fault| panic!("{}", fault)).actions.is_empty());
+}
+
+/// Every model of bodies that touch has a plan, also elsewhere and in another order, and that has one line for each body.
+fn samples() -> usize {
+    let mut count = 0;
+    for sample in touching() {
+        for seed in 0..2 {
+            let model = if seed == 0 { sample.model.clone() } else { changed(&sample.model, &Place::along([31.0, -7.0, 12.0], [0.3, 0.5, 0.8], [1.0, 0.2, 0.0]).unwrap(), 25.0, 7) };
+            let work = Work::new(model, Vec::new());
+            let bodies = all(&work);
+            let plan = plan_bodies(&work, &bodies, None).unwrap_or_else(|fault| panic!("{}: {}", sample.name, fault));
+            assert_eq!(plan.choices.iter().map(|choice: &Choice| choice.body).collect::<Vec<usize>>(), bodies, "{}", sample.name);
+            count += 1;
+        }
+    }
+    count
+}
+
+fn request(order: Order) -> Request {
+    Request { order, ..Request::new(0.5) }
+}
+
+/// Hexahedra where a body can be swept, and in second order only where its neighbours can be too
+fn fillings() {
+    // The hole goes through the plate alone, so the plate can be swept and the block under it can't, once its top has the ring as a part.
+    let models = [holed("plate", [2.0, 2.0, 0.5], [1.0, 1.0], 0.4), block("beside", [2.0, 0.5, 0.0], [1.0, 1.0, 0.5]), block("far", [5.0; 3], [1.0; 3])];
+    let mut work = Work::new(together(&models), Vec::new());
+    let tolerance = assembly::tolerance_of(work.model());
+    assembly::share(&mut work, &[0, 1], tolerance).unwrap();
+    let hexes = |filled: &[Filled]| filled.iter().map(|own| own.filling != Filling::Tets).collect::<Vec<bool>>();
+    for order in [Order::First, Order::Second] {
+        let mut request = request(order);
+        let mut filled = fill(work.model(), &mut request).unwrap_or_else(|fault| panic!("{}", fault));
+        assert_eq!(hexes(&filled), [true; 3], "{:?}: {:?}", order, filled);
+        assert!(filled.iter().all(|own| request.filling_of(own.body) == own.filling && own.why.contains("is swept from")));
+        // The first block is in the way, and in second order the one beside it has to follow.
+        assert!(fill_otherwise(work.model(), &mut request, &mut filled, Some(&Subject::Body(0)), "a trial"));
+        assert_eq!(hexes(&filled), [false, order == Order::First, true], "{:?}: {:?}", order, filled);
+        assert!(filled[0].why == "hexahedra wouldn't do: a trial" && filled[2].why.contains("is swept from"), "{:?}", filled);
+        assert!(order == Order::First || filled[1].why.contains("shares a face with plate"), "{:?}", filled);
+        assert!(filled.iter().all(|own| request.filling_of(own.body) == own.filling));
+        // What is about no body with hexahedra is about all.
+        assert!(fill_otherwise(work.model(), &mut request, &mut filled, Some(&Subject::Body(0)), "another trial"));
+        assert_eq!(hexes(&filled), [false; 3]);
+        assert!(filled[0].why == "hexahedra wouldn't do: a trial" && filled[2].why == "hexahedra wouldn't do: another trial", "{:?}", filled);
+        assert!(!fill_otherwise(work.model(), &mut request, &mut filled, None, "a third one"), "nothing is left to change");
+    }
+    // What the request says itself stays, and the neighbours follow it.
+    let first = work.model().topology().bodies.ids().next().unwrap();
+    let mut own = Request { fillings: vec![(first, Filling::Tets)], ..request(Order::Second) };
+    let filled = fill(work.model(), &mut own).unwrap();
+    assert_eq!((filled.len(), hexes(&filled)), (2, vec![false, true]), "{:?}", filled);
+    assert_eq!(own.filling_of(first), Filling::Tets);
+    // A ball isn't a stack of layers.
+    let ball = Work::new(model_samples::whole_ball("ball", [0.0; 3], 1.0), Vec::new());
+    let filled = fill(ball.model(), &mut request(Order::Second)).unwrap();
+    assert!(!hexes(&filled)[0] && filled[0].why.contains("can't be swept: not-sweepable"), "{:?}", filled);
+    // Nor is it the planner's choice if there are too many.
+    let mut small = Request { limit: 10, ..request(Order::Second) };
+    assert_eq!(fill(work.model(), &mut small).unwrap_err().reason.0, "too-many-elements");
+}
+
+fn main() {
+    let shapes = shapes();
+    reasons();
+    shared_before();
+    let samples = samples();
+    fillings();
+    println!("planner: ok, {} shapes, {} models of bodies that touch", shapes, samples);
+}

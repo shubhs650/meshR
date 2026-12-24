@@ -47,6 +47,8 @@ pub enum Step {
     /// One face for two wherever solids touch, up to a tolerance
     Share { within: Option<f64>, selection: Option<Selection> },
     Unite { within: Option<f64>, selection: Option<Selection> },
+    /// Whatever the planner chooses for solids: beams and shells in place of some, and what joins all that touch
+    Auto { within: Option<f64>, selection: Option<Selection> },
     /// Holds two sides together that touch, each of them bodies or faces
     Tie { within: Option<f64>, sides: [Selection; 2] },
 }
@@ -116,6 +118,8 @@ pub struct Job {
     pub order: Order,
     pub cells: Cells,
     pub filling: Filling,
+    /// Whether the planner chooses what fills each solid that has nothing of its own
+    pub is_auto: bool,
     /// What single solids are filled with, each with its line
     pub fillings: Vec<(u32, Filling, Selection)>,
     /// Whether there is a shape for solids, for sheets and for wires. Without `elements` there is one for each.
@@ -416,8 +420,8 @@ impl Line<'_> {
 pub fn read(text: &str) -> Result<Job, Fault> {
     let mut job = Job {
         geometry: String::new(), unit: None, steps: Vec::new(), size: None, smallest: None, growth: None, turn: None, through: None, across: None,
-        sizes: Vec::new(), sections: Vec::new(), material: None, materials: Vec::new(), joints: Vec::new(), points: Vec::new(), roles: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads, filling: Filling::Tets, fillings: Vec::new(),
-        shaped: [true; 3], limit: LIMIT, outputs: Vec::new(),
+        sizes: Vec::new(), sections: Vec::new(), material: None, materials: Vec::new(), joints: Vec::new(), points: Vec::new(), roles: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads, filling: Filling::Tets, is_auto: false,
+        fillings: Vec::new(), shaped: [true; 3], limit: LIMIT, outputs: Vec::new(),
     };
     // Settings that may come once, with their lines
     let mut seen: Vec<(String, u32)> = Vec::new();
@@ -483,14 +487,22 @@ pub fn read(text: &str) -> Result<Job, Fault> {
             "through" => job.through = Some(line.number("a number of elements")?),
             "across" => job.across = Some(line.number("a number of elements")?),
             "elements" => {
-                let (order, cells, filling, shaped) = line.shapes()?;
+                let is_auto = line.has("auto");
+                let (order, cells, filling, shaped) = if is_auto {
+                    if !is_setting {
+                        return Err(line.wrong(String::from("`auto` is for all bodies that no other line has shapes for, and so it needs no selection")));
+                    }
+                    (if line.has("first-order") { Order::First } else { Order::Second }, Cells::MostlyQuads, Filling::Tets, [true; 3])
+                } else {
+                    line.shapes()?
+                };
                 match orders.iter().find(|other| other.0 != order) {
                     Some(other) => return Err(line.wrong(format!("all elements of a model have nodes in the middle of their sides, or none has, and line {} says the other", other.1))),
                     None => orders.push((order, number)),
                 }
                 job.order = order;
                 if is_setting {
-                    (job.cells, job.filling, job.shaped) = (cells, filling, shaped);
+                    (job.cells, job.filling, job.shaped, job.is_auto) = (cells, filling, shaped, is_auto);
                 } else if shaped != [true, false, false] {
                     return Err(line.wrong(String::from("only shapes for solids can be for some bodies alone: `tet4`, `tet10`, `hex8`, `hex20`, and wedges beside hexahedra")));
                 } else {
@@ -559,6 +571,7 @@ pub fn read(text: &str) -> Result<Job, Fault> {
                 });
             }
             "share" => step = Some(Step::Share { within: line.within()?, selection: line.bodies("share")? }),
+            "auto" => step = Some(Step::Auto { within: line.within()?, selection: line.bodies("auto")? }),
             "unite" => step = Some(Step::Unite { within: line.within()?, selection: line.bodies("unite")? }),
             "tie" => {
                 let within = line.within()?;

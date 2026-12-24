@@ -124,8 +124,9 @@ fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Stop> {
 }
 
 fn plan(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
-    let request = job::ready(job, prepared)?;
-    for way in pipeline::ways(prepared.model(), &request) {
+    let job::Ready { request, filled } = job::ready(job, prepared)?;
+    filled.iter().for_each(|own| println!("{}", own));
+    for way in pipeline::ways(prepared.model(), &request).into_iter().filter(|way| !filled.iter().any(|own| own.body == way.body)) {
         println!("body {}: {}", way.body.number(), way.what.unwrap_or_else(|fault| format!("can't be swept: {}", fault)));
     }
     let plan = pipeline::plan(prepared.model(), &request)?;
@@ -175,7 +176,9 @@ fn offering(job: &Job, geometry: &[u8], what: impl FnOnce() -> Result<(), Stop>)
 }
 
 fn mesh(path: &str, job: &Job, prepared: &Prepared) -> Result<(), Stop> {
-    let checked = job::mesh(job, prepared).map_err(Stop::Trouble)?;
+    let (checked, filled, changed) = job::mesh_and_tell(job, prepared).map_err(Stop::Trouble)?;
+    filled.iter().for_each(|own| println!("{}", own));
+    changed.iter().for_each(|own| println!("another choice for {}", own));
     let made = &checked.made;
     println!("volume of the geometry {:?} {}^3", prepared.work.volume(), prepared.unit);
     println!("{:.3} of the elements that were expected", made.mesh.element_count() as f64 / made.estimate);

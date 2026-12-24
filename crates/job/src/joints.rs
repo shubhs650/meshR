@@ -43,7 +43,7 @@ fn ends_of(prepared: &Prepared, request: &Request, line: u32, joint: &Joint) -> 
 
 /// Links and points, as lines of the job say
 pub fn give_joints(job: &Job, prepared: &Prepared, request: &mut Request) -> Result<(), Fault> {
-    for (line, joint) in &job.joints {
+    for (line, joint) in job.joints.iter().chain(&prepared.joints) {
         let all = ends_of(prepared, request, *line, joint)?;
         if all.is_empty() {
             let detail = format!("line {} of the job: no free edge of a shell and no free end of a beam rests on a face there. A distance after `within` closes gaps", line);
@@ -163,11 +163,11 @@ fn joined_by_others(prepared: &Prepared, request: &Request) -> Option<String> {
 
 /// A line for each link of the job, and one if bodies that touched are joined only by others
 pub fn joints(job: &Job, prepared: &Prepared) -> Result<Vec<String>, Fault> {
-    if job.size.is_none() || job.joints.is_empty() && prepared.work.touched().is_empty() {
+    if job.size.is_none() || job.joints.is_empty() && prepared.joints.is_empty() && prepared.work.touched().is_empty() {
         return Ok(Vec::new());
     }
     let request = request(job, prepared)?;
-    let lines: Result<Vec<String>, Fault> = job.joints.iter().map(|(line, joint)| {
+    let lines: Result<Vec<String>, Fault> = job.joints.iter().chain(&prepared.joints).map(|(line, joint)| {
         let all = ends_of(prepared, &request, *line, joint)?;
         let faces: BTreeSet<usize> = all.iter().flat_map(|end| end.faces.iter().copied()).collect();
         let edges = all.iter().filter(|end| matches!(end.end, Subject::Edge(_))).count();

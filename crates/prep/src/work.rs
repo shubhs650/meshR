@@ -73,6 +73,8 @@ pub(crate) struct State {
     pub edges: BTreeMap<usize, Section>,
     pub ties: Vec<Tied>,
     pub touched: Vec<Touched>,
+    /// For each body, those from which it came since `follow_bodies`
+    pub followed: Vec<Vec<usize>>,
 }
 
 /// A model, its groups and all steps so far
@@ -240,7 +242,9 @@ fn edited<T: Clone>(draft: Draft, items: &[T], is_careful: bool, edit: &mut dyn 
 impl Work {
     /// `open` are the faults of solids that aren't closed, as an importer finds them.
     pub fn new(model: Model, open: Vec<Fault>) -> Work {
-        Work { now: State { model, groups: Vec::new(), open, faces: BTreeMap::new(), edges: BTreeMap::new(), ties: Vec::new(), touched: Vec::new() }, before: Vec::new(), changes: Vec::new() }
+        let followed = (0..model.topology().bodies.len()).map(|body| vec![body]).collect();
+        let now = State { model, groups: Vec::new(), open, faces: BTreeMap::new(), edges: BTreeMap::new(), ties: Vec::new(), touched: Vec::new(), followed };
+        Work { now, before: Vec::new(), changes: Vec::new() }
     }
 
     pub fn model(&self) -> &Model {
@@ -331,6 +335,16 @@ impl Work {
         self.now.touched.extend(touching);
     }
 
+    /// From now on, `followed` says from which of the present bodies each one came.
+    pub fn follow_bodies(&mut self) {
+        self.now.followed = (0..self.now.model.topology().bodies.len()).map(|body| vec![body]).collect();
+    }
+
+    /// For each body the numbers of those from which it came, as they were when `follow_bodies` was called, or in the file
+    pub fn followed(&self) -> &[Vec<usize>] {
+        &self.now.followed
+    }
+
     /// Bodies that touched when both were solids
     pub fn touched(&self) -> &[Touched] {
         &self.now.touched
@@ -340,6 +354,14 @@ impl Work {
         self.before.push(std::mem::replace(&mut self.now, state));
         self.changes.push(change);
         &self.changes[self.changes.len() - 1]
+    }
+
+    /// Those that `followed` has for some present bodies together
+    pub(crate) fn first_of(&self, bodies: &[usize]) -> Vec<usize> {
+        let mut first: Vec<usize> = bodies.iter().flat_map(|&body| self.now.followed[body].iter().copied()).collect();
+        first.sort_unstable();
+        first.dedup();
+        first
     }
 
     pub(crate) fn state(&self) -> &State {
@@ -463,7 +485,8 @@ impl Work {
         let ([volume, area], [new_volume, new_area]) = (self.sums(), sums(&model, &BTreeMap::new(), &BTreeMap::new()));
         let change =
             Change { what: String::from(what), volume: [volume, new_volume], area: [area, new_area], deviation, joined, removed, added };
-        Ok((State { model, groups, open: finished.open, faces: BTreeMap::new(), edges: BTreeMap::new(), ties, touched: Vec::new() }, change))
+        let followed = finished.origins.bodies.iter().map(|from| self.first_of(from)).collect();
+        Ok((State { model, groups, open: finished.open, faces: BTreeMap::new(), edges: BTreeMap::new(), ties, touched: Vec::new(), followed }, change))
     }
 }
 

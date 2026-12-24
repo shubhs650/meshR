@@ -71,5 +71,6 @@ edges and vertices, and ties and links join them.
 
 ## Sources
 
-- S. J. Owen, S. A. Canann, S. Saigal, *Pyramid elements for maintaining tetrahedra to hexahedra conformability*, Trends in Unstructured Mesh Generation, ASME AMD 220, 1997, pages 123 to 129.
+- S. J. Owen, S. A. Canann, S. Saigal, *Pyramid elements for maintaining tetrahedra to hexahedra conformability*, Trends in Unstructured Mesh Generation, ASME AMD 220, 1997, pages 123 to 129,
+  [record](https://researchwith.njit.edu/en/publications/pyramid-elements-for-maintaining-tetrahedra-to-hexahedra-conforma/), looked up on 2026-12-24.
   The operation and its name are from there. The choice of the place and the argument above are ours.

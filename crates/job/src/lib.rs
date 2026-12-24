@@ -2,6 +2,7 @@
 //!
 //! Nothing here opens a file. `programs/meshr.rs` does that, and passes on the text.
 
+mod auto;
 mod hints;
 mod joints;
 mod list;
@@ -23,7 +24,9 @@ use geom_api::vector::distance;
 use geom_model::Model;
 use geom_shape::{Basic, Place, Surface};
 use mesh_core::{Entity, Group};
+use mesh_tet::TOO_MANY;
 use pipeline::{Request, Tied};
+use planner::Filled;
 use prep::Work;
 use section::Section;
 use survey::Wishes;
@@ -50,6 +53,8 @@ pub struct Prepared {
     /// What the reader of the file changed or left out
     pub notes: Vec<Fault>,
     pub done: Vec<Done>,
+    /// What `auto` links, beside the job's own lines
+    pub joints: Vec<(u32, Joint)>,
 }
 
 impl Prepared {
@@ -63,7 +68,7 @@ pub fn load(geometry: &[u8], unit: Option<(&str, f64)>) -> Result<Prepared, Faul
     let import = geom_source::read_open(geometry, unit)?;
     let work = Work::new(import.model, import.open);
     let (unit, metres, uncertainty, notes) = (import.unit, import.metres, import.uncertainty, import.notes);
-    Ok(Prepared { work, unit, metres, uncertainty, notes, done: Vec::new() })
+    Ok(Prepared { work, unit, metres, uncertainty, notes, done: Vec::new(), joints: Vec::new() })
 }
 
 fn faults<T>(failed: Vec<(T, Fault)>) -> Vec<Fault> {
@@ -191,6 +196,7 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
             assembly::unite(work, &bodies, within.unwrap_or_else(|| assembly::tolerance_of(work.model())))?;
             Vec::new()
         }
+        Step::Auto { .. } => return Err(Fault::new(BAD_REQUEST, Subject::Request, String::from("`auto` stands for other steps"))),
         Step::Tie { within, sides } => {
             let side = |selection: &Selection| -> Result<Side, Fault> {
                 let found = select(work.model(), work.groups(), selection)?.into_iter().map(|number| number as usize).collect();
@@ -209,8 +215,11 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
 pub fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Fault> {
     let mut prepared = load(geometry, job.unit.as_ref().map(|unit| (unit.0.as_str(), unit.1)))?;
     for (line, step) in &job.steps {
-        let (what, left) = act(&mut prepared.work, step, job.size).map_err(|fault| Fault { detail: format!("line {} of the job: {}", line, fault.detail), ..fault })?;
-        prepared.done.push(Done { line: *line, what, left });
+        let done = match step {
+            Step::Auto { within, selection } => auto::choose(&mut prepared, *line, *within, selection.as_ref()),
+            _ => act(&mut prepared.work, step, job.size).map(|(what, left)| vec![Done { line: *line, what, left }]),
+        };
+        prepared.done.extend(done.map_err(|fault| Fault { detail: format!("line {} of the job: {}", line, fault.detail), ..fault })?);
     }
     Ok(prepared)
 }
@@ -260,13 +269,21 @@ pub fn request(job: &Job, prepared: &Prepared) -> Result<Request, Fault> {
     Ok(request)
 }
 
-/// The same, once nothing touches of which one doesn't know whether it is joined
-pub fn ready(job: &Job, prepared: &Prepared) -> Result<Request, Fault> {
+/// What to ask of the pipeline
+pub struct Ready {
+    pub request: Request,
+    /// What the planner chose to fill solids with, if the job leaves that to it
+    pub filled: Vec<Filled>,
+}
+
+/// The same, once nothing touches of which one doesn't know whether it is joined, with the planner's choices
+pub fn ready(job: &Job, prepared: &Prepared) -> Result<Ready, Fault> {
     assembly::check_joined(&prepared.work)?;
-    let request = request(job, prepared)?;
+    let mut request = request(job, prepared)?;
     joints::check_ends(prepared, &request)?;
     joints::check_touched(prepared, &request)?;
-    Ok(request)
+    let filled = if job.is_auto { planner::fill(prepared.model(), &mut request)? } else { Vec::new() };
+    Ok(Ready { request, filled })
 }
 
 /// Whether `elements` has a shape for every body. Another one in its place would be a surprise.
@@ -357,8 +374,28 @@ fn set<T: PartialEq>(sizes: &mut Vec<(T, f64)>, entity: T, size: f64) {
 
 /// Meshes the prepared model. Only what the checker accepts comes back.
 pub fn mesh(job: &Job, prepared: &Prepared) -> Result<Checked, Trouble> {
-    let request = ready(job, prepared).map_err(Trouble::Fault)?;
-    mesh_checked(prepared.model(), &request).map_err(|trouble| explained(prepared.model(), trouble))
+    mesh_and_tell(job, prepared).map(|made| made.0)
+}
+
+/// The same, with what the planner chose to fill solids with, and those of its choices that had to change because the first one couldn't be meshed
+pub fn mesh_and_tell(job: &Job, prepared: &Prepared) -> Result<(Checked, Vec<Filled>, Vec<Filled>), Trouble> {
+    let model = prepared.model();
+    let Ready { mut request, mut filled } = ready(job, prepared).map_err(Trouble::Fault)?;
+    let first = filled.clone();
+    loop {
+        let trouble = match mesh_checked(model, &request) {
+            Ok(checked) => {
+                let changed = filled.into_iter().filter(|own| !first.contains(own)).collect();
+                return Ok((checked, first, changed));
+            }
+            Err(trouble) => explained(model, trouble),
+        };
+        let subject = if let Trouble::Fault(fault) = &trouble { Some(&fault.subject) } else { None };
+        let is_too_much = matches!(&trouble, Trouble::Fault(fault) if fault.reason == TOO_MANY);
+        if is_too_much || !planner::fill_otherwise(model, &mut request, &mut filled, subject, &trouble.to_string()) {
+            return Err(trouble);
+        }
+    }
 }
 
 /// The mesh as a VTK file

@@ -18,16 +18,16 @@ actual graph.
 | 2 | `virtual_topo`, `prep` | Merge and split faces and edges; diagnosis, repair, removal of features, and groups, in steps that can be undone | built |
 | 2 | `idealise` | Thin solids become sheets by the middles of their walls, and members become lines, with their sections | built |
 | 2 | `partition` | Cuts solids along planes, cylinders and faces, and looks for cuts after which each piece can be swept | built |
-| 2 | `assembly` | Bodies that touch | phase 5 |
+| 2 | `assembly` | Finds bodies that touch, lets them share faces, ties them or makes one solid of them, and finds what ends of shells and beams rest on | built |
 | 3 | `size_field`, `survey` | The size at any point; and which sizes a model needs, from its curvature, walls and gaps | built, without directions |
 | 4 | `mesh_core`, `skin` | Mixed mesh, adjacency, tags, node order; and the triangles that surface meshing hands to volume meshing | built |
 | 5 | `mesh_line`, `mesh_surface`, `mesh_tet` | Generators of edges, triangles, quadrilaterals and tetrahedra | built |
 | 5 | `mesh_hex` | Finds the way in which a body can be swept, and fills it with hexahedra and wedges in layers | built |
-| 5 | `mesh_mixed` | Several families in one model | phase 5 |
+| 5 | `mesh_mixed` | Joins the meshes of several bodies, opens pyramids between hexahedra and tetrahedra, and links shells and beams to what they rest on | built |
 | 6 | `optimise`, `high_order` | Quality and curved elements | built for tetrahedra, shells and beams |
 | 6 | `fit` | How far nodes are from the geometry | built |
-| 7 | `pipeline` | One call from a model to a mesh, with an estimate before any meshing | tetrahedra, hexahedra and wedges, or shells and beams |
-| 7 | `planner` | Chooses a method for each body and records why | phase 5 |
+| 7 | `pipeline` | One call from a model to a mesh, with an estimate before any meshing | all families, alone or together |
+| 7 | `planner` | Chooses what stands for each body, what joins it and what fills it, and says why | built |
 | 8 | `io` | Writers | the native, Abaqus and VTK formats |
 | apart | `meshcheck`, with its proved part `tet_rules` | Reads the written files and judges them | all shapes of both orders, pyramids of first order, and what ties, links and springs hold together |
 | 8 | `checked` | Mesh, write, check, and mend what the checker names. The only crate that hands the engine's files to the checker | built |
@@ -57,6 +57,15 @@ What the checker can't know, since no file holds the geometry, `fit` checks befo
 For hexahedra the steps may end with `cut`, and the plan says of each body from which faces to which it is swept, or what is in the way. `partition` doesn't know
 what a sweep is: whoever calls it gives a judge that says how good a piece is, and `pipeline::strain` is that judge. So a layer below never asks one above.
 Where hexahedra are refused, `job` tries on copies what else would work and prints it as a hint. It never changes over by itself.
+
+## Several bodies
+
+Two solids that touch are two bodies with a face each at one place, and a mesh of that has a crack that nobody sees in a picture. So a job is refused until something says how
+they are joined: `share` makes one face of both, `unite` one solid, `tie` keeps both faces and states a constraint, and `link` holds ends of shells and beams. The
+geometry says how many parts all of that leaves, and the checker counts them in the mesh.
+
+Bodies that share faces are meshed in one go, hexahedra first, since a sweep can't take over any given net and tetrahedra can. What is only tied or linked is meshed by itself and
+joined afterwards. `auto` in a job lets `planner` choose. It gives lines of a job and nothing else, so nothing happens that a user couldn't have asked for.
 
 ## Coordinates
 

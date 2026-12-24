@@ -30,7 +30,9 @@ corners only. Second-order pyramids are `not-supported`: there is no common one.
 4. **Facets on opposite sides of a tie may meet**, since two meshes of one round face do. Facets beside a tie, with a corner on it, have to be apart
    from a quarter of their size on: they are cut back from the tie and compared again. All other pairs have to be apart as ever.
 5. **Nothing of one part is inside the other.** Rule 4 leaves the tied faces out, so a node of the second side that is further than the tolerance from the first one
-   has to be outside of all other parts. That is counted by how often the boundary turns around it (`overlapping-elements`).
+   has to be outside of all other parts. That is counted by how often the boundary turns around it (`overlapping-elements`). A part may be tied all around, as a plug
+   in a hole. Then a place between the nodes of a facet does, and if all facets are tied, one in the material behind them that is further from them than twice the loosest tie.
+   If there is none either, as in a plate thinner than that, nothing is known and the mesh is refused (`cover-not-shown`).
 
 The second side may be larger than the first, as a shell is than the pad on it. How far the first side covers the second isn't judged, but the largest distance is reported.
 
@@ -41,6 +43,8 @@ A link has one node that holds others. The holding node belongs to a shell, a be
 - What is held is in an element, once, and by one thing. What holds isn't held (`bad-link`, `held-twice`).
 - The held nodes can't turn against the one that holds them: they aren't on one line, unless a shell's node holds them, since the shell's edge doesn't turn alone
   (`loose-link`).
+- A side of a shell doesn't turn around itself: what its nodes and those of the next sides hold isn't all on one line along it, up to a quarter of the shell's thickness
+  (`loose-link`). A wall that holds a single row of a solid's nodes would stand on a hinge.
 - **Shells and beams share no nodes with solids** (`hinge`). A solid's nodes don't turn, so the beam would swing there, and solvers don't say so.
 - Shells and beams touch no solid, but for elements at a joint, and those only in the first quarter of their length (`solid-pierced`). A node is at a joint if it holds something, or if
   a node on the same free side of a shell element does: where a shell's elements are smaller than the solid's, some have nothing left to hold. Everything thin is outside of the solids
