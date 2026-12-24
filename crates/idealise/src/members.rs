@@ -6,7 +6,7 @@ use fault::{Fault, NOT_SUPPORTED, Subject};
 use geom_api::Geometry;
 use geom_api::vector::{Vector, add, cross, dot, length, scale, sub, unit};
 use geom_model::{Draft, Model};
-use geom_shape::{Basic, Curve, Kind};
+use geom_shape::{Basic, Curve, Kind, Surface};
 use section::Profile;
 use virtual_topo::Region;
 
@@ -18,6 +18,28 @@ const PARALLEL: f64 = 1e-4;
 
 /// Everything that isn't along the member is within this many widths of its ends.
 const AT_ENDS: f64 = 2.0;
+
+/// A face is at the end of a member if this is less than the cosine between its normal and the member.
+const ACROSS: f64 = 0.2;
+
+/// Where a line meets a surface close to `t`, and the cosine between it and the normal there, by steps to the plane at the nearest place
+fn meets(surface: &Surface, start: Vector, way: Vector, mut t: f64) -> Option<(f64, f64)> {
+    for _ in 0..50 {
+        let at = add(start, scale(way, t));
+        let on = surface.project(at);
+        let normal = surface.at(on.uv).normal;
+        let slope = dot(way, normal);
+        if slope.abs() < ACROSS {
+            return None;
+        }
+        let step = dot(sub(on.point, at), normal) / slope;
+        t += step;
+        if step.abs() <= 1e-12 * (t.abs() + length(at)) {
+            return Some((t, slope));
+        }
+    }
+    None
+}
 
 /// A straight member
 #[derive(Clone, Debug)]
@@ -74,7 +96,7 @@ fn directions(draft: &Draft, faces: &[(usize, bool)]) -> Vec<Vector> {
         }
     };
     for &(face, _) in faces {
-        if let geom_shape::Surface::Basic(Basic { place, kind: Kind::Cylinder { .. } }) = &draft.faces[face].surface {
+        if let Surface::Basic(Basic { place, kind: Kind::Cylinder { .. } }) = &draft.faces[face].surface {
             put(place.z);
         }
         for &(edge, _) in draft.faces[face].loops.iter().flatten() {
@@ -115,9 +137,9 @@ fn cut(draft: &Draft, faces: &[(usize, bool)], [x, y, z]: [Vector; 3]) -> Result
         let no = |detail: &str| Err((face, format!("{} {}", shape.name, detail)));
         let round = match &shape.surface {
             // Its edges tell whether it is parallel.
-            geom_shape::Surface::Basic(Basic { kind: Kind::Plane, .. }) => None,
-            geom_shape::Surface::Basic(Basic { place, kind: Kind::Cylinder { radius } }) if length(cross(place.z, z)) < PARALLEL => Some((flat(place.origin), *radius)),
-            geom_shape::Surface::Basic(Basic { kind: Kind::Cylinder { .. }, .. }) => return no("crosses the middle and isn't parallel to the member"),
+            Surface::Basic(Basic { kind: Kind::Plane, .. }) => None,
+            Surface::Basic(Basic { place, kind: Kind::Cylinder { radius } }) if length(cross(place.z, z)) < PARALLEL => Some((flat(place.origin), *radius)),
+            Surface::Basic(Basic { kind: Kind::Cylinder { .. }, .. }) => return no("crosses the middle and isn't parallel to the member"),
             _ => return no("is neither flat nor round"),
         };
         sides.push(face);
@@ -249,20 +271,18 @@ pub fn member(model: &Model, draft: &Draft, body: usize, limits: &Limits) -> Res
         }
     }
 
-    // The line ends where it meets the largest flat face of each end, or else at the outermost point.
+    // The line ends where it meets the surface of the largest face of each end, or else at the outermost point.
     let ends = [(-1.0, 0.0), (1.0, long)].map(|(sign, outermost)| {
         let mut best: Option<(f64, f64)> = None;
         for &(face, is_outward) in faces.iter().filter(|(face, _)| !cut.sides.contains(face)) {
-            let geom_shape::Surface::Basic(Basic { place, kind: Kind::Plane }) = &draft.faces[face].surface else { continue };
-            let normal = scale(place.z, if is_outward { sign } else { -sign });
-            if dot(normal, z) < 0.2 {
+            let area = model.area(arena::Id::new(face)).value;
+            if best.is_some_and(|best| area <= best.0) {
                 continue;
             }
-            let t = dot(sub(place.origin, start), normal) / dot(z, normal);
-            let area = model.area(arena::Id::new(face)).value;
-            if (t - outermost).abs() <= AT_ENDS * wide && best.is_none_or(|best| area > best.0) {
-                best = Some((area, t));
-            }
+            let met = meets(&draft.faces[face].surface, start, z, outermost).filter(|&(t, slope)| {
+                (if is_outward { sign } else { -sign }) * slope >= ACROSS && (t - outermost).abs() <= AT_ENDS * wide
+            });
+            best = met.map(|(t, _)| (area, t)).or(best);
         }
         best.map_or(outermost, |best| best.1)
     });

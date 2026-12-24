@@ -18,7 +18,9 @@ whose edges have a profile, the direction of its first axis and an offset, and w
 - **What was left out.** The profile's area is compared with that of the outline with its arcs, and area times length with the solid's volume. More than a
   tenth is refused.
 
-The line of a member goes through the middle of the profile's area.
+The line of a member goes through the middle of the profile's area. It ends where it meets the surface of the largest face at each end, which goes on beyond that face: a pipe leg cut to a
+head ends on the head, although nothing of the pipe is in its middle. For curved surfaces that is found by steps to the plane at the nearest place. If no face there crosses the member, the
+line ends at the outermost point.
 
 ## 2. Where members meet
 

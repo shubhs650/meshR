@@ -2,7 +2,7 @@
 
 use exact::{Point, orient, six_volumes};
 
-use crate::apart::{Bezier, Search};
+use crate::apart::{Bezier, Measure, Search};
 use crate::around::Around;
 use crate::curved::{self, Middles};
 use crate::faces::{self, FACES, Owner};
@@ -242,13 +242,14 @@ fn check_surface<const N: usize>(
     file: &File, pieces: &[u32], piece_of: &[u32], scale: i64, middles: Option<&Middles>, halves: &dyn Fn(&Outline) -> Vec<([u32; 3], Bezier<2, N>)>,
 ) -> Result<(Vec<f64>, Option<(u32, f64)>), Refusals> {
     let unit = file.step / scale as f64;
+    let by = Measure::new();
     let mut areas = Vec::with_capacity(file.outlines.len());
     let mut all: Vec<Half<N>> = Vec::new();
     for outline in &file.outlines {
         let mut area = 0.0;
         for (k, (nodes, shape)) in halves(outline).into_iter().enumerate() {
             let number = outline.facet as usize + k;
-            area += shape.area();
+            area += shape.area(&by);
             if file.facets[number].is_outside() {
                 all.push(Half { nodes, shape, face: file.facets[number].face, piece: piece_of[number], is_front: file.facets[number].front.is_none() });
             }
@@ -388,7 +389,8 @@ fn is_closed<const N: usize>(all: &[&Half<N>]) -> bool {
 /// Whether a closed surface has the space that it encloses behind it. None if that is too close to tell.
 fn is_outer<const N: usize>(all: &[&Half<N>]) -> Option<bool> {
     let top = all[0].shape.last()[0];
-    let parts: Vec<f64> = all.iter().map(|half| half.shape.cone(top) * if half.is_front { 1.0 } else { -1.0 }).collect();
+    let by = Measure::new();
+    let parts: Vec<f64> = all.iter().map(|half| half.shape.cone(&by, top) * if half.is_front { 1.0 } else { -1.0 }).collect();
     let (sum, size) = (parts.iter().sum::<f64>(), parts.iter().map(|part| part.abs()).sum::<f64>());
     if sum.abs() > 1e-9 * size { Some(sum > 0.0) } else { None }
 }

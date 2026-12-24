@@ -2,7 +2,7 @@
 //!
 //! A direction is looked for in floating point. It counts only if exact integers agree.
 
-use crate::curved::gauss;
+use crate::curved::GAUSS;
 
 type Steps = [i64; 3];
 type Vector = [f64; 3];
@@ -65,13 +65,13 @@ impl<const T: usize, const N: usize> Bezier<T, N> {
 
     /// The area of the last one, in units of its control points. It has a root in it, which no rule integrates exactly: facets that bend like those
     /// of a good mesh are off by less than a hundred-thousandth, and nearly creased ones by more.
-    pub fn area(&self) -> f64 {
-        self.sum(&|_, normal| dot(normal, normal).sqrt())
+    pub fn area(&self, by: &Measure<N>) -> f64 {
+        self.sum(by, &|_, normal| dot(normal, normal).sqrt())
     }
 
     /// Six times the signed volume between the last one and a point
-    pub fn cone(&self, top: Steps) -> f64 {
-        2.0 * self.sum(&|at, normal| dot(along(at, -1.0, float(top)), normal))
+    pub fn cone(&self, by: &Measure<N>, top: Steps) -> f64 {
+        2.0 * self.sum(by, &|at, normal| dot(along(at, -1.0, float(top)), normal))
     }
 
     /// The point of the last one with these parts of its corners, and how it moves from the first corner's towards the second's and the
@@ -119,17 +119,42 @@ impl<const T: usize, const N: usize> Bezier<T, N> {
     }
 
     /// Adds a function of the place and the normal over the surface, where the normal is as long as the surface is large.
-    fn sum(&self, of: &dyn Fn(Vector, Vector) -> f64) -> f64 {
-        let rule = gauss::<8>();
-        let mut sum = 0.0;
-        for [s, one] in rule {
-            for [t, other] in rule {
-                let [at, u, v] = self.at([1.0 - s, s * (1.0 - t), s * t]);
+    fn sum(&self, by: &Measure<N>, of: &dyn Fn(Vector, Vector) -> f64) -> f64 {
+        let points = self.last().map(float);
+        by.places.iter().map(|(parts, weight)| {
+            let mut sums = [[0.0; 3]; 3];
+            for (point, part) in points.iter().zip(parts) {
+                for (sum, part) in sums.iter_mut().zip(part) {
+                    *sum = along(*sum, *part, *point);
+                }
+            }
+            weight * of(sums[0], cross(sums[1], sums[2]))
+        }).sum()
+    }
+}
+
+/// What a triangle's control points count at the places of a rule: in the place, and in the ways from the first corner towards the second and the third. It is the same for
+/// all triangles, and takes longer to find than one of them to measure.
+pub(crate) struct Measure<const N: usize> {
+    places: Vec<([[f64; 3]; N], f64)>,
+}
+
+impl<const N: usize> Measure<N> {
+    pub fn new() -> Measure<N> {
+        let mut parts = [[0.0; 3]; N];
+        let mut places = Vec::new();
+        for [s, one] in GAUSS {
+            for [t, other] in GAUSS {
+                for (k, part) in parts.iter_mut().enumerate() {
+                    let mut alone = Bezier { points: [[[0; 3]; N]] };
+                    alone.points[0][k][0] = 1;
+                    *part = alone.at([1.0 - s, s * (1.0 - t), s * t]).map(|at| at[0]);
+                }
                 // The rule covers a triangle of half a unit, and the surface's part is half of the normal's length there.
-                sum += one * other * s * of(at, cross(u, v));
+                places.push((parts, one * other * s));
             }
         }
-        sum
+        Measure { places }
     }
 }
 

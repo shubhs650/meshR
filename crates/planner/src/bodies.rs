@@ -32,6 +32,8 @@ pub struct Planned {
     pub has_ends: bool,
     /// What a user should know beside that
     pub notes: Vec<String>,
+    /// How many plans were tried until one worked out
+    pub tries: usize,
 }
 
 /// A plan that didn't work out: why, and the bodies that this is about
@@ -94,19 +96,19 @@ fn groups(bodies: &[usize], pairs: &[[usize; 2]]) -> Vec<Vec<usize>> {
     firsts.into_iter().map(|first| bodies.iter().copied().filter(|body| set[body] == first).collect()).collect()
 }
 
-/// Refuses beams and shells that hang together with nothing that they touch. Whether anything needs links comes back. How solids are joined to those that aren't
-/// the planner's is up to the steps that follow.
-fn check(work: &Work, chosen: &[usize]) -> Result<bool, Failed> {
+/// Refuses beams and shells that hang together with nothing that they touch, all of them at once. Whether anything needs links comes back. How solids are joined to those
+/// that aren't the planner's is up to the steps that follow.
+fn check(work: &Work, chosen: &[usize]) -> Result<bool, Vec<Failed>> {
     let model = work.model();
     let sections = Sections { of_face: &|face| work.section_of_face(face).cloned(), of_edge: &|edge| work.section_of_edge(edge).cloned() };
     let found = ends(&model.draft(), &sections, tolerance_of(model), None, &|_, _| true, &|_, _| true)
-        .map_err(|fault| Failed { bodies: owners(work, &fault.subject), fault })?;
-    if let Some(end) = found.iter().find(|end| end.is_flat) {
+        .map_err(|fault| vec![Failed { bodies: owners(work, &fault.subject), fault }])?;
+    let mut failed: Vec<Failed> = found.iter().filter(|end| end.is_flat).map(|end| {
         let fault = Fault::new(NOT_SUPPORTED, end.end.clone(), String::from("a wall goes on along another body here, and a link can't hold it")).at(end.at);
         // Either of both may be the planner's to change.
         let bodies = end.faces.iter().flat_map(|&face| owners(work, &Subject::Face(face as u32))).chain(owners(work, &fault.subject)).collect();
-        return Err(Failed { bodies, fault });
-    }
+        Failed { bodies, fault }
+    }).collect();
     let mut joined: Vec<[Entity; 2]> = Vec::new();
     for end in &found {
         let own = match end.end {
@@ -120,19 +122,20 @@ fn check(work: &Work, chosen: &[usize]) -> Result<bool, Failed> {
     let mut parts = Parts::new(model, 0, &joined);
     let body = |number: usize| Entity::Body(number as u32);
     let is_chosen = |body: usize| work.followed()[body].iter().any(|first| chosen.contains(first));
-    match work.touched().iter().find(|one| one.bodies.iter().any(|&body| is_chosen(body)) && !parts.are_one(body(one.bodies[0]), body(one.bodies[1]))) {
-        None => Ok(!found.is_empty()),
-        Some(one) => {
-            let names = one.bodies.map(|body| model.topology().bodies.items()[body].name.clone());
-            let detail = format!("nothing would join {} and {}, which touch side by side", names[0], names[1]);
-            let bodies = one.bodies.iter().flat_map(|&body| work.followed()[body].iter().copied()).collect();
-            Err(Failed { fault: Fault::new(TOUCHING_BODIES, Subject::Body(one.bodies[1] as u32), detail).at(one.at), bodies })
+    for one in work.touched().iter().filter(|one| one.bodies.iter().any(|&body| is_chosen(body))) {
+        if parts.are_one(body(one.bodies[0]), body(one.bodies[1])) {
+            continue;
         }
+        let names = one.bodies.map(|body| model.topology().bodies.items()[body].name.clone());
+        let detail = format!("nothing would join {} and {}, which touch side by side", names[0], names[1]);
+        let bodies = one.bodies.iter().flat_map(|&body| work.followed()[body].iter().copied()).collect();
+        failed.push(Failed { fault: Fault::new(TOUCHING_BODIES, Subject::Body(one.bodies[1] as u32), detail).at(one.at), bodies });
     }
+    if failed.is_empty() { Ok(!found.is_empty()) } else { Err(failed) }
 }
 
 /// Tries what follows from the choices, on a copy.
-fn attempt(work: &Work, choices: &[Choice], touching: &[[usize; 2]], tolerance: f64) -> Result<(Vec<Action>, bool, Vec<String>), Failed> {
+fn attempt(work: &Work, choices: &[Choice], touching: &[[usize; 2]], tolerance: f64) -> Result<(Vec<Action>, bool, Vec<String>), Vec<Failed>> {
     let mut work = work.clone();
     work.follow_bodies();
     let (mut actions, mut notes) = (Vec::new(), Vec::new());
@@ -143,7 +146,7 @@ fn attempt(work: &Work, choices: &[Choice], touching: &[[usize; 2]], tolerance: 
         actions.push(action);
         Ok(())
     };
-    let without = |fault: Fault| Failed { fault, bodies: Vec::new() };
+    let without = |fault: Fault| vec![Failed { fault, bodies: Vec::new() }];
 
     let found = contacts(&work.model().draft(), tolerance, &|both, faces| both.iter().all(|body| solids.contains(body)) && !work.is_tied(faces)).map_err(without)?;
     if !found.is_empty() {
@@ -186,7 +189,7 @@ fn attempt(work: &Work, choices: &[Choice], touching: &[[usize; 2]], tolerance: 
         let before = work.clone();
         done(&mut work, action).map_err(|fault| {
             let own: Vec<usize> = owners(&before, &fault.subject).into_iter().filter(|body| bodies.contains(body)).collect();
-            Failed { bodies: if own.is_empty() { bodies.clone() } else { own }, fault }
+            vec![Failed { bodies: if own.is_empty() { bodies.clone() } else { own }, fault }]
         })?;
     }
     let chosen: Vec<usize> = choices.iter().map(|choice| choice.body).collect();
@@ -213,16 +216,29 @@ pub fn plan_bodies(work: &Work, bodies: &[usize], tolerance: Option<f64>) -> Res
         Some([find(pair[0])?, find(pair[1])?])
     }).collect();
     let mut choices = choose(model, bodies, &shapes, &places, tolerance);
+    let mut tries = 0;
     loop {
-        let failed = match attempt(work, &choices, &pairs, tolerance) {
-            Ok((actions, has_ends, notes)) => return Ok(Planned { choices, actions, has_ends, notes }),
+        tries += 1;
+        let mut failed = match attempt(work, &choices, &pairs, tolerance) {
+            Ok((actions, has_ends, notes)) => return Ok(Planned { choices, actions, has_ends, notes, tries }),
             Err(failed) => failed,
         };
-        // Beams go before shells.
-        let concerned = (0..choices.len()).filter(|&one| failed.bodies.contains(&choices[one].body) && choices[one].method != Method::Solid);
-        let Some(one) = concerned.max_by_key(|&one| (choices[one].method, std::cmp::Reverse(one))) else { return Err(failed.fault) };
-        let before = choices[one].method;
-        let method = if before == Method::Beam { shapes[one].less_than_beam().0 } else { Method::Solid };
-        (choices[one].method, choices[one].why) = (method, format!("{} wouldn't do: {}", before, failed.fault));
+        // What failed for bodies that change now may work next time.
+        let mut changed: BTreeSet<usize> = BTreeSet::new();
+        for Failed { bodies, fault } in &failed {
+            if bodies.iter().any(|body| changed.contains(body)) {
+                continue;
+            }
+            // Beams go before shells.
+            let concerned = (0..choices.len()).filter(|&one| bodies.contains(&choices[one].body) && choices[one].method != Method::Solid);
+            let Some(one) = concerned.max_by_key(|&one| (choices[one].method, std::cmp::Reverse(one))) else { continue };
+            let before = choices[one].method;
+            let method = if before == Method::Beam { shapes[one].less_than_beam().0 } else { Method::Solid };
+            (choices[one].method, choices[one].why) = (method, format!("{} wouldn't do: {}", before, fault));
+            changed.insert(choices[one].body);
+        }
+        if changed.is_empty() {
+            return Err(failed.swap_remove(0).fault);
+        }
     }
 }

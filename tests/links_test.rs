@@ -13,7 +13,7 @@ use geom_api::vector::distance;
 use geom_model::Model;
 use geom_shape::Place;
 use mesh_core::{Entity, Mesh, Reach, Section};
-use model_samples::{Standing, X, boxed, flat, line, moved, standing, together, tube_beam, wall};
+use model_samples::{Standing, X, boxed, flat, holed, line, moved, standing, together, tube_beam, wall};
 use pipeline::{Cells, Filling, LINK_TOO_COARSE, Linked, Order, Request};
 
 /// The sections of all faces and edges, by the names of their bodies
@@ -188,6 +188,13 @@ fn others() {
     assert_eq!(all.len(), 1);
     assert_eq!(some(&|body, _| body == 1, &|body, face| body == 0 && face == floor), all);
     assert!(some(&|body, _| body == 0, &|_, _| true).is_empty() && some(&|_, _| true, &|_, face| face != floor).is_empty() && some(&|_, end| *end != all[0].end, &|_, _| true).is_empty());
+
+    // A pipe that is no wider than a hole, or partly over it, or over the block's rim, doesn't stand on the block.
+    for (at, radius, count) in [([1.0, 1.0], 0.29, 0), ([1.0, 1.0], 0.33, 1), ([1.04, 1.0], 0.33, 0), ([0.1, 1.0], 0.33, 1), ([-0.1, 1.0], 0.33, 0)] {
+        let model = together(&[holed("block", [2.0, 2.0, 1.0], [1.0, 1.0], 0.3), line("pipe", &[[at[0], at[1], 1.0], [at[0], at[1], 3.0]])]);
+        let ends = found(&model, &[("pipe", tube_beam(radius, X))], None).unwrap();
+        assert!(ends.len() == count && ends.iter().all(|end| end.away == 0.0), "a pipe of {} at {:?}: {:?}", radius, at, ends);
+    }
 
     // Three thin legs on one large element: nodes are left for one of them. That can't happen where the sizes at links are kept, so the ends are said to be flush.
     let floor = flat("floor", &[[0.0; 3], [2.0, 0.0, 0.0], [2.0, 2.0, 0.0], [0.0, 2.0, 0.0]]);

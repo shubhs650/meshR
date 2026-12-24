@@ -514,7 +514,7 @@ fn sizes(file: &File) -> Vec<(Kind, u32, f64)> {
     for line in &file.lines {
         let [p, q] = line.ends.map(|node| file.place(node));
         let middle = line.middle.map_or([0, 1, 2].map(|k| (p[k] + q[k]) / 2.0), |middle| file.place(middle));
-        let length: f64 = curved::gauss::<8>()
+        let length: f64 = curved::GAUSS
             .iter()
             .map(|[t, weight]| {
                 // The derivative of the parabola through three points

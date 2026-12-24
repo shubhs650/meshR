@@ -135,3 +135,10 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 74. **Edges share a number of segments only if none gets more than twice what it needs.** The foot of a skirt has small elements where it is linked to its base ring, and gave them to every shell above.
 75. **Two shells that go on into each other aren't linked.** Nodes on a line hold no moment. `unite` before `idealise` is the way, and the refusal says so.
 76. **Supports in our CalculiX tests are springs under short stiff beams.** Its printed reactions are up to 7% wrong at beams, and springs right at a shell's nodes 27%.
+77. **Which half of an ellipse a file means is read from its own drawing of the edges**, if the edges themselves don't tell. A guess would turn a face around, and with it the inside and outside.
+78. **A member's line ends on the surface that its end was cut to**, flat or curved. The outermost point of a pipe on a head is beside the head, by more than files are exact, so nothing would rest
+    on it.
+79. **A pipe around a hole is an end if all of its wall rests on something.** With a part of it there is no telling what holds it.
+80. **The planner gives up all bodies that can't be joined at once.** One by one, an exchanger with 19 tubes took 50 s to plan and lost its beams.
+81. **The checker measures with a table of 64 places.** Finding what the control points count there took longer than measuring a facet. The numbers of the rule are constants now and tests compare
+    areas and volumes with known ones.

@@ -12,6 +12,9 @@ one. Crates `assembly` (`ends.rs`) and `mesh_mixed` (`links.rs`).
 - Half of the wall more, for a sheet. What stood on the wall ends at its outside, and the sheet is in the middle of it.
 - What the user says, if anything.
 
+**A pipe may stand around a hole**, as a tube does at a tube sheet and a branch at its opening. Then its middle is on nothing. It counts as an end if all of its outline, 5% inside, is on faces. If
+only a part is, it is no end: a tube that just fits into the hole passes through.
+
 An edge is looked at in 9 places, and each has to be on the faces within their outlines. If only some are, that is `touch-unclear`, since one can't know what is meant.
 
 **A wall stands on a face** if their normals are at least 30 degrees apart. If not, it goes on along the face or lies on it, as two courses of a shell do that were made into sheets one by one.

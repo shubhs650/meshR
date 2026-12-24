@@ -2,7 +2,7 @@
 
 use exact::LIMIT;
 
-use crate::apart::{Bezier, Search};
+use crate::apart::{Bezier, Measure, Search};
 use crate::bricks;
 use crate::file::File;
 use crate::quality::Extreme;
@@ -239,28 +239,22 @@ pub(crate) fn check_boundary(file: &File, middles: &Middles) -> Result<(), Refus
     found.finish()
 }
 
-/// Nodes and weights of Gauss's rule on 0 to 1, by Newton's method on Legendre's polynomial
-pub(crate) fn gauss<const N: usize>() -> [[f64; 2]; N] {
-    let mut rule = [[0.0; 2]; N];
-    for (k, entry) in rule.iter_mut().enumerate() {
-        let mut x = (std::f64::consts::PI * (k as f64 + 0.75) / (N as f64 + 0.5)).cos();
-        let mut slope = 1.0;
-        for _ in 0..20 {
-            let (mut one, mut before) = (1.0, 0.0);
-            for degree in 1..=N {
-                let n = degree as f64;
-                (one, before) = (((2.0 * n - 1.0) * x * one - (n - 1.0) * before) / n, one);
-            }
-            slope = N as f64 * (x * one - before) / (x * x - 1.0);
-            x -= one / slope;
-        }
-        *entry = [(1.0 + x) / 2.0, 1.0 / ((1.0 - x * x) * slope * slope)];
-    }
-    rule
-}
+/// Nodes and weights of Gauss's rule with 8 points on 0 to 1. The nodes are where Legendre's polynomial of degree 8 is 0, by Newton's method, and `x` there has the weight
+/// `2 / ((1 - x^2) P'(x)^2)` on -1 to 1.
+pub(crate) const GAUSS: [[f64; 2]; 8] = [
+    [0.9801449282487682, 0.05061426814518809],
+    [0.8983332387068135, 0.11119051722668723],
+    [0.7627662049581645, 0.1568533229389437],
+    [0.591717321247825, 0.181341891689181],
+    [0.4082826787521751, 0.181341891689181],
+    [0.2372337950418355, 0.1568533229389437],
+    [0.10166676129318658, 0.11119051722668723],
+    [0.019855071751231856, 0.05061426814518809],
+];
 
 /// The area of each facet, in square steps
 pub(crate) fn areas(file: &File, middles: &Middles) -> Vec<f64> {
     // The control points are twice as large.
-    file.facets.iter().map(|flat| facet(file, middles, flat.nodes).area() / 4.0).collect()
+    let by = Measure::new();
+    file.facets.iter().map(|flat| facet(file, middles, flat.nodes).area(&by) / 4.0).collect()
 }

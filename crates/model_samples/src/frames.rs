@@ -5,10 +5,11 @@ use std::f64::consts::TAU;
 use geom_api::BodyKind;
 use geom_api::vector::{Vector, add, cross, dot, scale, sub, unit};
 use geom_model::Model;
-use geom_shape::{Curve, Path};
+use geom_shape::{Curve, Path, Surface};
 use section::Profile;
 
-use crate::{Maker, Step, X, Y, Z, cylinder, place, plane, reversed};
+use crate::vessels::exit;
+use crate::{Maker, Step, X, Y, Z, ball, cylinder, place, plane, reversed};
 
 type Point = [f64; 2];
 
@@ -260,6 +261,28 @@ impl FrameMaker {
         self.members.push(Expected { profile, axis: bar.axis, points: points.to_vec(), offset });
     }
 
+    /// A round bar or pipe that stands on a curved surface, and leads from there to a plane through `far`. The surface's normal looks at it. `cut` is where its line meets the surface.
+    fn stub(&mut self, surface: &Surface, far: Vector, cut: Vector, radii: &[f64]) {
+        let maker = &mut self.maker;
+        let name = format!("member {}", self.members.len());
+        let way = unit(sub(far, cut)).expect("it has a length");
+        let from = sub(cut, scale(way, 0.5));
+        let rings: Vec<[Step; 2]> = radii.iter().map(|&radius| [maker.junction(surface, from, way, radius), maker.circle(far, way, radius)]).collect();
+        let mut inwards: Vec<usize> = Vec::new();
+        for (k, (&radius, &ends)) in radii.iter().zip(&rings).enumerate() {
+            let side = maker.tube(&format!("{} around {}", name, radius), from, way, radius, ends, Vec::new());
+            if k > 0 {
+                inwards.push(side);
+            }
+        }
+        let loops = |end: usize| rings.iter().enumerate().map(|(k, ends)| if k == 0 { vec![ends[end]] } else { reversed(&[ends[end]]) }).collect();
+        inwards.push(maker.face(&format!("{} foot", name), surface.clone(), loops(0)));
+        maker.face(&format!("{} end", name), plane(far, way), loops(1));
+        maker.body(&name, BodyKind::Solid, &inwards);
+        let profile = if let [radius, inner] = radii { Profile::Pipe { radius: *radius, wall: radius - inner } } else { Profile::Circle { radius: radii[0] } };
+        self.members.push(Expected { profile, axis: if way[1].abs() < 0.9 { Y } else { X }, points: vec![cut, far], offset: [0.0; 3] });
+    }
+
     fn finish(self, name: &'static str) -> FrameSample {
         let model = self.maker.draft.finish().unwrap_or_else(|fault| panic!("{}: {}", name, fault)).model;
         FrameSample { name, model, members: self.members }
@@ -404,6 +427,15 @@ pub fn frames() -> Vec<FrameSample> {
     let line = [[0.0, 0.0, -0.5], [0.0, 0.0, 0.0], [0.0, 0.0, 2.0], [0.0, 0.0, 2.5]];
     frame.put(&rectangle(0.06, 0.06), Profile::Rectangle { width: 0.06, height: 0.06 }, &Bar::between([x, y, -0.5], [x, y, 2.5], X), &line, [x, y, 0.0]);
     all.push(frame.finish("post beside two beams"));
+
+    // Pipes and a bar on curved faces: across a shell, leaning against one, and beside the middle of a head. Their lines go on to the surface that these faces are part of, which
+    // is up to 0.0023 beyond the outermost place of a face.
+    let mut frame = FrameMaker::new();
+    let shell = cylinder(none, Z, 1.0);
+    frame.stub(&shell, [2.0, 0.0, -1.0], [1.0, 0.0, -1.0], &[0.05, 0.046]);
+    frame.stub(&shell, [2.0, 0.0, 1.5], [1.0, 0.0, 0.75], &[0.06, 0.05]);
+    frame.stub(&ball([0.0, 0.0, 5.0], Z, 1.0), [0.6, 0.0, 8.0], [0.6, 0.0, 5.8], &[0.05]);
+    all.push(frame.finish("on curved faces"));
 
     // Its web goes on where its flanges have ended.
     let mut maker = Maker::default();

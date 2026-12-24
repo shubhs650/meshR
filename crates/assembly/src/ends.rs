@@ -57,6 +57,30 @@ impl Print {
         (middle, self.around.iter().map(|&at| distance(at, middle)).fold(0.0, f64::max))
     }
 
+    /// The outline, a little inside
+    fn inside(&self) -> impl Iterator<Item = Vector> + '_ {
+        let middle = self.middle().0;
+        self.around.iter().map(move |&at| add(middle, scale(sub(at, middle), 1.0 - FLUSH)))
+    }
+
+    /// A pipe may stand around a hole. Then the middle of its end is on nothing, and all of its wall is on something: on what, and how far from it at most.
+    fn around_a_hole<'a>(&self, draft: &Draft, near: &[&'a Floor<'a>]) -> Vec<(f64, &'a Floor<'a>)> {
+        let mut found: Vec<(f64, &Floor)> = Vec::new();
+        for point in self.inside() {
+            let on = near.iter().filter_map(|&floor| {
+                let on = draft.faces[floor.face].surface.project(point);
+                (on.distance <= floor.reach && floor.region.has(on.uv)).then_some((on.distance, floor))
+            });
+            match on.min_by(|a, b| a.0.total_cmp(&b.0)) {
+                Some(under) => found.push(under),
+                None => return Vec::new(),
+            }
+        }
+        // Each face counts as far away as the worst place.
+        let away = found.iter().map(|under| under.0).fold(0.0, f64::max);
+        found.into_iter().map(|under| (away, under.1)).collect()
+    }
+
     /// Whether the end of a wall stands on a face here
     fn stands_on(&self, draft: &Draft, face: usize) -> bool {
         let [from, to] = self.around[..] else { return true };
@@ -180,7 +204,10 @@ pub fn ends(
         let mut faces: BTreeSet<usize> = BTreeSet::new();
         let (mut away, mut missing, mut there) = (0.0f64, None, None);
         for print in &prints {
-            let under: Vec<(f64, &Floor)> = near.iter().filter_map(|&floor| Some((floor.distance(draft, print.at, floor.reach)?, floor))).collect();
+            let mut under: Vec<(f64, &Floor)> = near.iter().filter_map(|&floor| Some((floor.distance(draft, print.at, floor.reach)?, floor))).collect();
+            if under.is_empty() && matches!(end, Subject::Vertex(_)) {
+                under = print.around_a_hole(draft, &near);
+            }
             match under.iter().map(|under| under.0).min_by(f64::total_cmp) {
                 Some(least) => {
                     there = there.or(Some(print.at));
@@ -199,8 +226,7 @@ pub fn ends(
         let mut covered: BTreeSet<usize> = BTreeSet::new();
         for print in prints.iter().filter(|print| !print.around.is_empty()) {
             let (middle, wide) = print.middle();
-            let inside = print.around.iter().map(|&at| add(middle, scale(sub(at, middle), 1.0 - FLUSH)));
-            for point in [middle].into_iter().chain(inside) {
+            for point in [middle].into_iter().chain(print.inside()) {
                 let under = near.iter().filter_map(|floor| {
                     let on = draft.faces[floor.face].surface.project(point);
                     (on.distance <= floor.reach + 0.5 * wide && floor.region.has(on.uv)).then_some((on.distance, floor.face))

@@ -130,6 +130,15 @@ fn reasons() {
     let plate = block("plate", [0.0; 3], [10.0, 10.0, 0.3]);
     has(why(&[plate.clone(), block("strip", [10.0, 0.0, 0.0], [40.0, 3.5, 0.3])], 1), &["body 1 strip: shells, since its end goes on into a wall of plate"]);
     has(why(&[plate, block("bar", [10.0, 0.0, 0.0], [4.0, 0.3, 0.3])], 1), &["body 1 bar: beams, since it is a straight member"]);
+    // Twelve bars that lie on a floor are given up at once, and then the floor. Each has its own reason.
+    let mut models = vec![block("floor", [-5.0, -5.0, -0.5], [10.0, 10.0, 0.5])];
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+    models.extend(names.iter().enumerate().map(|(k, name)| block(name, [-4.0, 0.7 * k as f64 - 4.5, 0.0], [8.0, 0.5, 0.5])));
+    let plan = planned(&models).unwrap_or_else(|fault| panic!("{}", fault));
+    assert!(plan.tries == 3 && plan.choices.iter().all(|choice| choice.method == Solid), "{} tries: {:?}", plan.tries, plan.choices);
+    for (choice, name) in plan.choices[1..].iter().zip(&names) {
+        has(choice.to_string(), &["since beams wouldn't do", &format!("nothing would join floor and {},", name)]);
+    }
     // What two solids can't both be, nothing joins.
     let fault = planned(&[block("one", [0.0; 3], [2.0; 3]), block("two", [0.5, 0.5, 1.0], [1.0; 3])]).unwrap_err();
     assert_eq!(fault.reason, BODIES_OVERLAP, "{}", fault);

@@ -8,7 +8,7 @@ use geom_model::Model;
 use geom_shape::Place;
 use mesh_core::{Profile, Section};
 
-use crate::{Maker, Side, X, Y, Z, alone, boxed, changed, together};
+use crate::{Maker, Side, X, Y, Z, alone, boxed, changed, holed, reversed, together};
 
 /// A model with ends, and what is known of them
 pub struct Standing {
@@ -112,6 +112,10 @@ pub fn standing() -> Vec<Standing> {
         vec![("beam", tube_beam(0.12, Z))], [2, 0, 2], 0.0, [6.0, 0.0, 2.0]);
     put("a leaning post", &[block.clone(), line("post", &[above(1.0), [1.5, 1.1, 2.0]])], vec![("post", tube_beam(0.12, Y))], [1, 0, 1], 0.0, [4.0, 0.0, 1.36f64.sqrt()]);
 
+    // Only its wall stands on something.
+    put("a pipe around a hole", &[holed("block", [2.0, 2.0, 1.0], [0.9, 1.1], 0.08), line("pipe", &[above(1.0), above(2.5)])], vec![("pipe", tube_beam(0.15, X))],
+        [1, 0, 1], 0.0, [4.0 - PI * 0.0064, 0.0, 1.5]);
+
     // What stands on a sheet ends at its wall's outside.
     let floor = flat("floor", &[[0.0; 3], [2.0, 0.0, 0.0], [2.0, 2.0, 0.0], [0.0, 2.0, 0.0]]);
     put("a post on a floor", &[floor.clone(), line("post", &[above(0.05), above(1.55)])], vec![("floor", wall(0.1)), ("post", tube_beam(0.15, X))], [1, 0, 1], 0.05, [0.0, 4.0, 1.5]);
@@ -119,6 +123,13 @@ pub fn standing() -> Vec<Standing> {
         [1, 0, 1], 0.05, [0.0, 4.0 + 1.1 * 0.75, 0.0]);
     put("a table", &[floor, line("a", &[[0.3, 0.3, -0.05], [0.3, 0.3, -1.0]]), line("b", &[[1.7, 0.4, -0.05], [1.7, 0.4, -1.0]]), line("c", &[[1.0, 1.7, -0.05], [1.0, 1.7, -1.0]])],
         vec![("floor", wall(0.1)), ("a", tube_beam(0.1, X)), ("b", tube_beam(0.1, X)), ("c", square_bar(0.15, X))], [3, 0, 1], 0.05, [0.0, 4.0, 3.0 * 0.95]);
+    let holed_floor = alone("floor", &|maker: &mut Maker| {
+        let hole = maker.circle(above(0.0), Z, 0.08);
+        maker.flat("floor", &[[0.0; 3], [2.0, 0.0, 0.0], [2.0, 2.0, 0.0], [0.0, 2.0, 0.0]], vec![reversed(&[hole])]);
+        maker.body("floor", BodyKind::Sheet, &[]);
+    });
+    put("a pipe around a hole in a floor", &[holed_floor, line("pipe", &[above(0.05), above(1.55)])], vec![("floor", wall(0.1)), ("pipe", tube_beam(0.15, X))],
+        [1, 0, 1], 0.05, [0.0, 4.0 - PI * 0.0064, 1.5]);
     put("a stub on a shell", &[can("shell", 1.0, [0.0, 2.0]), line("stub", &[[1.03, 0.0, 1.1], [1.8, 0.0, 1.1]])], vec![("shell", wall(0.06)), ("stub", tube_beam(0.15, Z))],
         [1, 0, 1], 0.03, [0.0, 4.0 * PI, 0.77]);
     let nozzle = alone("nozzle", &|maker: &mut Maker| {

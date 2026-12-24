@@ -1,7 +1,7 @@
 //! Triangles and quadrilaterals in space: where their normal points, how large they are and which flat triangles go through their nodes.
 //! `docs/algorithms/shell-check.md` has the method.
 
-use crate::curved::gauss;
+use crate::curved::GAUSS;
 use crate::file::{File, Flat};
 
 pub(crate) type Steps = [i64; 3];
@@ -130,9 +130,8 @@ impl Normal {
             return size(&[1.0]) / 2.0;
         }
         let mut total = 0.0;
-        let rule = gauss::<8>();
-        for [s, one] in rule {
-            for [t, other] in rule {
+        for [s, one] in GAUSS {
+            for [t, other] in GAUSS {
                 total += one * other * if self.is_triangle {
                     let [a, b, c] = [1.0 - s, s * (1.0 - t), s * t];
                     s * size(&[a * a, b * b, c * c, 2.0 * a * b, 2.0 * b * c, 2.0 * c * a])
