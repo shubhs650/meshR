@@ -1,5 +1,13 @@
 //! Models for tests of whatever changes them, built face by face, with or without gaps between the faces. Only tests use it.
 
+mod frames;
+mod sheets;
+mod thin;
+
+pub use frames::{Bar, Expected, FrameSample, Shape, frames, hollow, i_beam, other_solids, pipe, rectangle, round, strip};
+pub use sheets::{SheetSample, sheets};
+pub use thin::{ThinSample, thick_solids, thin_solids};
+
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use fault::Subject;
@@ -59,7 +67,7 @@ impl Maker {
         (self.seed >> 11) as f64 / (1u64 << 52) as f64 - 1.0
     }
 
-    fn vertex(&mut self, at: Vector) -> usize {
+    pub fn vertex(&mut self, at: Vector) -> usize {
         let near = 1e-9_f64.max(2.0 * self.gap);
         let first = if self.gap > 0.0 { self.own[1] } else { 0 };
         if let Some(found) = (first..self.draft.vertices.len()).find(|&vertex| distance(self.draft.vertices[vertex].point, at) < near) {
@@ -75,7 +83,7 @@ impl Maker {
         if self.gap > 0.0 { add(at, [0; 3].map(|_| self.gap * self.random() / 2.0)) } else { at }
     }
 
-    fn edge(&mut self, ends: [usize; 2], path: Path) -> Step {
+    pub fn edge(&mut self, ends: [usize; 2], path: Path) -> Step {
         let middle = |path: &Path| path.at((path.range().low + path.range().high) / 2.0).point;
         let first = if self.gap > 0.0 { self.own[0] } else { 0 };
         for (number, edge) in self.draft.edges.iter().enumerate().skip(first) {
@@ -193,7 +201,13 @@ impl Maker {
     pub fn body(&mut self, name: &str, kind: BodyKind, inwards: &[usize]) {
         let first = self.draft.bodies.iter().flat_map(|body| body.shells.iter().flatten()).map(|side| side.0 + 1).max().unwrap_or(0);
         let faces = (first..self.draft.faces.len()).map(|face| (face, !inwards.contains(&face))).collect();
-        self.draft.bodies.push(DraftBody { name: String::from(name), kind, shells: vec![faces], from: Vec::new() });
+        self.draft.bodies.push(DraftBody { name: String::from(name), kind, shells: vec![faces], edges: Vec::new(), from: Vec::new() });
+    }
+
+    /// Makes a wire of edges, which faces may have as well.
+    pub fn wire(&mut self, name: &str, edges: &[Step]) {
+        let edges = edges.iter().map(|step| step.0).collect();
+        self.draft.bodies.push(DraftBody { name: String::from(name), kind: BodyKind::Wire, shells: Vec::new(), edges, from: Vec::new() });
     }
 
     /// The six faces of a box, which are below, above, and then around it from the one at the lowest y

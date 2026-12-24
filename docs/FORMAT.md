@@ -1,6 +1,6 @@
 # Files
 
-## The native mesh file, version 3
+## The native mesh file, version 4
 
 Text in ASCII, except that names may be any UTF-8. It is what `meshcheck` reads, so it holds all that a check needs:
 the mesh, its tags, its surface, and what the geometry says of volumes and areas.
@@ -11,29 +11,35 @@ a writer has no choice in how it writes a number: integers have no leading zero 
 shortest text that reads back as the same `f64`, with an exponent, as in `1.5e0`.
 
 ```
-meshr-mesh 3
+meshr-mesh 4
 frame OX OY OZ STEP             node (i, j, k) is at (OX, OY, OZ) + STEP * (i, j, k); STEP is a power of two
 nodes COUNT
 I J K                           integers from -2^40 to 2^40
+materials COUNT
+NAME                            on a line of its own
 sections COUNT
-solid | shell THICKNESS OFFSET | plane-stress THICKNESS | plane-strain THICKNESS | axisymmetric
-      | beam DX DY DZ OY OZ PROFILE
+solid | shell THICKNESS OFFSET | plane-stress THICKNESS | plane-strain THICKNESS | axisymmetric | truss AREA
+      | beam DX DY DZ O1 O2 PROFILE COUNT SIZE...
 regions COUNT
-BODY KIND ENTITY MATERIAL SECTION      KIND is body, face, edge or vertex
+BODY KIND ENTITY MATERIAL SECTION      KIND is body for solids, face for shells and 2D elements, edge for beams
 elements SHAPE COUNT            once for each shape that the mesh has
 REGION NODE...                  in the order that crates/mesh_core/src/shape.rs defines
 facets COUNT
 FACE FRONT BACK CORNERS NODE... FRONT and BACK are bodies or `-`; the nodes turn counterclockwise seen from the front
 segments COUNT
-EDGE A B                        a side of facets that lies on a CAD edge, each once
+EDGE A B                        a side of facets or shells, or a beam, that lies on a CAD edge, each once; for shells and beams from A
+                                to B is along the edge
 points COUNT
 VERTEX NODE                     the node at a CAD vertex
+joints COUNT                    for shells, 2D elements and beams: what the geometry has at each edge that has segments
+EDGE COUNT (FACE +|-)...        the faces that meet there, and whether their elements run along the edge; a face that goes on behind
+                                the edge is there twice
 measures COUNT
 KIND ENTITY VALUE DIFFERENCE ALLOWANCE     a volume, area or length by the geometry, what the mesh should have more
                                 because its elements are flat, and how far it may be from the sum of both
 groups COUNT
 NAME                            on a line of its own
-COUNT KIND ENTITY...
+COUNT KIND ENTITY...            KIND may also be `back`: a face of shells from the side that its normal points away from
 end
 ```
 
@@ -42,7 +48,23 @@ The parts come in this order, and each is there even if it is empty, except for 
 A second-order mesh has facets and segments with corners only. Their middle nodes are those of the elements. Its elements follow the true surface,
 so its DIFFERENCE is 0.
 
-Version 1 had no DIFFERENCE, and version 2 had no segments and points. Nothing reads them any more.
+**A shell's** OFFSET is how far the surface of its nodes lies from the middle of the wall, along the normal, in thicknesses: 0.5 if the nodes are
+on the side that the normal points to.
+
+**A beam's** section has the axis 1 in the direction D, made square to the beam, and the axis 2 is the beam's direction times axis 1. O1 and O2
+are how far the middle of the section lies from the nodes, along these axes. Sizes by PROFILE:
+
+| Profile | Sizes |
+|---|---|
+| circle | radius |
+| pipe | outer radius, wall |
+| rectangle | width along axis 1, height along axis 2 |
+| box | width, height, wall |
+| i | height along axis 2, widths of the lower and the upper flange, their thicknesses, web |
+| path | an open strip such as an angle or a channel: the first point, and then for each wall its end and its thickness |
+
+Version 1 had no DIFFERENCE, version 2 no segments and points, and version 3 no materials, joints and sizes of beams. Nothing reads them any
+more.
 
 ## The job file, version 1
 
@@ -80,9 +102,23 @@ output vessel.vtk
 | `turn DEGREES` | how far a surface may turn along an edge, up to 60 | 30 |
 | `through N` | elements through a wall, or 0 to leave walls alone | 1 |
 | `across N` | elements across a gap between two loops of a face, or 0 | 1 |
-| `elements SHAPE` | `tet4` or `tet10`. The other shapes are `not-supported` until their phase | `tet10` |
+| `elements SHAPE...` | up to one shape for each kind of body, all with middle nodes or all without: `tet4` or `tet10` for solids, `tri3`, `tri6`, `quad4` or `quad8` for sheets, `line2` or `line3` for wires. Quadrilaterals leave some triangles where none fit; `quad8 only` refuses instead. The other shapes are `not-supported` until their phase | `tet10 quad8 line3` |
+| `material NAME` | the name of the material of all that no other line names one for | `MATERIAL` |
 | `limit N` | the most elements | 5000000 |
-| `output PATH` | a file to write, as often as there are files. The ending says what: `.inp`, `.vtk` or `.mesh`, the native one | nothing is written |
+| `output PATH [SOLVER]` | a file to write, as often as there are files. The ending says what: `.inp`, `.vtk` or `.mesh`, the native one. For `.inp`, SOLVER is `abaqus` or `calculix`, which differ in some shells and beams | nothing is written, and for Abaqus |
+
+**Sections** say what the faces of sheets and the edges of wires stand for. Each has to have one, from here or from `idealise`; what comes later
+counts. A body in a selection means its faces or edges.
+
+| Statement | Meaning |
+|---|---|
+| `shell T [offset X] SELECTION` | shells with the thickness T. The faces lie X thicknesses from the middle of the wall, along their normal: 0.5 if they are its outside, -0.5 if they are its inside |
+| `plane-stress T SELECTION` | elements in the plane z = 0 with the thickness T |
+| `plane-strain T SELECTION` | the same |
+| `axisymmetric SELECTION` | elements in the plane z = 0 that turn around the axis of y, with x as the radius |
+| `beam PROFILE SIZE... along X Y Z [offset A B] SELECTION` | beams whose first axis is the direction after `along`. The middle of the section is A and B from the edges along both axes. The profiles are `circle`, `pipe`, `rectangle`, `box` and `i`, with the sizes that the native file has below them. |
+| `truss AREA SELECTION` | bars that take no bending |
+| `material NAME SELECTION` | what the bodies, faces or edges are made of, by a name. Its values belong in the solver's input |
 
 **Steps** change the model, in their order. Each does all it says or as much as it reports, and never harms a group.
 
@@ -99,6 +135,10 @@ output vessel.vtk
 | `remove-chamfers WIDTH` | |
 | `remove-feature SELECTION` | the holes or bosses to which these faces belong, however large |
 | `remove-strips SELECTION` | these fillets or chamfers, all in one |
+| `idealise shells [taper T] [SELECTION]` | make sheets of thin solids, with thickness and offset. Walls may be thinner at one end by a part T of their thickness, or 0.1. Without a selection it means all solids |
+| `idealise beams [SELECTION]` | make wires of straight members, with profile, direction and offset, that share a point where they meet. All members of a frame have to come in one such step |
+
+After `idealise` no step but another `idealise` can follow, since changes would lose what it found.
 
 **Groups** give a name to entities, under which they are in the outputs. `group NAME SELECTION` adds to a group that is there already. A name
 starts with a letter and has up to 50 letters, digits, `_` and `-`. Capitals make no difference to a solver, so they can't tell two names apart.

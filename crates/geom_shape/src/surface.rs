@@ -6,6 +6,7 @@ use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, un
 use geom_api::{OnSurface, Range, SurfacePoint};
 
 use crate::basic::angle_of;
+use crate::crossing::speed;
 use crate::curve::{Path, Seen, refined, turn_between};
 use crate::spline::SplineSurface;
 use crate::{Basic, Curve, Kind, Place};
@@ -17,6 +18,7 @@ pub enum Surface {
     Turned(Box<Turned>),
     Swept(Box<Swept>),
     Free(Box<Free>),
+    Raised(Box<Raised>),
 }
 
 /// A cone, unrolled. Its tip is the origin of the parameters, v runs from it along the line at the angle `middle`, and the cut
@@ -44,6 +46,13 @@ pub struct Turned {
 pub struct Swept {
     direction: Vector,
     profile: Path,
+}
+
+/// Another surface, moved along its normal by a distance. It has the same parameters and the same normal.
+#[derive(Clone, Debug)]
+pub struct Raised {
+    base: Surface,
+    by: f64,
 }
 
 /// A B-spline surface
@@ -140,11 +149,11 @@ impl Turned {
         let (first, second) = (axes(on.first), axes(on.second));
         let [du, duu, duv] = [ahead(at), ahead(ahead(at)), ahead(first)].map(|way| place.direction(way));
         let (dv, dvv) = (place.direction(first), place.direction(second));
-        let normal = normal_at([du, dv], || {
-            // At a pole, that of a point beside it
+        let normal = normal_at([du, dv], |far| {
+            // At a pole, those of points beside it
             let range = self.profile.range();
             let middle = (range.low + range.high) / 2.0;
-            let beside = self.profile.at(v + if v < middle { 1e-6 } else { -1e-6 } * (range.high - range.low));
+            let beside = self.profile.at(v + if v < middle { far } else { -far } * (range.high - range.low));
             [ahead(turned(place.local(beside.point))), axes(beside.first)].map(|way| place.direction(way))
         });
         SurfacePoint { point: place.point(at), du, dv, duu, duv, dvv, normal }
@@ -184,16 +193,86 @@ impl Swept {
     }
 }
 
-/// `du × dv`, or that of a place nearby where one of them is almost 0
-fn normal_at([du, dv]: [Vector; 2], nearby: impl Fn() -> [Vector; 2]) -> Vector {
+impl Raised {
+    pub fn base(&self) -> &Surface {
+        &self.base
+    }
+
+    pub fn by(&self) -> f64 {
+        self.by
+    }
+
+    /// How the normal changes along u and v, by Weingarten's equations
+    fn turns(at: &SurfacePoint) -> [Vector; 2] {
+        let (e, f, g) = (dot(at.du, at.du), dot(at.du, at.dv), dot(at.dv, at.dv));
+        let [l, m, n] = [at.duu, at.duv, at.dvv].map(|bend| dot(bend, at.normal));
+        let size = e * g - f * f;
+        if !(size > 1e-18 * e * g) {
+            // At a pole, both ways lead along the surface, and one of them is 0.
+            return [scale(at.du, 0.0), scale(at.dv, if g > 0.0 { -n / g } else { 0.0 })];
+        }
+        let of = |a: f64, b: f64| add(scale(at.du, (f * b - g * a) / size), scale(at.dv, (f * a - e * b) / size));
+        [of(l, m), of(m, n)]
+    }
+
+    /// The first derivatives
+    fn ways(&self, uv: [f64; 2]) -> (SurfacePoint, [Vector; 2]) {
+        let at = self.base.at(uv);
+        let [turn_u, turn_v] = Raised::turns(&at);
+        let ways = [add(at.du, scale(turn_u, self.by)), add(at.dv, scale(turn_v, self.by))];
+        (at, ways)
+    }
+
+    fn project(&self, point: Vector) -> [f64; 2] {
+        let mut uv = self.base.project(point).uv;
+        // The distance hardly changes around the nearest point, so a search for the least one ends early. The way there being square to the
+        // surface tells more.
+        let ranges = self.base.range();
+        for _ in 0..2 {
+            let at = self.base.at(uv);
+            let gap = sub(point, at.point);
+            let step = speed(&at, gap, gap);
+            let next = [uv[0] + step[0], uv[1] + step[1]];
+            let is_small = (0..2).all(|k| step[k].abs() <= 1e-6 * if ranges[k].high.is_finite() && ranges[k].low.is_finite() { ranges[k].high - ranges[k].low } else { 1.0 });
+            if !(is_small && (0..2).all(|k| next[k] >= ranges[k].low && next[k] <= ranges[k].high)) {
+                break;
+            }
+            uv = next;
+        }
+        uv
+    }
+
+    fn at(&self, uv: [f64; 2]) -> SurfacePoint {
+        let (at, [du, dv]) = self.ways(uv);
+        // The second derivatives of the first ones, which need third ones of the base
+        let ranges = self.base.range();
+        let bends = [0, 1].map(|k| {
+            let Range { low, high, .. } = ranges[k];
+            let step = 1e-5 * if (high - low).is_finite() { high - low } else { 1.0 };
+            let there = |by: f64| {
+                let mut to = uv;
+                to[k] += by;
+                self.ways(to).1
+            };
+            let (before, after) = (there(-step), there(step));
+            [0, 1].map(|j| scale(sub(after[j], before[j]), 0.5 / step))
+        });
+        let duv = scale(add(bends[0][1], bends[1][0]), 0.5);
+        SurfacePoint { point: add(at.point, scale(at.normal, self.by)), du, dv, duu: bends[0][0], duv, dvv: bends[1][1], normal: at.normal }
+    }
+}
+
+/// `du × dv`. Where one of them is almost 0, it comes from two places at small parts of the range away, `nearby` one of which it asks for: as far
+/// as the normal changes between those, it changes before.
+fn normal_at([du, dv]: [Vector; 2], nearby: impl Fn(f64) -> [Vector; 2]) -> Vector {
     let normal = cross(du, dv);
     // Rounding leaves about this much of a zero.
     let is_good = |a: Vector, b: Vector| length(a) > 1e-9 * length(b);
     if is_good(normal, scale(du, length(du))) && is_good(normal, scale(dv, length(dv))) {
         return unit(normal).unwrap_or([0.0; 3]);
     }
-    let [du, dv] = nearby();
-    unit(cross(du, dv)).unwrap_or([0.0; 3])
+    let [near, far] = [1e-6, 2e-6].map(nearby).map(|[du, dv]| unit(cross(du, dv)).unwrap_or([0.0; 3]));
+    unit(sub(scale(near, 2.0), far)).unwrap_or(near)
 }
 
 /// How many of the samples that are nearer than those around them a search starts from
@@ -270,10 +349,10 @@ impl Free {
         let inside = self.within(uv);
         let [point, du, dv, duu, duv, dvv] = self.spline.at(inside);
         let point = add(point, add(scale(du, uv[0] - inside[0]), scale(dv, uv[1] - inside[1])));
-        let normal = normal_at([du, dv], || {
+        let normal = normal_at([du, dv], |far| {
             let beside = [0, 1].map(|k| {
                 let Range { low, high, .. } = self.range[k];
-                inside[k] + if inside[k] < (low + high) / 2.0 { 1e-6 } else { -1e-6 } * (high - low)
+                inside[k] + if inside[k] < (low + high) / 2.0 { far } else { -far } * (high - low)
             });
             let at = self.spline.at(beside);
             [at[1], at[2]]
@@ -465,6 +544,7 @@ impl Surface {
             Surface::Turned(turned) => turned.at(uv),
             Surface::Swept(swept) => swept.at(uv),
             Surface::Free(free) => free.at(uv),
+            Surface::Raised(raised) => raised.at(uv),
         }
     }
 
@@ -475,6 +555,7 @@ impl Surface {
             Surface::Fan(fan) => fan.project(point),
             Surface::Turned(turned) => turned.project(point),
             Surface::Swept(swept) => swept.project(point),
+            Surface::Raised(raised) => raised.project(point),
         };
         let at = self.at(uv).point;
         OnSurface { uv, point: at, distance: distance(at, point) }
@@ -492,6 +573,25 @@ impl Surface {
         self.project(point)
     }
 
+    /// This surface moved along its normal by a distance, as one of the same kind where there is one. A surface that bends more than that
+    /// folds, and nobody checks that here.
+    pub fn raised(&self, by: f64) -> Surface {
+        let basic = |basic: &Basic, kind: Kind| Surface::Basic(Basic { place: basic.place, kind });
+        match self {
+            Surface::Basic(of) => match of.kind {
+                Kind::Plane => Surface::Basic(Basic { place: of.place.moved([0.0, 0.0, by]), kind: Kind::Plane }),
+                Kind::Cylinder { radius } => basic(of, Kind::Cylinder { radius: radius + by }),
+                Kind::Cone { radius, slope } => basic(of, Kind::Cone { radius: radius + by * (1.0 + slope * slope).sqrt(), slope }),
+                Kind::Sphere { radius } => basic(of, Kind::Sphere { radius: radius + by }),
+                Kind::Torus { major, minor } => basic(of, Kind::Torus { major, minor: minor + by }),
+            },
+            Surface::Fan(fan) => Surface::Fan(Fan { tip: fan.tip - fan.cos.signum() * by / fan.sin, ..*fan }),
+            Surface::Raised(raised) if raised.by + by == 0.0 => raised.base.clone(),
+            Surface::Raised(raised) => Surface::Raised(Box::new(Raised { base: raised.base.clone(), by: raised.by + by })),
+            _ => Surface::Raised(Box::new(Raised { base: self.clone(), by })),
+        }
+    }
+
     /// Where the parameters run. Planes, cylinders, cones and swept surfaces never end, and a cone ends at its tip.
     pub fn range(&self) -> [Range; 2] {
         let turn = Range { low: 0.0, high: TAU, period: Some(TAU) };
@@ -501,6 +601,7 @@ impl Surface {
             Surface::Fan(_) => [free, free],
             Surface::Turned(turned) => [turn, turned.profile.range()],
             Surface::Swept(swept) => [swept.profile.range(), free],
+            Surface::Raised(raised) => raised.base.range(),
             Surface::Basic(basic) => match basic.kind {
                 Kind::Plane => [free, free],
                 Kind::Cylinder { .. } => [turn, free],
@@ -519,6 +620,7 @@ impl Surface {
             Surface::Free(free) => free.spline.breaks(),
             Surface::Turned(turned) => [Vec::new(), turned.profile.breaks()],
             Surface::Swept(swept) => [swept.profile.breaks(), Vec::new()],
+            Surface::Raised(raised) => raised.base.breaks(),
             _ => [Vec::new(), Vec::new()],
         }
     }

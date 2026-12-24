@@ -52,6 +52,8 @@ pub struct DraftBody {
     pub kind: BodyKind,
     /// For each shell its faces, and whether each one's normal points out
     pub shells: Vec<Vec<(usize, bool)>>,
+    /// The edges of a wire
+    pub edges: Vec<usize>,
     pub from: Vec<usize>,
 }
 
@@ -188,6 +190,13 @@ impl Draft {
         trace(surface, &|edge| &self.edges[edge].path, loops)
     }
 
+    /// The same with shorter steps where `is_far` says so of an edge between two parameters
+    pub fn fine_trace(&self, loops: &[Vec<(usize, bool)>], surface: &Surface, is_far: &dyn Fn(usize, [f64; 2]) -> bool) -> Trace {
+        let mut trace = self.trace(loops, surface);
+        trace.refine(surface, &|edge| &self.edges[edge].path, is_far);
+        trace
+    }
+
     /// The body that has a face, and whether the face's normal points out of it
     pub fn sides(&self, face: usize) -> Vec<(usize, bool)> {
         let of_body = |body: usize| self.bodies[body].shells.iter().flatten().filter(move |side| side.0 == face).map(move |side| (body, side.1));
@@ -238,7 +247,8 @@ impl Model {
                 topology.shells[*shell].faces.iter().map(|side| (side.face.index(), side.is_outward)).collect::<Vec<(usize, bool)>>()
             };
             draft.bodies.push(DraftBody {
-                name: entity.name.clone(), kind: entity.kind, shells: entity.shells.iter().map(faces).collect(), from: vec![body.index()],
+                name: entity.name.clone(), kind: entity.kind, shells: entity.shells.iter().map(faces).collect(),
+                edges: entity.edges.iter().map(|edge| edge.index()).collect(), from: vec![body.index()],
             });
         }
         draft

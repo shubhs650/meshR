@@ -38,9 +38,7 @@ def mesh(folder, name):
 
 def solve(folder, name, supports, pressures, output):
     """Runs CalculiX and returns the tables that it prints, each a list of rows"""
-    _, regions, _ = mesh(folder, name)
-    text = f"*INCLUDE, INPUT={name}.inp\n*MATERIAL, NAME=STEEL\n*ELASTIC\n{E}, {NU}\n"
-    text += "".join(f"*SOLID SECTION, ELSET={region}, MATERIAL=STEEL\n" for region in regions)
+    text = f"*MATERIAL, NAME=MATERIAL\n*ELASTIC\n{E}, {NU}\n*INCLUDE, INPUT={name}.inp\n"
     text += "*BOUNDARY\n" + "".join(f"{node}, {first}, {last}\n" for node, first, last in supports)
     text += "*STEP\n*STATIC\n*DSLOAD\n" + "".join(f"S_FACE_{face}, P, {pressure}\n" for face, pressure in pressures)
     text += output + "*END STEP\n"
@@ -199,4 +197,5 @@ def main():
     sys.exit(1 if failed else 0)
 
 
-main()
+if __name__ == "__main__":
+    main()

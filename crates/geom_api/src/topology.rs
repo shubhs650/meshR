@@ -7,6 +7,8 @@ use crate::vector::Vector;
 
 /// The faces of a solid's shell don't close.
 pub const OPEN_SHELL: Reason = Reason("open-shell");
+/// Two faces of a sheet have different ideas of which side is the front.
+pub const NORMALS_DISAGREE: Reason = Reason("normals-disagree");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BodyKind {
@@ -85,6 +87,15 @@ pub struct Topology {
 }
 
 impl Topology {
+    /// All bodies, faces, edges and vertices
+    pub fn subjects(&self) -> Vec<Subject> {
+        let mut all: Vec<Subject> = self.bodies.ids().map(|body| Subject::Body(body.number())).collect();
+        all.extend(self.faces.ids().map(|face| Subject::Face(face.number())));
+        all.extend(self.edges.ids().map(|edge| Subject::Edge(edge.number())));
+        all.extend(self.vertices.ids().map(|vertex| Subject::Vertex(vertex.number())));
+        all
+    }
+
     /// The bodies that a face bounds: the one that its normal points out of, and the one that it points into.
     pub fn sides(&self, face: Id<Face>) -> [Option<Id<Body>>; 2] {
         let mut sides = [None, None];
@@ -100,8 +111,8 @@ impl Topology {
         sides
     }
 
-    /// Each solid shell that isn't closed, by its first bad edge, and each loop that isn't. In a closed shell the two
-    /// faces at an edge run along it in opposite directions, once both are seen from outside.
+    /// Each solid shell that isn't closed, by its first bad edge, each sheet with two faces that don't agree on the front, and each loop that
+    /// isn't closed. The two faces at an edge run along it in opposite directions, once both are seen from outside or from the front.
     pub fn faults(&self) -> Vec<Fault> {
         let mut faults = Vec::new();
         for face in self.faces.ids() {
@@ -112,9 +123,10 @@ impl Topology {
             }
         }
         for body in self.bodies.ids() {
-            if self.bodies[body].kind != BodyKind::Solid {
-                continue;
-            }
+            let is_solid = match self.bodies[body].kind {
+                BodyKind::Wire => continue,
+                kind => kind == BodyKind::Solid,
+            };
             for &shell in self.bodies[body].shells.iter() {
                 let mut balance: Vec<(Id<Edge>, i32, i32)> = Vec::new();
                 for face_use in self.shells[shell].faces.iter() {
@@ -132,7 +144,12 @@ impl Topology {
                     }
                 }
                 for (edge, turns, uses) in balance {
-                    if turns != 0 || uses % 2 != 0 {
+                    if !is_solid && turns != 0 && uses == 2 {
+                        let detail = format!("the 2 faces at this edge of {} don't agree on which side is the front", self.bodies[body].name);
+                        faults.push(Fault::new(NORMALS_DISAGREE, Subject::Edge(edge.number()), detail));
+                        break;
+                    }
+                    if is_solid && (turns != 0 || uses % 2 != 0) {
                         let name = &self.bodies[body].name;
                         let detail = format!("the shell of {} passes this edge {} time(s), which don't cancel", name, uses);
                         faults.push(Fault::new(OPEN_SHELL, Subject::Edge(edge.number()), detail));

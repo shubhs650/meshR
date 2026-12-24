@@ -32,7 +32,7 @@ HERE = pathlib.Path(__file__).resolve().parents[2]
 DATA = pathlib.Path(os.environ.get("MESHR_DATA", "/opt/meshr-data"))
 # The files that have to be refused: the reason, and why it is right
 REFUSED = {
-    "bowl_01.step": ("not-supported", "it holds a surface and no solid"),
+    "bowl_01.step": ("no-section", "it holds a surface and no solid, and the job gives no thickness; thin_files.py does"),
     "nist_ftc_08_asme1_ap242-e1-tg.stp": ("no-bodies", "it holds triangles and no surfaces"),
     "freeform_panel.step": ("creased-surface", "its surface folds back over itself"),
 }

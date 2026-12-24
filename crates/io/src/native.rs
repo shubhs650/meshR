@@ -12,6 +12,7 @@ fn entity(entity: Entity) -> (&'static str, u32) {
         Entity::Face(id) => ("face", id),
         Entity::Edge(id) => ("edge", id),
         Entity::Vertex(id) => ("vertex", id),
+        Entity::Back(id) => ("back", id),
     }
 }
 
@@ -43,7 +44,7 @@ pub fn native(mesh: &Mesh) -> String {
 
 fn write(mesh: &Mesh, out: &mut String) -> std::fmt::Result {
     let [x, y, z] = mesh.frame.origin();
-    writeln!(out, "meshr-mesh 3\nframe {:e} {:e} {:e} {:e}", x, y, z, mesh.frame.step())?;
+    writeln!(out, "meshr-mesh 4\nframe {:e} {:e} {:e} {:e}", x, y, z, mesh.frame.step())?;
 
     writeln!(out, "nodes {}", mesh.nodes().len())?;
     for node in mesh.nodes() {
@@ -53,14 +54,24 @@ fn write(mesh: &Mesh, out: &mut String) -> std::fmt::Result {
         end_line(out);
     }
 
+    writeln!(out, "materials {}", mesh.materials.len())?;
+    for name in mesh.materials.iter() {
+        writeln!(out, "{}", line(name))?;
+    }
     writeln!(out, "sections {}", mesh.sections.len())?;
     for section in mesh.sections.iter() {
         match section {
             Section::Solid => writeln!(out, "solid")?,
             Section::Shell { thickness, offset } => writeln!(out, "shell {:e} {:e}", thickness, offset)?,
             Section::Beam { profile, direction: [x, y, z], offset: [a, b] } => {
-                writeln!(out, "beam {:e} {:e} {:e} {:e} {:e} {}", x, y, z, a, b, line(profile))?
+                let sizes = profile.sizes();
+                write!(out, "beam {:e} {:e} {:e} {:e} {:e} {} {}", x, y, z, a, b, profile.name(), sizes.len())?;
+                for size in sizes {
+                    write!(out, " {:e}", size)?;
+                }
+                out.push('\n');
             }
+            Section::Truss { area } => writeln!(out, "truss {:e}", area)?,
             Section::PlaneStress { thickness } => writeln!(out, "plane-stress {:e}", thickness)?,
             Section::PlaneStrain { thickness } => writeln!(out, "plane-strain {:e}", thickness)?,
             Section::Axisymmetric => writeln!(out, "axisymmetric")?,
@@ -103,6 +114,15 @@ fn write(mesh: &Mesh, out: &mut String) -> std::fmt::Result {
     writeln!(out, "points {}", mesh.corners.len())?;
     for corner in mesh.corners.iter() {
         writeln!(out, "{} {}", corner.vertex, corner.node)?;
+    }
+
+    writeln!(out, "joints {}", mesh.joints.len())?;
+    for joint in mesh.joints.iter() {
+        write!(out, "{} {}", joint.edge, joint.sides.len())?;
+        for &(face, is_forward) in &joint.sides {
+            write!(out, " {} {}", face, if is_forward { '+' } else { '-' })?;
+        }
+        out.push('\n');
     }
 
     writeln!(out, "measures {}", mesh.measures.len())?;

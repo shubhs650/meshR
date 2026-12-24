@@ -1,6 +1,7 @@
 //! crates: geom_api geom_shape mesh_core samples step_samples io
 //! Writes a sample mesh in every format: `write_sample NAME N OUTPUT` writes OUTPUT.mesh, OUTPUT.inp and OUTPUT.vtk. For the name `plate` it
 //! writes a STEP file, OUTPUT.stp: a plate of 40 by 30 by 10 mm with two holes, of radius 3 at (10, 10) and of radius 5 at (28, 15).
+use io::Solver;
 use mesh_core::Shape;
 use step_samples::{Step, plate};
 
@@ -30,7 +31,9 @@ fn main() {
         "pyramid" => samples::one_of_each(&[Shape::Pyramid5]),
         name => panic!("no sample {}", name),
     };
-    for (kind, text) in [("mesh", io::native(&mesh)), ("inp", io::abaqus(&mesh).expect("solids can be written")), ("vtk", io::vtk(&mesh))] {
+    let solver = if name == "pyramid" { Solver::Abaqus } else { Solver::CalculiX };
+    let input = io::abaqus(&mesh, solver).expect("all samples can be written");
+    for (kind, text) in [("mesh", io::native(&mesh)), ("inp", input), ("vtk", io::vtk(&mesh))] {
         std::fs::write(format!("{}.{}", output, kind), text).expect("OUTPUT can be written");
     }
 }

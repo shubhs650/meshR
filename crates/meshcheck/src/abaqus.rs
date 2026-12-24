@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::abaqus_thin::{BACK, Elements, FRONT, Stated, expected, names};
 use crate::curved::EDGES;
 use crate::faces::sorted;
 use crate::file::{File, Kind};
@@ -13,7 +14,9 @@ const FACES: [[usize; 3]; 4] = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]];
 
 /// CalculiX drops what is behind this many characters of a number.
 const NUMBER: usize = 20;
+/// Abaqus has these limits for an element's line and for any line. All lines but keywords and the sizes of sections keep to the shorter one.
 const LINE: usize = 80;
+const ANY_LINE: usize = 256;
 
 const SYNTAX: &str = "input-not-understood";
 const TOO_LONG: &str = "input-too-long";
@@ -21,20 +24,40 @@ const NODE: &str = "input-node-differs";
 const ELEMENT: &str = "input-element-differs";
 const SET: &str = "input-set-differs";
 const SURFACE: &str = "input-surface-differs";
+const SECTION: &str = "input-section-differs";
 
 /// What the data lines after a keyword are for
 enum Part {
     /// The free text of a heading
     Heading,
     Nodes,
-    Elements { set: String, nodes: usize },
+    Elements { set: String, kind: String, nodes: usize },
     /// A set of elements or nodes
     Set { is_nodes: bool, name: String },
     Surface { name: String },
+    /// The section of a set of elements
+    Section { set: String },
+}
+
+/// How many nodes an element has by its type
+fn nodes_of(kind: &str) -> Option<usize> {
+    Some(match kind {
+        "B31" | "T3D2" => 2,
+        "S3" | "CPS3" | "CPE3" | "CAX3" | "B32" | "B32R" | "T3D3" => 3,
+        "C3D4" | "S4" | "CPS4" | "CPE4" | "CAX4" => 4,
+        "STRI65" | "S6" | "CPS6" | "CPE6" | "CAX6" => 6,
+        "S8R" | "CPS8" | "CPE8" | "CAX8" => 8,
+        "C3D10" => 10,
+        _ => return None,
+    })
 }
 
 struct Reader<'a> {
     file: &'a File,
+    /// If the mesh isn't one of tetrahedra
+    thin: Elements<'a>,
+    /// Whether the heading says that the file is for CalculiX, which wants some things in another way than Abaqus
+    is_calculix: bool,
     line: usize,
     has_node: Vec<bool>,
     has_element: Vec<bool>,
@@ -43,6 +66,8 @@ struct Reader<'a> {
     nodes: BTreeMap<String, Vec<u32>>,
     /// Each entry is an element and one of its faces, both from 0.
     surfaces: BTreeMap<String, Vec<(u32, u8)>>,
+    /// By the set that each is for
+    sections: BTreeMap<String, Stated>,
     found: Refusals,
 }
 
@@ -86,11 +111,40 @@ impl Reader<'_> {
         let part = match word.as_str() {
             "*HEADING" => Some(Part::Heading),
             "*NODE" => Some(Part::Nodes),
-            "*ELEMENT" => match (take("TYPE").as_deref(), take("ELSET")) {
-                (Some("C3D4"), Some(set)) => Some(Part::Elements { set, nodes: 4 }),
-                (Some("C3D10"), Some(set)) => Some(Part::Elements { set, nodes: 10 }),
+            "*ELEMENT" => match (take("TYPE"), take("ELSET")) {
+                (Some(kind), Some(set)) => nodes_of(&kind).map(|nodes| Part::Elements { set, kind, nodes }),
                 _ => None,
             },
+            "*SOLID SECTION" | "*SHELL SECTION" | "*BEAM SECTION" => {
+                let word = ["*SOLID SECTION", "*SHELL SECTION", "*BEAM SECTION"].into_iter().find(|known| *known == word).unwrap_or("");
+                let mut offsets = Vec::new();
+                let mut is_fine = true;
+                let keys: &[&str] = match word {
+                    "*SHELL SECTION" => &["OFFSET"],
+                    "*BEAM SECTION" => &["OFFSET1", "OFFSET2"],
+                    _ => &[],
+                };
+                for key in keys {
+                    match take(key).map(|value| value.parse::<f64>()) {
+                        Some(Ok(offset)) if offset.is_finite() => offsets.push(offset),
+                        Some(_) => is_fine = false,
+                        None => {}
+                    }
+                }
+                let profile = if word == "*BEAM SECTION" { take("SECTION") } else { Some(String::new()) };
+                // One offset of a beam alone would leave open which.
+                is_fine &= offsets.is_empty() || offsets.len() == keys.len();
+                match (take("ELSET"), take("MATERIAL"), profile) {
+                    (Some(set), Some(material), Some(profile)) if is_fine => {
+                        let stated = Stated { word, material, profile, offsets, numbers: Vec::new() };
+                        if self.sections.insert(set.clone(), stated).is_some() {
+                            return Err(self.stop("gives a set another section", line));
+                        }
+                        Some(Part::Section { set })
+                    }
+                    _ => None,
+                }
+            }
             "*ELSET" => take("ELSET").map(|name| Part::Set { is_nodes: false, name }),
             "*NSET" => take("NSET").map(|name| Part::Set { is_nodes: true, name }),
             "*SURFACE" => match (take("NAME"), take("TYPE").as_deref()) {
@@ -102,10 +156,14 @@ impl Reader<'_> {
         let Some(part) = part.filter(|_| parameters.is_empty()) else {
             return Err(self.stop("isn't what this checker knows", line));
         };
-        // A set that comes twice would grow in a solver.
+        // Any other set that comes twice would grow in a solver.
         let is_new = match &part {
-            Part::Heading | Part::Nodes => true,
-            Part::Elements { set, .. } => self.elements.insert(set.clone(), Vec::new()).is_none(),
+            Part::Heading | Part::Nodes | Part::Section { .. } => true,
+            Part::Elements { set, .. } => {
+                // Triangles and quadrilaterals of one region come one after the other. In a solver, too, the set gets both.
+                self.elements.entry(set.clone()).or_default();
+                true
+            }
             Part::Set { is_nodes: false, name } => self.elements.insert(name.clone(), Vec::new()).is_none(),
             Part::Set { is_nodes: true, name } => self.nodes.insert(name.clone(), Vec::new()).is_none(),
             Part::Surface { name } => self.surfaces.insert(name.clone(), Vec::new()).is_none(),
@@ -143,15 +201,20 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn element(&mut self, items: &[&str], set: &str) -> Result<(), Refusals> {
-        let element = self.index(items[0], self.file.tets.len())?;
+    fn element(&mut self, items: &[&str], set: &str, kind: &str) -> Result<(), Refusals> {
+        let element = self.index(items[0], self.file.elements())?;
         let mut nodes = Vec::with_capacity(10);
         for item in &items[1..] {
             nodes.push(self.index(item, self.file.nodes.len())?);
         }
-        let mut should = self.file.tets[element as usize].to_vec();
-        if self.file.is_second_order() {
-            should.extend_from_slice(&self.file.middles[element as usize]);
+        let (its_type, should): (&str, Vec<u32>) = match (self.file.tets.get(element as usize), self.file.middles.get(element as usize)) {
+            (Some(tet), Some(middles)) => ("C3D10", tet.iter().chain(middles).copied().collect()),
+            (Some(tet), None) => ("C3D4", tet.to_vec()),
+            _ => self.thin.expected(element, self.is_calculix),
+        };
+        if kind != its_type {
+            let detail = || format!("element {} has the type {} in the input file and should have {}", element, kind, its_type);
+            self.found.add(ELEMENT, Some(self.file.middle(&should)), detail);
         }
         if nodes != should {
             let detail = || format!("element {} has nodes {:?} in the input file and {:?} in the mesh, from 0", element, nodes, should);
@@ -176,7 +239,7 @@ impl Reader<'_> {
                 };
                 self.elements.entry(name.to_string()).or_default().extend(others);
             } else {
-                let element = self.index(item, self.file.tets.len())?;
+                let element = self.index(item, self.file.elements())?;
                 self.elements.entry(name.to_string()).or_default().push(element);
             }
         }
@@ -185,15 +248,30 @@ impl Reader<'_> {
 
     fn side(&mut self, items: &[&str], name: &str) -> Result<(), Refusals> {
         let [element, side] = items else { return Err(self.stop("isn't an element and a face", &items.join(","))) };
-        let element = self.index(element, self.file.tets.len())?;
+        let element = self.index(element, self.file.elements())?;
         let side = match *side {
+            "SPOS" => FRONT,
+            "SNEG" => BACK,
             "S1" => 0,
             "S2" => 1,
             "S3" => 2,
             "S4" => 3,
-            other => return Err(self.stop("is no face of a tetrahedron", other)),
+            other => return Err(self.stop("is no side of an element", other)),
         };
         self.surfaces.entry(name.to_string()).or_default().push((element, side));
+        Ok(())
+    }
+
+    fn numbers(&mut self, items: &[&str], set: &str) -> Result<(), Refusals> {
+        for text in items {
+            let Some(number) = text.parse::<f64>().ok().filter(|number| number.is_finite()) else {
+                return Err(self.stop("is no size of a section", text));
+            };
+            if text.len() > NUMBER {
+                self.found.add(TOO_LONG, None, || format!("line {}: `{}` has more than {} characters, and CalculiX drops the rest", self.line, text, NUMBER));
+            }
+            self.sections.entry(set.to_string()).and_modify(|stated| stated.numbers.push(number));
+        }
         Ok(())
     }
 
@@ -215,6 +293,9 @@ impl Reader<'_> {
 
     fn check_sets(&mut self) {
         let file = self.file;
+        if file.tets.is_empty() {
+            return self.check_thin();
+        }
         let mut of_region: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         let mut of_body: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         for element in 0..file.tets.len() {
@@ -268,6 +349,8 @@ impl Reader<'_> {
                     Kind::Face => nodes.extend_from_slice(&on_face[&entity]),
                     Kind::Edge => nodes.extend_from_slice(&on_edge[&entity]),
                     Kind::Vertex => nodes.extend(file.points.iter().filter(|point| point.0 == entity).map(|point| point.1)),
+                    // The file was refused if it has one.
+                    Kind::Back => {}
                 }
             }
             let has = |bodies: bool| group.members.iter().any(|member| (member.0 == Kind::Body) == bodies);
@@ -277,8 +360,58 @@ impl Reader<'_> {
                 }
             }
         }
+        self.rest_is_unknown();
+    }
+
+    fn rest_is_unknown(&mut self) {
         for name in self.elements.keys().chain(self.nodes.keys()) {
             self.found.add(SET, None, || format!("the mesh knows nothing of a set {}", name));
+        }
+    }
+
+    /// Sets and surfaces of a mesh of shells, beams or 2D elements
+    fn check_thin(&mut self) {
+        let should = names(self.file);
+        for (name, elements) in should.elements {
+            self.compare(false, name, elements);
+        }
+        for (name, nodes) in should.nodes {
+            self.compare(true, name, nodes);
+        }
+        self.rest_is_unknown();
+        for (name, mut sides) in should.surfaces {
+            let Some(mut stated) = self.surfaces.remove(&name) else {
+                self.found.add(SURFACE, None, || format!("there is no surface {}", name));
+                continue;
+            };
+            stated.sort_unstable();
+            sides.sort_unstable();
+            if stated != sides {
+                self.found.add(SURFACE, None, || format!("{} has {} sides, and not the {} of the mesh", name, stated.len(), sides.len()));
+            }
+        }
+        for name in self.surfaces.keys() {
+            self.found.add(SURFACE, None, || format!("the mesh knows nothing of a surface {}", name));
+        }
+    }
+
+    /// Each region with elements has its section, and no other set has one.
+    fn check_sections(&mut self) {
+        let file = self.file;
+        let mut regions: BTreeSet<u32> = file.region.iter().copied().collect();
+        regions.extend(file.flats.iter().map(|flat| flat.region).chain(file.lines.iter().map(|line| line.region)));
+        for region in regions {
+            let should = expected(file, region, self.is_calculix);
+            match self.sections.remove(&format!("E_REGION_{}", region)) {
+                None => self.found.add(SECTION, None, || format!("region {} has no section", region)),
+                Some(stated) if !should.as_ref().is_some_and(|one| one.agrees(&stated)) => {
+                    self.found.add(SECTION, None, || format!("region {} has {:?} in the input file, and should have {:?}", region, stated, should))
+                }
+                _ => {}
+            }
+        }
+        for set in self.sections.keys() {
+            self.found.add(SECTION, None, || format!("the set {} is no region, and has a section", set));
         }
     }
 
@@ -286,6 +419,9 @@ impl Reader<'_> {
     /// behind.
     fn check_surfaces(&mut self) {
         let file = self.file;
+        if file.tets.is_empty() {
+            return;
+        }
         let mut facets: HashMap<[u32; 3], u32> = HashMap::with_capacity(file.facets.len());
         let mut of_face: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         // The faces of each surface that should be there
@@ -309,6 +445,10 @@ impl Reader<'_> {
                 continue;
             };
             for (element, side) in sides {
+                if side as usize >= FACES.len() {
+                    self.found.add(SURFACE, None, || format!("{} has the side of a shell", name));
+                    continue;
+                }
                 let [a, b, c] = FACES[side as usize].map(|corner| file.tets[element as usize][corner]);
                 let detail = || format!("{} has face {} of element {}", name, side + 1, element);
                 let place = Some(file.middle(&[a, b, c]));
@@ -343,12 +483,15 @@ impl Reader<'_> {
 pub(crate) fn compare(file: &File, text: &[u8]) -> Result<(), Refusals> {
     let mut reader = Reader {
         file,
+        thin: Elements::of(file),
+        is_calculix: false,
         line: 0,
         has_node: vec![false; file.nodes.len()],
-        has_element: vec![false; file.tets.len()],
+        has_element: vec![false; file.elements()],
         elements: BTreeMap::new(),
         nodes: BTreeMap::new(),
         surfaces: BTreeMap::new(),
+        sections: BTreeMap::new(),
         found: Refusals::new(),
     };
     let Ok(text) = std::str::from_utf8(text) else { return Err(one(SYNTAX, String::from("the file isn't text"))) };
@@ -358,9 +501,10 @@ pub(crate) fn compare(file: &File, text: &[u8]) -> Result<(), Refusals> {
     let mut items: Vec<&str> = Vec::new();
     for line in text.lines() {
         reader.line += 1;
-        if line.len() > LINE && !line.starts_with("**") {
+        let longest = if line.starts_with('*') || matches!(part, Some(Part::Section { .. })) { ANY_LINE } else { LINE };
+        if line.len() > longest && !line.starts_with("**") {
             let number = reader.line;
-            reader.found.add(TOO_LONG, None, || format!("line {} has more than {} characters", number, LINE));
+            reader.found.add(TOO_LONG, None, || format!("line {} has more than {} characters", number, longest));
         }
         if line.starts_with("**") {
             continue;
@@ -376,9 +520,9 @@ pub(crate) fn compare(file: &File, text: &[u8]) -> Result<(), Refusals> {
         items.extend(line.split(',').map(|item| item.trim()));
         match &part {
             None => return Err(reader.stop("comes before any keyword", line)),
-            Some(Part::Heading) => {}
+            Some(Part::Heading) => reader.is_calculix |= line.starts_with("meshR for CalculiX"),
             Some(Part::Nodes) => reader.node(&items)?,
-            Some(Part::Elements { set, nodes }) => {
+            Some(Part::Elements { set, kind, nodes }) => {
                 let goes_on = items.last() == Some(&"");
                 if goes_on {
                     items.pop();
@@ -388,8 +532,8 @@ pub(crate) fn compare(file: &File, text: &[u8]) -> Result<(), Refusals> {
                     return Err(reader.stop(&format!("ends an element that doesn't have {} nodes", nodes), line));
                 }
                 if !goes_on {
-                    let set = set.clone();
-                    reader.element(&open, &set)?;
+                    let (set, kind) = (set.clone(), kind.clone());
+                    reader.element(&open, &set, &kind)?;
                     open.clear();
                 }
             }
@@ -400,6 +544,10 @@ pub(crate) fn compare(file: &File, text: &[u8]) -> Result<(), Refusals> {
             Some(Part::Surface { name }) => {
                 let name = name.clone();
                 reader.side(&items, &name)?
+            }
+            Some(Part::Section { set }) => {
+                let set = set.clone();
+                reader.numbers(&items, &set)?
             }
         }
     }
@@ -413,5 +561,6 @@ pub(crate) fn compare(file: &File, text: &[u8]) -> Result<(), Refusals> {
     }
     reader.check_sets();
     reader.check_surfaces();
+    reader.check_sections();
     reader.found.finish()
 }

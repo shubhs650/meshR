@@ -23,7 +23,7 @@ fn checked(name: &str, volume: &Volume, geometry: &dyn Geometry) -> meshcheck::A
     match meshcheck::check(io::native(&mesh).as_bytes()) {
         Ok(accepted) => {
             // Every triangle of the skin is a facet, and there are no others.
-            assert_eq!(accepted.facets, volume.skin.triangles.len());
+            assert_eq!(accepted.solid.as_ref().map(|solid| solid.facets), Some(volume.skin.triangles.len()));
             accepted
         }
         Err(found) => panic!("{}: {} found, first {}", name, found.count, found.first[0]),
@@ -119,7 +119,7 @@ fn run(name: &str, skin: Skin, geometry: &dyn Geometry, sizes: &dyn Sizes, found
     assert!(volume.skin.triangles == before.skin.triangles && volume.skin.nodes == before.skin.nodes);
     assert!(volume.tets.nodes()[..volume.skin.nodes.len()] == volume.skin.nodes[..]);
     // The checker sees the same as the outcome says.
-    let angle = accepted.quality.smallest_angle.value.min(180.0 - accepted.quality.largest_angle.value);
+    let angle = accepted.solid.unwrap().quality.smallest_angle.value.min(180.0 - accepted.solid.unwrap().quality.largest_angle.value);
     assert!((angle.to_radians().sin() - outcome.worst[1]).abs() < 1e-9, "{}: {} and {:?}", name, angle, outcome);
     found.angles.push(angle);
     found.elements += accepted.elements;
@@ -284,7 +284,7 @@ fn thin_wedges() -> Vec<f64> {
         let skin = shuffled(&skin_of(&mesh_at(&mesh, &model, &place), &model), &mut random);
         let mut volume = fill_skin(&model, skin).unwrap();
         optimise(&mut volume, Goals::default());
-        checked("thin wedge", &volume, &model).quality.smallest_angle.value
+        checked("thin wedge", &volume, &model).solid.unwrap().quality.smallest_angle.value
     };
     (0..12).map(angle).collect()
 }

@@ -51,13 +51,13 @@ Many Thingi10K models outside the valid set are broken. Test those for a clean r
 
 No open set was found for this geometry. Build about 30 to 50 parametric parts:
 
-- [ ] Thin cylindrical shells, R/t up to about 500
-- [ ] 2:1 ellipsoidal heads
-- [ ] Torispherical heads
+- [x] Thin cylindrical shells, R/t up to about 500
+- [x] 2:1 ellipsoidal heads
+- [x] Torispherical heads
 - [ ] Radial, hillside and tangential nozzles, with and without reinforcing pads
-- [ ] Cone-to-cylinder joints
-- [ ] Skirts
-- [ ] Flanges with bolt holes
+- [x] Cone-to-cylinder joints
+- [x] Skirts
+- [x] Flanges with bolt holes
 
 **Checks:** use exact volumes for simple parts. For the rest, solve internal pressure and compare membrane stress away from joints with hand calculations. This tests the mesh and the solver together.
 
@@ -96,3 +96,29 @@ Run Gmsh, TetGen and fTetWild as separate programs. Do not treat any of them, or
 - [ ] Licences for MAMBO, HexMe and individual Thingi10K models, before redistributing any files
 - [ ] Official MAMBO download location and version to pin
 - [ ] Terms for individual CAx-IF files
+
+## 9. Quads, shells, beams and mixed meshes
+
+Added in phase 3, since the sets above end at solids. Everything but the first row and the published problems starts with a STEP file.
+
+| Set | What it tests | Run by |
+|---|---|---|
+| 17 sheets and frames of our own (`crates/model_samples`) | mapped faces, rows and pairs, quadrilaterals alone, joints | `tools/rt test sheets_test` |
+| `bowl_01` of step-conformance with a stated thickness | shells on an open sheet | `tests/outside/thin_files.py` |
+| The 20 vessel parts of section 3 as shells | walls, offsets, joints | the same |
+| `t01_column`, `t02_drum`, `t03_stepped_column` | whole vessels: heads, nozzles, pads, skirt, rings, saddles, walls of several thicknesses | the same |
+| `f01` to `f06`: portal, support, truss, platform, rack, pipe frame | profiles, their directions, joints of members whose middles don't cross | the same |
+| `g01_vessel_on_frame` | both in one file | the same |
+| Closed vessel and column under pressure, five frames under load | forces against membrane theory and beam theory | `tests/outside/solve_files.py` |
+| MacNeal and Harder 1985 | S3, S4, S8R, pipes and boxes in CalculiX | `tests/outside/solve_thin.py` |
+
+`tests/outside/thin_parts.py` makes the vessels and frames with Gmsh's CAD kernel and lists the walls and profiles that it put into each. That list is what a run is
+compared with.
+
+**Held back** from the work on the engine until the gate: `t02`, `t03`, `f05` and `f06`. All have been seen now, so a later gate needs new ones.
+
+**Mixed meshes**, for phases 4 and 5:
+
+- [ ] A cylinder of hexahedra with a nozzle zone of tetrahedra, joined by pyramids, and by ties in second order
+- [ ] A shell that goes on into a solid nozzle, and a beam that ends in a solid block, under tension and bending
+- [ ] The vessel on its frame, tied, with its weight as the sum of the reactions

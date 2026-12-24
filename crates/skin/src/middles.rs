@@ -32,20 +32,20 @@ impl Middles {
 
 /// How far the volume or area that three middles add may be from the truth, as a part of it: this, then times the square of the
 /// angle by which a side turns, and times its fourth power. `docs/algorithms/measures.md` has the figures behind these.
-const DOUBT: [f64; 3] = [0.01, 0.1, 0.05];
+pub(crate) const DOUBT: [f64; 3] = [0.01, 0.1, 0.05];
 
 /// What rounding may change, as a part of the whole
-const ROUNDING: f64 = 1e-9;
+pub(crate) const ROUNDING: f64 = 1e-9;
 
 /// What lies between triangles and the true surface
 #[derive(Clone, Copy, Default)]
-struct Missing {
+pub(crate) struct Missing {
     /// Positive in front of the face
-    volume: f64,
-    area: f64,
+    pub volume: f64,
+    pub area: f64,
     /// By how much each may be wrong
-    volume_doubt: f64,
-    area_doubt: f64,
+    pub volume_doubt: f64,
+    pub area_doubt: f64,
 }
 
 /// Six times the volume of a tetrahedron, for corners relative to the first
@@ -54,9 +54,15 @@ fn six(b: Vector, c: Vector, d: Vector) -> f64 {
 }
 
 /// The centre of the curved triangle through the middles
-fn centre(corners: [Vector; 3], middles: [Vector; 3]) -> Vector {
+pub(crate) fn centre(corners: [Vector; 3], middles: [Vector; 3]) -> Vector {
     let sum = |all: [Vector; 3]| add(add(all[0], all[1]), all[2]);
     add(scale(sum(middles), 4.0 / 9.0), scale(sum(corners), -1.0 / 9.0))
+}
+
+/// How sure the extrapolation is, by the side that turns most. Each side has its ends and its middle.
+pub(crate) fn doubt(sides: impl Iterator<Item = (Vector, Vector, Vector)>) -> f64 {
+    let turn = sides.map(|(from, to, middle)| 8.0 * distance(middle, between(from, to, 0.5)) / distance(from, to)).fold(0.0, f64::max);
+    DOUBT[0] + DOUBT[1] * turn.powi(2) + DOUBT[2] * turn.powi(4)
 }
 
 /// `off` is how far the centre is from the true surface.
@@ -71,11 +77,7 @@ fn missing([a, b, c]: [Vector; 3], [ab, bc, ca]: [Vector; 3], off: f64) -> Missi
     let [b0, c0, ab0, bc0, ca0] = [b, c, ab, bc, ca].map(|at| sub(at, a));
     let volume = (six(ab0, b0, bc0) + six(ca0, bc0, c0) + six(ab0, bc0, ca0) - six(b0, bc0, c0)) / 6.0;
     let area = (doubled(a, ab, ca) + doubled(ab, b, bc) + doubled(ca, bc, c) + doubled(ab, bc, ca) - length(whole)) / 2.0;
-    let turn = [(a, b, ab), (b, c, bc), (c, a, ca)]
-        .map(|(from, to, middle)| 8.0 * distance(middle, between(from, to, 0.5)) / distance(from, to))
-        .into_iter()
-        .fold(0.0, f64::max);
-    let doubt = DOUBT[0] + DOUBT[1] * turn.powi(2) + DOUBT[2] * turn.powi(4);
+    let doubt = doubt([(a, b, ab), (b, c, bc), (c, a, ca)].into_iter());
     // Halving a side leaves a quarter of what was missing.
     let (volume, area) = (4.0 / 3.0 * volume, 4.0 / 3.0 * area);
     // Where the surface inside isn't what the sides promise, as beside the tip of a cone. The bubble that has height 1 in the centre
@@ -96,15 +98,20 @@ impl Skin {
         for &segment in &self.segments {
             let [a, b] = segment.nodes;
             let range = self.ends(geometry, segment)?;
-            middles.insert([a.min(b), a.max(b)], halfway(geometry, segment.edge, range, [self.position(a), self.position(b)]));
+            middles.insert([a.min(b), a.max(b)], {
+                let t = halfway(geometry, segment.edge, range, [self.position(a), self.position(b)]);
+                geometry.on_edge(segment.edge, t).point
+            });
         }
-        for triangle in &self.triangles {
-            let [a, b, c] = triangle.nodes;
-            for [a, b] in [[a, b], [b, c], [c, a]] {
-                let on_face = || geometry.project_to_face(triangle.face, self.middle(a, b)).point;
+        let mut add = |nodes: &[u32], face: arena::Id<geom_api::Face>| {
+            for k in 0..nodes.len() {
+                let (a, b) = (nodes[k], nodes[(k + 1) % nodes.len()]);
+                let on_face = || geometry.project_to_face(face, self.middle(a, b)).point;
                 middles.entry([a.min(b), a.max(b)]).or_insert_with(on_face);
             }
-        }
+        };
+        self.triangles.iter().for_each(|triangle| add(&triangle.nodes, triangle.face));
+        self.quads.iter().for_each(|quad| add(&quad.nodes, quad.face));
         Ok(Middles(middles))
     }
 
@@ -135,6 +142,12 @@ impl Skin {
             sum.volume_doubt += more.volume_doubt;
             sum.area_doubt += more.area_doubt;
         }
+        for quad in &self.quads {
+            let more = self.missing_of_quad(geometry, quad, middles, nodes);
+            let sum = &mut faces[quad.face.index()];
+            sum.area += more.area;
+            sum.area_doubt += more.area_doubt;
+        }
         let mut measures = Vec::new();
         for body in topology.bodies.ids().filter(|&body| topology.bodies[body].kind == BodyKind::Solid) {
             let volume = geometry.volume(body);
@@ -161,8 +174,8 @@ impl Skin {
     }
 }
 
-/// The point of the curve that is as far from one end as from the other
-fn halfway(geometry: &dyn Geometry, edge: arena::Id<geom_api::Edge>, [mut low, mut high]: [f64; 2], [a, b]: [Vector; 2]) -> Vector {
+/// Where the curve is as far from one end as from the other
+pub(crate) fn halfway(geometry: &dyn Geometry, edge: arena::Id<geom_api::Edge>, [mut low, mut high]: [f64; 2], [a, b]: [Vector; 2]) -> f64 {
     let at = |t: f64| geometry.on_edge(edge, t).point;
     // The curve starts nearer to `a` and ends nearer to `b`.
     for _ in 0..60 {
@@ -173,5 +186,5 @@ fn halfway(geometry: &dyn Geometry, edge: arena::Id<geom_api::Edge>, [mut low, m
         let point = at(middle);
         if distance(point, a) < distance(point, b) { low = middle } else { high = middle }
     }
-    at((low + high) / 2.0)
+    (low + high) / 2.0
 }

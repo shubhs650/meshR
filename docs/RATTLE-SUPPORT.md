@@ -27,6 +27,9 @@ can be tried with `tools/rt test support_test`.
 | A crate that only has `core` can't derive `Debug` | `exact::Point` has none, so neither do types that hold one |
 | Two crates in a build can't share a name | `tools/rt` calls a program's own crate `NAME_main` |
 | A proved crate with constant tables of slices fails without `const_eval = True` in its `BUILD.bazel` | Add it, as in `mesh_core` |
+| `std::ptr::eq` on references compares raw pointers, and the automatic proof of memory safety stops there | Give things numbers and compare those |
+| A field can't be moved out of a struct with private fields | Clone it |
+| The sum of an empty list of `f64` is -0.0, as in Rust | Add 0.0 before printing |
 | No procedural macros, build scripts or package manager | |
 | Plain `.rt` code checks nothing at run time when built without proofs | Keep `.rt` for code with contracts |
 | No access to other targets than x86-64 Linux with AVX2 | |

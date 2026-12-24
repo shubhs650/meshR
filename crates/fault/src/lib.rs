@@ -37,6 +37,8 @@ pub enum Subject {
     Face(u32),
     Edge(u32),
     Vertex(u32),
+    /// The side of a face of a sheet that its normal points away from. `Face` may be the other side alone.
+    Back(u32),
     Node(u32),
     Element(u32),
     /// A line of a file, counted from 1
@@ -51,6 +53,7 @@ impl fmt::Display for Subject {
             Subject::Face(id) => write!(f, "face {}", id),
             Subject::Edge(id) => write!(f, "edge {}", id),
             Subject::Vertex(id) => write!(f, "vertex {}", id),
+            Subject::Back(id) => write!(f, "back of face {}", id),
             Subject::Node(id) => write!(f, "node {}", id),
             Subject::Element(id) => write!(f, "element {}", id),
             Subject::Line(line) => write!(f, "line {}", line),

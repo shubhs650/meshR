@@ -1,9 +1,14 @@
-//! Covers the faces of a model with triangles. `docs/algorithms/surface-mesh.md` describes the method and its limits.
+//! Covers the faces of a model with triangles, or with quadrilaterals and as few triangles as it can. `docs/algorithms/surface-mesh.md` and
+//! `docs/algorithms/quad-mesh.md` describe the methods and their limits.
 
 mod flat;
+mod mapped;
+mod pairs;
 mod patch;
+mod rows;
 mod start;
 
+pub use mapped::alike;
 pub use start::{CREASED, LOOPS_CROSS, OPEN_FACE, TOO_LONG};
 
 use arena::Id;
@@ -11,7 +16,7 @@ use fault::{Fault, Reason, Subject};
 use geom_api::vector::Vector;
 use geom_api::{Face, Geometry};
 use size_field::Sizes;
-use skin::{Skin, Spot, Triangle};
+use skin::{Quad, Skin, Spot, Triangle};
 
 /// The wanted size isn't a positive number at some point of a face.
 pub const BAD_SIZE: Reason = Reason("bad-size");
@@ -22,12 +27,27 @@ pub(crate) fn bad_size(face: Id<Face>, at: Vector, size: f64) -> Fault {
 
 /// Adds triangles on every face to a skin whose edges are meshed already. Its segments stay as they are.
 pub fn mesh_faces(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin) -> Result<(), Fault> {
+    mesh_all(geometry, sizes, skin, false)
+}
+
+/// The same with quadrilaterals, and with triangles only where none fit
+pub fn mesh_faces_with_quads(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin) -> Result<(), Fault> {
+    mesh_all(geometry, sizes, skin, true)
+}
+
+fn mesh_all(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, has_quads: bool) -> Result<(), Fault> {
     let mut by_edge = vec![Vec::new(); geometry.topology().edges.len()];
     for segment in &skin.segments {
         by_edge[segment.edge.index()].push(segment.nodes);
     }
     for face in geometry.topology().faces.ids() {
-        mesh_face(geometry, sizes, skin, face, &by_edge)?;
+        if !has_quads {
+            mesh_face(geometry, sizes, skin, face, &by_edge)?;
+        } else if let Some(cells) = mapped::map(geometry, sizes, skin, face, &by_edge) {
+            skin.quads.extend(cells.into_iter().map(|nodes| Quad { nodes, face }));
+        } else {
+            mesh_with_quads(geometry, sizes, skin, face, &by_edge)?;
+        }
     }
     Ok(())
 }
@@ -40,22 +60,46 @@ fn mesh_face(
     patch.improve(geometry, sizes)?;
     let mut numbers = vec![u32::MAX; patch.nodes.len()];
     for cell in 0..patch.cells.len() as u32 {
-        if !patch.is_alive(cell) {
-            continue;
+        if patch.is_alive(cell) {
+            let nodes = numbered(skin, face, &patch, &mut numbers, patch.cells[cell as usize])?;
+            skin.triangles.push(Triangle { nodes, face });
         }
-        let mut nodes = [0; 3];
-        for (corner, node) in nodes.iter_mut().zip(patch.cells[cell as usize]) {
-            let number = &mut numbers[node as usize];
-            if *number == u32::MAX {
-                let node = &patch.nodes[node as usize];
-                *number = match node.number {
-                    Some(number) => number,
-                    None => skin.add_node(node.at, Spot::Face(face, node.uv))?,
-                };
-            }
-            *corner = *number;
-        }
+    }
+    Ok(())
+}
+
+fn mesh_with_quads(
+    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>],
+) -> Result<(), Fault> {
+    let mut patch = start::first_triangles(geometry, sizes, skin, face, by_edge)?;
+    patch.refine_in_rows(geometry, sizes)?;
+    let numbers: Vec<Option<u32>> = patch.nodes.iter().map(|node| node.number).collect();
+    let cells = patch.pairs(&mapped::goes_on(geometry, skin, face, &numbers));
+    patch.even_out(geometry, &cells);
+    let mut numbers = vec![u32::MAX; patch.nodes.len()];
+    for nodes in cells.quads {
+        let nodes = numbered(skin, face, &patch, &mut numbers, nodes)?;
+        skin.quads.push(Quad { nodes, face });
+    }
+    for nodes in cells.triangles {
+        let nodes = numbered(skin, face, &patch, &mut numbers, nodes)?;
         skin.triangles.push(Triangle { nodes, face });
     }
     Ok(())
+}
+
+/// The skin's numbers of some nodes of a patch. `numbers` has those that are known already.
+fn numbered<const N: usize>(skin: &mut Skin, face: Id<Face>, patch: &patch::Patch, numbers: &mut [u32], mut nodes: [u32; N]) -> Result<[u32; N], Fault> {
+    for corner in &mut nodes {
+        let number = &mut numbers[*corner as usize];
+        if *number == u32::MAX {
+            let node = &patch.nodes[*corner as usize];
+            *number = match node.number {
+                Some(number) => number,
+                None => skin.add_node(node.at, Spot::Face(face, node.uv))?,
+            };
+        }
+        *corner = *number;
+    }
+    Ok(nodes)
 }

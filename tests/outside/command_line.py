@@ -90,12 +90,11 @@ def commands(folder):
 
 
 def pulled(folder, shape):
-    """Everything by the groups' names: the section, a support, a load on a face, one in the hole, and the nodes of its rim"""
-    (folder / f"pull_{shape}.inp").write_text(f"""*INCLUDE, INPUT=plate_{shape}.inp
-*MATERIAL, NAME=STEEL
+    """Everything by the groups' names: a support, a load on a face, one in the hole, and the nodes of its rim"""
+    (folder / f"pull_{shape}.inp").write_text(f"""*MATERIAL, NAME=MATERIAL
 *ELASTIC
 200000., 0.3
-*SOLID SECTION, ELSET=PART, MATERIAL=STEEL
+*INCLUDE, INPUT=plate_{shape}.inp
 *BOUNDARY
 FIX, 1, 3
 *STEP

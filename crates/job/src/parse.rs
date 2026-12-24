@@ -2,7 +2,9 @@
 
 use fault::{Fault, NOT_SUPPORTED, Reason, Subject};
 use geom_api::vector::{Vector, length};
-use pipeline::Order;
+use io::Solver;
+use pipeline::{Cells, Order};
+use section::{Profile, Section};
 
 use crate::select::{Kind, Rule, Selection};
 
@@ -31,12 +33,17 @@ pub enum Step {
     RemoveChamfers(f64),
     RemoveFeature(Selection),
     RemoveStrips(Selection),
+    /// Sheets for thin solids, whose walls may taper by a part of their thickness. All solids if there is no selection
+    Shells { taper: Option<f64>, selection: Option<Selection> },
+    /// Wires for straight members of a frame
+    Beams { selection: Option<Selection> },
 }
 
 /// A file to write
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kinds {
-    Abaqus,
+    /// An input file for a solver
+    Input(Solver),
     Vtk,
     Native,
 }
@@ -57,7 +64,14 @@ pub struct Job {
     pub across: Option<f64>,
     /// Sizes of single entities, each with its line
     pub sizes: Vec<(u32, f64, Selection)>,
+    /// Sections of faces and edges, each with its line
+    pub sections: Vec<(u32, Section, Selection)>,
+    /// The material of everything that has no other
+    pub material: Option<String>,
+    /// Materials of bodies, faces and edges, each with its line
+    pub materials: Vec<(u32, String, Selection)>,
     pub order: Order,
+    pub cells: Cells,
     pub limit: usize,
     pub outputs: Vec<(String, Kinds)>,
 }
@@ -67,7 +81,13 @@ const LIMIT: usize = 5_000_000;
 const UNITS: [(&str, f64); 6] = [("m", 1.0), ("cm", 1e-2), ("mm", 1e-3), ("um", 1e-6), ("in", 0.0254), ("ft", 0.3048)];
 
 /// Shapes that a later version of the engine will make
-const LATER: [&str; 11] = ["line2", "line3", "tri3", "tri6", "quad4", "quad8", "pyramid5", "wedge6", "wedge15", "hex8", "hex20"];
+const LATER: [&str; 5] = ["pyramid5", "wedge6", "wedge15", "hex8", "hex20"];
+
+/// The shapes for solids, faces and edges, those of first order first
+const SHAPES: [(&str, usize, Order); 8] = [
+    ("tet4", 0, Order::First), ("tri3", 1, Order::First), ("quad4", 1, Order::First), ("line2", 2, Order::First),
+    ("tet10", 0, Order::Second), ("tri6", 1, Order::Second), ("quad8", 1, Order::Second), ("line3", 2, Order::Second),
+];
 
 /// The words of a line. Quotes keep spaces, and `#` outside of them ends the line.
 fn words(line: &str) -> Result<Vec<String>, &'static str> {
@@ -197,6 +217,85 @@ impl Line<'_> {
         Ok(Selection { kind, rule })
     }
 
+    /// Whether the next word is this one, which is then taken
+    fn has(&mut self, word: &str) -> bool {
+        let is_next = self.words.get(self.at).is_some_and(|next| next == word);
+        self.at += is_next as usize;
+        is_next
+    }
+
+    /// The shapes of elements, up to the line's end
+    fn shapes(&mut self) -> Result<(Order, Cells), Fault> {
+        let mut found: [Option<(&str, Order)>; 3] = [None; 3];
+        while self.at < self.words.len() || found == [None; 3] {
+            let word = String::from(self.word("a shape")?);
+            if word == "only" && found[1].is_some_and(|shape| shape.0.starts_with("quad")) && self.at == self.words.len() {
+                return Ok((found[1].expect("it was looked at").1, Cells::Quads));
+            }
+            let Some(&(name, family, order)) = SHAPES.iter().find(|shape| shape.0 == word) else {
+                let detail = format!("`{}` is where one of {} should be", word, SHAPES.map(|shape| format!("`{}`", shape.0)).join(", "));
+                return Err(if LATER.contains(&word.as_str()) { Fault::new(NOT_SUPPORTED, Subject::Line(self.number), detail) } else { self.wrong(detail) });
+            };
+            if let Some((before, _)) = found[family] {
+                return Err(self.wrong(format!("`{}` and `{}` are for the same things", before, name)));
+            }
+            if let Some((other, _)) = found.into_iter().flatten().find(|other| other.1 != order) {
+                return Err(self.wrong(format!("`{}` has nodes in the middle of its sides and `{}` hasn't, or the other way around", other, name)));
+            }
+            found[family] = Some((name, order));
+        }
+        let order = found.into_iter().flatten().next().map_or(Order::Second, |shape| shape.1);
+        let has_triangles = found[1].is_some_and(|shape| shape.0.starts_with("tri"));
+        Ok((order, if has_triangles { Cells::Triangles } else { Cells::MostlyQuads }))
+    }
+
+    fn profile(&mut self) -> Result<Profile, Fault> {
+        let name = String::from(self.word("a profile")?);
+        let profile = match name.as_str() {
+            "circle" => Profile::Circle { radius: self.positive("a radius")? },
+            "pipe" => Profile::Pipe { radius: self.positive("the outer radius")?, wall: self.positive("a thickness")? },
+            "rectangle" => Profile::Rectangle { width: self.positive("a width")?, height: self.positive("a height")? },
+            "box" => Profile::Box { width: self.positive("a width")?, height: self.positive("a height")?, wall: self.positive("a thickness")? },
+            "i" => Profile::I {
+                height: self.positive("a height")?,
+                widths: [self.positive("the lower flange's width")?, self.positive("the upper flange's width")?],
+                flanges: [self.positive("the lower flange's thickness")?, self.positive("the upper flange's thickness")?],
+                web: self.positive("the web's thickness")?,
+            },
+            _ => return Err(self.wrong(format!("`{}` is none of the profiles `circle`, `pipe`, `rectangle`, `box` and `i`", name))),
+        };
+        let is_open = match &profile {
+            Profile::Pipe { radius, wall } => wall < radius,
+            Profile::Box { width, height, wall } => 2.0 * wall < width.min(*height),
+            Profile::I { height, widths, flanges, web } => flanges[0] + flanges[1] < *height && *web <= widths[0].min(widths[1]),
+            _ => true,
+        };
+        if is_open { Ok(profile) } else { Err(self.wrong(format!("the walls of this `{}` are thicker than there is room for", name))) }
+    }
+
+    /// What a line says that begins with the name of a kind of section
+    fn section(&mut self, name: &str) -> Result<Section, Fault> {
+        Ok(match name {
+            "shell" => {
+                let thickness = self.positive("a thickness")?;
+                Section::Shell { thickness, offset: if self.has("offset") { self.number("an offset")? } else { 0.0 } }
+            }
+            "plane-stress" => Section::PlaneStress { thickness: self.positive("a thickness")? },
+            "plane-strain" => Section::PlaneStrain { thickness: self.positive("a thickness")? },
+            "axisymmetric" => Section::Axisymmetric,
+            "truss" => Section::Truss { area: self.positive("an area")? },
+            _ => {
+                let profile = self.profile()?;
+                if !self.has("along") {
+                    return Err(self.wrong(String::from("after the profile comes `along` and the direction of its first axis")));
+                }
+                let direction = self.direction("a direction")?;
+                let offset = if self.has("offset") { [self.number("an offset")?, self.number("an offset")?] } else { [0.0; 2] };
+                Section::Beam { profile, direction, offset }
+            }
+        })
+    }
+
     /// Numbers and ranges of them, up to the line's end
     fn numbers(&mut self) -> Result<Vec<[u32; 2]>, Fault> {
         let mut all = Vec::new();
@@ -216,7 +315,8 @@ impl Line<'_> {
 pub fn read(text: &str) -> Result<Job, Fault> {
     let mut job = Job {
         geometry: String::new(), unit: None, steps: Vec::new(), size: None, smallest: None, growth: None, turn: None, through: None, across: None,
-        sizes: Vec::new(), order: Order::Second, limit: LIMIT, outputs: Vec::new(),
+        sizes: Vec::new(), sections: Vec::new(), material: None, materials: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads, limit: LIMIT,
+        outputs: Vec::new(),
     };
     // Settings that may come once, with their lines
     let mut seen: Vec<(String, u32)> = Vec::new();
@@ -238,7 +338,7 @@ pub fn read(text: &str) -> Result<Job, Fault> {
         let word = String::from(line.word("a statement")?);
         let is_setting = match word.as_str() {
             "geometry" | "unit" | "smallest" | "growth" | "turn" | "through" | "across" | "elements" | "limit" => true,
-            "size" => words.len() == 2,
+            "size" | "material" => words.len() == 2,
             _ => false,
         };
         if is_setting {
@@ -279,15 +379,45 @@ pub fn read(text: &str) -> Result<Job, Fault> {
             "through" => job.through = Some(line.number("a number of elements")?),
             "across" => job.across = Some(line.number("a number of elements")?),
             "elements" => {
-                job.order = match line.word("a shape")? {
-                    "tet4" => Order::First,
-                    "tet10" => Order::Second,
-                    shape => {
-                        let is_later = LATER.contains(&shape);
-                        let detail = format!("`{}` is where `tet4` or `tet10` should be", shape);
-                        return Err(if is_later { Fault::new(NOT_SUPPORTED, Subject::Line(number), detail) } else { line.wrong(detail) });
-                    }
+                (job.order, job.cells) = line.shapes()?;
+            }
+            "shell" | "plane-stress" | "plane-strain" | "axisymmetric" | "beam" | "truss" => {
+                let section = line.section(&word)?;
+                let selection = line.selection()?;
+                let kind = if let Section::Beam { .. } | Section::Truss { .. } = section { Kind::Edge } else { Kind::Face };
+                if selection.kind != kind && selection.kind != Kind::Body {
+                    return Err(line.wrong(format!("`{}` needs {} or bodies", word, kind.plural())));
                 }
+                job.sections.push((number, section, selection));
+            }
+            "material" => {
+                let name = String::from(line.word("a name")?);
+                io::check_name(&name).map_err(|fault| Fault { subject: Subject::Line(number), ..fault })?;
+                if is_setting {
+                    job.material = Some(name);
+                } else {
+                    let selection = line.selection()?;
+                    if selection.kind == Kind::Vertex {
+                        return Err(line.wrong(String::from("a vertex has no material")));
+                    }
+                    job.materials.push((number, name, selection));
+                }
+            }
+            "idealise" => {
+                let is_beams = match line.word("`shells` or `beams`")? {
+                    "shells" => false,
+                    "beams" => true,
+                    other => {
+                        let detail = format!("`{}` is where `shells` or `beams` should be", other);
+                        return Err(line.wrong(detail));
+                    }
+                };
+                let taper = if !is_beams && line.has("taper") { Some(line.positive("a part of the thickness")?) } else { None };
+                let selection = if line.at < line.words.len() { Some(line.selection()?) } else { None };
+                if selection.as_ref().is_some_and(|selection| selection.kind != Kind::Body) {
+                    return Err(line.wrong(String::from("`idealise` needs bodies")));
+                }
+                step = Some(if is_beams { Step::Beams { selection } } else { Step::Shells { taper, selection } });
             }
             "limit" => {
                 let limit = line.number("a number of elements")?;
@@ -298,11 +428,21 @@ pub fn read(text: &str) -> Result<Job, Fault> {
             }
             "output" => {
                 let path = String::from(line.word("a file's name")?);
-                let kinds = [(".inp", Kinds::Abaqus), (".vtk", Kinds::Vtk), (".mesh", Kinds::Native)];
-                let Some(&(_, kind)) = kinds.iter().find(|kind| path.ends_with(kind.0)) else {
+                let kinds = [(".inp", Kinds::Input(Solver::Abaqus)), (".vtk", Kinds::Vtk), (".mesh", Kinds::Native)];
+                let Some(&(_, mut kind)) = kinds.iter().find(|kind| path.ends_with(kind.0)) else {
                     let detail = format!("`{}` ends with none of `.inp`, `.vtk` and `.mesh`", path);
                     return Err(Fault::new(NOT_SUPPORTED, Subject::Line(number), detail));
                 };
+                if matches!(kind, Kinds::Input(_)) && line.at < line.words.len() {
+                    kind = match line.word("a solver")? {
+                        "abaqus" => Kinds::Input(Solver::Abaqus),
+                        "calculix" => Kinds::Input(Solver::CalculiX),
+                        other => {
+                            let detail = format!("`{}` is where `abaqus` or `calculix` should be", other);
+                            return Err(line.wrong(detail));
+                        }
+                    };
+                }
                 if job.outputs.iter().any(|output| output.0 == path) {
                     return Err(line.wrong(format!("`{}` is an output already", path)));
                 }
@@ -352,6 +492,14 @@ pub fn read(text: &str) -> Result<Job, Fault> {
     for (k, name) in names.iter().enumerate() {
         if let Some(other) = names[..k].iter().find(|other| **other != *name && other.eq_ignore_ascii_case(name)) {
             let detail = format!("the groups `{}` and `{}` have the same name for a solver", other, name);
+            return Err(Fault::new(io::BAD_NAME, Subject::Request, detail));
+        }
+    }
+    let mut names: Vec<&String> = job.materials.iter().map(|material| &material.1).collect();
+    names.extend(&job.material);
+    for (k, name) in names.iter().enumerate() {
+        if let Some(other) = names[..k].iter().find(|other| **other != *name && other.eq_ignore_ascii_case(name)) {
+            let detail = format!("the materials `{}` and `{}` have the same name for a solver", other, name);
             return Err(Fault::new(io::BAD_NAME, Subject::Request, detail));
         }
     }

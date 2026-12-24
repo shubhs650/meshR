@@ -27,7 +27,7 @@ fn segments_meet(p: Point, q: Point, a: Point, b: Point, axis: Axis) -> bool {
 }
 
 /// Whether the segment touches the triangle. Ends and borders count.
-fn touches(p: Point, q: Point, corners: [Point; 3]) -> bool {
+pub(crate) fn touches(p: Point, q: Point, corners: [Point; 3]) -> bool {
     let [a, b, c] = corners;
     let (at_p, at_q) = (orient(a, b, c, p), orient(a, b, c, q));
     if at_p * at_q > 0 {

@@ -9,18 +9,18 @@ use skin::Skin;
 use crate::rays::Rays;
 use crate::{Rules, Thinnest, Wishes, chord};
 
-/// A triangle of the rough skin, seen from one of its bodies
+/// A triangle of the rough skin, seen from one of its bodies, or of no solid
 pub struct Sample {
-    face: Id<Face>,
+    pub face: Id<Face>,
     /// On the true surface
-    at: Vector,
+    pub at: Vector,
     /// How far around it stands for others
     radius: f64,
     /// The longest side of its triangle of the rough skin
     rough: f64,
     /// Into the material
     way: Vector,
-    area: f64,
+    pub area: f64,
     /// How much the surface bends, positive if it narrows into the material
     bends: [f64; 2],
     behind: Option<Behind>,
@@ -115,15 +115,19 @@ pub fn samples(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, skin: &S
     for (triangle, &[a, b, c]) in skin.triangles.iter().zip(&corners) {
         let face = triangle.face;
         let rough = distance(a, b).max(distance(b, c)).max(distance(c, a));
-        for side in 0..2 {
-            let Some(body) = search.sides[face.index()][side] else { continue };
+        let is_sheet = search.sides[face.index()] == [None, None];
+        for side in 0..if is_sheet { 1 } else { 2 } {
+            let body = search.sides[face.index()][side];
+            if body.is_none() && !is_sheet {
+                continue;
+            }
             let inwards = if side == 0 { -1.0 } else { 1.0 };
             let own = rules.faces[face.index()];
             let mut sample = |[a, b, c]: [Vector; 3]| {
                 let longest = distance(a, b).max(distance(b, c)).max(distance(c, a));
                 let on = geometry.on_face(face, geometry.project_to_face(face, scale(add(add(a, b), c), 1.0 / 3.0)).uv);
                 let way = scale(on.normal, inwards);
-                let behind = search.behind(body, face, on.point, way, longest);
+                let behind = body.and_then(|body| search.behind(body, face, on.point, way, longest));
                 let bends = on.bends().unwrap_or([0.0; 2]).map(|bend| inwards * bend);
                 let area = length(cross(sub(b, a), sub(c, a))) / 2.0;
                 Sample { face, at: on.point, radius: longest / 3.0f64.sqrt(), rough, way, area, bends, behind }

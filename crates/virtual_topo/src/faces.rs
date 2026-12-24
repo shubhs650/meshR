@@ -30,7 +30,7 @@ pub fn places(surface: &Surface, trace: &Trace, count: usize) -> Vec<[f64; 2]> {
         let [from, to] = extent[k];
         // Loops may run past the ends of a period.
         let [least, greatest] = if period.is_some() { [f64::NEG_INFINITY, f64::INFINITY] } else { [low, high] };
-        let is_known = from.is_finite() && to > from;
+        let is_known = from.is_finite() && to >= from;
         // A loop around a dome says nothing about how far the dome goes on, which is up to its pole.
         let has_end = |end: f64| {
             let beside = [ranges[0].low + 0.1, end + 1e-6 * ((from + to) / 2.0 - end)];

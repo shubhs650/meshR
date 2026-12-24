@@ -2,25 +2,28 @@
 //!
 //! Nothing here opens a file. `programs/meshr.rs` does that, and passes on the text.
 
+mod hints;
 mod list;
 mod parse;
 mod select;
 
-pub use list::{describe, summary};
+pub use hints::hints;
+pub use list::{describe, sections, summary, words};
 pub use parse::{BAD_JOB, Job, Kinds, Length, Step, read};
 pub use select::{Kind, NOTHING_SELECTED, NOT_CLEAR, Rule, Selection, place_of, select};
 
 use checked::{Checked, Trouble, mesh_checked};
 use fault::{BAD_REQUEST, Fault, Subject};
-use geom_api::Geometry;
+use geom_api::{BodyKind, Geometry};
 use geom_api::vector::distance;
 use geom_model::Model;
 use mesh_core::{Entity, Group};
 use pipeline::Request;
 use prep::Work;
+use section::Section;
 use survey::Wishes;
 
-use crate::select::{edge, face, name_of, vertex};
+use crate::select::{body, edge, face, name_of, vertex, within};
 
 /// What came of a line that changes the model or names a part of it
 #[derive(Clone, Debug)]
@@ -62,9 +65,27 @@ fn faults<T>(failed: Vec<(T, Fault)>) -> Vec<Fault> {
     failed.into_iter().map(|(_, fault)| fault).collect()
 }
 
+/// The bodies that a step means, or all solids
+fn solids(work: &Work, selection: Option<&Selection>) -> Result<Vec<usize>, Fault> {
+    let bodies: Vec<u32> = match selection {
+        Some(selection) => select(work.model(), work.groups(), selection)?,
+        None => {
+            let all = &work.model().topology().bodies;
+            all.ids().filter(|&body| all[body].kind == BodyKind::Solid).map(|body| body.number()).collect()
+        }
+    };
+    if bodies.is_empty() {
+        return Err(Fault::new(NOTHING_SELECTED, Subject::Request, String::from("there is no solid")));
+    }
+    Ok(bodies.into_iter().map(|body| body as usize).collect())
+}
+
 /// Does one step, and says what came of it.
 fn act(work: &mut Work, step: &Step) -> Result<(String, Vec<Fault>), Fault> {
     let before = work.changes().len();
+    if !matches!(step, Step::Group { .. } | Step::Shells { .. } | Step::Beams { .. }) {
+        work.can_change()?;
+    }
     // The members of a group that a step takes away on purpose can't hold it up.
     let faces = |work: &mut Work, selection: &Selection| -> Result<Vec<usize>, Fault> {
         let faces = select(work.model(), work.groups(), selection)?;
@@ -103,6 +124,18 @@ fn act(work: &mut Work, step: &Step) -> Result<(String, Vec<Fault>), Fault> {
             work.remove_strips(&faces)?;
             Vec::new()
         }
+        Step::Shells { taper, selection } => {
+            let mut limits = idealise::Limits::default();
+            limits.taper = taper.unwrap_or(limits.taper);
+            let bodies = solids(work, selection.as_ref())?;
+            idealise::shells(work, &bodies, &limits)?;
+            Vec::new()
+        }
+        Step::Beams { selection } => {
+            let bodies = solids(work, selection.as_ref())?;
+            idealise::beams(work, &bodies, &idealise::Limits::default())?;
+            Vec::new()
+        }
     };
     let changes: Vec<String> = work.changes()[before..].iter().map(|change| change.to_string()).collect();
     Ok((if changes.is_empty() { String::from("nothing to do") } else { changes.join("; ") }, left))
@@ -136,9 +169,7 @@ pub fn request(job: &Job, prepared: &Prepared) -> Result<Request, Fault> {
     wishes.through = job.through.unwrap_or(wishes.through);
     wishes.across = job.across.unwrap_or(wishes.across);
     for (line, size, selection) in &job.sizes {
-        let found = select(model, prepared.work.groups(), selection)
-            .map_err(|fault| Fault { detail: format!("line {} of the job: {}", line, fault.detail), ..fault })?;
-        for number in found {
+        for number in found(prepared, *line, selection)? {
             // The last line that names an entity counts.
             match selection.kind {
                 Kind::Face => set(&mut wishes.faces, face(number), *size),
@@ -153,10 +184,77 @@ pub fn request(job: &Job, prepared: &Prepared) -> Result<Request, Fault> {
         Subject::Face(number) => Some(Entity::Face(number)),
         Subject::Edge(number) => Some(Entity::Edge(number)),
         Subject::Vertex(number) => Some(Entity::Vertex(number)),
+        Subject::Back(number) => Some(Entity::Back(number)),
         _ => None,
     };
     let groups = prepared.work.groups().iter().map(|group| Group { name: group.name.clone(), members: group.members.iter().filter_map(entity).collect() });
-    Ok(Request { order: job.order, limit: job.limit, groups: groups.collect(), ..Request::with(wishes) })
+    let mut request = Request { order: job.order, cells: job.cells, limit: job.limit, groups: groups.collect(), ..Request::with(wishes) };
+    give_sections(job, prepared, &mut request)?;
+    Ok(request)
+}
+
+/// What a line of the job selects of the model as it is after all steps
+fn found(prepared: &Prepared, line: u32, selection: &Selection) -> Result<Vec<u32>, Fault> {
+    select(prepared.model(), prepared.work.groups(), selection)
+        .map_err(|fault| Fault { detail: format!("line {} of the job: {}", line, fault.detail), ..fault })
+}
+
+/// Thicknesses, profiles and materials: those that a step found, and in their place those that lines of the job give
+fn give_sections(job: &Job, prepared: &Prepared, request: &mut Request) -> Result<(), Fault> {
+    let model = prepared.model();
+    let all = model.topology();
+    let mut faces: Vec<(Option<Section>, u32)> = (0..all.faces.len()).map(|face| (prepared.work.section_of_face(face).cloned(), 0)).collect();
+    let mut edges: Vec<(Option<Section>, u32)> = (0..all.edges.len()).map(|edge| (prepared.work.section_of_edge(edge).cloned(), 0)).collect();
+    // A line that names a body means the faces of a sheet or the edges of a wire.
+    let parts = |kind: Kind, number: u32, wanted: Kind| -> Vec<u32> {
+        let is_other = |body: BodyKind| if wanted == Kind::Edge { body != BodyKind::Wire } else { body != BodyKind::Sheet };
+        if kind == Kind::Body && is_other(all.bodies[body(number)].kind) { Vec::new() } else { within(model, (kind, number), wanted) }
+    };
+    for (line, section, selection) in &job.sections {
+        let is_beam = matches!(section, Section::Beam { .. } | Section::Truss { .. });
+        let (wanted, list) = if is_beam { (Kind::Edge, &mut edges) } else { (Kind::Face, &mut faces) };
+        for number in found(prepared, *line, selection)? {
+            let own = parts(selection.kind, number, wanted);
+            if own.is_empty() {
+                let detail = format!("line {} of the job: {} has no {} for this", line, all.bodies[body(number)].name, wanted.plural());
+                return Err(Fault::new(BAD_REQUEST, Subject::Body(number), detail));
+            }
+            own.into_iter().for_each(|part| list[part as usize].0 = Some(section.clone()));
+        }
+    }
+    if let Some(name) = &job.material {
+        request.materials = vec![name.clone()];
+    }
+    for (line, name, selection) in &job.materials {
+        let material = request.materials.iter().position(|other| other == name).unwrap_or_else(|| {
+            request.materials.push(name.clone());
+            request.materials.len() - 1
+        }) as u32;
+        for number in found(prepared, *line, selection)? {
+            // The material of a part of a solid would be lost without a word.
+            let has_section = match selection.kind {
+                Kind::Face => faces[number as usize].0.is_some(),
+                Kind::Edge => edges[number as usize].0.is_some(),
+                _ => true,
+            };
+            if !has_section {
+                let detail = format!("line {} of the job: it has no section, and so no material of its own", line);
+                return Err(Fault::new(BAD_REQUEST, selection.kind.subject(number), detail));
+            }
+            if selection.kind == Kind::Body {
+                request.bodies.push((body(number), material));
+            }
+            if selection.kind != Kind::Edge {
+                parts(selection.kind, number, Kind::Face).into_iter().for_each(|face| faces[face as usize].1 = material);
+            }
+            if selection.kind != Kind::Face {
+                parts(selection.kind, number, Kind::Edge).into_iter().for_each(|edge| edges[edge as usize].1 = material);
+            }
+        }
+    }
+    request.faces = faces.into_iter().enumerate().filter_map(|(number, (section, material))| Some((face(number as u32), section?, material))).collect();
+    request.edges = edges.into_iter().enumerate().filter_map(|(number, (section, material))| Some((edge(number as u32), section?, material))).collect();
+    Ok(())
 }
 
 fn set<T: PartialEq>(sizes: &mut Vec<(T, f64)>, entity: T, size: f64) {

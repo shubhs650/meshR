@@ -7,7 +7,7 @@ use geom_api::{CurvePoint, OnCurve, Range};
 
 use crate::Place;
 use crate::basic::angle_of;
-use crate::crossing::{Crossing, Straight};
+use crate::crossing::{Crossing, Onto, Straight};
 use crate::spline::SplineCurve;
 
 #[derive(Clone, Debug)]
@@ -27,6 +27,8 @@ pub enum Curve {
     Crossing(Box<Crossing>),
     /// Straight in the parameters of a surface
     Straight(Box<Straight>),
+    /// The points of a surface nearest to another curve
+    Onto(Box<Onto>),
 }
 
 /// A part of a curve, from one parameter to the other, which may be the lesser one
@@ -86,6 +88,7 @@ impl Curve {
             Curve::Chain(pieces) => [0.0, pieces.len() as f64],
             Curve::Crossing(crossing) => crossing.range,
             Curve::Straight(_) => [0.0, 1.0],
+            Curve::Onto(onto) => onto.curve.range(),
         }
     }
 
@@ -105,6 +108,7 @@ impl Curve {
                 all
             }
             Curve::Crossing(crossing) => crossing.guide.breaks(range),
+            Curve::Onto(onto) => onto.curve.breaks(range),
             _ => Vec::new(),
         };
         let [low, high] = range;
@@ -152,6 +156,7 @@ impl Curve {
             }
             Curve::Crossing(crossing) => crossing.at(t),
             Curve::Straight(straight) => straight.at(t),
+            Curve::Onto(onto) => onto.at(t),
         }
     }
 
@@ -176,7 +181,7 @@ impl Curve {
                 let piece = |piece: &Piece| Piece { curve: piece.curve.moved(to, size), ends: piece.ends };
                 Curve::Chain(pieces.iter().map(piece).collect())
             }
-            Curve::Crossing(_) | Curve::Straight(_) => unreachable!("no file holds such a curve"),
+            Curve::Crossing(_) | Curve::Straight(_) | Curve::Onto(_) => unreachable!("no file holds such a curve"),
         }
     }
 }
@@ -260,6 +265,27 @@ pub struct Path {
     samples: Vec<(f64, Vector)>,
     /// The samples at corners
     corners: Vec<usize>,
+}
+
+/// How often `spline` cuts a piece in half
+const HALVINGS: usize = 7;
+
+/// The control points of degree 5 between two ends, each with its place, its direction and its bend. The parameter is about the length.
+fn bezier([a, b]: [[Vector; 3]; 2], long: f64) -> [Vector; 6] {
+    let beside = |[at, along, bend]: [Vector; 3], long: f64| {
+        [add(at, scale(along, long / 5.0)), add(at, add(scale(along, 0.4 * long), scale(bend, long * long / 20.0)))]
+    };
+    let ([one, two], [four, three]) = (beside(a, long), beside(b, -long));
+    [a[0], one, two, three, four, b[0]]
+}
+
+fn along_bezier(mut points: [Vector; 6], part: f64) -> Vector {
+    for count in (1..6).rev() {
+        for k in 0..count {
+            points[k] = add(scale(points[k], 1.0 - part), scale(points[k + 1], part));
+        }
+    }
+    points[0]
 }
 
 impl Path {
@@ -368,6 +394,97 @@ impl Path {
 
     pub fn range(&self) -> Range {
         self.range
+    }
+
+    /// The same points as a line or a circle, if it is one up to a distance. The parameter is another one, and the way stays.
+    pub fn plain(&self, near: f64) -> Option<Path> {
+        if matches!(self.curve, Curve::Line { .. }) || self.is_circle() {
+            return Some(self.clone());
+        }
+        let Range { low, high, period } = self.range;
+        let place = |k: usize| self.at(low + (high - low) * k as f64 / 24.0).point;
+        let points: Vec<Vector> = (0..=24).map(place).collect();
+        let (start, end) = (points[0], points[24]);
+        let fits = |path: &Path| points.iter().all(|&point| path.project(point).distance <= near);
+        if period.is_none() {
+            let line = Path::new(Curve::Line { start, direction: sub(end, start) }, [0.0, 1.0], false);
+            if fits(&line) {
+                return (distance(start, end) > near).then_some(line);
+            }
+        }
+        // The circle through three of them: from the first, the centre is at the same distance as from the two others.
+        let (a, b) = (sub(points[8], start), sub(points[16], start));
+        let z = cross(a, b);
+        let size = 2.0 * dot(z, z);
+        if !(size > 0.0) {
+            return None;
+        }
+        let to_centre = scale(add(scale(cross(b, z), dot(a, a)), scale(cross(z, a), dot(b, b))), 1.0 / size);
+        let centre = add(start, to_centre);
+        let place = Place::along(centre, z, sub(start, centre))?;
+        let turned = |point: Vector| {
+            let [x, y, _] = place.local(point);
+            y.atan2(x).rem_euclid(TAU)
+        };
+        let turn = if period.is_some() { TAU } else { turned(end) };
+        // It has to go on from each point to the next.
+        let turns: Vec<f64> = points[1..24].iter().map(|&point| turned(point)).collect();
+        if !turns.windows(2).all(|pair| pair[0] < pair[1]) || turns[22] > turn {
+            return None;
+        }
+        let circle = Path::new(Curve::Ellipse { place, radii: [length(to_centre); 2] }, [0.0, turn], period.is_some());
+        fits(&circle).then_some(circle)
+    }
+
+    /// The same points as a spline, up to a distance. A crossing of two surfaces takes a search for each point, and this takes none. The new
+    /// parameter is the length from the start, so it doesn't matter how evenly the old one runs. Each piece is of degree 5 and has the place,
+    /// the direction and the bend of the path at its ends. None if it takes too many pieces, as at a corner
+    pub fn spline(&self, near: f64) -> Option<Path> {
+        let Range { low, high, period } = self.range;
+        let end_at = |t: f64| {
+            let on = self.at(t);
+            // How fast the parameter runs may jump at a break, and the direction doesn't.
+            let [before, after] = [-1e-5, 1e-5].map(|by| self.at(t + by * (high - low)));
+            let bend = scale(sub(unit(after.first)?, unit(before.first)?), 1.0 / distance(before.point, after.point));
+            Some((t, [on.point, unit(on.first)?, bend]))
+        };
+        let least = (high - low) / 8.0;
+        let mut todo = Vec::new();
+        for pair in self.breaks().windows(2).rev() {
+            let count = ((pair[1] - pair[0]) / least).ceil().max(1.0) as usize;
+            let place = |k: usize| if k == count { pair[1] } else { pair[0] + (pair[1] - pair[0]) * k as f64 / count as f64 };
+            for k in (0..count).rev() {
+                todo.push((end_at(place(k))?, end_at(place(k + 1))?, 0));
+            }
+        }
+        let first = todo.last()?.0.1[0];
+        let (mut points, mut knots) = (vec![first], vec![0.0; 6]);
+        while let Some((from, to, halvings)) = todo.pop() {
+            let middle = end_at((from.0 + to.0) / 2.0)?;
+            let halves = [self.length(from.0, middle.0), self.length(middle.0, to.0)];
+            let piece = bezier([from.1, to.1], halves[0] + halves[1]);
+            if distance(along_bezier(piece, halves[0] / (halves[0] + halves[1])), middle.1[0]) <= near {
+                points.extend(&piece[1..]);
+                let last = knots[knots.len() - 1];
+                knots.extend([last + halves[0] + halves[1]; 5]);
+            } else if halvings < HALVINGS {
+                todo.push((middle, to, halvings + 1));
+                todo.push((from, middle, halvings + 1));
+            } else {
+                return None;
+            }
+        }
+        let whole = knots[knots.len() - 1];
+        knots.push(whole);
+        Some(Path::new(Curve::Spline(SplineCurve::new(5, knots, &points, None)?), [0.0, whole], period.is_some()))
+    }
+
+    /// The length of a part without breaks and that isn't long, by Gauss's rule with five points
+    fn length(&self, from: f64, to: f64) -> f64 {
+        let (middle, half) = ((from + to) / 2.0, (to - from) / 2.0);
+        let speed = |at: f64| length(self.at(middle + at * half).first);
+        let pairs = [(0.538_469_310_105_683_1, 0.478_628_670_499_366_5), (0.906_179_845_938_664, 0.236_926_885_056_189_1)];
+        half * (0.568_888_888_888_888_9 * speed(0.0) + pairs.iter().map(|&(at, weight)| weight * (speed(at) + speed(-at))).sum::<f64>())
     }
 
     /// From one end to the other, close enough to draw it with straight lines

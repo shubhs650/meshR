@@ -1,4 +1,4 @@
-//! crates: fault geom_api geom_model prep pipeline survey meshcheck checked job
+//! crates: fault geom_api geom_model prep pipeline meshcheck checked job
 //! build: release
 //! The command line: `meshr COMMAND ...`. `docs/FORMAT.md` describes job files.
 //!
@@ -18,6 +18,7 @@ use fault::Fault;
 use geom_api::Geometry;
 use geom_api::vector::distance;
 use job::{Job, Kind, Kinds, Prepared};
+use pipeline::{Cells, Makeup};
 use prep::{Limits, diagnose};
 
 const USAGE: &str = "usage: meshr inspect FILE [bodies] [faces] [edges] [vertices]
@@ -71,6 +72,13 @@ fn kinds(words: &[String]) -> Result<Vec<Kind>, Stop> {
     words.iter().map(kind).collect()
 }
 
+/// The model with the sections that it will have
+fn introduce(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
+    println!("{}", job::summary(prepared));
+    job::sections(job, prepared)?.iter().for_each(|section| println!("{}", section));
+    Ok(())
+}
+
 /// The model with its notes, lists and findings
 fn show(prepared: &Prepared, kinds: &[Kind], size: f64) {
     println!("{}", job::summary(prepared));
@@ -116,11 +124,21 @@ fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Stop> {
 
 fn plan(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
     let request = job::request(job, prepared)?;
-    let sizes = survey::survey(prepared.model(), &request.wishes)?;
-    println!("size {:.6} {}, tetrahedra of {} order", request.wishes.size, prepared.unit, if job.order == pipeline::Order::First { "first" } else { "second" });
-    println!("about {:.0} elements, and the limit is {}", sizes.estimate, request.limit);
-    if let Some(thin) = sizes.thinnest {
+    let plan = pipeline::plan(prepared.model(), &request)?;
+    let shapes = match (plan.makeup, request.cells) {
+        (Makeup::Solids, _) => "tetrahedra",
+        (Makeup::Thin, Cells::Triangles) => "triangles on faces and lines on wires",
+        (Makeup::Thin, Cells::MostlyQuads) => "quadrilaterals on faces, triangles where none fit, and lines on wires",
+        (Makeup::Thin, Cells::Quads) => "quadrilaterals on faces and lines on wires",
+    };
+    let order = if job.order == pipeline::Order::First { "first" } else { "second" };
+    println!("size {:.6} {}, elements of {} order: {}", request.wishes.size, prepared.unit, order, shapes);
+    println!("about {:.0} elements, and the limit is {}", plan.estimate, request.limit);
+    if let Some(thin) = plan.thinnest {
         println!("the thinnest wall that was found measures {:.6} {}, at ({:?}), face {}", thin.thickness, prepared.unit, thin.at, thin.face.number());
+    }
+    for hint in job::hints(job, prepared, &plan) {
+        println!("hint: {}", hint);
     }
     Ok(())
 }
@@ -128,8 +146,7 @@ fn plan(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
 fn mesh(path: &str, job: &Job, prepared: &Prepared) -> Result<(), Stop> {
     let checked = job::mesh(job, prepared).map_err(Stop::Trouble)?;
     let made = &checked.made;
-    let volume: f64 = prepared.model().topology().bodies.ids().map(|body| prepared.model().volume(body).value).sum();
-    println!("volume of the geometry {:?} {}^3", volume, prepared.unit);
+    println!("volume of the geometry {:?} {}^3", prepared.work.volume(), prepared.unit);
     println!("{:.3} of the elements that were expected", made.mesh.element_count() as f64 / made.estimate);
     if let Some(furthest) = made.furthest {
         println!("surface nodes are up to {:.3e} {} away from the geometry", furthest.distance, prepared.unit);
@@ -143,7 +160,7 @@ fn mesh(path: &str, job: &Job, prepared: &Prepared) -> Result<(), Stop> {
     let mut files = Vec::new();
     for (output, kind) in &job.outputs {
         let text = match kind {
-            Kinds::Abaqus => checked.abaqus().map_err(Stop::Trouble)?,
+            Kinds::Input(solver) => checked.abaqus(*solver).map_err(Stop::Trouble)?,
             Kinds::Vtk => job::vtk(&checked),
             Kinds::Native => checked.text.clone(),
         };
@@ -173,17 +190,18 @@ fn run(words: &[String]) -> Result<(), Stop> {
             let prepared = prepare(&job, &geometry)?;
             let size = if job.size.is_some() { job::request(&job, &prepared)?.wishes.size } else { usual_size(&prepared) };
             show(&prepared, &kinds, size);
+            job::sections(&job, &prepared)?.iter().for_each(|section| println!("{}", section));
         }
         ("plan", [path]) => {
             let (job, geometry) = read_job(path)?;
             let prepared = prepare(&job, &geometry)?;
-            println!("{}", job::summary(&prepared));
+            introduce(&job, &prepared)?;
             plan(&job, &prepared)?;
         }
         ("mesh", [path]) => {
             let (job, geometry) = read_job(path)?;
             let prepared = prepare(&job, &geometry)?;
-            println!("{}", job::summary(&prepared));
+            introduce(&job, &prepared)?;
             mesh(path, &job, &prepared)?;
         }
         ("check", [path, input @ ..]) if input.len() < 2 => {

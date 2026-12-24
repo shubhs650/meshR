@@ -23,6 +23,9 @@ pub struct Trace {
     pub off_at: Vector,
 }
 
+/// How often a step is halved at the most
+const REFINEMENTS: usize = 8;
+
 /// The value nearest to `near` that means the same
 pub(crate) fn unwrapped(value: f64, near: f64, range: Range) -> f64 {
     range.period.map_or(value, |period| value + ((near - value) / period).round() * period)
@@ -116,6 +119,32 @@ fn joint(surface: &Surface, end: [f64; 2], next: &mut [(f64, [f64; 2])], near: f
 }
 
 impl Trace {
+    /// Adds places on edges between two of them for as long as `is_far` says that a straight step from one to the other is too far from the
+    /// edge. It gets the edge and two parameters.
+    pub(crate) fn refine<'a>(&mut self, surface: &Surface, path_of: &dyn Fn(usize) -> &'a Path, is_far: &dyn Fn(usize, [f64; 2]) -> bool) {
+        let ranges = surface.range();
+        for stretch in self.loops.iter_mut().flatten() {
+            let Some(edge) = stretch.edge else { continue };
+            for _ in 0..REFINEMENTS {
+                let mut samples = vec![stretch.samples[0]];
+                for pair in stretch.samples.windows(2) {
+                    let [a, b] = [pair[0], pair[1]];
+                    if is_far(edge, [a.0, b.0]) {
+                        let t = (a.0 + b.0) / 2.0;
+                        let uv = surface.project(path_of(edge).at(t).point).uv;
+                        samples.push((t, [0, 1].map(|k| unwrapped(uv[k], (a.1[k] + b.1[k]) / 2.0, ranges[k]))));
+                    }
+                    samples.push(b);
+                }
+                let is_done = samples.len() == stretch.samples.len();
+                stretch.samples = samples;
+                if is_done {
+                    break;
+                }
+            }
+        }
+    }
+
     /// How often each loop runs around the surface in u and in v, in whole turns. None if one doesn't come back to its start.
     pub fn turns(&self, ranges: [Range; 2]) -> Option<Vec<[i64; 2]>> {
         let of_loop = |ring: &Vec<Stretch>| {
@@ -225,13 +254,4 @@ impl Trace {
         }
         votes > 0
     }
-}
-
-/// How u and v of the nearest point of a surface change along a curve that moves by `first` and is `away` from that point: the way there
-/// stays square to the surface.
-pub(crate) fn speed(at: &SurfacePoint, first: Vector, away: Vector) -> [f64; 2] {
-    let (e, f, g) = (dot(at.du, at.du) - dot(away, at.duu), dot(at.du, at.dv) - dot(away, at.duv), dot(at.dv, at.dv) - dot(away, at.dvv));
-    let (p, q) = (dot(first, at.du), dot(first, at.dv));
-    let size = e * g - f * f;
-    [(g * p - f * q) / size, (e * q - f * p) / size]
 }

@@ -3,6 +3,9 @@
 
 mod bounds;
 mod relax;
+mod thin;
+
+pub use thin::{least_normal, thin_middles};
 
 use std::collections::HashMap;
 

@@ -72,7 +72,7 @@ impl<'a> Builder<'a> {
         }
         self.clean(first..draft.faces.len(), draft);
         let kind = if found.is_solid { BodyKind::Solid } else { BodyKind::Sheet };
-        draft.bodies.push(DraftBody { name, kind, shells: faces, from: Vec::new() });
+        draft.bodies.push(DraftBody { name, kind, shells: faces, edges: Vec::new(), from: Vec::new() });
         Ok(())
     }
 

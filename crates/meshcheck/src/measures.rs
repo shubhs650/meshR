@@ -1,4 +1,4 @@
-//! Volumes and areas against what the file says that the geometry has.
+//! Volumes, areas and lengths against what the file says that the geometry has.
 
 use exact::six_volumes;
 
@@ -6,7 +6,7 @@ use crate::curved::Curved;
 use crate::file::{File, Kind, Measure};
 use crate::refusal::{Refusals, one};
 
-/// A volume or an area
+/// A volume, an area or a length
 #[derive(Clone, Debug, PartialEq)]
 pub struct Compared {
     pub kind: Kind,
@@ -54,6 +54,11 @@ pub(crate) fn check_measures(file: &File, curved: Option<&(Curved, Vec<f64>)>) -
         compared.push((Kind::Face, entity, area));
     }
 
+    settle(file, compared)
+}
+
+/// Compares what the mesh has with what the geometry says. Each entity has to be in both, once.
+pub(crate) fn settle(file: &File, compared: Vec<(Kind, u32, f64)>) -> Result<Vec<Compared>, Refusals> {
     let mut found = Refusals::new();
     let mut is_met = vec![false; file.measures.len()];
     let mut all = Vec::new();
@@ -69,7 +74,11 @@ pub(crate) fn check_measures(file: &File, curved: Option<&(Curved, Vec<f64>)>) -
         is_met[number] = true;
         let Measure { value: of_geometry, difference, allowance, .. } = *measure;
         if !((of_mesh - of_geometry - difference).abs() <= allowance) {
-            let reason = if kind == Kind::Body { "wrong-volume" } else { "wrong-area" };
+            let reason = match kind {
+                Kind::Body => "wrong-volume",
+                Kind::Edge => "wrong-length",
+                _ => "wrong-area",
+            };
             found.add(reason, None, || {
                 let expected = format!("{} {:+}, give or take {}", of_geometry, difference, allowance);
                 format!("{} {} has {} in the mesh, and the geometry says {}", kind.name(), entity, of_mesh, expected)
@@ -79,7 +88,7 @@ pub(crate) fn check_measures(file: &File, curved: Option<&(Curved, Vec<f64>)>) -
     }
     for (measure, is_met) in file.measures.iter().zip(is_met) {
         if !is_met {
-            let reason = if matches!(measure.kind, Kind::Body | Kind::Face) { "missing-entity" } else { "not-supported" };
+            let reason = if matches!(measure.kind, Kind::Body | Kind::Face) || file.tets.is_empty() { "missing-entity" } else { "not-supported" };
             found.add(reason, None, || format!("{} {} has a measure and no elements", measure.kind.name(), measure.entity));
         }
     }

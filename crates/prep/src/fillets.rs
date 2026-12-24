@@ -7,7 +7,7 @@ use fault::{Fault, Subject};
 use geom_api::vector::{Vector, cross, distance, dot, length, scale, sub, unit};
 use geom_api::{Geometry, SurfacePoint};
 use geom_model::{Draft, DraftEdge, DraftVertex};
-use geom_shape::{Basic, Crossing, Curve, Kind, Path, Place, Surface, corner};
+use geom_shape::{Basic, Crossing, Curve, Kind, Path, Place, Surface, across, corner};
 use virtual_topo::Deviation;
 
 use crate::NOT_REMOVABLE;
@@ -228,31 +228,6 @@ impl Together {
         let (one, other) = (self.first(one), self.first(other));
         self.0.insert(one.max(other), one.min(other));
     }
-}
-
-/// The parameter at which the plane across a curve passes a point, near another parameter. The way there along the curve is up to twice as
-/// long as the straight one, and so never goes around a circle.
-fn across(curve: &Curve, near: f64, point: Vector) -> Option<f64> {
-    let mut t = near;
-    let start = curve.at(near).point;
-    let far = 2.0 * distance(start, point);
-    for _ in 0..60 {
-        let at = curve.at(t);
-        let gap = sub(at.point, point);
-        let slope = dot(at.first, at.first) + dot(gap, at.second);
-        if !(slope > 0.0) {
-            return None;
-        }
-        let step = dot(gap, at.first) / slope;
-        t -= step;
-        if (t - near).abs() * length(at.first) > far {
-            return None;
-        }
-        if step.abs() <= 1e-15 * (1.0 + t.abs()) {
-            break;
-        }
-    }
-    Some(t)
 }
 
 fn remove(draft: &mut Draft, faces: &[usize]) -> Result<Deviation, Fault> {

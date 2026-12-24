@@ -16,6 +16,11 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Check of tetrahedral meshes | [tet-check.md](algorithms/tet-check.md) | `crates/meshcheck`, `crates/tet_rules` | our own argument |
 | Sizes that a model needs | [sizes.md](algorithms/sizes.md) | `crates/{survey,size_field,mesh_line}` | see the note |
 | Triangles on trimmed faces | [surface-mesh.md](algorithms/surface-mesh.md) | `crates/mesh_surface` | see the note |
+| Triangles on sheets, whose edges join any number of faces | [sheet-mesh.md](algorithms/sheet-mesh.md) | `crates/pipeline/src/sheets.rs` | our own |
+| Quadrilaterals on trimmed faces | [quad-mesh.md](algorithms/quad-mesh.md) | `crates/mesh_surface` | Gordon and Hall 1973; Remacle et al. 2013; Carrier Baudouin et al. 2014 |
+| Mid-surfaces of thin solids | [mid-surface.md](algorithms/mid-surface.md) | `crates/idealise` | Rezayat 1996 |
+| Centrelines and sections of members | [centreline.md](algorithms/centreline.md) | `crates/idealise` | our own; Gottschalk, Lin and Manocha 1996 |
+| Check of shells, 2D elements and beams | [shell-check.md](algorithms/shell-check.md) | `crates/meshcheck/src/thin.rs` | Farin's book; Johnen, Remacle and Geuzaine 2013 |
 | What flat elements make of volumes and areas | [measures.md](algorithms/measures.md) | `crates/skin/src/middles.rs` | Richardson 1910 |
 | Curved tetrahedra, for the checker and the engine | [curved-tets.md](algorithms/curved-tets.md) | `crates/meshcheck/src/{curved,apart}.rs`, `crates/high_order`, `crates/checked` | George and Borouchaki 2012; Johnen, Remacle and Geuzaine 2013; Gilbert, Johnson and Keerthi 1988 |
 | Tetrahedra inside a skin | [tet-mesh.md](algorithms/tet-mesh.md) | `crates/mesh_tet` | Bowyer 1981; Watson 1981; George, Hecht and Saltel 1991; Shewchuk 1998 |

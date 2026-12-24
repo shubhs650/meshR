@@ -16,12 +16,15 @@ tools/rt gate [SEED]      proofs, tests, the sign fuzz and outside; has to pass 
 build/meshr COMMAND       after tools/rt build meshr: inspect, prepare, plan, mesh and check, for job files (docs/FORMAT.md)
 ```
 
-After changing how geometry is read, prepared or meshed, also run all test files, which `tools/fetch-benchmarks.sh` and
-`tests/outside/vessel_parts.py` put in `/opt/meshr-data`:
+After changing how geometry is read, prepared or meshed, also run all test files. `tools/fetch-benchmarks.sh`,
+`python3 tests/outside/vessel_parts.py /opt/meshr-data/vessels` and `python3 tests/outside/thin_parts.py /opt/meshr-data/thin` put them in
+`/opt/meshr-data`:
 
 ```
 python3 tests/outside/mesh_files.py --held-out   mesh each file in both orders, 8 min; --only TEXT takes some of them
 python3 tests/outside/try_files.py               every step of preparation on each file, 1 min
+python3 tests/outside/thin_files.py --held-out   vessels as shells and frames as beams, 2 min
+python3 tests/outside/solve_files.py --held-out  the same in CalculiX, against calculations by hand, 2 min
 ```
 
 There is no CI for Rattle. Run the gate locally, put its result in the pull request, and merge it yourself.
@@ -59,5 +62,6 @@ There is no CI for Rattle. Run the gate locally, put its result in the pull requ
 - `orient(a, b, c, d) > 0` is a valid element. Many texts have the opposite sign.
 - Facets and faces turn counterclockwise seen from the front, which is outside.
 - `tools/rt build` checks no proof.
+- A shell's offset is in thicknesses and a beam's in lengths. Axis 2 of a beam is its direction times axis 1.
 - CalculiX reads 20 characters of a number and drops the rest without a word.
 - A test that plants a bug can leave a program that never ends. Kill its whole process group.

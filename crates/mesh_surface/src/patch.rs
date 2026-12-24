@@ -173,7 +173,7 @@ impl Patch {
 
     /// The triangles around a node, counterclockwise, with its corner in each. For a node on the boundary, all from one end to
     /// the other, and `false`.
-    fn around(&self, node: u32, ring: &mut Vec<(u32, usize)>) -> bool {
+    pub(crate) fn around(&self, node: u32, ring: &mut Vec<(u32, usize)>) -> bool {
         ring.clear();
         let first = self.some[node as usize];
         let (mut cell, mut corner) = (first, self.corner(first, node));
@@ -290,7 +290,7 @@ impl Patch {
         self.settle(&mut open, &mut Vec::new());
     }
 
-    fn size_at(&self, geometry: &dyn Geometry, sizes: &dyn Sizes, uv: [f64; 2]) -> Result<f64, Fault> {
+    pub(crate) fn size_at(&self, geometry: &dyn Geometry, sizes: &dyn Sizes, uv: [f64; 2]) -> Result<f64, Fault> {
         let on = geometry.on_face(self.face, uv);
         let size = sizes.on_face(self.face, &on);
         if size > 0.0 && size.is_finite() { Ok(size) } else { Err(crate::bad_size(self.face, on.point, size)) }
@@ -311,14 +311,14 @@ impl Patch {
     }
 
     /// The radius over the wanted size at the corners
-    fn ratio(&self, cell: u32) -> f64 {
+    pub(crate) fn ratio(&self, cell: u32) -> f64 {
         let corners = self.cells[cell as usize];
         let size = corners.iter().map(|&node| self.nodes[node as usize].size).sum::<f64>() / 3.0;
         self.circle(cell).0 / size
     }
 
     fn is_done(&self, cell: u32) -> bool {
-        self.ratio(cell) <= RADIUS || self.tips.iter().any(|&(tip, _)| self.cells[cell as usize].contains(&tip))
+        self.ratio(cell) <= RADIUS || self.is_at_tip(cell)
     }
 
     /// Puts a ring of nodes around each tip, and keeps others out. Triangles of even shape would go around it in threes, with sides
@@ -355,7 +355,7 @@ impl Patch {
     }
 
     /// Walks from a triangle to the one that has a point nearby. None if the boundary is in the way.
-    fn walk(&self, start: u32, to: Vector) -> Option<u32> {
+    pub(crate) fn walk(&self, start: u32, to: Vector) -> Option<u32> {
         let mut cell = start;
         let mut came = NONE;
         for step in 0..500 {
@@ -376,7 +376,7 @@ impl Patch {
     }
 
     /// Adds a node into a triangle and flips around it. False, and no change, if a new triangle would be bad.
-    fn insert(&mut self, cell: u32, node: Node, open: &mut Vec<(u32, usize)>, ring: &mut Vec<(u32, usize)>) -> bool {
+    pub(crate) fn insert(&mut self, cell: u32, node: Node, open: &mut Vec<(u32, usize)>, ring: &mut Vec<(u32, usize)>) -> bool {
         let old = self.cells[cell as usize];
         let outside = self.across[cell as usize];
         let number = self.nodes.len() as u32;
@@ -436,13 +436,31 @@ impl Patch {
         parts
     }
 
-    /// Adds nodes until the triangles have the wanted sizes.
-    pub fn refine(&mut self, geometry: &dyn Geometry, sizes: &dyn Sizes) -> Result<(), Fault> {
+    pub(crate) fn face(&self) -> Id<Face> {
+        self.face
+    }
+
+    /// `4 * neighbour + its side`, or `NONE`
+    pub(crate) fn neighbour(&self, cell: u32, side: usize) -> u32 {
+        self.across[cell as usize][side]
+    }
+
+    pub(crate) fn is_at_tip(&self, cell: u32) -> bool {
+        self.tips.iter().any(|&(tip, _)| self.cells[cell as usize].contains(&tip))
+    }
+
+    /// What comes before any new node but those around tips
+    pub(crate) fn prepare(&mut self, geometry: &dyn Geometry, sizes: &dyn Sizes) -> Result<(), Fault> {
         for node in 0..self.nodes.len() {
             self.nodes[node].size = self.size_at(geometry, sizes, self.nodes[node].uv)?;
         }
         self.settle_all();
-        self.ring_tips(geometry, sizes)?;
+        self.ring_tips(geometry, sizes)
+    }
+
+    /// Adds nodes until the triangles have the wanted sizes.
+    pub fn refine(&mut self, geometry: &dyn Geometry, sizes: &dyn Sizes) -> Result<(), Fault> {
+        self.prepare(geometry, sizes)?;
         let mut heap = BinaryHeap::new();
         for cell in 0..self.cells.len() as u32 {
             self.wait(cell, &mut heap);
@@ -500,7 +518,7 @@ impl Patch {
     }
 
     /// Whether a point is far enough from the corners of a triangle and of its neighbours, and from the boundary there
-    fn is_free(&self, cell: u32, point: Vector, room: f64) -> bool {
+    pub(crate) fn is_free(&self, cell: u32, point: Vector, room: f64) -> bool {
         let is_free = |cell: u32| {
             let at = self.corners(cell);
             at.iter().all(|&corner| distance(corner, point) > room) && (0..3).all(|k| {
@@ -514,7 +532,7 @@ impl Patch {
     }
 
     /// A node at the wanted distance from a corner of a large triangle, towards the middle of the side there
-    fn seed(
+    pub(crate) fn seed(
         &self, geometry: &dyn Geometry, sizes: &dyn Sizes, cell: u32, corner: usize,
     ) -> Result<Option<(Node, u32)>, Fault> {
         let at = self.corners(cell);
@@ -602,7 +620,7 @@ impl Patch {
     }
 
     /// Whether the node is still there, isn't on an edge and isn't next to a tip
-    fn may_move(&self, node: u32) -> bool {
+    pub(crate) fn may_move(&self, node: u32) -> bool {
         self.nodes[node as usize].number.is_none() && self.some[node as usize] != NONE && !self.rings.contains(&node)
     }
 

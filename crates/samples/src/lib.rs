@@ -4,7 +4,9 @@
 mod draft;
 mod flat;
 mod shapes;
+mod sheets;
 mod skins;
+mod thin;
 mod turned;
 
 use std::collections::HashMap;
@@ -20,6 +22,8 @@ use skin::Spot;
 pub use draft::{Draft, EDGES, Random};
 pub use flat::Flat;
 pub use shapes::{Sample, shapes};
+pub use sheets::Sheets;
+pub use thin::{ThinDraft, angle, pipe, plate, portal, shell, table, barrel, tee};
 pub use skins::{shuffled, skin_of};
 pub use turned::{Turned, any_place, mesh_at};
 
@@ -57,7 +61,7 @@ impl Lattice<'_> {
             for j in 0..self.cells[1] {
                 for k in 0..self.cells[2] {
                     let Some(body) = (self.body)([i, j, k]) else { continue };
-                    let region = mesh.add_region(Region { body, entity: Entity::Body(body), material: body, section });
+                    let region = mesh.add_region(Region { body, entity: Entity::Body(body), material: 0, section });
                     for (path, is_even) in PATHS {
                         let mut corner = [i, j, k];
                         let mut tet = [0u32; 4];

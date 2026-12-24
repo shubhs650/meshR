@@ -3,7 +3,9 @@
 //! Each node knows which part of the geometry it lies on, so that either can put a new node on the true curve or surface.
 //! Two faces that share an edge share its nodes, and the same holds for edges and vertices.
 
+mod halve;
 mod middles;
+mod thin;
 
 pub use middles::Middles;
 
@@ -40,6 +42,13 @@ pub struct Triangle {
     pub face: Id<Face>,
 }
 
+/// The same with four corners. Only shells have these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Quad {
+    pub nodes: [u32; 4],
+    pub face: Id<Face>,
+}
+
 #[derive(Clone)]
 pub struct Skin {
     pub frame: Frame,
@@ -48,6 +57,7 @@ pub struct Skin {
     pub spots: Vec<Spot>,
     pub segments: Vec<Segment>,
     pub triangles: Vec<Triangle>,
+    pub quads: Vec<Quad>,
     /// How far rounding to the grid has moved a node at most
     pub snapped: f64,
 }
@@ -55,7 +65,7 @@ pub struct Skin {
 impl Skin {
     pub fn new(frame: Frame) -> Skin {
         let (nodes, spots) = (Vec::new(), Vec::new());
-        Skin { frame, nodes, spots, segments: Vec::new(), triangles: Vec::new(), snapped: 0.0 }
+        Skin { frame, nodes, spots, segments: Vec::new(), triangles: Vec::new(), quads: Vec::new(), snapped: 0.0 }
     }
 
     pub fn add_node(&mut self, position: Vector, spot: Spot) -> Result<u32, Fault> {

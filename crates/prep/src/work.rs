@@ -1,8 +1,12 @@
 //! A model on which steps are done and undone
 
+use std::collections::BTreeMap;
+
+use arena::Id;
 use fault::{BAD_REQUEST, Fault, Subject};
 use geom_api::{BodyKind, Geometry};
 use geom_model::{Draft, Model, Origins};
+use section::Section;
 use virtual_topo::Deviation;
 
 use crate::{GROUP_LOST, GROUP_MIXED, INSIDE_OUT};
@@ -11,7 +15,7 @@ use crate::{GROUP_LOST, GROUP_MIXED, INSIDE_OUT};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
     pub name: String,
-    /// Bodies, faces, edges and vertices, by their numbers in the model
+    /// Bodies, faces, edges and vertices, by their numbers in the model. For a face of a sheet, `Face` and `Back` are its two sides.
     pub members: Vec<Subject>,
 }
 
@@ -26,7 +30,7 @@ pub struct Named {
 #[derive(Clone, Debug)]
 pub struct Change {
     pub what: String,
-    /// Of all solids together, before and after
+    /// Of all solids together, before and after, with what shells and beams stand for
     pub volume: [f64; 2],
     /// Of all faces together
     pub area: [f64; 2],
@@ -41,11 +45,15 @@ pub struct Change {
 }
 
 #[derive(Clone, Debug)]
-struct State {
-    model: Model,
-    groups: Vec<Group>,
+pub(crate) struct State {
+    pub model: Model,
+    pub groups: Vec<Group>,
     /// Solids that aren't closed
-    open: Vec<Fault>,
+    pub open: Vec<Fault>,
+    /// How thick the walls are for which faces of sheets stand, by the face's number
+    pub faces: BTreeMap<usize, Section>,
+    /// The same for edges of wires, which stand for members of a frame
+    pub edges: BTreeMap<usize, Section>,
 }
 
 /// A model, its groups and all steps so far
@@ -95,13 +103,26 @@ fn kinds<'a>(before: &'a Model, after: &'a Model, origins: &'a Origins) -> [Kind
 }
 
 /// The kind of a member and its number
-fn place_of(member: &Subject) -> Option<(usize, usize)> {
+pub(crate) fn place_of(member: &Subject) -> Option<(usize, usize)> {
     match member {
         Subject::Body(id) => Some((0, *id as usize)),
         Subject::Face(id) => Some((1, *id as usize)),
         Subject::Edge(id) => Some((2, *id as usize)),
         Subject::Vertex(id) => Some((3, *id as usize)),
+        Subject::Back(id) => Some((4, *id as usize)),
         _ => None,
+    }
+}
+
+pub(crate) fn name_of(model: &Model, subject: &Subject) -> String {
+    let all = model.topology();
+    match place_of(subject) {
+        Some((0, number)) => all.bodies[Id::new(number)].name.clone(),
+        Some((1, number)) => all.faces[Id::new(number)].name.clone(),
+        Some((2, number)) => all.edges[Id::new(number)].name.clone(),
+        Some((3, number)) => all.vertices[Id::new(number)].name.clone(),
+        Some((_, number)) => format!("the back of {}", all.faces[Id::new(number)].name),
+        None => subject.to_string(),
     }
 }
 
@@ -138,9 +159,16 @@ fn carried(groups: &[Group], kinds: &[Kind; 4]) -> Result<Vec<Group>, Fault> {
     Ok(all)
 }
 
-fn sums(model: &Model) -> [f64; 2] {
+/// The volume and the area of all together
+pub(crate) fn sums(model: &Model, faces: &BTreeMap<usize, Section>, edges: &BTreeMap<usize, Section>) -> [f64; 2] {
     let all = model.topology();
-    [all.bodies.ids().map(|body| model.volume(body).value).sum(), all.faces.ids().map(|face| model.area(face).value).sum()]
+    let of = |section: &Section| section.extent().unwrap_or(0.0);
+    let solids: f64 = all.bodies.ids().map(|body| model.volume(body).value).sum();
+    let shells: f64 = faces.iter().map(|(&face, section)| of(section) * model.area(Id::new(face)).value).sum();
+    let beams: f64 = edges.iter().map(|(&edge, section)| of(section) * model.length(Id::new(edge)).value).sum();
+    let area: f64 = all.faces.ids().map(|face| model.area(face).value).sum();
+    // A sum of nothing is -0.
+    [solids + shells + beams + 0.0, area + 0.0]
 }
 
 /// A draft after some edits
@@ -182,7 +210,7 @@ fn edited<T: Clone>(draft: Draft, items: &[T], is_careful: bool, edit: &mut dyn 
 impl Work {
     /// `open` are the faults of solids that aren't closed, as an importer finds them.
     pub fn new(model: Model, open: Vec<Fault>) -> Work {
-        Work { now: State { model, groups: Vec::new(), open }, before: Vec::new(), changes: Vec::new() }
+        Work { now: State { model, groups: Vec::new(), open, faces: BTreeMap::new(), edges: BTreeMap::new() }, before: Vec::new(), changes: Vec::new() }
     }
 
     pub fn model(&self) -> &Model {
@@ -205,7 +233,8 @@ impl Work {
     /// Names some entities. More members come to a group that is already there.
     pub fn add_to_group(&mut self, name: &str, members: &[Subject]) -> Result<(), Fault> {
         let all = self.now.model.topology();
-        let counts = [all.bodies.len(), all.faces.len(), all.edges.len(), all.vertices.len()];
+        // Only the faces of sheets have two sides that a user can reach.
+        let counts = [all.bodies.len(), all.faces.len(), all.edges.len(), all.vertices.len(), all.faces.len()];
         for member in members {
             if !place_of(member).is_some_and(|(kind, number)| number < counts[kind]) {
                 return Err(Fault::new(BAD_REQUEST, member.clone(), format!("the model has no such thing for the group {}", name)));
@@ -240,12 +269,31 @@ impl Work {
 
     /// Does one step: `edit` changes a draft and says how far something moved. If it can't be done, nothing has changed.
     pub fn apply(&mut self, what: &str, edit: &mut dyn FnMut(&mut Draft) -> Result<Deviation, Fault>) -> Result<&Change, Fault> {
+        self.can_change()?;
         let mut draft = self.now.model.draft();
         let deviation = edit(&mut draft)?;
         let (state, change) = self.finished(what, draft, deviation)?;
+        Ok(self.record(state, change))
+    }
+
+    pub(crate) fn record(&mut self, state: State, change: Change) -> &Change {
         self.before.push(std::mem::replace(&mut self.now, state));
         self.changes.push(change);
-        Ok(&self.changes[self.changes.len() - 1])
+        &self.changes[self.changes.len() - 1]
+    }
+
+    pub(crate) fn state(&self) -> &State {
+        &self.now
+    }
+
+    /// Of all solids together, with what shells and beams stand for
+    pub fn volume(&self) -> f64 {
+        self.sums()[0]
+    }
+
+    /// The volume and the area of all together
+    pub(crate) fn sums(&self) -> [f64; 2] {
+        sums(&self.now.model, &self.now.faces, &self.now.edges)
     }
 
     /// Does the same to many things in one step, and leaves out those with which it can't be done. They come back with the reason. The step
@@ -253,6 +301,9 @@ impl Work {
     pub fn apply_each<T: Clone>(
         &mut self, what: &str, items: &[T], edit: &mut dyn FnMut(&mut Draft, &T) -> Result<Deviation, Fault>,
     ) -> Vec<(T, Fault)> {
+        if let Err(fault) = self.can_change() {
+            return items.iter().map(|item| (item.clone(), fault.clone())).collect();
+        }
         let draft = self.now.model.draft();
         let (mut done, mut failed) = (None, Vec::new());
         for is_careful in [false, true] {
@@ -270,8 +321,7 @@ impl Work {
             }
         }
         if let Some((state, change)) = done {
-            self.before.push(std::mem::replace(&mut self.now, state));
-            self.changes.push(change);
+            self.record(state, change);
         }
         failed
     }
@@ -341,10 +391,10 @@ impl Work {
             }
             removed.extend(is_kept.iter().enumerate().filter(|(_, is_kept)| !**is_kept).map(|(number, _)| old(number)));
         }
-        let ([volume, area], [new_volume, new_area]) = (sums(old), sums(&model));
+        let ([volume, area], [new_volume, new_area]) = (self.sums(), sums(&model, &BTreeMap::new(), &BTreeMap::new()));
         let change =
             Change { what: String::from(what), volume: [volume, new_volume], area: [area, new_area], deviation, joined, removed, added };
-        Ok((State { model, groups, open: finished.open }, change))
+        Ok((State { model, groups, open: finished.open, faces: BTreeMap::new(), edges: BTreeMap::new() }, change))
     }
 }
 
