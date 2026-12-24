@@ -129,7 +129,7 @@ compared with.
 | Patch tests, cylinder and sphere under pressure | C3D8, C3D20R, C3D6, C3D15 in CalculiX | `tools/rt outside` |
 | 23 bodies made by code | what can be swept, in several sizes, places and orders | `tools/rt test sweep_test` |
 | Random shells, heads, nozzles, flanges and skirts within and outside of the ranges of `recipes.md` | recipes | `tools/rt test recipes_test` |
-| 12 shapes of the corpus that each showed a fault | that it doesn't come back | `tools/rt test parts_test` |
+| Shapes of the corpus that each showed a fault, 16 to mesh and 14 to refuse | that it doesn't come back | `tools/rt test parts_test` |
 | The 36 vessel parts, cut and filled | the way from a file to a checked mesh | `tests/outside/mesh_files.py --hex --held-out` |
 | A closed vessel and a tapered shell as hexahedra under pressure | forces against membrane theory | `tests/outside/solve_files.py` |
 | 147 solids of the corpus | shapes of all kinds | `tests/corpus/run.py --hex` |
@@ -142,7 +142,7 @@ compared with.
 
 ## 10. The synthetic corpus
 
-`tests/corpus` holds 437 STEP files of our own with 1,175 jobs: shapes whose volume, area and connections are known by calculation, features to
+`tests/corpus` holds 438 STEP files of our own with 1,176 jobs: shapes whose volume, area and connections are known by calculation, features to
 remove, ways to write a file, and broken files. Unlike the sets above it is committed. `python3 tests/corpus/run.py` judges each result by what is known of
 the shape, and each file also turned, moved and with its entities in another order. `tests/corpus/README.md` has the families and what a mesh is judged by.
 

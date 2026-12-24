@@ -62,6 +62,20 @@ const TETS: [(&str, &str, f64); 3] = [
     ("turned/torus_fat", "size 1/10", 29.0),
 ];
 
+/// What the job or the drawing has wrong, for which the checker's word alone would say that meshR is wrong: with the reason, and what it says
+const FAULTS: [(&str, &str, &str, &str); 9] = [
+    ("broken/cones_tip_to_tip", "size 1/10\nelements tet4", "not-supported", "hang together at this point alone"),
+    ("broken/sharing_edge", "size 1/10\nelements tet4", "not-supported", "hang together along this edge alone"),
+    ("sheets/behind_axis", "size 1/12\naxisymmetric faces all\nelements quad8", "behind-axis", "goes 1.000e1 to the other side"),
+    ("sheets/cylinder_open", "size 1/12\nplane-stress 1 faces all\nelements tri3", "off-plane", "out of it"),
+    ("sheets/three_plates", "size 1/12\nplane-stress 1 faces 0\nshell 2 faces 1-2", "wrong-section", "can't be in one mesh"),
+    // `elements` names no shape for what there is.
+    ("settings/bracket", "size 5\nelements quad8", "bad-request", "is a solid, and `elements` has no shape for it"),
+    ("sheets/square", "size 1/12\nplane-stress 1 faces all\nelements tet10", "bad-request", "is a sheet, and"),
+    ("thin/sheet", "size 1/12\nidealise shells\nelements hex20 line3", "bad-request", "is a sheet, and"),
+    ("frames/member_round", "size 1/12\nidealise beams\nelements quad8", "bad-request", "is a wire, and"),
+];
+
 /// How many times as many elements there may be as the plan says, and the other way round
 const ABOUT: f64 = 1.6;
 
@@ -119,6 +133,15 @@ fn main() {
             }
         }
     }
+    for (file, lines, reason, words) in FAULTS {
+        let said = match done(file, lines) {
+            Err(Trouble::Fault(fault)) if fault.reason.0 == reason && fault.detail.contains(words) && fault.place.is_some() => continue,
+            Err(trouble) => trouble.to_string(),
+            Ok((_, _, accepted)) => format!("meshed with {} elements", accepted.elements),
+        };
+        println!("{} with {:?}: {}", file, lines, said);
+        wrong += 1;
+    }
     for (file, lines, least) in TETS {
         for elements in ["tet4", "tet10"] {
             let angle = match done(file, &format!("{}\nelements {}", lines, elements)) {
@@ -141,9 +164,13 @@ fn main() {
     let (_, _, accepted) = done("turned/bearing_ring", layered).unwrap_or_else(|trouble| panic!("a ring of thin layers: {}", trouble));
     let least = accepted.solid.expect("it has solids").quality.evenness.expect("they bend").value;
     assert!(accepted.elements == 14000 && least > 0.7, "a ring of thin layers: {} elements, least determinant {}", accepted.elements, least);
+    // Triangles across a whole knuckle would leave middle nodes off it, and the volume 0.24% too large.
+    let (_, _, accepted) = done("vessels/head_flat", "size 1/12\nelements tet10").unwrap_or_else(|trouble| panic!("a flat head: {}", trouble));
+    let volume = &accepted.measures[0];
+    assert!((volume.of_mesh / volume.of_geometry - 1.0).abs() < 1e-5, "a flat head: a volume of {} and not {}", volume.of_mesh, volume.of_geometry);
     // A ridge within a face has a name of its own, however meshing ends there.
     let ridge = done("freeform/roof_in_one_face", "size 1/10\nelements tet4").err().expect("no triangle can lie on it");
     assert!(matches!(&ridge, Trouble::Fault(fault) if fault.reason.0 == "creased-surface" && fault.detail.contains("70 degrees")), "{}", ridge);
     assert!(wrong == 0, "{} results have changed", wrong);
-    println!("parts: ok, {} meshed twice with {} elements, {} refused for the right reason", PARTS.len() + TETS.len(), all, REFUSED.len() + 1);
+    println!("parts: ok, {} meshed twice with {} elements, {} refused for the right reason", PARTS.len() + TETS.len(), all, REFUSED.len() + FAULTS.len() + 1);
 }

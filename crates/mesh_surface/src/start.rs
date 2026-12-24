@@ -10,7 +10,7 @@ use size_field::Sizes;
 use skin::{Skin, Spot};
 
 use crate::flat::{Cell, Clash, Flat, NONE, Place, after, before, side_of};
-use crate::patch::{CLOSELY, LARGE, Node, Patch};
+use crate::patch::{CLOSELY, LARGE, Node, Patch, TURN};
 
 /// Segments of a face cross or touch in the face's parameters.
 pub const LOOPS_CROSS: Reason = Reason("loops-cross");
@@ -204,9 +204,10 @@ fn loops_of(geometry: &dyn Geometry, skin: &Skin, face: Id<Face>, by_edge: &[Vec
     loops
 }
 
-/// The first triangles of a face. They use all of its segments, and look along its surface.
+/// The first triangles of a face. They use all of its segments, and look along its surface. If `is_strict`, long sides may not turn by more than 60 degrees
+/// either.
 pub(crate) fn first_triangles(
-    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>],
+    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>], is_strict: bool,
 ) -> Result<Patch, Fault> {
     let ranges = geometry.face_range(face);
     let is_around = ranges[0].period.is_some_and(|period| (period - TAU).abs() < 1e-9) && ranges[1].period.is_none();
@@ -214,18 +215,18 @@ pub(crate) fn first_triangles(
         let on = (is_around && v.is_finite()).then(|| geometry.on_face(face, [ranges[0].low, v]))?;
         (length(on.du) <= 1e-9 * length(on.dv)).then_some(Polar { v, inwards, low: ranges[0].low })
     });
-    let from = |polar: Polar| laid(geometry, sizes, skin, face, by_edge, View::Polar(polar)).ok();
-    let first = laid(geometry, sizes, skin, face, by_edge, View::Parameters);
+    let from = |polar: Polar| laid(geometry, sizes, skin, face, by_edge, View::Polar(polar), is_strict).ok();
+    let first = laid(geometry, sizes, skin, face, by_edge, View::Parameters, is_strict);
     if !matches!(&first, Err(fault) if fault.reason == TOO_LONG) {
         return first;
     }
     // Beside a pole, a short segment leads through many values of u, and is far from straight in the parameters.
-    let last = || laid(geometry, sizes, skin, face, by_edge, View::Mercator(Mercator::new(geometry, face)?)).ok();
+    let last = || laid(geometry, sizes, skin, face, by_edge, View::Mercator(Mercator::new(geometry, face)?), is_strict).ok();
     polars.into_iter().flatten().find_map(from).or_else(last).map_or(first, Ok)
 }
 
 fn laid(
-    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>], view: View,
+    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>], view: View, is_strict: bool,
 ) -> Result<Patch, Fault> {
     let subject = Subject::Face(face.number());
     let mut ranges = geometry.face_range(face);
@@ -384,7 +385,7 @@ fn laid(
         return Err(Fault::new(OPEN_FACE, subject, String::from("what is inside of one loop is outside of another")));
     }
 
-    straighten(geometry, sizes, face, &chart, extent, &mut flat, &mut nodes, &subject)?;
+    straighten(geometry, sizes, face, &chart, extent, &mut flat, &mut nodes, &subject, is_strict)?;
     close(geometry, face, flat, nodes, ends, ranges, far, tips, skin, &subject)
 }
 
@@ -469,7 +470,7 @@ fn along(nodes: &[Node], corners: [u32; 3]) -> f64 {
 #[allow(clippy::too_many_arguments)]
 fn straighten(
     geometry: &dyn Geometry, sizes: &dyn Sizes, face: Id<Face>, chart: &Chart, extent: f64, flat: &mut Flat, nodes: &mut Vec<Node>,
-    subject: &Subject,
+    subject: &Subject, is_strict: bool,
 ) -> Result<(), Fault> {
     let limit = 20_000 + 20 * nodes.len();
     let mut clean = 0;
@@ -483,9 +484,10 @@ fn straighten(
         };
         let longest = (0..3).filter(|&k| !here.fixed[k]).max_by(|&j, &k| span(j).total_cmp(&span(k)));
         let along = along(nodes, here.nodes);
-        let is_small = |side: usize| {
+        // How many times as long as wanted a side is
+        let excess = |side: usize| {
             let on = geometry.on_face(face, nodes[here.nodes[after(side)] as usize].uv);
-            span(side) < LARGE * sizes.on_face(face, &on)
+            span(side) / sizes.on_face(face, &on)
         };
         let middle_of = |side: usize| {
             let (a, b) = (here.places[after(side)], here.places[before(side)]);
@@ -497,8 +499,13 @@ fn straighten(
             let way = sub(geometry.on_face(face, chart.uv(middle_of(side))).point, a);
             length(cross(way, sub(b, a))) / distance(a, b).powi(2).max(f64::MIN_POSITIVE)
         };
-        let is_fine = longest.is_none_or(|side| along >= ALONG && is_small(side));
-        let furthest = if is_fine || along < CLOSELY { None } else {
+        let turned = (0..3).filter(|&k| !here.fixed[k]).filter_map(|side| {
+            let [a, b] = [after(side), before(side)].map(|corner| nodes[here.nodes[corner] as usize].normal);
+            Some((dot(a?, b?), side))
+        });
+        let turned = turned.filter(|side| is_strict && side.0 < TURN && excess(side.1) > 1.0).min_by(|a, b| a.0.total_cmp(&b.0));
+        let is_fine = turned.is_none() && longest.is_none_or(|side| along >= ALONG && excess(side) < LARGE);
+        let furthest = if is_fine || turned.is_some() { turned } else if along < CLOSELY { None } else {
             (0..3).filter(|&k| !here.fixed[k]).map(|side| (off(side), side)).max_by(|a, b| a.0.total_cmp(&b.0)).filter(|side| side.0 > BULGE)
         };
         let is_fine = is_fine || along >= CLOSELY && furthest.is_none();

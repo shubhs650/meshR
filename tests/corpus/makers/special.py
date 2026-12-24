@@ -385,6 +385,19 @@ def broken():
         for face in own.faces:
             joined.face(face.surface, [[(edge + edges, along) for edge, along in loop] for loop in face.loops], face.same)
     wrong("touching_edge", "one solid of two boxes that touch along an edge", written([joined.close()], "part"), crosses + " coincident-nodes bad-structure open-shell", why="it is no solid along that edge")
+    glued = Shape(volume=2000.0, area=1200.0)
+    for own in pair:
+        points = [glued.points.index(point) if point in glued.points else glued.vertex(point) for point in own.points]
+        numbers = []
+        for edge in own.edges:
+            ends = [tuple(points[end] for end in way) for way in (edge.ends, edge.ends[::-1])]
+            same = next(((number, before.ends == ends[0]) for number, before in enumerate(glued.edges) if before.ends in ends), None)
+            numbers.append(same or (glued.edge(*ends[0], edge.curve), True))
+        for face in own.faces:
+            glued.face(face.surface, [[(numbers[edge][0], along == numbers[edge][1]) for edge, along in loop] for loop in face.loops], face.same)
+    assert len(glued.points) == 14 and len(glued.edges) == 23
+    wrong("sharing_edge", "one solid of two boxes that have one edge in common", written([glued.close()], "part"), crosses + " bad-structure open-shell not-supported",
+          why="it is no solid along that edge")
     wrong("horn", "a torus that touches itself in its middle", written([ring_of_tube(10, 10)], "part"), "not-supported step-content skin-crosses", why="its surface isn't smooth there")
     wrong("spindle", "a torus that crosses itself", written([ring_of_tube(8, 10)], "part"), "not-supported step-content skin-crosses", why="its inside is there twice")
     double_cone = turned([[(0, 0), (10, 0), (0, 10), (10, 20), (0, 20)]])
