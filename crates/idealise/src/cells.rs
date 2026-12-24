@@ -253,8 +253,8 @@ pub fn find(draft: &Draft, walls: &Walls, lines: &Lines, leaf: usize) -> Result<
     Ok((surface, cells))
 }
 
-/// How many places a cell has along u and v, and how many if none of them is in it
-const GRIDS: [usize; 3] = [12, 40, 120];
+/// How many places a cell has along u and v
+const GRID: usize = 12;
 
 /// How many places away from its lines tell enough of a cell
 const ENOUGH: usize = 5;
@@ -264,12 +264,11 @@ fn judged(draft: &Draft, walls: &Walls, surface: &Surface, leaf: usize, loops: V
     let region = Region::new(draft, surface, &loops);
     // Beside a joint, there is the inside of the other wall and no side of this one.
     let room = 0.6 * walls.walls.iter().map(|wall| wall.thickness).fold(0.0, f64::max);
-    let mut places: Vec<(f64, Vector)> = Vec::new();
-    for count in GRIDS {
-        places = region.places(count).into_iter().map(|point| (region.nearest(point).map_or(f64::INFINITY, |near| near.1.distance), point)).collect();
-        if places.iter().filter(|place| place.0 > room).count() >= ENOUGH {
-            break;
-        }
+    let mut places: Vec<(f64, Vector)> =
+        region.places(GRID).into_iter().map(|point| (region.nearest(point).map_or(f64::INFINITY, |near| near.1.distance), point)).collect();
+    if places.iter().filter(|place| place.0 > room).count() < ENOUGH {
+        // It is narrow, and no place in it is further from its lines than the middles of the largest circles in it.
+        places.extend(region.circles());
     }
     places.sort_by(|a, b| b.0.total_cmp(&a.0));
     let deep = places.iter().filter(|place| place.0 > room).count();

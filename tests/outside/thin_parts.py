@@ -309,8 +309,9 @@ def drum():
         return found
     nozzles = [((0, 0, 1200), (700, 0, 0), 150.0, 10.0), ((0, 0, 800), (640, 0, 0), 40.0, 5.0), ((0, 0, 1200), (-640, 0, 0), 30.0, 5.0),
                ((150, 0, length + 100), (0, 0, 280), 50.0, 6.0)]
+    # A plate of 10 lies between the saddles and the shell of 12.
     part, _ = around(radius, wall, length, elliptic(radius, wall, 0, -1, 9.0), elliptic(radius, wall, length, 1, 9.0), nozzles, saddles)
-    return part, {"walls": [5, 6, 9, 10, 12, 15]}
+    return part, {"walls": [5, 6, 9, 10, 12, 15, 22]}
 
 
 def stepped_column():

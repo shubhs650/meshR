@@ -257,7 +257,8 @@ impl Finder<'_, '_> {
                 Path::new(Curve::Crossing(Box::new(crossing)), stretch, ends.is_none())
             }
         };
-        Ok(Some(path.plain(1e-6 * self.near).unwrap_or(path)))
+        let near = 1e-6 * self.near;
+        Ok(Some(path.plain(near).or_else(|| path.spline(near)).unwrap_or(path)))
     }
 }
 

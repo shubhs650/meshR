@@ -182,6 +182,47 @@ fn plain(random: &mut Random) {
     }
 }
 
+/// The curve where two pipes meet, as a spline. It has to be the same curve, whether or not the parameter of its guide runs evenly.
+fn splined(random: &mut Random) {
+    for _ in 0..12 {
+        let place = random.place();
+        let along = Place { x: place.y, y: place.z, z: place.x, ..place };
+        let (large, small) = (random.within([1.0, 2.0]), random.within([0.2, 0.6]));
+        let surfaces = [(place, large), (along, small)].map(|(place, radius)| Surface::Basic(Basic { place, kind: Kind::Cylinder { radius } }));
+        // Around the small pipe, a bit beside the crossing
+        let circle = Curve::Ellipse { place: along.moved([0.0, 0.0, large]), radii: [1.05 * small; 2] };
+        let count = 14;
+        let corners: Vec<Vector> = (0..=count).map(|k| circle.at(0.4 + 4.0 * k as f64 / count as f64).point).collect();
+        // Pieces of degree 2 that are up to five times as long as others have jumps in how fast they run.
+        let mut knots = vec![0.0; 3];
+        (1..count - 1).for_each(|_| knots.push(knots[knots.len() - 1] + random.within([0.2, 1.0])));
+        knots.extend([knots[knots.len() - 1] + 1.0; 3]);
+        let uneven = Curve::Spline(SplineCurve::new(2, knots, &corners, None).expect("a spline"));
+        for (guide, closes) in [(circle, true), (uneven, false)] {
+            let range = guide.range();
+            let path = Path::new(Curve::Crossing(Box::new(Crossing { surfaces: surfaces.clone(), guide, range })), range, closes);
+            let near = 1e-9;
+            let found = path.spline(near).expect("a spline");
+            assert_eq!(found.range().period.is_some(), closes);
+            let place = |path: &Path, part: f64| path.at(path.range().low + part * (path.range().high - path.range().low));
+            for part in [0.0, 1.0] {
+                is_near("the end of a spline", place(&found, part).point, place(&path, part).point, 1e-12);
+            }
+            for k in 0..=100 {
+                let part = k as f64 / 100.0;
+                let away = found.project(place(&path, part).point).distance;
+                assert!(away <= 2.0 * near, "a spline is {:e} beside the curve", away);
+                let on = place(&found, part);
+                let away = surfaces.iter().map(|surface| surface.project(on.point).distance).fold(0.0, f64::max);
+                assert!(away <= 2.0 * near && (length(on.first) - 1.0).abs() < 1e-4, "a spline is {:e} beside a surface, at a speed of {}", away, length(on.first));
+            }
+        }
+    }
+    let line = |from: Vector, to: Vector| Piece { curve: Curve::Line { start: from, direction: sub(to, from) }, ends: [0.0, 1.0] };
+    let corner = Curve::Chain(vec![line([0.0; 3], [1.0, 0.0, 0.0]), line([1.0, 0.0, 0.0], [1.0, 1.0, 0.0])]);
+    assert!(Path::new(corner, [0.0, 2.0], false).spline(1e-9).is_none(), "no spline goes around a corner");
+}
+
 fn free(spline: SplineSurface, closes: [bool; 2]) -> Surface {
     Surface::Free(Box::new(Free::new(spline, closes)))
 }
@@ -481,6 +522,7 @@ fn main() {
     twins(&mut random);
     raised(&mut random);
     plain(&mut random);
+    splined(&mut random);
     let worst = nearest(&mut random);
     println!("ok: no sample is nearer than the nearest point by more than {:.1e}", worst.max(0.0));
 }

@@ -98,7 +98,8 @@ def middle_of(nodes, element):
 
 
 def pressed(folder, nodes, sets, walls, inside, fixed, bores, asked):
-    """Puts a pressure of 1 on the inner side of all walls, and the pull of its lid on each open end. `walls` has the wall of each element."""
+    """Puts a pressure of 1 on the inner side of all walls, and the pull of its lid on each open end. `walls` has the wall and the offset of
+    each element."""
     faces = {name: found for name, found in sets.items() if name.startswith("E_FACE_")}
     loads, wet = "*DSLOAD\n", 0
     for name, elements in faces.items():
@@ -108,8 +109,9 @@ def pressed(folder, nodes, sets, walls, inside, fixed, bores, asked):
             at = [nodes[n] for n in corners]
             normal = numpy.cross(at[1] - at[0], at[2] - at[0])
             normal /= numpy.linalg.norm(normal)
-            middle, far = middle_of(nodes, element), walls[element[0]]
-            sides.add(tuple(inside(middle + sign * far * normal) for sign in (1, -1)))
+            # A little beyond both sides of the wall
+            middle, (thick, offset) = middle_of(nodes, element), walls[element[0]]
+            sides.add(tuple(inside(middle + sign * (0.55 - sign * offset) * thick * normal) for sign in (1, -1)))
         assert len(sides) == 1 and sides != {(True, True)}, f"{name}: which side is inside? {sides}"
         for is_wet, side in zip(sides.pop(), ("S_FACE_", "S_BACK_")):
             if is_wet:
@@ -147,12 +149,13 @@ AROUND, UP = lambda x, y, z: (-y, x, 0.0), lambda x, y, z: (0.0, 0.0, 1.0)
 
 
 def walls_of(sets, folder):
-    """The wall of each element, from the sections of the Abaqus file"""
+    """The wall of each element and its offset, from the sections of the Abaqus file"""
     walls, lines = {}, (folder / "part.inp").read_text().splitlines()
     for line, following in zip(lines, lines[1:]):
         if line.startswith("*SHELL SECTION"):
             name = line.split("ELSET=")[1].split(",")[0]
-            walls.update({element[0]: float(following.split(",")[0]) for element in sets[name]})
+            offset = float(line.split("OFFSET=")[1].split(",")[0]) if "OFFSET=" in line else 0.0
+            walls.update({element[0]: (float(following.split(",")[0]), offset) for element in sets[name]})
     return walls
 
 
@@ -175,7 +178,7 @@ def vessel(folder, source, size, inside, base, bores, zones):
         assert len(asked) > 5, f"{name}: only {len(asked)} elements"
         area = [area_of(nodes, elements[number]) for number in asked]
         for what, way, should, is_even in wanted:
-            parts = [along(stress[number], way(*middles[number])) * walls[number] / should(*middles[number]) - 1 for number in asked]
+            parts = [along(stress[number], way(*middles[number])) * walls[number][0] / should(*middles[number]) - 1 for number in asked]
             mean, worst = sum(map(float.__mul__, parts, area)) / sum(area), max(parts, key=abs)
             said.append(f"{name}, {what}: {mean:+.2%} on average" + (f" and {worst:+.2%} at worst" if is_even else "") + f" in {len(asked)} elements")
             wrong += [said[-1]] if abs(mean) > MEAN or is_even and abs(worst) > WORST else []

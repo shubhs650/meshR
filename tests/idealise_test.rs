@@ -85,6 +85,30 @@ fn check(sample: &ThinSample) {
 }
 
 /// Faces in a plane, with what is known of them at a point: how far their edges are, less than zero outside
+/// A wall that varies goes on into two others: flush inside with the first one, and outside with the last one. All have the same reference surface,
+/// whichever of its sides comes first in the file. With the mean of its thickness, it would be 0.0005 off at both ends.
+fn varying() {
+    let mut profile = vec![[0.5, 0.0], [0.52, 0.0], [0.52, 1.0], [0.5155, 1.0], [0.5145, 3.0], [0.5145, 4.0], [0.4945, 4.0], [0.4945, 3.0], [0.5, 3.0]];
+    for first in 0..profile.len() {
+        let mut maker = Maker::default();
+        maker.hoop("varying", &profile);
+        let finished = maker.draft.clone().finish().unwrap_or_else(|fault| panic!("varying: {}", fault));
+        let thinned = thin(&finished.model, 0, &Limits::default()).unwrap_or_else(|fault| panic!("varying from corner {}: {}", first, fault));
+        let mut found: Vec<[f64; 3]> = thinned.plates.iter().enumerate().map(|(face, plate)| {
+            let area = thinned.draft.faces[face].known.as_ref().expect("it is measured").area.value;
+            assert!(plate.range[0] <= plate.thickness + 1e-12 && plate.thickness <= plate.range[1] + 1e-12);
+            [area / (TAU * 0.51), plate.thickness, plate.offset.abs() * plate.thickness]
+        }).collect();
+        found.sort_by(|a, b| a[2].total_cmp(&b[2]));
+        // The varying wall is known on average only.
+        let wanted = [([1.0, 0.02, 0.0], 1e-9), ([2.0, 0.015, 0.0025], 2e-5), ([1.0, 0.02, 0.0055], 1e-9)];
+        let is_same = found.len() == 3 && found.iter().zip(&wanted).all(|(a, (b, off))| (a[0] - b[0]).abs() < 1e-9 && (1..3).all(|k| (a[k] - b[k]).abs() < *off));
+        assert!(is_same, "varying from corner {}: {:?} in place of {:?}", first, found, wanted);
+        assert_eq!(counts(&thinned), [2, 0], "varying: free edges and joints");
+        profile.rotate_left(1);
+    }
+}
+
 fn regions() -> usize {
     let mut maker = Maker::default();
     // A corner of 20 degrees at the origin
@@ -303,6 +327,7 @@ fn both() {
 }
 
 fn main() {
+    varying();
     steps();
     both();
     let count = regions();

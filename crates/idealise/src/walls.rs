@@ -46,6 +46,8 @@ pub struct Wall {
     pub range: [f64; 2],
     /// How far the reference surface is below the first of the two faces
     pub depth: f64,
+    /// The face that the reference surface is parallel to. That matters if the distance between the faces varies
+    base: usize,
     /// Walls with the same number go on into each other.
     pub run: usize,
     /// 1 if its first face is on the same side as that of the first wall of its run, and -1 if not
@@ -53,13 +55,18 @@ pub struct Wall {
 }
 
 impl Wall {
-    /// How far the reference surface is below a face
+    /// How far the reference surface is below a face, on average
     pub fn below(&self, face: usize) -> f64 {
         if face == self.faces[0] { self.depth } else { self.thickness - self.depth }
     }
 
     fn set(&mut self, face: usize, depth: f64) {
         self.depth = if face == self.faces[0] { depth } else { self.thickness - depth };
+        self.base = face;
+    }
+
+    fn is_even(&self) -> bool {
+        self.range[1] - self.range[0] <= 1e-6 * self.thickness
     }
 }
 
@@ -153,8 +160,8 @@ fn middle_of(draft: &Draft, edge: usize) -> Vector {
 enum Link {
     /// Both have this face.
     Common(usize),
-    /// The second face is as high as this above the first one, both on the same side
-    Beside { faces: [usize; 2], height: f64, is_step: bool },
+    /// The second face is as high as this above the first one, both on the same side. `at` is a place on the second one where they meet
+    Beside { faces: [usize; 2], height: f64, is_step: bool, at: Vector },
 }
 
 impl<'a> Walls<'a> {
@@ -197,7 +204,7 @@ impl<'a> Walls<'a> {
                 );
                 return fault(TAPERED, one, sides[&one].places[0], detail);
             }
-            walls.push(Wall { faces: [one, other], thickness, range, depth: thickness / 2.0, run: walls.len(), way: 1.0 });
+            walls.push(Wall { faces: [one, other], thickness, range, depth: thickness / 2.0, base: one, run: walls.len(), way: 1.0 });
         }
 
         let mut beside: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -265,7 +272,7 @@ impl<'a> Walls<'a> {
             }
             for &one in walls_of.get(&a).into_iter().flatten() {
                 for &other in walls_of.get(&b).into_iter().flatten().filter(|&&other| other != one) {
-                    links.push(([one, other], Link::Beside { faces: [a, b], height, is_step }));
+                    links.push(([one, other], Link::Beside { faces: [a, b], height, is_step, at }));
                 }
             }
         };
@@ -300,14 +307,20 @@ impl<'a> Walls<'a> {
             Link::Beside { is_step: true, .. } => 2,
         };
         // The depth that a link gives to its second wall below one of that one's faces, and the face of the first wall on the same side
+        let sides = &self.sides;
         let passed = |walls: &[Wall], [from, to]: [usize; 2], link: &Link| -> (usize, f64, usize) {
+            // Where the walls meet, a wall that varies may be thinner or thicker than on average.
+            let below = |face: usize, at: Vector| {
+                let wall = &walls[from];
+                if face == wall.base || wall.is_even() { wall.below(face) } else { sides[&wall.base].surface.project(at).distance - wall.below(wall.base) }
+            };
             match *link {
                 Link::Common(face) => (face, walls[from].below(face), face),
-                Link::Beside { faces: [a, b], height, .. } => {
+                Link::Beside { faces: [a, b], height, at, .. } => {
                     if walls[from].faces.contains(&a) && walls[to].faces.contains(&b) {
-                        (b, walls[from].below(a) + height, a)
+                        (b, below(a, sides[&a].surface.project(at).point) + height, a)
                     } else {
-                        (a, walls[from].below(b) - height, b)
+                        (a, below(b, at) - height, b)
                     }
                 }
             }
@@ -315,10 +328,9 @@ impl<'a> Walls<'a> {
         let area = |wall: &Wall| wall.faces.map(|face| draft.faces[face].known.as_ref().map_or(0.0, |known| known.area.value)).iter().sum::<f64>();
         let mut order: Vec<usize> = (0..self.walls.len()).collect();
         // Walls of one exact thickness first, since their middle is exact
-        let is_even = |wall: &Wall| wall.range[1] - wall.range[0] <= 1e-6 * wall.thickness;
         order.sort_by(|&a, &b| {
             let (a_wall, b_wall) = (&self.walls[a], &self.walls[b]);
-            is_even(b_wall).cmp(&is_even(a_wall)).then(area(b_wall).total_cmp(&area(a_wall))).then(a.cmp(&b))
+            b_wall.is_even().cmp(&a_wall.is_even()).then(area(b_wall).total_cmp(&area(a_wall))).then(a.cmp(&b))
         });
         let mut is_placed = vec![false; self.walls.len()];
         for start in order {
@@ -384,10 +396,10 @@ impl<'a> Walls<'a> {
         let near = self.near();
         let mut leaves: Vec<Leaf> = Vec::new();
         for number in 0..self.walls.len() {
-            // The side whose surface is simpler, or the larger one
+            // The side whose surface is simpler, if it makes no difference
             let is_plain = |face: usize| matches!(self.sides[&face].surface, Surface::Basic(_));
-            let [a, b] = self.walls[number].faces;
-            let base = if is_plain(b) && !is_plain(a) { b } else { a };
+            let wall = &self.walls[number];
+            let base = if wall.is_even() { wall.faces.into_iter().find(|&face| is_plain(face)).unwrap_or(wall.faces[0]) } else { wall.base };
             let surface = self.surface_of(number, base);
             let is_same = |leaf: &Leaf| {
                 let side = &self.sides[&base];
