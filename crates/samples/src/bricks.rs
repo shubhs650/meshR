@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use mesh_core::{Corner, Entity, Facet, Frame, Measure, Mesh, Region, Section, Segment, Shape};
+
 use crate::draft::Random;
 
 type Cell = [usize; 3];
@@ -223,6 +225,9 @@ impl BrickDraft {
         let mut edges: BTreeMap<[u32; 2], u32> = BTreeMap::new();
         let mut count = 0;
         for &first in sides.keys() {
+            if edges.contains_key(&first) {
+                continue;
+            }
             let mut open = vec![first];
             while let Some(side) = open.pop() {
                 if edges.contains_key(&side) {
@@ -267,6 +272,36 @@ impl BrickDraft {
         part("measures", self.measures.clone());
         part("groups", self.groups.clone());
         out + "end\n"
+    }
+
+    /// As the engine has it, with places that are the draft's steps times `unit`, and measures that allow everything
+    pub fn mesh(&self, unit: f64) -> Mesh {
+        let places: Vec<[f64; 3]> = self.nodes.iter().map(|node| node.map(|x| x as f64 * unit)).collect();
+        let bound = |of: fn(f64, f64) -> f64, start: f64| places.iter().fold([start; 3], |most, at| [0, 1, 2].map(|k| of(most[k], at[k])));
+        let mut mesh = Mesh::new(Frame::for_curves(bound(f64::min, f64::INFINITY), bound(f64::max, f64::NEG_INFINITY)).expect("it has a size"));
+        for &place in &places {
+            let point = mesh.frame.snap(place).expect("it is on the grid");
+            mesh.add_node(point);
+        }
+        let section = mesh.add_section(Section::Solid);
+        for &body in &self.regions {
+            mesh.add_region(Region { body, entity: Entity::Body(body), material: 0, section });
+        }
+        // Wedges first, as in the file
+        for (count, shape) in [(6, Shape::Wedge6), (15, Shape::Wedge15), (8, Shape::Hex8), (20, Shape::Hex20)] {
+            self.bricks.iter().filter(|brick| brick.1.len() == count).for_each(|(region, nodes)| mesh.add_element(shape, nodes, *region));
+        }
+        mesh.facets = self.facets.iter().map(|&(face, front, back, ref corners)| match corners[..] {
+            [a, b, c] => Facet::triangle([a, b, c], face, front, back),
+            _ => Facet::quadrilateral([corners[0], corners[1], corners[2], corners[3]], face, front, back),
+        }).collect();
+        mesh.segments = self.segments.iter().map(|&(edge, nodes)| Segment { edge, nodes }).collect();
+        mesh.corners = self.points.iter().map(|&(vertex, node)| Corner { vertex, node }).collect();
+        let mut entities: Vec<Entity> = self.regions.iter().map(|&body| Entity::Body(body)).chain(self.facets.iter().map(|facet| Entity::Face(facet.0))).collect();
+        entities.sort_unstable();
+        entities.dedup();
+        mesh.measures = entities.into_iter().map(|entity| Measure { entity, value: 1.0, difference: 0.0, allowance: 1e300 }).collect();
+        mesh
     }
 
     /// The same mesh with everything in another order, elements that start at other corners, and facets seen from either side

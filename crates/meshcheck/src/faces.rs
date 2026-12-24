@@ -141,8 +141,7 @@ pub(crate) fn check_face(file: &File, nodes: &[u32], owners: &[Owner], found: &m
     let place = Some(file.middle(nodes));
     let shown = || format!("the face with the nodes {:?}", nodes);
     let corners = |owner: &Owner| {
-        let number = owner.number as usize;
-        let mut all = if file.bricks.is_empty() { file.tets[number].to_vec() } else { file.bricks[number].corners().to_vec() };
+        let mut all = file.corners(owner.number as usize).to_vec();
         all.sort_unstable();
         all
     };

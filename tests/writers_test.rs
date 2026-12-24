@@ -10,7 +10,7 @@ use io::Solver;
 use mesh_core::{Entity, Facet, Frame, Group, Mesh, Profile, Section, Shape};
 use meshcheck::check_with_abaqus;
 use pipeline::{Order, Request, mesh_solids};
-use samples::{Random, any_place, shapes};
+use samples::{Grid, Random, any_place, shapes};
 use survey::Wishes;
 
 fn same(name: &str, mesh: &Mesh) -> usize {
@@ -122,7 +122,8 @@ fn damage() -> usize {
         ("a surface with a face lost", &mesh, side.clone(), String::from("\n"), "input-surface-differs"),
         ("a surface with a face twice", &mesh, side.clone(), after(&side, side.trim()), "input-surface-differs"),
         ("another surface's face", &mesh, String::from("S_FACE_1, TYPE=ELEMENT\n"), format!("S_FACE_1, TYPE=ELEMENT{}", side), "input-surface-differs"),
-        ("no face", &mesh, side.clone(), with(&side, 1, "S5"), "input-not-understood"),
+        ("no face", &mesh, side.clone(), with(&side, 1, "S7"), "input-not-understood"),
+        ("a face that a tetrahedron doesn't have", &mesh, side.clone(), with(&side, 1, "S5"), "input-surface-differs"),
         ("regions exchanged", &blocks, String::from("C3D4, ELSET=E_REGION_0"), String::from("C3D4, ELSET=E_REGION_9"), "input-not-understood"),
         ("bodies exchanged", &blocks, String::from("E_BODY_0\nE_REGION_0"), String::from("E_BODY_0\nE_REGION_1"), "input-set-differs"),
         ("an element in the other region", &blocks, block("*ELEMENT"), {
@@ -156,9 +157,8 @@ fn wrong_side() {
 }
 
 /// One digit changed anywhere outside of comments has to be noticed, and no change may stop the program.
-fn random_changes() -> [usize; 3] {
-    let mesh = made("cylinder", Place::HOME, 1.5, Order::Second);
-    let (native, input) = (io::native(&mesh), io::abaqus(&mesh, Solver::Abaqus).unwrap());
+fn random_changes(mesh: &Mesh) -> [usize; 3] {
+    let (native, input) = (io::native(mesh), io::abaqus(mesh, Solver::Abaqus).unwrap());
     let file = input.as_bytes();
     let mut random = Random(5);
     let (mut digits, mut same, mut others) = (0, 0, 0);
@@ -194,6 +194,27 @@ fn random_changes() -> [usize; 3] {
         }
     }
     [digits, same, others]
+}
+
+/// Hexahedra and wedges of both orders, in two bodies with their faces in groups
+fn bricks() -> Vec<Mesh> {
+    let bent = |[x, y, z]: [f64; 3]| [x + 0.1 * (y + z).sin(), y + 0.1 * (z + 2.0 * x).sin(), z + 0.1 * (x - y).sin()].map(|x| x * (1u64 << 30) as f64);
+    let made = |is_second_order: bool| {
+        let grid = Grid {
+            cells: [3, 2, 2], closed: [false; 3], body: &|[i, _, _]| Some(if i == 0 { 4 } else { 1 }), is_halved: &|[i, j, _]| i == j, is_second_order, place: &bent,
+        };
+        let mut mesh = grid.draft().mesh((1.0f64 / (1u64 << 30) as f64) * 25.4);
+        let some = |of: &dyn Fn(u32) -> Entity, count: u32| (0..count).step_by(2).map(of).collect::<Vec<_>>();
+        let faces = mesh.facets.iter().map(|facet| facet.face).max().unwrap() + 1;
+        let edges = mesh.segments.iter().map(|segment| segment.edge).max().unwrap() + 1;
+        mesh.groups = vec![
+            Group { name: String::from("Skin"), members: some(&Entity::Face, faces) },
+            Group { name: String::from("Rim"), members: some(&Entity::Edge, edges) },
+            Group { name: String::from("mixed"), members: vec![Entity::Body(4), Entity::Vertex(2), Entity::Edge(1), Entity::Face(3)] },
+        ];
+        mesh
+    };
+    vec![made(false), made(true)]
 }
 
 /// Numbers that need more characters than a solver reads
@@ -500,13 +521,30 @@ fn main() {
     elements += same("two blocks", &samples::two_blocks(3));
     let kinds = damage();
     wrong_side();
-    let [digits, finer, others] = random_changes();
+    let bricks = bricks();
+    let mut counts = random_changes(&made("cylinder", Place::HOME, 1.5, Order::Second));
+    for mesh in &bricks {
+        elements += same("hexahedra and wedges", mesh);
+        let more = random_changes(mesh);
+        counts = [0, 1, 2].map(|k: usize| counts[k] + more[k]);
+        // Each face that is named in a surface in turn takes the name of the next one.
+        let input = io::abaqus(mesh, Solver::Abaqus).unwrap();
+        for side in 1..=6 {
+            let (old, new) = (format!(",S{}\n", side), format!(",S{}\n", side % 6 + 1));
+            let start = input.find("*SURFACE").unwrap();
+            let changed = format!("{}{}", &input[..start], input[start..].replacen(&old, &new, 1));
+            assert!(changed != input, "there is no side {}", side);
+            let found = check_with_abaqus(io::native(mesh).as_bytes(), changed.as_bytes());
+            assert_eq!(found.err().unwrap().first[0].reason, "input-surface-differs");
+        }
+    }
+    let [digits, finer, others] = counts;
     long_numbers();
     each_shape();
     groups();
     let files = thin();
     println!(
         "writers: ok, {} meshes with {} elements read back the same, {} kinds of damage refused, {} changed digits noticed and {} finer than the grid, {} other changes survived; {} files of shells, beams and 2D elements",
-        meshes + 1, elements, kinds + 1, digits, finer, others, files
+        meshes + 1 + bricks.len(), elements, kinds + 1, digits, finer, others, files
     );
 }

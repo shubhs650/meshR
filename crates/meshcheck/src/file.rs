@@ -209,6 +209,19 @@ impl File {
         self.region.len() + self.flats.len() + self.lines.len()
     }
 
+    /// The corners of a solid element
+    pub fn corners(&self, element: usize) -> &[u32] {
+        if self.bricks.is_empty() { &self.tets[element] } else { self.bricks[element].corners() }
+    }
+
+    /// The facets as the file has them, with their corners
+    pub fn panels(&self) -> Vec<(&Facet, &[u32])> {
+        if self.outlines.is_empty() {
+            return self.facets.iter().map(|facet| (facet, &facet.nodes[..])).collect();
+        }
+        self.outlines.iter().map(|outline| (&self.facets[outline.facet as usize], outline.corners())).collect()
+    }
+
     /// Whether it is a mesh of shells, beams or 2D elements
     pub fn is_thin(&self) -> bool {
         self.region.is_empty()
