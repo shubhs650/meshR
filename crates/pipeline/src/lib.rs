@@ -20,7 +20,7 @@ use mesh_tet::{Options, TOO_MANY};
 use survey::{Survey, Thinnest, Wishes};
 
 pub use bricks::{Way, strain, ways};
-pub use mesh_mixed::{LINK_TOO_COARSE, Linked, Point, Sprung, Tied};
+pub use mesh_mixed::{LINK_TOO_COARSE, Linked, Parts, Point, Sprung, Tied};
 pub use pieces::Pieces;
 pub use sheets::{BEHIND_AXIS, NO_SECTION, OFF_PLANE, WRONG_SECTION};
 pub use solids::FACE_NOT_KEPT;
@@ -115,6 +115,18 @@ impl Request {
         }
     }
 
+    /// What hangs together once all of this is done
+    pub fn parts<'a>(&self, geometry: &'a dyn Geometry) -> Parts<'a> {
+        let mut joined: Vec<[Entity; 2]> = self.ties.iter().map(|tie| tie.sides.each_ref().map(|side| Entity::Face(side[0]))).collect();
+        joined.extend(self.links.iter().flat_map(|link| link.faces.iter().map(|&face| [link.end, Entity::Face(face)])));
+        let place = |point: usize| Entity::Vertex((geometry.topology().vertices.len() + point) as u32);
+        for (number, point) in self.points.iter().enumerate() {
+            joined.extend(point.holds.iter().flat_map(|holds| &holds.1).map(|&face| [place(number), Entity::Face(face)]));
+        }
+        joined.extend(self.springs.iter().filter_map(|spring| Some([place(spring.point), place(spring.other?)])));
+        Parts::new(geometry, self.points.len(), &joined)
+    }
+
     /// Passes groups, ties, links, points and the materials of solids on to a mesh, and how many parts there have to be.
     fn give_to(&self, geometry: &dyn Geometry, mesh: &mut Mesh) -> Result<(), Fault> {
         mesh.groups = self.groups.clone();
@@ -124,15 +136,7 @@ impl Request {
         let mut held = mesh_mixed::link(mesh, geometry, &self.links, &|entity| self.section_of(entity))?;
         held.extend(mesh_mixed::points(mesh, geometry, &self.points, &self.springs)?);
         mesh_mixed::tie(mesh, &self.ties, &held);
-
-        let mut joined: Vec<[Entity; 2]> = self.ties.iter().map(|tie| tie.sides.each_ref().map(|side| Entity::Face(side[0]))).collect();
-        joined.extend(self.links.iter().flat_map(|link| link.faces.iter().map(|&face| [link.end, Entity::Face(face)])));
-        let place = |point: usize| Entity::Vertex((geometry.topology().vertices.len() + point) as u32);
-        for (number, point) in self.points.iter().enumerate() {
-            joined.extend(point.holds.iter().flat_map(|holds| &holds.1).map(|&face| [place(number), Entity::Face(face)]));
-        }
-        joined.extend(self.springs.iter().filter_map(|spring| Some([place(spring.point), place(spring.other?)])));
-        mesh.parts = Some(mesh_mixed::parts(geometry, self.points.len(), &joined));
+        mesh.parts = Some(self.parts(geometry).count());
         Ok(())
     }
 }

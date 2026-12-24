@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use arena::Id;
 use fault::{BAD_REQUEST, Fault, Subject};
 use geom_api::{BodyKind, Geometry};
+use geom_api::vector::Vector;
 use geom_model::{Draft, Model, Origins};
 use section::Section;
 use virtual_topo::Deviation;
@@ -52,6 +53,14 @@ pub struct Change {
     pub added: Vec<Named>,
 }
 
+/// Two solids that touched, of which sheets or wires have taken the place of at least one
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Touched {
+    /// By their numbers now
+    pub bodies: [usize; 2],
+    pub at: Vector,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct State {
     pub model: Model,
@@ -63,6 +72,7 @@ pub(crate) struct State {
     /// The same for edges of wires, which stand for members of a frame
     pub edges: BTreeMap<usize, Section>,
     pub ties: Vec<Tied>,
+    pub touched: Vec<Touched>,
 }
 
 /// A model, its groups and all steps so far
@@ -135,8 +145,8 @@ pub(crate) fn name_of(model: &Model, subject: &Subject) -> String {
     }
 }
 
-/// The groups with the entities that now stand for their members. If several become one only where they lie on each other, a group that has one of them
-/// has the new one.
+/// The groups with the entities that now stand for their members. If several faces, edges or vertices become one only where they lie on each other, a group
+/// that has one of them has the new one. Bodies don't lie on each other.
 fn carried(groups: &[Group], kinds: &[Kind; 4], are_alike: bool) -> Result<Vec<Group>, Fault> {
     let mut all = Vec::new();
     for group in groups {
@@ -150,7 +160,7 @@ fn carried(groups: &[Group], kinds: &[Kind; 4], are_alike: bool) -> Result<Vec<G
                     continue;
                 }
                 // A load on a face mustn't grow onto the one beside it. A vertex has no extent, so it can take in others.
-                if within < from.len() && number != 3 && !are_alike {
+                if within < from.len() && number != 3 && (number == 0 || !are_alike) {
                     let detail = format!("{} would be joined with something outside of the group {}", kind.after[after], group.name);
                     return Err(Fault::new(GROUP_MIXED, (kind.subject)(from[0] as u32), detail));
                 }
@@ -230,7 +240,7 @@ fn edited<T: Clone>(draft: Draft, items: &[T], is_careful: bool, edit: &mut dyn 
 impl Work {
     /// `open` are the faults of solids that aren't closed, as an importer finds them.
     pub fn new(model: Model, open: Vec<Fault>) -> Work {
-        Work { now: State { model, groups: Vec::new(), open, faces: BTreeMap::new(), edges: BTreeMap::new(), ties: Vec::new() }, before: Vec::new(), changes: Vec::new() }
+        Work { now: State { model, groups: Vec::new(), open, faces: BTreeMap::new(), edges: BTreeMap::new(), ties: Vec::new(), touched: Vec::new() }, before: Vec::new(), changes: Vec::new() }
     }
 
     pub fn model(&self) -> &Model {
@@ -314,6 +324,16 @@ impl Work {
     /// Whether a tie holds two faces together
     pub fn is_tied(&self, faces: [usize; 2]) -> bool {
         self.now.ties.iter().any(|tie| [[0, 1], [1, 0]].iter().any(|way| (0..2).all(|k| tie.sides[way[k]].contains(&faces[k]))))
+    }
+
+    /// Remembers solids that touch. Those that are still solids after the next step of `stand_in` are forgotten there, since one can see that they touch.
+    pub fn note_touching(&mut self, touching: Vec<Touched>) {
+        self.now.touched.extend(touching);
+    }
+
+    /// Bodies that touched when both were solids
+    pub fn touched(&self) -> &[Touched] {
+        &self.now.touched
     }
 
     pub(crate) fn record(&mut self, state: State, change: Change) -> &Change {
@@ -443,7 +463,7 @@ impl Work {
         let ([volume, area], [new_volume, new_area]) = (self.sums(), sums(&model, &BTreeMap::new(), &BTreeMap::new()));
         let change =
             Change { what: String::from(what), volume: [volume, new_volume], area: [area, new_area], deviation, joined, removed, added };
-        Ok((State { model, groups, open: finished.open, faces: BTreeMap::new(), edges: BTreeMap::new(), ties }, change))
+        Ok((State { model, groups, open: finished.open, faces: BTreeMap::new(), edges: BTreeMap::new(), ties, touched: Vec::new() }, change))
     }
 }
 

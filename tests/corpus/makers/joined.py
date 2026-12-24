@@ -4,7 +4,8 @@ import math
 
 from case import Case, add, either, family, known, meshed, refused
 from rings import circle
-from shapes import box, prism, turned
+from shapes import box, cells, prism, turned
+from solids import grid
 from step import moved, written
 
 TAU = 2 * math.pi
@@ -48,6 +49,15 @@ def linked(name, about, shapes, step, order, left, **parts):
     add(Case(name, about, written(shapes, name), {**known(shapes, pieces=None, euler=None), "whole": math.fsum(shape.volume for shape in shapes)}, runs))
 
 
+def united(name, about, shapes, whole, walls, middle=None, tidy=()):
+    """Solids that touch and are parts of one, which `whole` is. `tidy` are steps that walls need whose faces are in pieces."""
+    shells = {"walls": sorted(walls), "parts": 1, "curved": whole.is_curved, **({"middle": middle} if middle else {})}
+    runs = [refused("touching-bodies", "size 1/10", "idealise shells", "elements quad8", why="nothing joins the walls once they are shells")]
+    runs += [meshed("unite", "size 1/10", f"elements {kind}") for kind in ("tet4", "tet10")]
+    runs += [meshed("unite", *tidy, "size 1/12", "idealise shells", f"elements {kind}") for kind in ("quad8", "quad4", "tri6")]
+    add(Case(name, about, written(shapes, name), {**known([whole]), "shells": shells}, runs))
+
+
 def all_joined():
     family("joined")
     base = box((40, 30, 10))
@@ -82,3 +92,15 @@ def all_joined():
     floor.name = "floor"
     linked("post_on_floor", "a post on a thin floor", [floor, rod], ["idealise shells bodies named floor", "idealise beams bodies named thin"], ["quad8 line3", "tri3 line2"], [],
            shells={"middle": 3600.0, "walls": [2.0], "parts": 1, "free": 240.0}, beams={"lengths": {"CIRC": 50.0}, "parts": 1}, links=1)
+
+    # Parts that are welded together: one solid of all, which can then become one shell
+    lid = lambda low, high: turned([[(0, low), (50, low), (50, high), (0, high)]])
+    united("can_in_courses", "a closed can of two rings and two lids", [lid(0, 2), ring(48, 50, 2, 40), ring(48, 50, 40, 78), lid(78, 80)],
+           turned([[(0, 0), (50, 0), (50, 80), (0, 80)], [(0, 2), (48, 2), (48, 78), (0, 78)]]), [2.0], TAU * 49 * 78 + TAU * 49 ** 2, tidy=("merge-faces 0.001",))
+    united("courses_step", "two rings of different thickness, flush inside", [ring(48, 50, 0, 60), ring(48, 51, 60, 120)],
+           turned([[(48, 0), (50, 0), (50, 60), (51, 60), (51, 120), (48, 120)]]), [2.0, 3.0])
+    united("plate_and_pad", "a plate with a pad on it", [box((90, 90, 3)), box((30, 30, 2), (30, 30, 3))],
+           cells({(i, j, 0) for i, j in grid(3, 3)} | {(1, 1, 1)}, [0, 30, 60, 90], [0, 30, 60, 90], [0, 3, 5]), [3.0, 5.0], 8100.0)
+    ribs = [0, 20, 22, 40, 42, 60, 62, 80]
+    united("panel_of_plates", "a plate and three ribs", [box((80, 60, 2)), *(box((2, 60, 15), (x, 0, 2)) for x in (20, 40, 60))],
+           cells({(i, 0, 0) for i in range(7)} | {(i, 0, 1) for i in (1, 3, 5)}, ribs, [0, 60], [0, 2, 17]), [2.0], 80 * 60 + 3 * 60 * 16)

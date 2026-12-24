@@ -6,6 +6,7 @@ use assembly::{End, NOTHING_TOUCHES, Sections, TOUCHING_BODIES, tolerance_of};
 use fault::{BAD_REQUEST, Fault, Subject};
 use geom_api::{BodyKind, Geometry};
 use mesh_core::Entity;
+use prep::Touched;
 use pipeline::{Linked, Point, Request, Sprung};
 use section::Section;
 
@@ -118,18 +119,62 @@ pub fn check_ends(prepared: &Prepared, request: &Request) -> Result<(), Fault> {
     Err(Fault::new(TOUCHING_BODIES, first.end.clone(), detail).at(first.at))
 }
 
-/// A line for each link of the job
+/// Refuses a model in which solids touched that have become shells or beams, and that nothing joins now.
+pub fn check_touched(prepared: &Prepared, request: &Request) -> Result<(), Fault> {
+    let mut parts = request.parts(prepared.model());
+    let entities = |bodies: [usize; 2]| bodies.map(|body| Entity::Body(body as u32));
+    let apart: Vec<&Touched> = prepared.work.touched().iter().filter(|one| {
+        let [a, b] = entities(one.bodies);
+        !parts.are_one(a, b)
+    }).collect();
+    let Some(first) = apart.first() else { return Ok(()) };
+    let names = first.bodies.map(|body| prepared.model().topology().bodies.items()[body].name.clone());
+    let more = if apart.len() > 1 { format!(", and there are {} more such pairs", apart.len() - 1) } else { String::new() };
+    let detail = format!(
+        "{} and {} touched here before they became shells or beams, and nothing joins them now{}. `unite` before that makes one solid of both, and `link` joins the end of a shell or beam to what it rests on",
+        names[0], names[1], more
+    );
+    Err(Fault::new(TOUCHING_BODIES, Subject::Body(first.bodies[1] as u32), detail).at(first.at))
+}
+
+/// Pairs of bodies that touched before some became shells or beams, and that hang together only by way of others now: how many, and the first one's names and place
+fn joined_by_others(prepared: &Prepared, request: &Request) -> Option<String> {
+    let model = prepared.model();
+    let draft = model.draft();
+    let entities = |body: usize| -> BTreeSet<Entity> {
+        let own = &draft.bodies[body];
+        let faces: Vec<usize> = own.shells.iter().flatten().map(|side| side.0).collect();
+        let edges: Vec<usize> = faces.iter().flat_map(|&face| draft.faces[face].loops.iter().flatten()).map(|step| step.0).chain(own.edges.iter().copied()).collect();
+        let vertices = edges.iter().flat_map(|&edge| draft.edges[edge].ends).map(|vertex| Entity::Vertex(vertex as u32));
+        faces.iter().map(|&face| Entity::Face(face as u32)).chain(edges.iter().map(|&edge| Entity::Edge(edge as u32))).chain(vertices).collect()
+    };
+    let is_direct = |[a, b]: [usize; 2]| {
+        let own = [entities(a), entities(b)];
+        let is_across = |one: &Entity, other: &Entity| (0..2).any(|k| own[k].contains(one) && own[1 - k].contains(other));
+        !own[0].is_disjoint(&own[1])
+            || request.links.iter().any(|link| link.faces.iter().any(|&face| is_across(&link.end, &Entity::Face(face))))
+            || request.ties.iter().any(|tie| tie.sides[0].iter().any(|&a| tie.sides[1].iter().any(|&b| is_across(&Entity::Face(a), &Entity::Face(b)))))
+    };
+    let all: Vec<&Touched> = prepared.work.touched().iter().filter(|one| !is_direct(one.bodies)).collect();
+    let first = all.first()?;
+    let names = first.bodies.map(|body| &draft.bodies[body].name);
+    Some(format!("{} pairs of bodies touched and hang together only by way of others now, first {} and {} at {:?}", all.len(), names[0], names[1], first.at))
+}
+
+/// A line for each link of the job, and one if bodies that touched are joined only by others
 pub fn joints(job: &Job, prepared: &Prepared) -> Result<Vec<String>, Fault> {
-    if job.joints.is_empty() || job.size.is_none() {
+    if job.size.is_none() || job.joints.is_empty() && prepared.work.touched().is_empty() {
         return Ok(Vec::new());
     }
     let request = request(job, prepared)?;
-    let lines = job.joints.iter().map(|(line, joint)| {
+    let lines: Result<Vec<String>, Fault> = job.joints.iter().map(|(line, joint)| {
         let all = ends_of(prepared, &request, *line, joint)?;
         let faces: BTreeSet<usize> = all.iter().flat_map(|end| end.faces.iter().copied()).collect();
         let edges = all.iter().filter(|end| matches!(end.end, Subject::Edge(_))).count();
         let away = all.iter().map(|end| end.away).fold(0.0, f64::max);
         Ok(format!("line {}: links {} edges of shells and {} ends of beams to {} faces, up to {:.3e} {} away", line, edges, all.len() - edges, faces.len(), away, prepared.unit))
-    });
-    lines.collect()
+    }).collect();
+    let mut lines = lines?;
+    lines.extend(joined_by_others(prepared, &request));
+    Ok(lines)
 }

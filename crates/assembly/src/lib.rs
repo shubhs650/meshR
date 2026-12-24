@@ -5,12 +5,14 @@ mod ends;
 mod meet;
 mod overlay;
 mod steps;
+mod unite;
 
 use fault::Reason;
 
 pub use contact::{Contact, contacts};
 pub use ends::{End, Sections, ends};
-pub use steps::{Side, check_joined, share, tie, tolerance_of};
+pub use steps::{Side, check_joined, note_touching, share, tie, tolerance_of};
+pub use unite::unite;
 
 /// None of the solids touch in a face.
 pub const NOTHING_TOUCHES: Reason = Reason("nothing-touches");

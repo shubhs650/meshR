@@ -1,7 +1,7 @@
 # Bodies that touch
 
 A STEP file of an assembly has a body for each part, and where two parts touch, each has a face of its own there. A mesh of it falls apart unless something joins them. Used by
-`share` and `tie` in a job. Crate `assembly`.
+`share`, `unite` and `tie` in a job. Crate `assembly`.
 
 **Input** solids and a tolerance. **Output** either solids that share faces, or solids that stay apart, with pairs of faces for ties. All surfaces and curves stay. They are only
 divided, and where two lie on each other within the tolerance, one stands for both.
@@ -38,6 +38,14 @@ Then the common parts have the same loops. A closed surface has two parts at the
 
 One face stands for both, with one body in front of it and one behind. A third body can't have it too: that is `bodies-overlap`.
 
+## Uniting
+
+After sharing, a face with two of the chosen bodies beside it is within the material of both together, so it goes, and the bodies become one. Each edge around it then lies between the two faces
+that were beside it, one of each body, so the solid is closed. The faces that stay are put together to closed surfaces by their edges. The largest one is the outside, and the others are cavities.
+The volume is the sum of the volumes, and the area that of all bodies less twice the common part.
+
+A group with some of the bodies would grow onto the others, and one with a face that goes would lose it. Both are refused.
+
 ## Tying
 
 Each body, or each group of bodies that share faces, gets its own copy of all edges and vertices that it had in common with others. So the two faces are alike and lie on each other, and no node
@@ -53,14 +61,18 @@ Bodies that stay joined through others can't be tied to each other. Their common
 Before meshing, the solids are looked at once more. If two touch in a face, and neither is it shared nor is there a tie, the job is refused as `touching-bodies` with both ways out. Nobody would see it
 in the mesh, and each part would be solved for itself.
 
+Once solids are shells or beams, their walls no longer touch: the sheets are half of each wall apart. So the pairs that touch are remembered before `idealise`, also those that overlap or where the
+contact isn't clear, since frames are often drawn that way. After all steps, both bodies of each pair have to hang together through common points, ties, links or other bodies. If they don't,
+that is `touching-bodies` too. If they only do so through others, the output says how many such pairs there are, as a weld may be missing.
+
 ## What is refused
 
 | Reason | When |
 |---|---|
 | `nothing-touches` | none of the chosen bodies touch in a face. The nearest gap is given if it is small |
 | `bodies-overlap` | two bodies have material in the same place beside a common face |
-| `touch-unclear` | edges run beside each other a little further apart than the tolerance, or lines on a face don't divide it |
-| `still-joined` | a tie between bodies that also hang together through others |
+| `touch-unclear` | edges run beside each other up to 10 tolerances apart, or lines on a face don't divide it |
+| `still-joined` | a tie between bodies that also hang together through others, or a common face that would join both sides of a tie |
 | `touching-bodies` | bodies touch and nothing says whether they are joined |
 
 ## What can go wrong

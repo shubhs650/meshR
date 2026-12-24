@@ -46,6 +46,7 @@ pub enum Step {
     CutCorners { selection: Option<Selection> },
     /// One face for two wherever solids touch, up to a tolerance
     Share { within: Option<f64>, selection: Option<Selection> },
+    Unite { within: Option<f64>, selection: Option<Selection> },
     /// Holds two sides together that touch, each of them bodies or faces
     Tie { within: Option<f64>, sides: [Selection; 2] },
 }
@@ -558,6 +559,7 @@ pub fn read(text: &str) -> Result<Job, Fault> {
                 });
             }
             "share" => step = Some(Step::Share { within: line.within()?, selection: line.bodies("share")? }),
+            "unite" => step = Some(Step::Unite { within: line.within()?, selection: line.bodies("unite")? }),
             "tie" => {
                 let within = line.within()?;
                 let sides = line.two_sides("tie")?;

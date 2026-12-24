@@ -4,10 +4,10 @@
 
 use std::collections::BTreeSet;
 
-use assembly::{BODIES_OVERLAP, NOTHING_TOUCHES, STILL_JOINED, Side, TOUCHING_BODIES, TOUCH_UNCLEAR, check_joined, contacts, share, tie, tolerance_of};
+use assembly::{BODIES_OVERLAP, NOTHING_TOUCHES, STILL_JOINED, Side, TOUCHING_BODIES, TOUCH_UNCLEAR, check_joined, contacts, share, tie, tolerance_of, unite};
 use fault::{Fault, Subject};
 use geom_api::Geometry;
-use geom_api::vector::{Vector, distance};
+use geom_api::vector::Vector;
 use geom_model::Model;
 use geom_shape::Place;
 use model_samples::{X, Y, Z, bar, boxed, changed, counts, fits, holed, is_close, state, together, touching, volume, whole_ball};
@@ -125,6 +125,80 @@ fn ties() -> usize {
         count += 2;
     }
     count
+}
+
+/// The area of everything, once for each side of a face that is in two bodies
+fn outer_area(model: &Model) -> f64 {
+    let (draft, all) = (model.draft(), &model.topology().faces);
+    all.ids().map(|face| draft.sides(face.index()).len() as f64 * model.area(face).value).sum()
+}
+
+/// One solid of all that touch, from separate faces and from shared ones
+fn unions() -> usize {
+    let mut count = 0;
+    for sample in touching() {
+        for round in 0..3u64 {
+            let place = Place::along([3.0 * round as f64, -1.0, 0.5], [0.1 * round as f64, 0.2, 1.0], X).expect("a place");
+            let size = [1.0, 40.0, 0.01][round as usize];
+            let model = if round == 0 { sample.model.clone() } else { changed(&sample.model, &place, size, 5 * round) };
+            let what = format!("{}, round {}", sample.name, round);
+            let mut work = Work::new(model.clone(), Vec::new());
+            let (bodies, tolerance) = (all_bodies(&work), tolerance_of(&model));
+            let mut seen: Vec<[usize; 3]> = Vec::new();
+            for is_shared in [false, true] {
+                if is_shared {
+                    shared(&mut work).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+                }
+                unite(&mut work, &bodies, tolerance).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+                let new = work.model();
+                fits(&what, new);
+                assert!(new.topology().faults().is_empty() && new.topology().bodies.len() == 1, "{}: {} bodies", what, new.topology().bodies.len());
+                is_near(&what, volume(new), volume(&model), 1e-9);
+                is_near(&what, outer_area(new), outer_area(&model) - 2.0 * sample.area * size * size, 1e-9);
+                assert_eq!(common_area(new), 0.0, "{}", what);
+                seen.push(counts(new));
+                assert_eq!(unite(&mut work, &[0], tolerance).map_err(|fault| fault.reason), Err(NOTHING_TOUCHES), "{}: a second time", what);
+                assert!(work.undo(), "{}", what);
+                count += 1;
+            }
+            assert_eq!(seen[0], seen[1], "{}: both ways", what);
+        }
+    }
+
+    // Two of three, and a pair beside another one. The outer shell comes first, whichever body has it.
+    let row = |count: usize| together(&(0..count).map(|k| boxed(["a", "b", "c", "d"][k], &[[[k as f64, 0.0, 0.0], [k as f64 + 1.0, 1.0, 1.0]]])).collect::<Vec<Model>>());
+    let names = |work: &Work| work.model().topology().bodies.items().iter().map(|body| body.name.clone()).collect::<Vec<String>>();
+    let mut work = Work::new(row(4), Vec::new());
+    unite(&mut work, &[0, 1], 1e-6).unwrap();
+    assert_eq!(names(&work), ["a+b", "c", "d"]);
+    assert_eq!(volumes(work.model()).iter().map(|x| x.round()).collect::<Vec<f64>>(), [1.0, 1.0, 2.0]);
+    assert_eq!(check_joined(&work).map_err(|fault| fault.reason), Err(TOUCHING_BODIES));
+    unite(&mut work, &[1, 2], 1e-6).unwrap();
+    assert_eq!(names(&work), ["a+b", "c+d"]);
+    unite(&mut work, &[0, 1], 1e-6).unwrap();
+    assert_eq!((names(&work), counts(work.model())), (vec![String::from("a+b+c+d")], [18, 36, 20]));
+    let mut work = Work::new(row(4), Vec::new());
+    unite(&mut work, &[0, 1, 2, 3], 1e-6).unwrap();
+    assert_eq!(names(&work), ["a+b+c+1 more"]);
+
+    // What was said of a body can't be said of more than that one, and a face that is gone can't have a load.
+    for (member, reason) in [(Subject::Body(0), "group-mixed"), (Subject::Face(work_face(&row(2))), "group-lost")] {
+        let mut work = Work::new(row(2), Vec::new());
+        work.add_to_group("OWN", &[member.clone()]).unwrap();
+        assert_eq!(unite(&mut work, &[0, 1], 1e-6).map_err(|fault| fault.reason.0), Err(reason));
+        if let Subject::Body(_) = member {
+            work.add_to_group("OWN", &[Subject::Body(1)]).unwrap();
+            unite(&mut work, &[0, 1], 1e-6).unwrap();
+            assert_eq!(work.groups()[0].members, [Subject::Body(0)]);
+        }
+    }
+    count
+}
+
+/// The face of the first of two boxes in a row on which the second one is
+fn work_face(row: &Model) -> u32 {
+    let all = &row.topology().faces;
+    all.ids().find(|&face| row.on_face(face, row.project_to_face(face, [1.0, 0.5, 0.5]).uv).point == [1.0, 0.5, 0.5]).expect("it has one").number()
 }
 
 /// Names for faces that are divided, shared or copied
@@ -316,6 +390,6 @@ fn main() {
     gaps();
     let refused = refusals();
     let cut = round_trip();
-    let _ = distance;
-    println!("assembly: ok, {} models with shared faces, {} with ties, {} pairs that were cut and joined again, {} kinds refused", shapes, tied, cut, refused);
+    let united = unions();
+    println!("assembly: ok, {} models with shared faces, {} with ties, {} pairs that were cut and joined again, {} times one solid of several, {} kinds refused", shapes, tied, cut, united, refused);
 }

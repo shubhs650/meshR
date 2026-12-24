@@ -22,19 +22,19 @@ pub struct Contact {
 }
 
 /// A face of a solid
-struct Side {
+pub(crate) struct Side {
     body: usize,
     face: usize,
     is_outward: bool,
     /// Places on its edges and within it
     points: Vec<Vector>,
-    bounds: [Vector; 2],
+    pub(crate) bounds: [Vector; 2],
 }
 
 /// Places within a face in each direction
 const PLACES: usize = 6;
 
-fn side_of(draft: &Draft, body: usize, (face, is_outward): (usize, bool)) -> Side {
+pub(crate) fn side_of(draft: &Draft, body: usize, (face, is_outward): (usize, bool)) -> Side {
     let own = &draft.faces[face];
     let region = Region::new(draft, &own.surface, &own.loops);
     let mut points: Vec<Vector> = region.corners().copied().collect();
@@ -107,6 +107,35 @@ fn excerpt(draft: &Draft, faces: [usize; 2]) -> Draft {
 /// All faces of different solids that lie on each other in some part, and that aren't one face. `is_wanted` says which pairs of bodies and faces
 /// matter. Refused if two solids have material on the same side of such a part.
 pub fn contacts(draft: &Draft, tolerance: f64, is_wanted: &dyn Fn([usize; 2], [usize; 2]) -> bool) -> Result<Vec<Contact>, Fault> {
+    let mut found = Vec::new();
+    each_pair(draft, tolerance, is_wanted, &mut |_, contact| {
+        found.extend(contact?);
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+/// Pairs of solids that touch or overlap beside a common face, also where it isn't clear how, with a place for each
+pub fn touching(draft: &Draft, tolerance: f64, is_wanted: &dyn Fn([usize; 2]) -> bool) -> Vec<([usize; 2], Vector)> {
+    let mut found: BTreeMap<[usize; 2], Vector> = BTreeMap::new();
+    let mut put = |bodies: [usize; 2], contact: Result<Option<Contact>, Fault>| {
+        let at = match contact {
+            Ok(contact) => contact.map(|contact| contact.at),
+            Err(fault) => Some(fault.place.unwrap_or(draft.bodies[bodies[0]].shells.iter().flatten().next().map_or([0.0; 3], |side| side_of(draft, 0, *side).points[0]))),
+        };
+        if let Some(at) = at {
+            found.entry([bodies[0].min(bodies[1]), bodies[0].max(bodies[1])]).or_insert(at);
+        }
+        Ok(())
+    };
+    each_pair(draft, tolerance, &|bodies, _| is_wanted(bodies), &mut put).expect("nothing is refused here");
+    found.into_iter().collect()
+}
+
+/// Shows every pair of faces that may lie on each other to `see`, with what they have in common, until that refuses.
+fn each_pair(
+    draft: &Draft, tolerance: f64, is_wanted: &dyn Fn([usize; 2], [usize; 2]) -> bool, see: &mut dyn FnMut([usize; 2], Result<Option<Contact>, Fault>) -> Result<(), Fault>,
+) -> Result<(), Fault> {
     let solids = (0..draft.bodies.len()).filter(|&body| draft.bodies[body].kind == BodyKind::Solid);
     let mut sides: Vec<Side> = Vec::new();
     for body in solids {
@@ -130,7 +159,6 @@ pub fn contacts(draft: &Draft, tolerance: f64, is_wanted: &dyn Fn([usize; 2], [u
             }
         }
     }
-    let mut found = Vec::new();
     for [a, b] in pairs {
         let (one, other) = (&sides[a], &sides[b]);
         let (bodies, faces) = ([one.body, other.body], [one.face, other.face]);
@@ -140,16 +168,15 @@ pub fn contacts(draft: &Draft, tolerance: f64, is_wanted: &dyn Fn([usize; 2], [u
         }
         let names = || format!("{} of {} and {} of {}", draft.faces[faces[0]].name, draft.bodies[bodies[0]].name, draft.faces[faces[1]].name, draft.bodies[bodies[1]].name);
         let mut trial = excerpt(draft, faces);
-        let (parts, _) = overlay(&mut trial, &[[0, 1]], tolerance).map_err(|fault| {
-            Fault { reason: TOUCH_UNCLEAR, subject: Subject::Face(faces[0] as u32), detail: format!("{}: {}", names(), fault.detail), ..fault }
+        let common = overlay(&mut trial, &[[0, 1]], tolerance).map(|(parts, _)| parts[&0].iter().find_map(|&p| parts[&1].iter().find_map(|&q| same_place(&trial, [p, q], tolerance))));
+        see(bodies, match common {
+            Err(fault) => Err(Fault { reason: TOUCH_UNCLEAR, subject: Subject::Face(faces[0] as u32), detail: format!("{}: {}", names(), fault.detail), ..fault }),
+            Ok(Some((is_opposite, at))) if is_opposite != (one.is_outward == other.is_outward) => {
+                let detail = format!("{} lie on each other with the material on the same side, so both bodies are there", names());
+                Err(Fault::new(BODIES_OVERLAP, Subject::Body(bodies[0] as u32), detail).at(at))
+            }
+            Ok(common) => Ok(common.map(|(_, at)| Contact { bodies, faces, at })),
         })?;
-        let common = parts[&0].iter().find_map(|&p| parts[&1].iter().find_map(|&q| same_place(&trial, [p, q], tolerance)));
-        let Some((is_opposite, at)) = common else { continue };
-        if is_opposite != (one.is_outward == other.is_outward) {
-            let detail = format!("{} lie on each other with the material on the same side, so both bodies are there", names());
-            return Err(Fault::new(BODIES_OVERLAP, Subject::Body(bodies[0] as u32), detail).at(at));
-        }
-        found.push(Contact { bodies, faces, at });
     }
-    Ok(found)
+    Ok(())
 }

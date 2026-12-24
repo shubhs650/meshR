@@ -6,9 +6,10 @@ use fault::{Fault, Subject};
 use geom_api::Geometry;
 use geom_api::vector::distance;
 use geom_model::{Draft, Model};
-use prep::{Tied, Work};
+use prep::{Tied, Touched, Work};
 use virtual_topo::{Deviation, Region};
 
+use crate::contact::touching;
 use crate::overlay::{middle, overlay, same_place};
 use crate::{BODIES_OVERLAP, Contact, NOTHING_TOUCHES, STILL_JOINED, TOUCH_UNCLEAR, TOUCHING_BODIES, contacts};
 
@@ -34,13 +35,13 @@ pub fn tolerance_of(model: &Model) -> f64 {
     (NEAR * distance(low, high)).max(2.0 * model.uncertainty)
 }
 
-fn nothing(names: &str, tolerance: f64) -> Fault {
+pub(crate) fn nothing(names: &str, tolerance: f64) -> Fault {
     let detail = format!("{} touch in no face, with a tolerance of {:.3e}. A larger one closes gaps", names, tolerance);
     Fault::new(NOTHING_TOUCHES, Subject::Request, detail)
 }
 
 /// Takes one vertex for two at the tips of cones that lie on each other.
-fn join_tips(draft: &mut Draft, kept: usize, gone: usize) {
+pub(crate) fn join_tips(draft: &mut Draft, kept: usize, gone: usize) {
     for vertex in draft.faces[gone].inner.clone() {
         let point = draft.vertices[vertex].point;
         let near = draft.faces[kept].inner.iter().copied().min_by(|&a, &b| {
@@ -55,7 +56,7 @@ fn join_tips(draft: &mut Draft, kept: usize, gone: usize) {
 }
 
 /// The parts of the faces of all contacts that lie on each other, with the bodies
-fn common_parts(draft: &mut Draft, contacts: &[Contact], tolerance: f64) -> Result<(Vec<([usize; 2], [usize; 2])>, Deviation), Fault> {
+pub(crate) fn common_parts(draft: &mut Draft, contacts: &[Contact], tolerance: f64) -> Result<(Vec<([usize; 2], [usize; 2])>, Deviation), Fault> {
     let pairs: Vec<[usize; 2]> = contacts.iter().map(|contact| contact.faces).collect();
     let (parts, deviation) = overlay(draft, &pairs, tolerance)?;
     let mut all = Vec::new();
@@ -126,7 +127,7 @@ fn still_joined(draft: &Draft, bodies: [usize; 2], at: [f64; 3]) -> Fault {
 }
 
 /// Sets of bodies that hang together by faces that they share, but for some faces: the first body of each one's set
-fn sets(draft: &Draft, but: &BTreeSet<usize>) -> Vec<usize> {
+pub(crate) fn sets(draft: &Draft, but: &BTreeSet<usize>) -> Vec<usize> {
     let mut first: Vec<usize> = (0..draft.bodies.len()).collect();
     let mut owner: BTreeMap<usize, usize> = BTreeMap::new();
     for body in 0..draft.bodies.len() {
@@ -325,6 +326,24 @@ fn on_outline(draft: &Draft, face: usize) -> [f64; 3] {
         Some(step) => middle(draft, step.0),
         None => Region::new(draft, &own.surface, &own.loops).places(3).first().copied().unwrap_or([0.0; 3]),
     }
+}
+
+/// Lets the work remember which solids touch, before others take the place of some of them. Those that already share a face or are tied do as well.
+pub fn note_touching(work: &mut Work, bodies: &[usize]) {
+    let model = work.model();
+    if model.topology().bodies.len() < 2 {
+        return;
+    }
+    let draft = model.draft();
+    let mut all: Vec<Touched> = touching(&draft, tolerance_of(model), &|both| both.iter().any(|body| bodies.contains(body)))
+        .into_iter().map(|(bodies, at)| Touched { bodies, at }).collect();
+    for face in 0..draft.faces.len() {
+        let sides = draft.sides(face);
+        if sides.len() == 2 && sides[0].0 != sides[1].0 && sides.iter().any(|side| bodies.contains(&side.0)) {
+            all.push(Touched { bodies: [sides[0].0, sides[1].0], at: on_outline(&draft, face) });
+        }
+    }
+    work.note_touching(all);
 }
 
 /// Refuses a model in which solids touch in a face and nothing says whether they are joined.

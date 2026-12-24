@@ -8,7 +8,7 @@ use geom_model::{Draft, Model, Origins};
 use section::Section;
 use virtual_topo::Deviation;
 
-use crate::work::{Change, Group, Named, State, Tied, Work, name_of, place_of, sums};
+use crate::work::{Change, Group, Named, State, Tied, Touched, Work, name_of, place_of, sums};
 use crate::{GROUP_LOST, GROUP_MIXED};
 
 /// What a step makes of the model
@@ -93,6 +93,14 @@ fn ties_led_on(ties: &[Tied], pairs: &[(Subject, Subject)], new: &Model, name: &
     Ok(made)
 }
 
+/// The bodies that touched and are no longer both solids
+fn touched_led_on(touched: &[Touched], pairs: &[(Subject, Subject)], new: &Model) -> Vec<Touched> {
+    let find = |body: usize| pairs.iter().find_map(|pair| if let (true, Subject::Body(now)) = (pair.0 == Subject::Body(body as u32), &pair.1) { Some(*now as usize) } else { None });
+    let all = touched.iter().filter_map(|one| Some(Touched { bodies: [find(one.bodies[0])?, find(one.bodies[1])?], at: one.at }));
+    let bodies = new.topology().bodies.items();
+    all.filter(|one| one.bodies.iter().any(|&body| bodies[body].kind != BodyKind::Solid)).collect()
+}
+
 impl Work {
     /// Does a step after which other entities stand for those before. They may be of another kind: an edge for the end of a wall.
     pub fn stand_in(&mut self, what: &str, standing: Standing) -> Result<&Change, Fault> {
@@ -113,6 +121,7 @@ impl Work {
         let faces = section(standing.faces, &finished.origins.faces);
         let edges = section(standing.edges, &finished.origins.edges);
         let groups = led_on(self.groups(), &pairs, &|subject| name_of(old, subject))?;
+        let touched = touched_led_on(self.touched(), &pairs, new);
         let ties = ties_led_on(self.ties(), &pairs, new, &|subject| name_of(old, subject))?;
 
         let named = |model, subject: &Subject| Named { subject: subject.clone(), name: name_of(model, subject) };
@@ -132,7 +141,7 @@ impl Work {
         let change = Change {
             what: String::from(what), volume: [volume, new_volume], area: [area, new_area], deviation: standing.deviation, joined, removed, added,
         };
-        Ok(self.record(State { model: finished.model, groups, open: Vec::new(), faces, edges, ties }, change))
+        Ok(self.record(State { model: finished.model, groups, open: Vec::new(), faces, edges, ties, touched }, change))
     }
 
     /// The thickness of what a face of a sheet stands for, if a step found it

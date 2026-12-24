@@ -79,7 +79,7 @@ fn good_files() {
         assert!(fault.reason == BAD_JOB && !fault.detail.contains("is no statement"), "{}: {}", word, fault);
         statements += 1;
     }
-    assert_eq!(statements, 47);
+    assert_eq!(statements, 48);
 
     let all = job(
         "# nothing\n\n  \"unit\"   in # inches\nsmallest 1/400\nsize 1/20 # of the diagonal\ngrowth 0.5\nturn 20\nthrough 0\nacross 2.5\nelements tet4\n\
@@ -108,19 +108,20 @@ fn good_files() {
     ]);
     thin_statements();
     let joined = job(
-        "share\nshare within 0.1 bodies 1-2\ntie bodies 0 to body 1\ntie within 0.2 faces 3 4 to faces named \"to\"\nelements hex8 wedge6 body 1\n\
+        "share\nshare within 0.1 bodies 1-2\nunite\nunite within 0.2 bodies 3\ntie bodies 0 to body 1\ntie within 0.2 faces 3 4 to faces named \"to\"\nelements hex8 wedge6 body 1\n\
          elements tet4 tri3\nelements hex8 bodies in group A\n",
     );
     let some = |kind: Kind, from: u32, to: u32| Selection { kind, rule: Rule::Numbers(vec![[from, to]]) };
     let steps: Vec<Step> = joined.steps.into_iter().map(|step| step.1).collect();
     assert_eq!(steps, [
         Step::Share { within: None, selection: None }, Step::Share { within: Some(0.1), selection: Some(some(Kind::Body, 1, 2)) },
+        Step::Unite { within: None, selection: None }, Step::Unite { within: Some(0.2), selection: Some(some(Kind::Body, 3, 3)) },
         Step::Tie { within: None, sides: [some(Kind::Body, 0, 0), some(Kind::Body, 1, 1)] },
         Step::Tie { within: Some(0.2), sides: [faces(Rule::Numbers(vec![[3, 3], [4, 4]])), faces(Rule::Named(String::from("to")))] },
     ]);
     assert_eq!((joined.order, joined.filling, joined.shaped), (Order::First, Filling::Tets, [true, true, false]));
     let in_group = Selection { kind: Kind::Body, rule: Rule::Group(String::from("A")) };
-    assert_eq!(joined.fillings, [(7, Filling::HexesAndWedges, some(Kind::Body, 1, 1)), (9, Filling::Hexes, in_group)]);
+    assert_eq!(joined.fillings, [(9, Filling::HexesAndWedges, some(Kind::Body, 1, 1)), (11, Filling::Hexes, in_group)]);
     let held = job(
         "link\nlink within 0.5 bodies 1-2 to faces 3\nlink edges 4 to body 0\npoint P 1 2 3\npoint Q 0 0 9\ncouple rigid P to faces 5\ncouple distributing Q to face 6\nmass 2.5 P\n\
          spring 1 0 2 P\nspring 3 3 3 P to Q\n",
@@ -263,6 +264,7 @@ fn bad_files() -> usize {
         ("tie edges 0 to faces 1", "bad-job"), ("tie faces 0 to vertices 1", "bad-job"), ("tie bodies 0 to bodies 1 2 x", "bad-job"),
         ("elements hex8 bodies", "bad-job"), ("elements quad4 bodies 1", "bad-job"), ("elements hex8 quad4 bodies 1", "bad-job"),
         ("elements tet4\nelements hex20 bodies 1", "bad-job"), ("elements hex8 bodies 1\nelements tet10", "bad-job"), ("elements hex8 faces 1", "bad-job"),
+        ("unite within", "bad-job"), ("unite faces 1", "bad-job"), ("unite bodies 1 to bodies 2", "bad-job"),
         ("link within", "bad-job"), ("link within 0", "bad-job"), ("link bodies 1", "bad-job"), ("link bodies 1 bodies 2", "bad-job"),
         ("link faces 1 to bodies 2", "bad-job"), ("link edges 1 to edges 2", "bad-job"), ("link vertices 1 to vertices 2", "bad-job"), ("link 1", "bad-job"),
         ("point", "bad-job"), ("point 1st 0 0 0", "bad-name"), ("point A 0 0", "bad-job"), ("point A 0 0 0 0", "bad-job"), ("point A 0 0 0\npoint a 1 1 1", "bad-name"),
@@ -833,6 +835,16 @@ fn links() -> usize {
     elements += mesh.element_count();
     // Under the wall the elements are small also where the job asks for large ones.
     elements += accepted("can_on_ring", "idealise shells bodies named thin\nsize 20 faces all\nlink").0.made.mesh.element_count();
+
+    // Three ribs on a plate touch it. As shells they don't, unless they are linked or were one solid before.
+    refuse("panel_of_plates", "idealise shells", "touching-bodies", None);
+    refuse("panel_of_plates", "idealise shells\nlink edges in box 0 0 0 30 60 20 to bodies 0", "touching-bodies", None);
+    for (lines, area) in [("idealise shells\nlink", 80.0 * 60.0 + 3.0 * 60.0 * 15.0), ("unite\nidealise shells", 80.0 * 60.0 + 3.0 * 60.0 * 16.0)] {
+        let (made, said) = accepted("panel_of_plates", lines);
+        assert!(made.accepted.parts == 1 && said.len() == lines.contains("link") as usize, "{}: {:?}", lines, said);
+        let sum: f64 = made.accepted.measures.iter().map(|one| one.of_mesh).sum();
+        assert!((sum - area).abs() < 1e-6 * area, "{}: an area of {} and not {}", lines, sum, area);
+    }
 
     // A block that is held at its top by a point, with a mass and springs
     let top = "faces on plane 0 0 25 0 0 1";

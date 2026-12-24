@@ -155,6 +155,7 @@ counts. A body in a selection means its faces or edges.
 | `idealise shells [taper T] [SELECTION]` | make sheets of thin solids, with thickness and offset. Walls may be thinner at one end by a part T of their thickness, or 0.1. Without a selection it means all solids |
 | `idealise beams [SELECTION]` | make wires of straight members, with profile, direction and offset, that share a point where they meet. All members of a frame have to come in one such step |
 | `share [within T] [SELECTION]` | solids that touch get common faces where they do, so that their elements share nodes there. Faces count as touching if they are up to T apart, or as far as the file is exact. Without a selection it means all solids |
+| `unite [within T] [SELECTION]` | solids that touch or share faces become one solid, as if they were welded all over their common faces. It has the names of all, and one material. `merge-faces` afterwards takes away the lines between them, which `idealise shells` needs where walls meet |
 | `tie [within T] SELECTION to SELECTION` | solids that touch, or some of their faces, keep nodes of their own, and the outputs say that those of one side follow the other. Beside a tie, stresses are wrong by up to a half, and `share` is better where they matter |
 
 **Joints** hold shells, beams and points to what is beside them in the model after all steps. The nodes on one side then follow a node of the other one.
@@ -169,7 +170,8 @@ counts. A body in a selection means its faces or edges.
 | `mass M NAME` | a mass at a point, in the unit of the solver's input |
 | `spring KX KY KZ NAME [to NAME]` | a spring from a point to the ground or to another point, with its stiffness along the three axes |
 
-Bodies that touch in a face and aren't shared, tied or linked are refused as `touching-bodies`, so that no gap or free face goes unnoticed. If they are meant to be apart, the geometry has to
+Bodies that touch in a face and aren't united, shared, tied or linked are refused as `touching-bodies`, so that no gap or free face goes unnoticed. That also holds for solids that
+touched before they became shells or beams. If they are meant to be apart, the geometry has to
 say so.
 
 After `idealise` no step but another `idealise` can follow, since changes would lose what it found.

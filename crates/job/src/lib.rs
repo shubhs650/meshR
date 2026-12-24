@@ -154,11 +154,13 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
             let mut limits = idealise::Limits::default();
             limits.taper = taper.unwrap_or(limits.taper);
             let bodies = solids(work, selection.as_ref())?;
+            assembly::note_touching(work, &bodies);
             idealise::shells(work, &bodies, &limits)?;
             Vec::new()
         }
         Step::Beams { selection } => {
             let bodies = solids(work, selection.as_ref())?;
+            assembly::note_touching(work, &bodies);
             idealise::beams(work, &bodies, &idealise::Limits::default())?;
             Vec::new()
         }
@@ -182,6 +184,11 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
         Step::Share { within, selection } => {
             let bodies = solids(work, selection.as_ref())?;
             assembly::share(work, &bodies, within.unwrap_or_else(|| assembly::tolerance_of(work.model())))?;
+            Vec::new()
+        }
+        Step::Unite { within, selection } => {
+            let bodies = solids(work, selection.as_ref())?;
+            assembly::unite(work, &bodies, within.unwrap_or_else(|| assembly::tolerance_of(work.model())))?;
             Vec::new()
         }
         Step::Tie { within, sides } => {
@@ -258,6 +265,7 @@ pub fn ready(job: &Job, prepared: &Prepared) -> Result<Request, Fault> {
     assembly::check_joined(&prepared.work)?;
     let request = request(job, prepared)?;
     joints::check_ends(prepared, &request)?;
+    joints::check_touched(prepared, &request)?;
     Ok(request)
 }
 
