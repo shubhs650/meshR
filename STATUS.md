@@ -1,6 +1,59 @@
 # Status
 
-**Phase 2, real CAD: gate passed on 2026-12-24.** Next is phase 3: shells and beams. Phases 0 and 1 passed on 2026-12-23.
+**Phase 3, shells and beams: gate passed on 2026-12-24.** Next is phase 4: hex. Phase 2 passed on 2026-12-24, and phases 0 and 1 on 2026-12-23.
+
+## Gate of phase 3
+
+The gate asks for a vessel with heads, nozzles and skirt as shells, and a steel frame as beams, each connected throughout, with the right
+thickness and sections. `python3 tests/outside/thin_files.py --held-out` makes both from STEP files, of quadrilaterals and of triangles, in both
+orders. 112 runs, 0 failed, in 16 s.
+
+A run passes if the checker accepts the file, vessel and frame are one connected part each, and exactly the walls and profiles that went into the
+STEP file come out, with members as long as they should be.
+
+| File | What it is | Elements | Time |
+|---|---|---|---|
+| `t01_column` | heads, 2 nozzles, skirt and base ring; walls 5, 6, 8, 10, 20 | 2,014 | 2.0 s |
+| `t02_drum` | lying, on saddles, heads thinner than the shell; walls 5 to 22 | 2,149 | 2.4 s |
+| `t03_stepped_column` | two diameters; walls 4, 7, 9, 10 | 1,723 | 0.9 s |
+| `f01_portal` | 3 I members | 75 | 0.0 s |
+| `f02_support` | 10 members, I and pipe | 252 | 0.1 s |
+| `f03_truss` | 10 box members | 132 | 0.2 s |
+| `f04_platform` | 10 members: I, channels and angles | 288 | 0.1 s |
+| `f05_rack` | 22 members, I and pipe | 340 | 0.2 s |
+| `f06_pipe_frame` | 12 pipes | 192 | 0.7 s |
+| `g01_vessel_on_frame` | the column on a frame of 10 members, I and pipe | 1,848 | 2.3 s |
+| 19 of the 20 vessel parts | nozzles of all kinds, pads, heads, cones, saddle | 172 to 4,424 | 0.9 s at most |
+| `bowl_01` of step-conformance | an open sheet, with a thickness from the job | 5,594 | 0.8 s |
+
+- The table is for mostly quadrilaterals of second order (`quad8 line3`), with a size of 1/40 of the diagonal, and four runs at once on four processors.
+- `v14_flange_weld_neck` is refused as `tapered`, rightly: its hub narrows from 25 to 8.
+- **Four files were held back** until the engine was done: `t02`, `t03`, `f05` and `f06`. Three passed at the first try. `t02_drum` was refused
+  wrongly as `no-joint`, since its heads are thinner than its shell and the engine used the mean thickness of a wall that varies. That is mended and has a
+  test, but `t02` no longer counts as unseen. `v08`, `v12`, `v16` and `v17` passed as shells at the first try too, but had been seen as solids.
+
+**From the STEP file to CalculiX**, by `python3 tests/outside/solve_files.py --held-out`. 7 solved, 0 failed.
+
+| Part | Compared with | Mean difference | Worst place |
+|---|---|---|---|
+| Closed vessel under pressure: cylinder | membrane forces | 0.08% | 0.21% |
+| the same: heads | membrane forces of an ellipsoid | 0.21% | 0.68% |
+| Column with skirt and nozzles: cylinder | the same | 0.23% | 0.68% |
+| the same: lower head, away from the skirt | the same | 0.51% | 1.14% |
+| Five frames under load | our own stiffness method, with CalculiX's user element U1 | | 0.09% to 0.76% of the largest displacement |
+
+The allowance is 1% on average, 3% at the worst place and 1% for frames.
+
+**Published benchmarks** of MacNeal and Harder 1985, by `tests/outside/solve_thin.py`: the Scordelis-Lo roof within 0.6%, the half sphere within 0.3% with S8R,
+patch tests to 2.5e-7. `docs/algorithms/writers.md` has the table.
+
+**Solids still mesh as before**: `mesh_files.py --held-out` meshes the 194 files of phase 2 with 388 runs. In the whole run three failed, and none after that:
+`bowl_01` is refused with a better reason now, `no-section`, since shells exist and the job gave no thickness. And `nist_stc_07_asme1_ap242-e3.stp`
+(4 million elements) ran out of its two minutes in second order while other tests ran beside it. Alone it takes 86 s. `try_files.py`: 190 files, 0 failed.
+
+`tools/rt gate 31` passes in 3 min 3 s: proofs of all crates, 33 test programs, 400,000 sign cases with 0 wrong, and CalculiX and VTK on our files.
+
+**Planted bugs**: about 105 in the code of this phase, and a test noticed each of them but one.
 
 ## Gate of phase 2
 
@@ -85,11 +138,16 @@ the expected reason. It is 83 kinds now.
 | Sizes from curvature, walls, gaps and wishes for single entities, with growth, and an estimate of the elements | done; 0.40 to 1.64 of the real count, over 48 meshes |
 | Graded edges, triangles on trimmed faces, tetrahedra, optimisation | done |
 | C3D10 with middle nodes on the true surface | done, but for the places above |
-| Checker | tetrahedra of both orders, bodies that share faces, CAD edges and vertices, and whether an Abaqus file holds the same mesh |
-| Files | native, Abaqus and VTK, for solid shapes |
-| Materials and sections, assemblies, shells, beams, hex, mixed, choice of method | none yet |
+| Checker | tetrahedra, shells, 2D elements and beams of both orders, joints, bodies that share faces, CAD edges and vertices, and whether an Abaqus file holds the same mesh |
+| Quadrilaterals: mapped, mostly quadrilaterals, or those alone | done |
+| Mid-surfaces of thin solids with thickness, offset and joints | done, with the limits below |
+| Centrelines and sections of straight members, joined to frames | done, with the limits below |
+| Sections, materials, shell sides and beam axes, from a step or the job file | done |
+| 2D elements: plane stress, plane strain, axisymmetric | on flat sheets, by job file |
+| Files | native, Abaqus, CalculiX and VTK, for tetrahedra, shells, 2D elements and beams |
+| Assemblies, tie pairs, couplings, hex, mixed models, choice of method | none yet |
 
-25 crates of the engine and the checker are proved memory-safe, and 2 more functionally: `docs/PROOF-STATUS.md`.
+27 crates of the engine and the checker are proved memory-safe, and 2 more functionally: `docs/PROOF-STATUS.md`.
 
 ## Numbers
 
@@ -98,10 +156,10 @@ ours has everything but writing. The goal was to be within twice its time.
 
 | Shape, size | Gmsh | meshR | Smallest angle | Below 20 degrees |
 |---|---|---|---|---|
-| Hollow sphere, 0.1 | 8,476 in 0.34 s | 8,678 in 0.09 s | 8.5 and 15.4 | 1.24% and 0.05% |
-| Nozzle, 0.1 | 20,320 in 0.90 s | 21,804 in 0.25 s | 6.2 and 15.2 | 0.52% and 0.05% |
-| Flange, 0.1 | 20,663 in 0.47 s | 41,484 in 0.20 s | 12.2 and 30.0 | 1.59% and 0% |
-| Thin cylinder, 0.01 | 1,314,743 in 177 s | 1,346,644 in 26 s | 1.1 and 15.0 | 0.02% and 0.18% |
+| Hollow sphere, 0.1 | 8,476 in 0.32 s | 8,678 in 0.09 s | 8.5 and 15.4 | 1.24% and 0.05% |
+| Nozzle, 0.1 | 20,320 in 0.91 s | 21,804 in 0.26 s | 6.2 and 16.0 | 0.52% and 0.04% |
+| Flange, 0.1 | 20,663 in 0.46 s | 41,357 in 0.20 s | 12.2 and 30.0 | 1.59% and 0% |
+| Thin cylinder, 0.01 | 1,314,743 in 175 s | 1,347,550 in 22 s | 1.1 and 15.0 | 0.02% and 0.17% |
 
 This is four shapes with Gmsh's default methods, and no more than that.
 
@@ -113,6 +171,22 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 
 ## Known gaps
 
+**Shells**
+- Walls that taper by more than 10 %, walls whose end consists of several faces, and thick parts such as weld neck hubs are refused.
+- A wall that varies gets its mean thickness: 9.69 for a head of 10 between two ellipses.
+- S3 is far too stiff in bending in CalculiX, and S4 is poor where it is distorted. Use `quad8`.
+- Whether a shell is a good model of a thick nozzle or a pad is for the engineer to say. Nothing here judges it.
+
+**Beams**
+- Tees, bent and tapered members, haunches and end plates are refused. So are members beside two columns whose lines don't agree (`no-joint`).
+- All joints are stiff.
+- CalculiX has no I sections, so a frame with them can only be written for Abaqus.
+
+**Both**
+- A vessel and its frame are two parts in one file. Nothing ties them before phase 5. The report says how many parts there are.
+- Nothing may follow `idealise`: remove holes before.
+
+**All**
 - The argument that the checker's rules exclude overlaps is on paper, for straight and for curved elements.
 - The checker can't tell that a file was misread. It compares with the geometry that the reader made. The volumes above are the evidence for that.
 - MAMBO's `S9` has a second-order element with an angle of 0.6 degrees, where two faces touch without an angle. It is valid, and the report
@@ -122,11 +196,10 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 - Thin skins that others made can leave flat tetrahedra, down to 1.4 degrees in `mesh_tet_test`. Our own surface meshes don't: 15 degrees above.
 - A crossing of faces or a fold that is smaller than the grid with which `inspect` looks isn't found. The mesher then refuses with another reason.
 - Everything runs on one thread.
-- `docs/BENCHMARKS.md` has no cases for quads, shells, beams and mixed meshes yet.
 - Nothing has been read by Abaqus or Ansys, since neither is here. The file follows Abaqus's manual, and CalculiX reads it.
 
 ## Next three actions
 
-1. `docs/PLAN-3.md`, and the cases for quads, shells and beams in `docs/BENCHMARKS.md`.
-2. Quad meshes on faces, with shell elements in `mesh_core`, the writers and the checker.
-3. Mid-surfaces with thickness and offset, first for the vessel parts.
+1. `docs/PLAN-4.md`, with recipes, their parameter ranges, and cases for hex meshes in `docs/BENCHMARKS.md`. New parts to hold back.
+2. Hex and wedge in the checker: matching quadrilateral faces, and a positive Jacobian in the whole element by a bound.
+3. Mapped and swept hex meshes, first for plain shells and flanges.
