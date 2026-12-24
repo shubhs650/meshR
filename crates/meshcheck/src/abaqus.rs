@@ -1,11 +1,11 @@
 //! Reads an Abaqus input file back, and says whether it holds the mesh of a native file. `docs/algorithms/writers.md` lists what has to
 //! be in it. The tables here are the checker's own.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::curved::EDGES;
 use crate::faces::sorted;
-use crate::file::File;
+use crate::file::{File, Kind};
 use crate::refusal::{Refusals, one};
 
 /// The faces 1 to 4 of a tetrahedron, as the manuals of Abaqus and CalculiX list them. Seen from outside they turn clockwise.
@@ -251,23 +251,63 @@ impl Reader<'_> {
         for (body, should) in of_body {
             self.compare(false, format!("E_BODY_{}", body), should);
         }
-        for (face, should) in on_face {
-            self.compare(true, format!("N_FACE_{}", face), should);
+        for (face, should) in &on_face {
+            self.compare(true, format!("N_FACE_{}", face), should.clone());
+        }
+        let mut on_edge: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for &(edge, [a, b]) in &file.segments {
+            let nodes = on_edge.entry(edge).or_default();
+            nodes.extend([a, b]);
+            nodes.extend(middles.get(&[a.min(b), a.max(b)]));
+        }
+        for group in &file.groups {
+            let (mut elements, mut nodes) = (Vec::new(), Vec::new());
+            for &(kind, entity) in &group.members {
+                match kind {
+                    Kind::Body => elements.extend((0..file.tets.len()).filter(|&element| file.body(element) == entity).map(|element| element as u32)),
+                    Kind::Face => nodes.extend_from_slice(&on_face[&entity]),
+                    Kind::Edge => nodes.extend_from_slice(&on_edge[&entity]),
+                    Kind::Vertex => nodes.extend(file.points.iter().filter(|point| point.0 == entity).map(|point| point.1)),
+                }
+            }
+            let has = |bodies: bool| group.members.iter().any(|member| (member.0 == Kind::Body) == bodies);
+            for (is_nodes, should) in [(false, elements), (true, nodes)] {
+                if has(!is_nodes) {
+                    self.compare(is_nodes, group.name.to_ascii_uppercase(), should);
+                }
+            }
         }
         for name in self.elements.keys().chain(self.nodes.keys()) {
             self.found.add(SET, None, || format!("the mesh knows nothing of a set {}", name));
         }
     }
 
-    /// Each facet has to be in its face's surface once, by the element behind it, or in front if there is none behind.
+    /// Each facet has to be in the surface of its face and of each group of that once, by the element behind it, or in front if there is none
+    /// behind.
     fn check_surfaces(&mut self) {
         let file = self.file;
         let mut facets: HashMap<[u32; 3], u32> = HashMap::with_capacity(file.facets.len());
+        let mut of_face: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        // The faces of each surface that should be there
+        let mut faces_of: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
         for (number, facet) in file.facets.iter().enumerate() {
             facets.insert(sorted(facet.nodes).0, number as u32);
+            of_face.entry(facet.face).or_default().push(number as u32);
+            faces_of.entry(format!("S_FACE_{}", facet.face)).or_default().insert(facet.face);
         }
-        let mut is_there = vec![false; file.facets.len()];
-        for (name, sides) in std::mem::take(&mut self.surfaces) {
+        for group in &file.groups {
+            let faces: BTreeSet<u32> = group.members.iter().filter(|member| member.0 == Kind::Face).map(|member| member.1).collect();
+            if !faces.is_empty() && faces_of.insert(group.name.to_ascii_uppercase(), faces).is_some() {
+                self.found.add(SURFACE, None, || format!("two surfaces have the name {}", group.name));
+            }
+        }
+        // The last surface in which each facet was found
+        let mut seen = vec![usize::MAX; file.facets.len()];
+        for (surface, (name, faces)) in faces_of.into_iter().enumerate() {
+            let Some(sides) = self.surfaces.remove(&name) else {
+                self.found.add(SURFACE, None, || format!("there is no surface {}", name));
+                continue;
+            };
             for (element, side) in sides {
                 let [a, b, c] = FACES[side as usize].map(|corner| file.tets[element as usize][corner]);
                 let detail = || format!("{} has face {} of element {}", name, side + 1, element);
@@ -280,17 +320,21 @@ impl Reader<'_> {
                 // From outside of the element this face turns as c, b, a.
                 let first = facet.nodes.iter().position(|&node| node == c).unwrap_or(0);
                 let is_behind = facet.nodes[(first + 1) % 3] == b;
-                if name != format!("S_FACE_{}", facet.face) {
+                if !faces.contains(&facet.face) {
                     self.found.add(SURFACE, place, || format!("{}, which is on CAD face {}", detail(), facet.face));
                 } else if is_behind != facet.back.is_some() {
                     self.found.add(SURFACE, place, || format!("{}, from the wrong side", detail()));
-                } else if std::mem::replace(&mut is_there[number as usize], true) {
+                } else if std::mem::replace(&mut seen[number as usize], surface) == surface {
                     self.found.add(SURFACE, place, || format!("{}, and that twice", detail()));
                 }
             }
+            for &number in faces.iter().flat_map(|face| &of_face[face]).filter(|&&number| seen[number as usize] != surface) {
+                let facet = &file.facets[number as usize];
+                self.found.add(SURFACE, Some(file.middle(&facet.nodes)), || format!("a facet of CAD face {} isn't in {}", facet.face, name));
+            }
         }
-        for (facet, _) in file.facets.iter().zip(is_there).filter(|(_, is_there)| !is_there) {
-            self.found.add(SURFACE, Some(file.middle(&facet.nodes)), || format!("a facet isn't in S_FACE_{}", facet.face));
+        for name in self.surfaces.keys() {
+            self.found.add(SURFACE, None, || format!("the mesh knows nothing of a surface {}", name));
         }
     }
 }

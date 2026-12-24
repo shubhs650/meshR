@@ -2,7 +2,7 @@
 
 use geom_api::vector::{Vector, length, sub};
 
-use crate::place::Place;
+use geom_shape::Place;
 
 #[derive(Clone, Debug)]
 pub enum Solid {

@@ -97,6 +97,7 @@ outside)
     [ -x "$python" ] && command -v ccx >/dev/null || { echo "run tools/setup.sh --outside first" >&2; exit 2; }
     build write_sample
     build mesh_shape
+    build meshr
     RELEASE=1 build meshcheck
     folder=build/outside
     rm -rf "$folder"
@@ -105,6 +106,7 @@ outside)
     build/write_sample each 1 "$folder/each"
     build/write_sample pyramid 1 "$folder/pyramid"
     build/write_sample two_blocks 2 "$folder/two_blocks"
+    build/write_sample plate 1 "$folder/plate"
     xargs -P "$(nproc)" -L 1 bash -c '
         build/mesh_shape "${1/_/ }" "$2" "$3" "$4" "$5/$0" && build/meshcheck "$5/$0.mesh" "$5/$0.inp" >"$5/$0.txt" ||
             { echo "FAILED: $0"; cat "$5/$0.txt"; exit 1; }' < <(sed "s,\$, $folder," <<'LIST'
@@ -128,6 +130,7 @@ thick_ball_2_coarse thick_ball 0.6 45 2
 thick_ball_2_fine thick_ball 0.3 45 2
 LIST
     )
+    python3 tests/outside/command_line.py "$folder"
     "$python" tests/outside/vtk_read.py "$folder"
     python3 tests/outside/solve.py "$folder"
     echo "outside programs agree" ;;

@@ -23,9 +23,21 @@ fn same(name: &str, mesh: &Mesh) -> usize {
     mesh.element_count()
 }
 
+/// Everything there is, in groups of one kind and in mixed ones
+fn groups_of(model: &dyn Geometry) -> Vec<Group> {
+    let all = model.topology();
+    let bodies: Vec<Entity> = all.bodies.ids().map(|body| Entity::Body(body.number())).collect();
+    let faces: Vec<Entity> = all.faces.ids().map(|face| Entity::Face(face.number())).collect();
+    let edges: Vec<Entity> = all.edges.ids().map(|edge| Entity::Edge(edge.number())).collect();
+    let vertices: Vec<Entity> = all.vertices.ids().map(|vertex| Entity::Vertex(vertex.number())).collect();
+    let mixed: Vec<Entity> = [&bodies, &faces, &edges, &vertices].into_iter().flat_map(|all| all.last().copied()).collect();
+    let groups = [("SOLID", bodies), ("Skin", faces), ("edges-1", edges), ("v_", vertices), ("mixed", mixed)];
+    groups.into_iter().filter(|group| !group.1.is_empty()).map(|(name, members)| Group { name: String::from(name), members }).collect()
+}
+
 fn made(name: &str, place: Place, size: f64, order: Order) -> Mesh {
     let sample = shapes(place).into_iter().find(|sample| sample.name == name).unwrap();
-    let request = Request { wishes: Wishes::new(size), order, limit: 1_000_000 };
+    let request = Request { order, limit: 1_000_000, groups: groups_of(&sample.model), ..Request::new(size) };
     mesh_solids(&sample.model, &request).unwrap_or_else(|fault| panic!("{}: {}", name, fault)).mesh
 }
 
@@ -103,7 +115,7 @@ fn damage() -> usize {
         ("a set without a node", &mesh, set.clone(), with(&set, 0, &numbers(&set)[1]), "input-set-differs"),
         ("a set with another node", &mesh, set.clone(), after(&set, &last_node), "input-set-differs"),
         ("another set", &mesh, String::from("*SURFACE"), String::from("*NSET, NSET=MORE\n1\n*SURFACE"), "input-set-differs"),
-        ("a set lost", &mesh, String::from("*ELSET, ELSET=E_BODY_0\nE_REGION_0\n"), String::new(), "input-set-differs"),
+        ("a set lost", &blocks, String::from("*ELSET, ELSET=E_BODY_0\nE_REGION_0\n"), String::new(), "input-set-differs"),
         ("a set twice", &mesh, String::from("N_FACE_1\n"), String::from("N_FACE_0\n"), "input-not-understood"),
         ("a surface with another face", &mesh, side.clone(), other_side(&side), "input-surface-differs"),
         ("a surface with a face lost", &mesh, side.clone(), String::from("\n"), "input-surface-differs"),
@@ -143,12 +155,12 @@ fn wrong_side() {
 }
 
 /// One digit changed anywhere outside of comments has to be noticed, and no change may stop the program.
-fn random_changes() -> [usize; 2] {
+fn random_changes() -> [usize; 3] {
     let mesh = made("cylinder", Place::HOME, 1.5, Order::Second);
     let (native, input) = (io::native(&mesh), io::abaqus(&mesh).unwrap());
     let file = input.as_bytes();
     let mut random = Random(5);
-    let (mut digits, mut others) = (0, 0);
+    let (mut digits, mut same, mut others) = (0, 0, 0);
     for round in 0..3000 {
         let place = random.below(file.len());
         let mut text = file.to_vec();
@@ -156,10 +168,15 @@ fn random_changes() -> [usize; 2] {
         let is_comment = input[start..].starts_with("**") || input[start..].starts_with("meshR");
         if round % 2 == 0 && file[place].is_ascii_digit() && !is_comment {
             text[place] = b'0' + (file[place] - b'0' + 1 + random.below(9) as u8) % 10;
-            // A coordinate's last digits are below what the grid can hold.
-            let in_line = &input[start..place];
-            let is_coordinate = input[start..].lines().next().unwrap().contains('.');
-            if is_coordinate && in_line.contains(',') && in_line.rsplit(',').next().unwrap().len() > 11 {
+            // Digits of a coordinate that change it by less than the grid's steps say the same.
+            let line = |text: &[u8]| String::from_utf8_lossy(&text[start..]).lines().next().unwrap().to_string();
+            let (before, after) = (line(file), line(&text));
+            let numbers = |line: &str| line.split(',').map(|part| part.trim().parse::<f64>().unwrap_or(f64::NAN)).collect::<Vec<f64>>();
+            let (before, after) = (numbers(&before), numbers(&after));
+            let is_node = input[start..].lines().next().unwrap().contains('.');
+            if is_node && before[0] == after[0] && before.iter().zip(&after).all(|(a, b)| (a - b).abs() <= 0.25 * mesh.frame.step()) {
+                assert!(check_with_abaqus(native.as_bytes(), &text).is_ok());
+                same += 1;
                 continue;
             }
             digits += 1;
@@ -175,7 +192,7 @@ fn random_changes() -> [usize; 2] {
             others += 1;
         }
     }
-    [digits, others]
+    [digits, same, others]
 }
 
 /// Numbers that need more characters than a solver reads
@@ -223,10 +240,98 @@ fn each_shape() {
     }
 }
 
+/// What a group has in the files, by formulas: a block with sides 1, 2 and 3 with cells of a quarter of each
+fn groups() {
+    let mut mesh = samples::block(4, [1.0, 2.0, 3.0]);
+    let on = |mesh: &Mesh, test: &dyn Fn([f64; 3]) -> bool| -> Vec<u32> {
+        (0..mesh.nodes().len() as u32).filter(|&node| test(mesh.position(node))).map(|node| node + 1).collect()
+    };
+    let at = |mesh: &Mesh, node: u32| mesh.position(node);
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    let low = mesh.position(mesh.facets[0].corners()[0]);
+    let face = mesh.facets[0].face;
+    let flat = (0..3).find(|&k| mesh.facets.iter().filter(|f| f.face == face).all(|f| f.corners().iter().all(|&n| near(at(&mesh, n)[k], low[k])))).unwrap();
+    let edge = mesh.segments.iter().find(|segment| segment.nodes.iter().all(|&node| !near(at(&mesh, node)[flat], low[flat]))).unwrap().edge;
+    let ends: Vec<[f64; 3]> = mesh.segments.iter().filter(|segment| segment.edge == edge).flat_map(|segment| segment.nodes).map(|node| at(&mesh, node)).collect();
+    let along = (0..3).find(|&k| !ends.iter().all(|end| near(end[k], ends[0][k]))).unwrap();
+    let corner = mesh.corners[3];
+    let place = at(&mesh, corner.node);
+    let group = |name: &str, members: &[Entity]| Group { name: String::from(name), members: members.to_vec() };
+    mesh.groups = vec![
+        group("Face", &[Entity::Face(face)]),
+        group("EDGE", &[Entity::Edge(edge)]),
+        group("Point", &[Entity::Vertex(corner.vertex)]),
+        group("Three", &[Entity::Vertex(corner.vertex), Entity::Edge(edge), Entity::Face(face)]),
+        group("All", &[Entity::Body(0)]),
+    ];
+    let is_on_face = |p: [f64; 3]| near(p[flat], low[flat]);
+    let is_on_edge = |p: [f64; 3]| (0..3).all(|k| k == along || near(p[k], ends[0][k]));
+    let is_corner = |p: [f64; 3]| (0..3).all(|k| near(p[k], place[k]));
+    let input = io::abaqus(&mesh).unwrap();
+    let numbers = |start: &str| -> Vec<u32> {
+        let lines = input.lines().skip_while(|line| *line != start).skip(1).take_while(|line| !line.starts_with('*'));
+        lines.flat_map(|line| line.split(',')).filter_map(|item| item.parse().ok()).collect()
+    };
+    assert_eq!(numbers("*NSET, NSET=Face"), on(&mesh, &is_on_face));
+    assert_eq!(numbers("*NSET, NSET=Face").len(), 25);
+    assert_eq!(numbers("*NSET, NSET=EDGE"), on(&mesh, &is_on_edge));
+    assert_eq!(numbers("*NSET, NSET=EDGE").len(), 5);
+    assert_eq!(numbers("*NSET, NSET=Point"), on(&mesh, &is_corner));
+    assert_eq!(numbers("*NSET, NSET=Three"), on(&mesh, &|p| is_on_face(p) || is_on_edge(p) || is_corner(p)));
+    let sides = |name: &str| {
+        let start = format!("*SURFACE, NAME={}, TYPE=ELEMENT", name);
+        input.lines().skip_while(|line| **line != start).skip(1).take_while(|line| !line.starts_with('*')).count()
+    };
+    assert_eq!((sides("Face"), sides("Three"), sides("EDGE"), sides("All")), (32, 32, 0, 0));
+    assert!(input.contains("*ELSET, ELSET=All\nE_BODY_0\n") && !input.contains("NSET=All"));
+    same("a block with groups", &mesh);
+    let view = io::vtk(&mesh);
+    for (name, count) in [("Face", 25), ("EDGE", 5), ("Point", 1), ("All", 125)] {
+        let start = format!("SCALARS {} int 1", name);
+        let values = view.lines().skip_while(|line| **line != start).skip(2).take(125);
+        assert_eq!(values.filter(|line| *line == "1").count(), count, "{}", name);
+    }
+
+    let input = io::abaqus(&mesh).unwrap();
+    let block = |start: &str| -> String {
+        let from = input.find(start).unwrap();
+        let end = input[from + 1..].find('*').map_or(input.len(), |end| from + 1 + end);
+        input[from..end].to_string()
+    };
+    let shorter = |block: String| -> [String; 2] {
+        let cut = block[..block.len() - 1].rfind(['\n', ',']).unwrap();
+        [format!("{}\n", &block[..cut]), block].map(|block| block)
+    };
+    for (what, start, reason) in [
+        ("a group's face without a node", "*NSET, NSET=Face", "input-set-differs"),
+        ("a group's edge without a node", "*NSET, NSET=EDGE", "input-set-differs"),
+        ("a group's surface without a face", "*SURFACE, NAME=Face", "input-surface-differs"),
+    ] {
+        let [new, old] = shorter(block(start));
+        let new = if start.contains("SURFACE") { old[..old[..old.len() - 1].rfind('\n').unwrap() + 1].to_string() } else { new };
+        assert_eq!(damaged(&mesh, what, &old, &new), reason, "{}", what);
+    }
+    for (what, start, reason) in [
+        ("a group's nodes lost", "*NSET, NSET=Three", "input-set-differs"),
+        ("a group's elements lost", "*ELSET, ELSET=All", "input-set-differs"),
+        ("a group's surface lost", "*SURFACE, NAME=Three", "input-surface-differs"),
+    ] {
+        assert_eq!(damaged(&mesh, what, &block(start), ""), reason, "{}", what);
+    }
+    let surface = block("*SURFACE, NAME=Face");
+    assert_eq!(damaged(&mesh, "one more surface", &surface, &format!("{}{}", surface, surface.replace("Face", "Other"))), "input-surface-differs");
+
+    for name in ["", "1st", "_a", "two words", "a,b", "a*b", "Größe", "s_face_1", "N_FACE_", "e_body_0", "E_REGION_X", &"x".repeat(51)] {
+        mesh.groups = vec![group(name, &[Entity::Face(0)])];
+        assert_eq!(io::abaqus(&mesh).unwrap_err().reason, io::BAD_NAME, "{}", name);
+    }
+    mesh.groups = vec![group("load", &[Entity::Face(0)]), group("LOAD", &[Entity::Face(1)])];
+    assert_eq!(io::abaqus(&mesh).unwrap_err().reason, io::BAD_NAME);
+    mesh.groups = vec![group(&"x".repeat(50), &[Entity::Face(0), Entity::Edge(0)])];
+    same("a long name", &mesh);
+}
+
 fn refusals() {
-    let mut mesh = samples::block(1, [1.0; 3]);
-    mesh.groups.push(Group { name: String::from("SUPPORT"), members: vec![Entity::Face(0)] });
-    assert_eq!(io::abaqus(&mesh).unwrap_err().reason, NOT_SUPPORTED);
     let mut shell = Mesh::new(Frame::around([0.0; 3], [1.0; 3]).unwrap());
     for (x, y) in [(0, 0), (1, 0), (0, 1)] {
         shell.add_node(Point::new(x, y, 0).unwrap());
@@ -252,12 +357,13 @@ fn main() {
     elements += same("two blocks", &samples::two_blocks(3));
     let kinds = damage();
     wrong_side();
-    let [digits, others] = random_changes();
+    let [digits, finer, others] = random_changes();
     long_numbers();
     each_shape();
+    groups();
     refusals();
     println!(
-        "writers: ok, {} meshes with {} elements read back the same, {} kinds of damage refused, {} changed digits noticed, {} other changes survived",
-        meshes + 1, elements, kinds + 1, digits, others
+        "writers: ok, {} meshes with {} elements read back the same, {} kinds of damage refused, {} changed digits noticed and {} finer than the grid, {} other changes survived",
+        meshes + 1, elements, kinds + 1, digits, finer, others
     );
 }

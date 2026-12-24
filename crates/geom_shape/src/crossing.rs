@@ -1,0 +1,151 @@
+//! Curves that surfaces define: where two of them meet, and lines that are straight in the parameters of one
+
+use geom_api::CurvePoint;
+use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
+
+use crate::{Curve, Surface};
+
+/// Where two surfaces meet. A guide that runs beside the place gives the parameter: the point at t is in the plane across the guide there.
+#[derive(Clone, Debug)]
+pub struct Crossing {
+    pub surfaces: [Surface; 2],
+    pub guide: Curve,
+    pub range: [f64; 2],
+}
+
+/// The vector whose products with three others are given
+fn solved(rows: [Vector; 3], right: Vector) -> Option<Vector> {
+    let [a, b, c] = rows;
+    let size = dot(a, cross(b, c));
+    let sum = add(add(scale(cross(b, c), right[0]), scale(cross(c, a), right[1])), scale(cross(a, b), right[2]));
+    (size.abs() > 1e-9 * length(a) * length(b) * length(c)).then(|| scale(sum, 1.0 / size))
+}
+
+impl Crossing {
+    /// The point, and both surfaces' normals there. If the surfaces don't meet, it is some point that is off at least one of them.
+    fn meet(&self, t: f64) -> (Vector, [Vector; 2]) {
+        let on = self.guide.at(t);
+        let way = unit(on.first).unwrap_or([0.0; 3]);
+        let mut point = on.point;
+        let mut uvs = self.surfaces.each_ref().map(|surface| surface.project(point).uv);
+        let mut normals = [[0.0; 3]; 2];
+        let mut last = f64::INFINITY;
+        let size = length(on.first) * (self.range[1] - self.range[0]) + length(point);
+        for _ in 0..40 {
+            let mut gaps = [0.0; 2];
+            for k in 0..2 {
+                let near = self.surfaces[k].project_near(point, uvs[k], f64::INFINITY);
+                uvs[k] = near.uv;
+                normals[k] = self.surfaces[k].at(near.uv).normal;
+                gaps[k] = dot(sub(near.point, point), normals[k]);
+            }
+            let Some(step) = solved([normals[0], normals[1], way], [gaps[0], gaps[1], dot(sub(on.point, point), way)]) else { break };
+            let long = length(step);
+            // It gets no better than rounding.
+            if !(long > 0.0) || long >= last && long < 1e-9 * size {
+                break;
+            }
+            point = add(point, step);
+            last = long;
+        }
+        (point, normals)
+    }
+
+    fn first(&self, t: f64) -> (Vector, Vector) {
+        let (point, normals) = self.meet(t);
+        let on = self.guide.at(t);
+        // The point keeps to the plane across the guide: (point - on.point) · on.first = 0, and that stays so.
+        let right = dot(on.first, on.first) - dot(sub(point, on.point), on.second);
+        (point, solved([normals[0], normals[1], on.first], [0.0, 0.0, right]).unwrap_or(on.first))
+    }
+
+    pub fn at(&self, t: f64) -> CurvePoint {
+        let (point, first) = self.first(t);
+        let step = 1e-5 * (self.range[1] - self.range[0]);
+        let second = scale(sub(self.first(t + step).1, self.first(t - step).1), 0.5 / step);
+        CurvePoint { point, first, second }
+    }
+
+    /// Whether the surfaces meet all along it, up to a distance
+    pub fn holds(&self, near: f64) -> bool {
+        (0..=32).all(|k| {
+            let (point, _) = self.meet(self.range[0] + (self.range[1] - self.range[0]) * k as f64 / 32.0);
+            self.surfaces.iter().all(|surface| surface.project(point).distance <= near)
+        })
+    }
+}
+
+/// A line that is straight in the parameters of a surface, from 0 to 1
+#[derive(Clone, Debug)]
+pub struct Straight {
+    pub surface: Surface,
+    pub from: [f64; 2],
+    pub to: [f64; 2],
+}
+
+impl Straight {
+    pub fn uv(&self, t: f64) -> [f64; 2] {
+        [0, 1].map(|k| self.from[k] + t * (self.to[k] - self.from[k]))
+    }
+
+    pub fn at(&self, t: f64) -> CurvePoint {
+        let on = self.surface.at(self.uv(t));
+        let [du, dv] = [0, 1].map(|k| self.to[k] - self.from[k]);
+        let bends = add(add(scale(on.duu, du * du), scale(on.duv, 2.0 * du * dv)), scale(on.dvv, dv * dv));
+        CurvePoint { point: on.point, first: add(scale(on.du, du), scale(on.dv, dv)), second: bends }
+    }
+}
+
+/// The point where a curve that goes on beyond its end meets a surface, near a parameter, and the parameter there
+pub fn meets(curve: &Curve, surface: &Surface, near: f64, reach: f64) -> Option<(f64, Vector)> {
+    let mut t = near;
+    let start = curve.at(near).point;
+    let size = reach + length(start);
+    for _ in 0..60 {
+        let at = curve.at(t);
+        let on = surface.project(at.point);
+        let normal = surface.at(on.uv).normal;
+        let speed = dot(at.first, normal);
+        let gap = dot(sub(on.point, at.point), normal);
+        if speed.abs() < 1e-6 * length(at.first) {
+            return None;
+        }
+        let step = gap / speed;
+        if step.abs() * length(at.first) > reach {
+            return None;
+        }
+        let next = t + step;
+        let is_done = curve.at(next).point == at.point || (next - t).abs() <= 1e-15 * (1.0 + t.abs());
+        t = next;
+        if is_done {
+            break;
+        }
+    }
+    let point = curve.at(t).point;
+    let is_there = surface.project(point).distance <= 1e-10 * size && distance(point, start) <= reach;
+    is_there.then_some((t, point))
+}
+
+/// The point where three surfaces meet, near another one
+pub fn corner(surfaces: [&Surface; 3], near: Vector, reach: f64) -> Option<Vector> {
+    let mut point = near;
+    let size = reach + length(near);
+    for _ in 0..60 {
+        let mut rows = [[0.0; 3]; 3];
+        let mut gaps = [0.0; 3];
+        for k in 0..3 {
+            let on = surfaces[k].project(point);
+            rows[k] = surfaces[k].at(on.uv).normal;
+            gaps[k] = dot(sub(on.point, point), rows[k]);
+        }
+        let step = solved(rows, gaps)?;
+        point = add(point, step);
+        if distance(point, near) > reach {
+            return None;
+        }
+        if length(step) <= 1e-15 * size {
+            break;
+        }
+    }
+    surfaces.iter().all(|surface| surface.project(point).distance <= 1e-10 * size).then_some(point)
+}

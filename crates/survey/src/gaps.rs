@@ -15,7 +15,7 @@ const AHEAD: f64 = 0.707_106_781_186_547_5;
 /// How often a segment is halved at most to follow a gap
 const DEEP: u32 = 3;
 
-struct Rough<'a>(&'a Rules);
+struct Rough<'a>(&'a Rules<'a>);
 
 impl Sizes for Rough<'_> {
     fn at(&self, _: Vector) -> f64 {
@@ -128,8 +128,8 @@ fn between_edges(
             let at = geometry.on_edge(one.edge, middle);
             let Some(width) = gap(&at) else { continue };
             let limit = if wishes.across > 0.0 { width / wishes.across } else { f64::INFINITY };
-            let rough = chord(width, bend_of_curve(&at)).max(rules.smallest);
-            let size = limit.min(rough).max(rules.smallest);
+            let rough = chord(width, bend_of_curve(&at));
+            let size = limit.max(rules.smallest).min(rough);
             let long = distance(geometry.on_edge(one.edge, low).point, geometry.on_edge(one.edge, high).point);
             sources.push(Narrow { edge: one.edge, source: Source { point: at.point, radius: long / 2.0, size }, rough });
             if long > 1.5 * size && depth < DEEP {

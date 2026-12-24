@@ -5,8 +5,8 @@ use std::f64::consts::TAU;
 use geom_api::vector::{Vector, add, distance, dot, scale, sub};
 use geom_api::{CurvePoint, OnCurve, Range};
 
-use crate::place::Place;
-use crate::surface::{angle_of, full_turn};
+use geom_shape::Place;
+use geom_shape::{angle_of, full_turn};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Curve {

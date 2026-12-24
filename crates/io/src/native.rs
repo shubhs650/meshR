@@ -43,7 +43,7 @@ pub fn native(mesh: &Mesh) -> String {
 
 fn write(mesh: &Mesh, out: &mut String) -> std::fmt::Result {
     let [x, y, z] = mesh.frame.origin();
-    writeln!(out, "meshr-mesh 2\nframe {:e} {:e} {:e} {:e}", x, y, z, mesh.frame.step())?;
+    writeln!(out, "meshr-mesh 3\nframe {:e} {:e} {:e} {:e}", x, y, z, mesh.frame.step())?;
 
     writeln!(out, "nodes {}", mesh.nodes().len())?;
     for node in mesh.nodes() {
@@ -94,6 +94,15 @@ fn write(mesh: &Mesh, out: &mut String) -> std::fmt::Result {
             put(out, node as i64);
         }
         end_line(out);
+    }
+
+    writeln!(out, "segments {}", mesh.segments.len())?;
+    for segment in mesh.segments.iter() {
+        writeln!(out, "{} {} {}", segment.edge, segment.nodes[0], segment.nodes[1])?;
+    }
+    writeln!(out, "points {}", mesh.corners.len())?;
+    for corner in mesh.corners.iter() {
+        writeln!(out, "{} {}", corner.vertex, corner.node)?;
     }
 
     writeln!(out, "measures {}", mesh.measures.len())?;

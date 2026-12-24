@@ -1,6 +1,6 @@
 //! A position and three axes at right angles.
 
-use geom_api::vector::{Vector, add, cross, dot, scale, sub, unit};
+use geom_api::vector::{Vector, add, cross, dot, length, scale, sub, unit};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place {
@@ -20,7 +20,11 @@ impl Place {
     /// With the given z axis, and x near `x`. None if those two are parallel.
     pub fn along(origin: Vector, z: Vector, x: Vector) -> Option<Place> {
         let z = unit(z)?;
-        let x = unit(sub(x, scale(z, dot(x, z))))?;
+        let across = sub(x, scale(z, dot(x, z)));
+        if length(across) <= 1e-9 * length(x) {
+            return None;
+        }
+        let x = unit(across)?;
         Some(Place { origin, x, y: cross(z, x), z })
     }
 

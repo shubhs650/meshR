@@ -13,10 +13,10 @@ use geom_api::{Edge, Extent, Face, FaceUse};
 
 use crate::curve::Curve;
 use crate::model::{EdgeShape, FORMULA, FaceShape, Model, NOT_WITHIN, Part, combined, formula};
-use crate::place::Place;
+use geom_shape::Place;
 use crate::shapes::{check, flat_range, outward, ring};
 use crate::solid::Solid;
-use crate::surface::{Kind, Surface, full_turn};
+use geom_shape::{Basic as Surface, Kind, full_turn};
 
 /// A nozzle, with its distance from the shell's axis, that takes up more than `WIDEST` of the shell's inner radius.
 /// The curve where the two meet would have a crease or almost one.

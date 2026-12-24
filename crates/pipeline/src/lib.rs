@@ -7,7 +7,7 @@ use std::time::Instant;
 use fault::{BAD_REQUEST, Fault, NOT_SUPPORTED, Subject};
 use fit::Furthest;
 use geom_api::{BodyKind, Geometry};
-use mesh_core::{Frame, Mesh};
+use mesh_core::{Frame, Group, Mesh};
 use mesh_tet::{Options, Recovery, TOO_MANY, Volume};
 use optimise::Goals;
 use skin::Skin;
@@ -25,14 +25,26 @@ pub enum Order {
 pub struct Request {
     pub wishes: Wishes,
     pub order: Order,
+    /// Entities of the geometry under a name, which the mesh passes on
+    pub groups: Vec<Group>,
     /// The most elements that the mesh may have
     pub limit: usize,
+    /// How far the middle node of a side may leave the true surface where a curved element would fold, as a part of the side's length
+    pub give: f64,
 }
+
+/// The middle of a side that turns by 90 degrees may go all the way to the straight one. Sides turn that much only across fillets that are
+/// smaller than the smallest wanted size.
+const GIVE: f64 = 0.21;
 
 impl Request {
     /// Elements up to this size, with the defaults for all else
     pub fn new(size: f64) -> Request {
-        Request { wishes: Wishes::new(size), order: Order::First, limit: Options::default().limit }
+        Request::with(Wishes::new(size))
+    }
+
+    pub fn with(wishes: Wishes) -> Request {
+        Request { wishes, order: Order::First, groups: Vec::new(), limit: Options::default().limit, give: GIVE }
     }
 }
 
@@ -69,6 +81,9 @@ pub fn mesh_solids(geometry: &dyn Geometry, request: &Request) -> Result<Made, F
         let detail = String::from("only solids can be meshed with tetrahedra, and this body is a sheet or a wire");
         return Err(Fault::new(NOT_SUPPORTED, Subject::Body(body.number()), detail));
     }
+    if let Some(fault) = geometry.topology().faults().into_iter().next() {
+        return Err(fault);
+    }
 
     let mut steps = Vec::new();
     let mut clock = Instant::now();
@@ -94,18 +109,37 @@ pub fn mesh_solids(geometry: &dyn Geometry, request: &Request) -> Result<Made, F
     done("volumes");
     let improved = optimise::optimise(&mut volume, Goals::default());
     done("quality");
-    let (mesh, curved) = match request.order {
+    let (mesh, curved, furthest) = elements(geometry, &volume, request, &[])?;
+    done("elements");
+    let recovery = volume.recovery.clone();
+    Ok(Made { mesh, volume, estimate: sizes.estimate, thinnest: sizes.thinnest, recovery, improved, curved, furthest, steps })
+}
+
+/// The mesh of a volume, with its nodes found to be on the geometry
+fn elements(
+    geometry: &dyn Geometry, volume: &Volume, request: &Request, asked: &[[u32; 2]],
+) -> Result<(Mesh, Option<high_order::Outcome>, Option<Furthest>), Fault> {
+    let (mut mesh, curved) = match request.order {
         Order::First => (volume.into_mesh(geometry)?, None),
         Order::Second => {
-            let (mesh, outcome) = high_order::second_order(geometry, &volume)?;
+            let (mesh, outcome) = high_order::second_order(geometry, volume, request.give, asked)?;
             (mesh, Some(outcome))
         }
     };
-    done("elements");
-    let furthest = fit::check(geometry, &mesh, CLOSE * geom_api::vector::distance(low, high) + 2.0 * mesh.frame.step())?;
-    done("fit");
-    let recovery = volume.recovery.clone();
-    Ok(Made { mesh, volume, estimate: sizes.estimate, thinnest: sizes.thinnest, recovery, improved, curved, furthest, steps })
+    mesh.groups = request.groups.clone();
+    let [low, high] = geometry.bounds();
+    let given: Vec<(u32, f64)> = curved.iter().flat_map(|outcome| &outcome.given).map(|given| (given.node, given.distance)).collect();
+    let furthest = fit::check(geometry, &mesh, CLOSE * geom_api::vector::distance(low, high) + 2.0 * mesh.frame.step(), &given)?;
+    Ok((mesh, curved, furthest))
+}
+
+impl Made {
+    /// Makes the elements again, with the middle nodes of some sides closer to the straight ones. `asked` has each side as often as it
+    /// is to give way.
+    pub fn straighten(&mut self, geometry: &dyn Geometry, request: &Request, asked: &[[u32; 2]]) -> Result<(), Fault> {
+        (self.mesh, self.curved, self.furthest) = elements(geometry, &self.volume, request, asked)?;
+        Ok(())
+    }
 }
 
 /// Refused before any time is spent, with what would help

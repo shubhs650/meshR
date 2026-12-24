@@ -1,0 +1,364 @@
+//! A model on which steps are done and undone
+
+use fault::{BAD_REQUEST, Fault, Subject};
+use geom_api::{BodyKind, Geometry};
+use geom_model::{Draft, Model, Origins};
+use virtual_topo::Deviation;
+
+use crate::{GROUP_LOST, GROUP_MIXED, INSIDE_OUT};
+
+/// Entities under a name, to which loads and supports attach. Every step carries them on or is refused.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub name: String,
+    /// Bodies, faces, edges and vertices, by their numbers in the model
+    pub members: Vec<Subject>,
+}
+
+/// An entity as people know it
+#[derive(Clone, Debug, PartialEq)]
+pub struct Named {
+    pub subject: Subject,
+    pub name: String,
+}
+
+/// What a step did
+#[derive(Clone, Debug)]
+pub struct Change {
+    pub what: String,
+    /// Of all solids together, before and after
+    pub volume: [f64; 2],
+    /// Of all faces together
+    pub area: [f64; 2],
+    /// How far a face or an edge now is from where it was, where one took the place of another
+    pub deviation: Deviation,
+    /// Each entity that stands for several of the model before, with those
+    pub joined: Vec<(Named, Vec<Named>)>,
+    /// What is no more, with its numbers from before
+    pub removed: Vec<Named>,
+    /// What stands for nothing that was there
+    pub added: Vec<Named>,
+}
+
+#[derive(Clone, Debug)]
+struct State {
+    model: Model,
+    groups: Vec<Group>,
+    /// Solids that aren't closed
+    open: Vec<Fault>,
+}
+
+/// A model, its groups and all steps so far
+#[derive(Clone, Debug)]
+pub struct Work {
+    now: State,
+    before: Vec<State>,
+    changes: Vec<Change>,
+}
+
+/// Names and origins of one kind of entity
+struct Kind<'a> {
+    subject: fn(u32) -> Subject,
+    before: Vec<&'a str>,
+    after: Vec<&'a str>,
+    origins: &'a [Vec<usize>],
+}
+
+fn kinds<'a>(before: &'a Model, after: &'a Model, origins: &'a Origins) -> [Kind<'a>; 4] {
+    let (a, b) = (before.topology(), after.topology());
+    [
+        Kind {
+            subject: Subject::Body,
+            before: a.bodies.ids().map(|id| a.bodies[id].name.as_str()).collect(),
+            after: b.bodies.ids().map(|id| b.bodies[id].name.as_str()).collect(),
+            origins: &origins.bodies,
+        },
+        Kind {
+            subject: Subject::Face,
+            before: a.faces.ids().map(|id| a.faces[id].name.as_str()).collect(),
+            after: b.faces.ids().map(|id| b.faces[id].name.as_str()).collect(),
+            origins: &origins.faces,
+        },
+        Kind {
+            subject: Subject::Edge,
+            before: a.edges.ids().map(|id| a.edges[id].name.as_str()).collect(),
+            after: b.edges.ids().map(|id| b.edges[id].name.as_str()).collect(),
+            origins: &origins.edges,
+        },
+        Kind {
+            subject: Subject::Vertex,
+            before: a.vertices.ids().map(|id| a.vertices[id].name.as_str()).collect(),
+            after: b.vertices.ids().map(|id| b.vertices[id].name.as_str()).collect(),
+            origins: &origins.vertices,
+        },
+    ]
+}
+
+/// The kind of a member and its number
+fn place_of(member: &Subject) -> Option<(usize, usize)> {
+    match member {
+        Subject::Body(id) => Some((0, *id as usize)),
+        Subject::Face(id) => Some((1, *id as usize)),
+        Subject::Edge(id) => Some((2, *id as usize)),
+        Subject::Vertex(id) => Some((3, *id as usize)),
+        _ => None,
+    }
+}
+
+/// The groups with the entities that now stand for their members
+fn carried(groups: &[Group], kinds: &[Kind; 4]) -> Result<Vec<Group>, Fault> {
+    let mut all = Vec::new();
+    for group in groups {
+        let mut members = Vec::new();
+        for (number, kind) in kinds.iter().enumerate() {
+            let own: Vec<usize> = group.members.iter().filter_map(place_of).filter(|place| place.0 == number).map(|place| place.1).collect();
+            let mut is_kept = vec![false; own.len()];
+            for (after, from) in kind.origins.iter().enumerate() {
+                let within = from.iter().filter(|old| own.contains(old)).count();
+                if within == 0 {
+                    continue;
+                }
+                // A load on a face mustn't grow onto the one beside it. A vertex has no extent, so it can take in others.
+                if within < from.len() && number != 3 {
+                    let detail = format!("{} would be joined with something outside of the group {}", kind.after[after], group.name);
+                    return Err(Fault::new(GROUP_MIXED, (kind.subject)(from[0] as u32), detail));
+                }
+                members.push((kind.subject)(after as u32));
+                for (old, is_kept) in own.iter().zip(is_kept.iter_mut()) {
+                    *is_kept |= from.contains(old);
+                }
+            }
+            if let Some(lost) = is_kept.iter().position(|is_kept| !is_kept) {
+                let detail = format!("{} would be gone, and the group {} needs it", kind.before[own[lost]], group.name);
+                return Err(Fault::new(GROUP_LOST, (kind.subject)(own[lost] as u32), detail));
+            }
+        }
+        all.push(Group { name: group.name.clone(), members });
+    }
+    Ok(all)
+}
+
+fn sums(model: &Model) -> [f64; 2] {
+    let all = model.topology();
+    [all.bodies.ids().map(|body| model.volume(body).value).sum(), all.faces.ids().map(|face| model.area(face).value).sum()]
+}
+
+/// A draft after some edits
+struct Edited<T> {
+    draft: Draft,
+    deviation: Deviation,
+    works: Vec<T>,
+    failed: Vec<(T, Fault)>,
+}
+
+/// Does as many edits as possible one after the other. One that fails is tried again after the others, since they may have been in its way.
+/// If `is_careful`, what an edit changed is measured at once, and it fails if that doesn't fit.
+fn edited<T: Clone>(draft: Draft, items: &[T], is_careful: bool, edit: &mut dyn FnMut(&mut Draft, &T) -> Result<Deviation, Fault>) -> Edited<T> {
+    let mut all = Edited { draft, deviation: Deviation::default(), works: Vec::new(), failed: Vec::new() };
+    let mut open = items.to_vec();
+    loop {
+        for item in &open {
+            // An edit that fails may leave traces, so the draft before it counts.
+            let kept = all.draft.clone();
+            let done = edit(&mut all.draft, item).and_then(|more| if is_careful { all.draft.settle().map(|_| more) } else { Ok(more) });
+            match done {
+                Ok(more) => {
+                    all.deviation = all.deviation.or(more);
+                    all.works.push(item.clone());
+                }
+                Err(fault) => {
+                    all.draft = kept;
+                    all.failed.push((item.clone(), fault));
+                }
+            }
+        }
+        if all.failed.is_empty() || all.failed.len() == open.len() {
+            return all;
+        }
+        open = std::mem::take(&mut all.failed).into_iter().map(|(item, _)| item).collect();
+    }
+}
+
+impl Work {
+    /// `open` are the faults of solids that aren't closed, as an importer finds them.
+    pub fn new(model: Model, open: Vec<Fault>) -> Work {
+        Work { now: State { model, groups: Vec::new(), open }, before: Vec::new(), changes: Vec::new() }
+    }
+
+    pub fn model(&self) -> &Model {
+        &self.now.model
+    }
+
+    /// Solids that aren't closed. As long as there are any, the model can't be meshed.
+    pub fn open(&self) -> &[Fault] {
+        &self.now.open
+    }
+
+    pub fn groups(&self) -> &[Group] {
+        &self.now.groups
+    }
+
+    pub fn changes(&self) -> &[Change] {
+        &self.changes
+    }
+
+    /// Names some entities. More members come to a group that is already there.
+    pub fn add_to_group(&mut self, name: &str, members: &[Subject]) -> Result<(), Fault> {
+        let all = self.now.model.topology();
+        let counts = [all.bodies.len(), all.faces.len(), all.edges.len(), all.vertices.len()];
+        for member in members {
+            if !place_of(member).is_some_and(|(kind, number)| number < counts[kind]) {
+                return Err(Fault::new(BAD_REQUEST, member.clone(), format!("the model has no such thing for the group {}", name)));
+            }
+        }
+        if !self.now.groups.iter().any(|group| group.name == name) {
+            self.now.groups.push(Group { name: String::from(name), members: Vec::new() });
+        }
+        let group = self.now.groups.iter_mut().find(|group| group.name == name).expect("it was just made");
+        for member in members {
+            if !group.members.contains(member) {
+                group.members.push(member.clone());
+            }
+        }
+        Ok(())
+    }
+
+    /// Forgets a group, so that its members may go. False if there is none of this name.
+    pub fn drop_group(&mut self, name: &str) -> bool {
+        let count = self.now.groups.len();
+        self.now.groups.retain(|group| group.name != name);
+        self.now.groups.len() < count
+    }
+
+    /// Takes the last step back, with what happened to groups since then. False if there is none.
+    pub fn undo(&mut self) -> bool {
+        let Some(before) = self.before.pop() else { return false };
+        self.now = before;
+        self.changes.pop();
+        true
+    }
+
+    /// Does one step: `edit` changes a draft and says how far something moved. If it can't be done, nothing has changed.
+    pub fn apply(&mut self, what: &str, edit: &mut dyn FnMut(&mut Draft) -> Result<Deviation, Fault>) -> Result<&Change, Fault> {
+        let mut draft = self.now.model.draft();
+        let deviation = edit(&mut draft)?;
+        let (state, change) = self.finished(what, draft, deviation)?;
+        self.before.push(std::mem::replace(&mut self.now, state));
+        self.changes.push(change);
+        Ok(&self.changes[self.changes.len() - 1])
+    }
+
+    /// Does the same to many things in one step, and leaves out those with which it can't be done. They come back with the reason. The step
+    /// isn't recorded if nothing is left of it.
+    pub fn apply_each<T: Clone>(
+        &mut self, what: &str, items: &[T], edit: &mut dyn FnMut(&mut Draft, &T) -> Result<Deviation, Fault>,
+    ) -> Vec<(T, Fault)> {
+        let draft = self.now.model.draft();
+        let (mut done, mut failed) = (None, Vec::new());
+        for is_careful in [false, true] {
+            // Mostly all go together. If not, a look after each one tells which one can't.
+            let all = edited(draft.clone(), items, is_careful, edit);
+            let is_nothing = all.works.is_empty();
+            let finished = if is_nothing { None } else { self.finished(what, all.draft, all.deviation).ok() };
+            if is_nothing || finished.is_some() {
+                (done, failed) = (finished, all.failed);
+                break;
+            }
+            if is_careful {
+                (done, failed) = self.parted(what, &draft, all.works, edit);
+                failed.extend(all.failed);
+            }
+        }
+        if let Some((state, change)) = done {
+            self.before.push(std::mem::replace(&mut self.now, state));
+            self.changes.push(change);
+        }
+        failed
+    }
+
+    /// The state after as many of some items as can go together, each of which works but not all at once. Halves of the list tell which ones
+    /// are in the way.
+    fn parted<T: Clone>(
+        &self, what: &str, draft: &Draft, items: Vec<T>, edit: &mut dyn FnMut(&mut Draft, &T) -> Result<Deviation, Fault>,
+    ) -> (Option<(State, Change)>, Vec<(T, Fault)>) {
+        let (mut good, mut done, mut failed): (Vec<T>, _, _) = (Vec::new(), None, Vec::new());
+        let mut open: Vec<Vec<T>> = vec![items];
+        while let Some(mut list) = open.pop() {
+            let mut tried = good.clone();
+            tried.extend_from_slice(&list);
+            let all = edited(draft.clone(), &tried, true, edit);
+            match self.finished(what, all.draft, all.deviation) {
+                Ok(state) => {
+                    failed.extend(all.failed);
+                    if all.works.len() > good.len() {
+                        (good, done) = (all.works, Some(state));
+                    }
+                }
+                Err(fault) if list.len() == 1 => failed.push((list.remove(0), fault)),
+                Err(_) => {
+                    let second = list.split_off(list.len() / 2);
+                    open.push(second);
+                    open.push(list);
+                }
+            }
+        }
+        (done, failed)
+    }
+
+    fn finished(&self, what: &str, draft: Draft, deviation: Deviation) -> Result<(State, Change), Fault> {
+        let old = &self.now.model;
+        let finished = draft.finish()?;
+        let model = finished.model;
+        if self.now.open.is_empty() {
+            if let Some(fault) = finished.open.first() {
+                return Err(fault.clone());
+            }
+        }
+        if finished.open.is_empty() {
+            let all = model.topology();
+            for body in all.bodies.ids().filter(|&body| all.bodies[body].kind == BodyKind::Solid) {
+                let volume = model.volume(body).value;
+                if !(volume > 0.0) {
+                    let detail = format!("the volume of {} would be {:.6e}", all.bodies[body].name, volume);
+                    return Err(Fault::new(INSIDE_OUT, Subject::Body(body.number()), detail));
+                }
+            }
+        }
+        let kinds = kinds(old, &model, &finished.origins);
+        let groups = carried(&self.now.groups, &kinds)?;
+        let (mut joined, mut removed, mut added) = (Vec::new(), Vec::new(), Vec::new());
+        for kind in &kinds {
+            let old = |number: usize| Named { subject: (kind.subject)(number as u32), name: String::from(kind.before[number]) };
+            let mut is_kept = vec![false; kind.before.len()];
+            for (after, from) in kind.origins.iter().enumerate() {
+                let new = Named { subject: (kind.subject)(after as u32), name: String::from(kind.after[after]) };
+                from.iter().for_each(|&old| is_kept[old] = true);
+                match from.len() {
+                    0 => added.push(new),
+                    1 => {}
+                    _ => joined.push((new, from.iter().map(|&from| old(from)).collect())),
+                }
+            }
+            removed.extend(is_kept.iter().enumerate().filter(|(_, is_kept)| !**is_kept).map(|(number, _)| old(number)));
+        }
+        let ([volume, area], [new_volume, new_area]) = (sums(old), sums(&model));
+        let change =
+            Change { what: String::from(what), volume: [volume, new_volume], area: [area, new_area], deviation, joined, removed, added };
+        Ok((State { model, groups, open: finished.open }, change))
+    }
+}
+
+impl std::fmt::Display for Change {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let [from, to] = self.volume;
+        write!(f, "{}: volume {:.9e} to {:.9e} ({:+.3e}), area {:.9e} to {:.9e}", self.what, from, to, to - from, self.area[0], self.area[1])?;
+        if self.deviation.distance > 0.0 {
+            let [x, y, z] = self.deviation.at;
+            write!(f, ", up to {:.3e} away from what was there, at ({}, {}, {})", self.deviation.distance, x, y, z)?;
+        }
+        let count = |list: usize, what: &str| if list > 0 { format!("; {} {}", list, what) } else { String::new() };
+        f.write_str(&count(self.joined.len(), "entities stand for several"))?;
+        f.write_str(&count(self.removed.len(), "are gone"))?;
+        f.write_str(&count(self.added.len(), "are new"))
+    }
+}

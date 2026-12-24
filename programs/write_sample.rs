@@ -1,11 +1,21 @@
-//! crates: mesh_core samples io
-//! Writes a sample mesh in every format: `write_sample NAME N OUTPUT` writes OUTPUT.mesh, OUTPUT.inp and OUTPUT.vtk.
+//! crates: geom_api geom_shape mesh_core samples step_samples io
+//! Writes a sample mesh in every format: `write_sample NAME N OUTPUT` writes OUTPUT.mesh, OUTPUT.inp and OUTPUT.vtk. For the name `plate` it
+//! writes a STEP file, OUTPUT.stp: a plate of 40 by 30 by 10 mm with two holes, of radius 3 at (10, 10) and of radius 5 at (28, 15).
 use mesh_core::Shape;
+use step_samples::{Step, plate};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let [_, name, n, output] = &args[..] else { panic!("usage: write_sample NAME N OUTPUT") };
     let n: usize = n.parse().expect("N is a number");
+    if name == "plate" {
+        let mut step = Step::new(0, false);
+        let solid = plate(&mut step, [40.0, 30.0, 10.0], &[([10.0, 10.0], 3.0), ([28.0, 15.0], 5.0)]);
+        let context = step.metric();
+        step.representation(&[solid], context);
+        std::fs::write(format!("{}.stp", output), step.text()).expect("OUTPUT can be written");
+        return;
+    }
     let mesh = match name.as_str() {
         "block" => samples::block(n, [1.0, 2.0, 3.0]),
         "hollow_block" => samples::hollow_block(n),

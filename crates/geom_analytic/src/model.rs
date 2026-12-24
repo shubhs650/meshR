@@ -10,7 +10,7 @@ use geom_api::{
 
 use crate::curve::Curve;
 use crate::solid::Solid;
-use crate::surface::Surface;
+use geom_shape::Basic as Surface;
 
 /// A cavity, a hole or a nozzle that isn't well inside the part in which it is made, or that reaches another one.
 pub const NOT_WITHIN: Reason = Reason("not-within");

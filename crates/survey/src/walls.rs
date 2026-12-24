@@ -2,7 +2,7 @@
 
 use arena::Id;
 use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub};
-use geom_api::{Body, BodyKind, Face, Geometry};
+use geom_api::{Body, BodyKind, Edge, Face, Geometry};
 use size_field::{Sizes, Source};
 use skin::Skin;
 
@@ -16,6 +16,8 @@ pub struct Sample {
     at: Vector,
     /// How far around it stands for others
     radius: f64,
+    /// The longest side of its triangle of the rough skin
+    rough: f64,
     /// Into the material
     way: Vector,
     area: f64,
@@ -33,7 +35,14 @@ struct Behind {
     bend: f64,
     /// Whether it lies across like the other side of a wall, and not like the next face at a corner
     is_wall: bool,
+    /// How far away an edge is at which both sides meet, if there is one. The wall is as thin as one likes near it, and elements needn't
+    /// follow.
+    wedge: Option<f64>,
 }
+
+/// The least size that a wedge asks for, as a part of the distance to its edge. Closer to that than the length of a triangle of the
+/// rough skin, it is this part of that length.
+const WEDGE: f64 = 0.5;
 
 /// The cosine of how far the other side of a wall may be turned: 45 degrees
 const ACROSS: f64 = 0.707_106_781_186_547_5;
@@ -47,15 +56,23 @@ struct Search<'a> {
     skin: &'a Skin,
     /// The solids at each face
     sides: Vec<[Option<Id<Body>>; 2]>,
+    /// The edges of each face
+    edges: Vec<Vec<Id<Edge>>>,
     rays: Rays,
     hits: Vec<(f64, u32)>,
 }
 
 impl Search<'_> {
+    /// How far a point of one face is from the nearest edge that it has in common with another one
+    fn wedge(&self, face: Id<Face>, other: Id<Face>, at: Vector) -> Option<f64> {
+        let common = self.edges[face.index()].iter().filter(|edge| face != other && self.edges[other.index()].contains(edge));
+        common.map(|&edge| self.geometry.project_to_edge(edge, at).distance).min_by(f64::total_cmp)
+    }
+
     /// What is behind a point of a body's face
-    fn behind(&mut self, body: Id<Body>, at: Vector, way: Vector, longest: f64) -> Option<Behind> {
+    fn behind(&mut self, body: Id<Body>, face: Id<Face>, at: Vector, way: Vector, longest: f64) -> Option<Behind> {
         self.rays.hits(at, way, 0.5 * longest, &mut self.hits);
-        self.hits
+        let found = self.hits
             .iter()
             .map(|&(far, triangle)| (far, self.skin.triangles[triangle as usize].face))
             .filter(|&(_, other)| self.sides[other.index()].contains(&Some(body)))
@@ -68,9 +85,10 @@ impl Search<'_> {
                 let outwards = if is_front { there.normal } else { scale(there.normal, -1.0) };
                 let bend = there.bends().map_or(0.0, |[a, b]| a.abs().max(b.abs()));
                 let along = dot(outwards, way);
-                if far > 1e-9 * longest && along > 0.0 { Some(Behind { far, bend, is_wall: along > ACROSS }) } else { None }
+                (far > 1e-9 * longest && along > 0.0).then_some((Behind { far, bend, is_wall: along > ACROSS, wedge: None }, other))
             })
-            .min_by(|a, b| a.far.total_cmp(&b.far))
+            .min_by(|a, b| a.0.far.total_cmp(&b.0.far));
+        found.map(|(behind, other)| Behind { wedge: if behind.is_wall { self.wedge(face, other, at) } else { None }, ..behind })
     }
 }
 
@@ -81,46 +99,53 @@ const STEP: f64 = 1.5;
 const MOST: f64 = 4.0;
 const MOST_OWN: f64 = 200.0;
 
+/// Pieces whose sizes differ by more than this factor are cut again, up to so many times.
+const UNEVEN: f64 = 2.0;
+const DEEP: u32 = 3;
+
 pub fn samples(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, skin: &Skin) -> Vec<Sample> {
     let topology = geometry.topology();
     let solid = |body: &Id<Body>| topology.bodies[*body].kind == BodyKind::Solid;
     let sides = topology.faces.ids().map(|face| topology.sides(face).map(|body| body.filter(solid))).collect();
     let corners: Vec<[Vector; 3]> = skin.triangles.iter().map(|triangle| triangle.nodes.map(|node| skin.position(node))).collect();
-    let mut search = Search { geometry, skin, sides, rays: Rays::new(corners.clone()), hits: Vec::new() };
+    let edges_of = |face| topology.faces[face].loops.iter().flat_map(|ring| ring.edges.iter().map(|step| step.edge)).collect();
+    let edges = topology.faces.ids().map(edges_of).collect();
+    let mut search = Search { geometry, skin, sides, edges, rays: Rays::new(corners.clone()), hits: Vec::new() };
     let mut samples = Vec::new();
     for (triangle, &[a, b, c]) in skin.triangles.iter().zip(&corners) {
         let face = triangle.face;
-        let longest = distance(a, b).max(distance(b, c)).max(distance(c, a));
-        let area = length(cross(sub(b, a), sub(c, a))) / 2.0;
+        let rough = distance(a, b).max(distance(b, c)).max(distance(c, a));
         for side in 0..2 {
             let Some(body) = search.sides[face.index()][side] else { continue };
             let inwards = if side == 0 { -1.0 } else { 1.0 };
-            let mut sample = |middle: Vector, part: f64| {
-                let on = geometry.on_face(face, geometry.project_to_face(face, middle).uv);
+            let own = rules.faces[face.index()];
+            let mut sample = |[a, b, c]: [Vector; 3]| {
+                let longest = distance(a, b).max(distance(b, c)).max(distance(c, a));
+                let on = geometry.on_face(face, geometry.project_to_face(face, scale(add(add(a, b), c), 1.0 / 3.0)).uv);
                 let way = scale(on.normal, inwards);
-                let behind = search.behind(body, on.point, way, longest);
+                let behind = search.behind(body, face, on.point, way, longest);
                 let bends = on.bends().unwrap_or([0.0; 2]).map(|bend| inwards * bend);
-                Sample { face, at: on.point, radius: longest / 3.0f64.sqrt() * part, way, area: area * part * part, bends, behind }
+                let area = length(cross(sub(b, a), sub(c, a))) / 2.0;
+                Sample { face, at: on.point, radius: longest / 3.0f64.sqrt(), rough, way, area, bends, behind }
             };
-            let first = sample(scale(add(add(a, b), c), 1.0 / 3.0), 1.0);
             // One sample is enough for a triangle that is no larger than the sizes that it finds.
-            let (size, most) = rules.faces[face.index()].map_or((first.limit(wishes), MOST), |own| (own, MOST_OWN));
-            let count = (longest / (STEP * size)).ceil().min(most) as usize;
-            if count <= 1 {
-                samples.push(first);
-                continue;
-            }
-            // The triangle is cut into count^2 equal ones. Each is a corner of its row or lies upside down between two.
-            let n = count as f64;
-            for i in 0..count {
-                for j in 0..count - i {
-                    for (is_there, offset) in [(true, 1.0 / 3.0), (i + j + 1 < count, 2.0 / 3.0)] {
-                        if is_there {
-                            let (u, v) = ((i as f64 + offset) / n, (j as f64 + offset) / n);
-                            let at = add(a, add(scale(sub(b, a), u), scale(sub(c, a), v)));
-                            samples.push(sample(at, 1.0 / n));
-                        }
-                    }
+            let mut open = vec![([a, b, c], sample([a, b, c]), 0)];
+            while let Some((corners, first, depth)) = open.pop() {
+                let (size, most) = own.map_or((first.limit(wishes), MOST), |own| (own, MOST_OWN));
+                let longest = first.radius * 3.0f64.sqrt();
+                let count = (longest / (STEP * size)).ceil().min(most) as usize;
+                if count <= 1 {
+                    samples.push(first);
+                    continue;
+                }
+                let parts: Vec<([Vector; 3], Sample)> = pieces(corners, count).into_iter().map(|piece| (piece, sample(piece))).collect();
+                // If all find the same wall, they tell enough of it. If not, those that find a thin one stand for less of it.
+                let limits = parts.iter().map(|(_, part)| part.limit(wishes));
+                let (least, largest) = limits.fold((f64::INFINITY, 0.0f64), |ends, one| (ends.0.min(one), ends.1.max(one)));
+                if own.is_none() && depth < DEEP && largest > UNEVEN * least {
+                    open.extend(parts.into_iter().map(|(piece, part)| (piece, part, depth + 1)));
+                } else {
+                    samples.extend(parts.into_iter().map(|(_, part)| part));
                 }
             }
         }
@@ -128,13 +153,36 @@ pub fn samples(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, skin: &S
     samples
 }
 
+/// A triangle cut into `count` squared equal ones. Each is a corner of its row or lies upside down between two.
+fn pieces([a, b, c]: [Vector; 3], count: usize) -> Vec<[Vector; 3]> {
+    let at = |i: usize, j: usize| {
+        let (u, v) = (i as f64 / count as f64, j as f64 / count as f64);
+        add(a, add(scale(sub(b, a), u), scale(sub(c, a), v)))
+    };
+    let mut pieces = Vec::with_capacity(count * count);
+    for i in 0..count {
+        for j in 0..count - i {
+            pieces.push([at(i, j), at(i + 1, j), at(i, j + 1)]);
+            if i + j + 1 < count {
+                pieces.push([at(i + 1, j + 1), at(i, j + 1), at(i + 1, j)]);
+            }
+        }
+    }
+    pieces
+}
+
 impl Sample {
     /// The size that the wall allows
     fn limit(&self, wishes: &Wishes) -> f64 {
-        let Some(Behind { far: thickness, bend, is_wall: true }) = self.behind else { return f64::INFINITY };
+        let Some(Behind { far: thickness, bend, is_wall: true, wedge }) = self.behind else { return f64::INFINITY };
         let bend = bend.max(self.bends[0].abs()).max(self.bends[1].abs());
         let layer = if wishes.through > 0.0 { thickness / wishes.through } else { f64::INFINITY };
-        layer.min(chord(thickness, bend)).max(wishes.smallest)
+        let limit = |layer: f64| layer.max(wishes.smallest).min(chord(thickness, bend));
+        match wedge {
+            Some(away) if away < self.rough => limit(layer).max(WEDGE * self.rough),
+            Some(away) => limit(layer.max(WEDGE * away)),
+            None => limit(layer),
+        }
     }
 }
 
@@ -166,8 +214,8 @@ pub fn add_sources(
     for sample in samples {
         let on = geometry.on_face(sample.face, geometry.project_to_face(sample.face, sample.at).uv);
         let mut size = rules.on_face(sample.face, &on);
-        if let Some(Behind { far: thickness, is_wall: true, .. }) = sample.behind {
-            if thinnest.is_none_or(|least| thickness < least.thickness) {
+        if let Some(Behind { far: thickness, is_wall: true, wedge, .. }) = sample.behind {
+            if wedge.is_none() && thinnest.is_none_or(|least| thickness < least.thickness) {
                 thinnest = Some(Thinnest { thickness, face: sample.face, at: sample.at });
             }
             if rules.faces[sample.face.index()].is_none() {

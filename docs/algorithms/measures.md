@@ -36,7 +36,8 @@ volume or area, as a part of what is allowed, on 2026-12-23:
 | 60 degrees | 0.28 | 0.20 | 0.16 |
 
 Second-order elements follow the true surface, up to less than all of the above. Their file says 0 for the difference, and has the
-same allowance.
+same allowance. Where a middle node gave way ([curved-tets.md](curved-tets.md)), the file says what that leaves out: the difference
+between the curved triangles with their true middles and with those that are used.
 
 The tube with walls of 0.1 for a radius of 1 may be off by 0.6% of its volume, where the first version of the checker's file
 allowed 187% for a wall of 1%.

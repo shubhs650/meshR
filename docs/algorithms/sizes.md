@@ -6,23 +6,32 @@ Code: `crates/survey`, which gives a `Sizes` for all generators, and `crates/siz
 
 | Wish | Meaning | Default |
 |---|---|---|
-| `size` | the largest edge | none, it has to be given |
+| `size` | the edges' length where no rule asks for less | none, it has to be given |
 | `turn` | how far a curve or surface may turn along an edge, in degrees, up to 60 | 30 |
 | `through` | elements across a wall, by its thickness; 0 to leave walls alone | 1 |
 | `across` | elements between two loops, or two far sides of one, on a face | 1 |
 | `growth` | how much the size may grow for each unit of distance | 0.3 |
-| `smallest` | sizes from the rules above stop here | 0 |
+| `smallest` | sizes from the rules above stop here, unless the mesh would not be valid | 0 |
 | own sizes | of single faces, edges and vertices. The rules leave these alone | none |
 
 ## Rules, each at a point
 
 - **Curvature k:** `turn / k`, on edges and on faces, where k is the larger principal curvature. This is asked anew for each
-  point, so it needs no samples.
+  point, so it needs no samples. `smallest` stops it, but never above a turn of 60 degrees: triangles of a fillet that turn more
+  than that don't look along the surface.
+- **Bends that end soon.** Patches of B-splines may bend without end towards a corner, over ever shorter ways, and hardly turn. So
+  where curvature asks for less than a hundredth of a face's own size (the root of its area), steps in eight directions show over which
+  distance the surface really turns by `turn`, and that counts.
 - **Tips.** Towards the tip of a cone, k grows without end, but smaller triangles don't fit it any better: there are as many
-  around the tip at any size. The same goes for the thickness there. So on a face with a tip, both rules stop at a quarter of the
-  largest size that curvature asks for on it.
+  around the tip at any size. The same goes for the thickness there. So on a face with a tip, both rules stop at a fifth of the
+  largest size that curvature asks for on it. Of the parts tried from 0.15 to 0.5, that gave curved elements the most room.
+- **Edges beside a bent face.** The long side of a fillet is straight, and still takes the size of the fillet. So each edge looks at
+  the curvature of both faces beside it.
 - **Wall of thickness t:** `t / through`. The other side of a wall is turned by less than 45 degrees. Otherwise it is the next
   face at a corner, where the thickness goes to zero without a wall.
+- **Wedges.** Two faces that meet at a sharp edge are a wall as thin as one likes near it. Elements needn't follow: at a distance d from
+  a common edge, a wall asks for no less than d / 2. Closer to the edge than the triangles of the rough skin are long, it asks for no
+  less than half of that length.
 - **Gap of width d on a face:** `d / across`. A gap is between two edges without a common vertex that see each other: the face
   lies between them, and each is within 45 degrees of straight ahead.
 - **Chords.** An edge of length h leaves a curve by about k h² / 8. If that is more than the wall or the gap, the skin runs
@@ -37,7 +46,8 @@ around a small hole is fine there as well.
 
 This takes a rough skin: edges and faces meshed with the rules for curvature, chords and short edges alone, and at least 20
 steps along the model's diagonal, however fine the mesh will be. From the true surface
-above each of its triangles, a ray goes into the material. Rough triangles tell what it may hit, and Newton steps on the true
+above each of its triangles, a ray goes into the material. Where neighbours find thicknesses that differ much, the triangle is cut
+further, up to a depth that keeps this fast. Rough triangles tell what it may hit, and Newton steps on the true
 surface tell where, so a wall much thinner than the skin is rough still has its true thickness. Because the skin of a thin wall
 may cross itself here, hits a little behind the start count too, and the true surface decides. The start's own triangle leads back to the start
 and doesn't count. A triangle much larger than the wall is thick is cut into up to 16 for this, and a segment much
@@ -53,8 +63,6 @@ weights is scaled to the exact volume. It is an estimate, for a plan and for a w
 ## What it can't do
 
 - Walls are seen from 1 to 16 points of each rough triangle, so a thin spot between those can be missed. The mesh is then coarse there, and the volume mesher refuses it if the skin crosses itself.
-- Wedges: at an edge sharper than 45 degrees, both faces see each other as walls, and the thickness goes to zero. Only the
-  samples count, so this ends.
 - Gaps between an edge and itself, as in a hairpin, are found between its rough segments only.
 
 ## Sources

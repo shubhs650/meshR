@@ -16,5 +16,5 @@ mod geometry;
 mod topology;
 pub mod vector;
 
-pub use geometry::{CurvePoint, Extent, Geometry, OnCurve, OnSurface, Range, SurfacePoint, Where};
+pub use geometry::{CurvePoint, Extent, Geometry, OnCurve, OnSurface, Range, SurfacePoint, Where, is_tip};
 pub use topology::{Body, BodyKind, Edge, EdgeUse, Face, FaceUse, Loop, OPEN_SHELL, Shell, Topology, Vertex};

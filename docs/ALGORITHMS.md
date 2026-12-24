@@ -8,11 +8,16 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Filter for `in_sphere` | [filter.md](algorithms/filter.md) | `crates/exact/src/filter.rt` | Shewchuk 1997; Devillers and Pion 2003; Fortune and Van Wyk 1993 |
 | Ties | below | `crates/exact/src/sphere.rt` | Devillers and Teillaud 2011 |
 | Holes and nozzles in simple shapes | [analytic-cuts.md](algorithms/analytic-cuts.md) | `crates/geom_analytic/src/{cuts,curve}.rs` | our own formulas; Trefethen and Weideman 2014 |
+| The text of STEP files | [step-file.md](algorithms/step-file.md) | `crates/step_file` | ISO 10303-21 |
+| Curves, surfaces and their nearest points | [shapes.md](algorithms/shapes.md) | `crates/geom_shape` | de Boor 1972; Ma and Hewitt 2003; ISO 10303-42 |
+| Bodies from STEP entities, their volumes and areas | [step-import.md](algorithms/step-import.md) | `crates/{geom_source,geom_model}` | ISO 10303-41 to -43; Gunderman, Weiss and Evans 2021 |
+| Merging and splitting faces and edges | [virtual-topology.md](algorithms/virtual-topology.md) | `crates/{geom_model,virtual_topo}` | Sheffer, Bercovier, Blacker and Clements 2000 |
+| Diagnosis, repair and removal of features | [preparation.md](algorithms/preparation.md) | `crates/prep` | our own; Zhu and Menq 2002 |
 | Check of tetrahedral meshes | [tet-check.md](algorithms/tet-check.md) | `crates/meshcheck`, `crates/tet_rules` | our own argument |
 | Sizes that a model needs | [sizes.md](algorithms/sizes.md) | `crates/{survey,size_field,mesh_line}` | see the note |
 | Triangles on trimmed faces | [surface-mesh.md](algorithms/surface-mesh.md) | `crates/mesh_surface` | see the note |
 | What flat elements make of volumes and areas | [measures.md](algorithms/measures.md) | `crates/skin/src/middles.rs` | Richardson 1910 |
-| Curved tetrahedra, for the checker and the engine | [curved-tets.md](algorithms/curved-tets.md) | `crates/meshcheck/src/{curved,apart}.rs`, `crates/high_order` | George and Borouchaki 2012; Johnen, Remacle and Geuzaine 2013; Gilbert, Johnson and Keerthi 1988 |
+| Curved tetrahedra, for the checker and the engine | [curved-tets.md](algorithms/curved-tets.md) | `crates/meshcheck/src/{curved,apart}.rs`, `crates/high_order`, `crates/checked` | George and Borouchaki 2012; Johnen, Remacle and Geuzaine 2013; Gilbert, Johnson and Keerthi 1988 |
 | Tetrahedra inside a skin | [tet-mesh.md](algorithms/tet-mesh.md) | `crates/mesh_tet` | Bowyer 1981; Watson 1981; George, Hecht and Saltel 1991; Shewchuk 1998 |
 | Better tetrahedra | [optimise.md](algorithms/optimise.md) | `crates/optimise` | Freitag and Ollivier-Gooch 1997; Shewchuk 2002; Klingner and Shewchuk 2007 |
 | Files for solvers and viewers | [writers.md](algorithms/writers.md) | `crates/io`, `crates/meshcheck/src/abaqus.rs` | the manuals of Abaqus, CalculiX and VTK |

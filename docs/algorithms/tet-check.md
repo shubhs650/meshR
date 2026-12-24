@@ -28,6 +28,9 @@ step found.
 4. **Boundary.** Among the facets with one element, each edge is passed as often in one direction as in the other. No two
    of these triangles meet, except in the nodes that they share. A tree of boxes finds the pairs that could, and exact
    tests decide.
+   Then the CAD edges and vertices, on which groups rely. A side where facets of different faces meet, or more than two facets, is one segment, and
+   each segment is a side of facets. The segments of an edge form one path or one ring. A path ends at two points, and neither has a point
+   in between, except for the one at which a ring may start. No two points share a node or a vertex.
 5. **Cover.** In front of one facet of each piece of the boundary, no tetrahedron covers the space.
 6. **Agreement.** The proved rules below say yes too. If they don't, the reason is `internal-disagreement`, which means a
    bug in the checker.
@@ -108,6 +111,8 @@ The proofs are about the source. `tools/rt build` compiles the same source witho
   report prints how far the mesh is from them and what was allowed, so a generous allowance is visible.
 - How far the boundary nodes and facets are from the true surfaces. The engine measures that, and the file doesn't hold
   the surfaces.
+- Whether a segment, a facet or a point has the number of the right CAD entity. Exchanged numbers would show as a wrong area for faces, and not
+  at all for edges and vertices.
 - Whether the elements are good for a solver. The report has quality figures, and they decide nothing.
 - Touching bodies that don't share nodes. They are refused for now, since the format can't state a tie yet.
 

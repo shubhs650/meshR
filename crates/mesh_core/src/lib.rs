@@ -10,5 +10,5 @@ mod shape;
 
 pub use adjacency::{Neighbours, Side};
 pub use frame::{Frame, OFF_GRID};
-pub use mesh::{Block, Entity, Facet, Group, Measure, Mesh, Region, Section};
+pub use mesh::{Block, Corner, Entity, Facet, Group, Measure, Mesh, Region, Section, Segment};
 pub use shape::{SHAPES, Shape};

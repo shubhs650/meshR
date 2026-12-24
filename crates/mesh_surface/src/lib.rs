@@ -4,7 +4,7 @@ mod flat;
 mod patch;
 mod start;
 
-pub use start::{LOOPS_CROSS, OPEN_FACE, TOO_LONG};
+pub use start::{CREASED, LOOPS_CROSS, OPEN_FACE, TOO_LONG};
 
 use arena::Id;
 use fault::{Fault, Reason, Subject};

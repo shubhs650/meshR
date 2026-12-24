@@ -7,11 +7,15 @@ mod shapes;
 mod skins;
 mod turned;
 
+use std::collections::HashMap;
+
 use arena::Id;
+use exact::Point;
 use geom_analytic::{Model, Place};
 use geom_api::vector::{cross, distance, dot, length, scale, sub};
 use geom_api::Geometry;
-use mesh_core::{Entity, Facet, Frame, Measure, Mesh, Neighbours, Region, Section, Shape, Side};
+use mesh_core::{Corner, Entity, Facet, Frame, Measure, Mesh, Neighbours, Region, Section, Segment, Shape, Side};
+use skin::Spot;
 
 pub use draft::{Draft, EDGES, Random};
 pub use flat::Flat;
@@ -104,10 +108,18 @@ fn add_facets(mesh: &mut Mesh, face: &dyn Fn([[f64; 3]; 3]) -> u32) {
     mesh.facets = facets;
 }
 
-/// Adds what the geometry says of volumes and areas, and what flat facets make of them.
+/// Adds what lies on edges and vertices, what the geometry says of volumes and areas, and what flat facets make of them.
 fn add_measures(mesh: &mut Mesh, model: &dyn Geometry) {
     let skin = skin_of(mesh, model);
-    mesh.measures = skin.measures(model, &skin.middles(model).unwrap(), false);
+    let numbers: HashMap<Point, u32> = mesh.nodes().iter().enumerate().map(|(node, &point)| (point, node as u32)).collect();
+    let number = |node: u32| numbers[&skin.nodes[node as usize]];
+    mesh.segments = skin.segments.iter().map(|segment| Segment { edge: segment.edge.number(), nodes: segment.nodes.map(number) }).collect();
+    let corner = |(node, spot): (usize, &Spot)| match spot {
+        Spot::Vertex(vertex) => Some(Corner { vertex: vertex.number(), node: number(node as u32) }),
+        _ => None,
+    };
+    mesh.corners = skin.spots.iter().enumerate().filter_map(corner).collect();
+    mesh.measures = skin.measures(model, &skin.middles(model).unwrap(), None);
 }
 
 /// The face whose surface lies closest to all three corners.

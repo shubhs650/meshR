@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Proved memory-safe. It has no contracts.
+rattle_library(
+    name = "virtual_topo",
+    deps = [
+        "//crates/arena",
+        "//crates/fault",
+        "//crates/geom_api",
+        "//crates/geom_model",
+        "//crates/geom_shape",
+        "@rattle//library/std",
+    ],
+)

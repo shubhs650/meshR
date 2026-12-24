@@ -5,7 +5,7 @@ use std::f64::consts::TAU;
 use arena::Id;
 use fault::{Fault, INTERNAL, NOT_SUPPORTED, Reason, Subject};
 use geom_api::vector::{cross, distance, dot, length, sub, unit};
-use geom_api::{Face, Geometry, Range};
+use geom_api::{Face, Geometry, Range, is_tip};
 use size_field::Sizes;
 use skin::{Skin, Spot};
 
@@ -18,6 +18,9 @@ pub const LOOPS_CROSS: Reason = Reason("loops-cross");
 pub const OPEN_FACE: Reason = Reason("open-face");
 /// A segment turns too far for the triangles beside it to look along the surface.
 pub const TOO_LONG: Reason = Reason("segments-too-long");
+
+/// The surface of a face bends without end somewhere, as where it folds back over itself, or has an edge inside.
+pub const CREASED: Reason = Reason("creased-surface");
 
 /// How long the larger side of the parameters is, in steps
 const EXTENT: f64 = (1u64 << 36) as f64;
@@ -144,8 +147,12 @@ pub(crate) fn first_triangles(
         if ends[0].pole.is_some() { low[1] = ends[0].v; }
         if ends[1].pole.is_some() { high[1] = ends[1].v; }
     }
-    if let [Some(u), _] = ranges.map(|range| range.period) { high[0] = low[0] + u; }
-    if let [_, Some(v)] = ranges.map(|range| range.period) { high[1] = low[1] + v; }
+    for k in 0..2 {
+        if let Some(period) = ranges[k].period {
+            low[k] += clear_of(loops.uv.iter().map(|uv| uv[k] - low[k]), period / COLUMNS as f64);
+            high[k] = low[k] + period;
+        }
+    }
 
     let extent = ((high[0] - low[0]) * stretch[0]).max((high[1] - low[1]) * stretch[1]);
     let mut chart = Chart { origin: low, scale: [0.0; 2], period: [None; 2] };
@@ -207,6 +214,11 @@ pub(crate) fn first_triangles(
         let mut node = node_at(geometry, face, loops.uv[k]);
         node.at = skin.position(loops.nodes[k]);
         node.number = Some(loops.nodes[k]);
+        if let Spot::Vertex(_) = skin.spots[loops.nodes[k] as usize] {
+            if is_tip(geometry, face, loops.uv[k], stretch.map(|stretch| 1e-7 * extent / stretch)) {
+                node.normal = None;
+            }
+        }
         nodes.push(node);
     }
 
@@ -229,7 +241,7 @@ pub(crate) fn first_triangles(
         return Err(Fault::new(OPEN_FACE, subject, String::from("what is inside of one loop is outside of another")));
     }
 
-    straighten(geometry, sizes, face, &chart, &mut flat, &mut nodes, &subject)?;
+    straighten(geometry, sizes, face, &chart, extent, &mut flat, &mut nodes, &subject)?;
     close(geometry, face, flat, nodes, ends, ranges, far, tips, skin, &subject)
 }
 
@@ -254,6 +266,19 @@ fn sides_of(flat: &Flat, segments: &[[u32; 2]]) -> Option<(Vec<u32>, Vec<u32>)> 
         }
     }
     if left.len() == segments.len() { Some((left, right)) } else { None }
+}
+
+/// Where to start a row of equal steps to stay as far as possible from all of these places. A torus has rows of helpers in both
+/// directions, and circles of its loops like to be where the angle is a round one.
+fn clear_of(places: impl Iterator<Item = f64>, step: f64) -> f64 {
+    let mut places: Vec<f64> = places.map(|place| place.rem_euclid(step)).collect();
+    places.sort_by(f64::total_cmp);
+    let Some(&first) = places.first() else { return 0.0 };
+    let ends = places[1..].iter().copied().chain([first + step]);
+    let (_, middle) = places.iter().zip(ends).map(|(a, b)| (b - a, (a + b) / 2.0)).fold((0.0, 0.0), |best, one| {
+        if one.0 > best.0 * (1.0 + 1e-9) { one } else { best }
+    });
+    middle.rem_euclid(step)
 }
 
 fn node_at(geometry: &dyn Geometry, face: Id<Face>, uv: [f64; 2]) -> Node {
@@ -298,8 +323,9 @@ fn along(nodes: &[Node], corners: [u32; 3]) -> f64 {
 
 /// Splits triangles until each looks along the surface. Those much larger than wanted have to do so more closely, since the
 /// front finds its way between triangles only if they hardly bend.
+#[allow(clippy::too_many_arguments)]
 fn straighten(
-    geometry: &dyn Geometry, sizes: &dyn Sizes, face: Id<Face>, chart: &Chart, flat: &mut Flat, nodes: &mut Vec<Node>,
+    geometry: &dyn Geometry, sizes: &dyn Sizes, face: Id<Face>, chart: &Chart, extent: f64, flat: &mut Flat, nodes: &mut Vec<Node>,
     subject: &Subject,
 ) -> Result<(), Fault> {
     let limit = 20_000 + 20 * nodes.len();
@@ -331,6 +357,11 @@ fn straighten(
         let (a, b) = (here.places[after(side)], here.places[before(side)]);
         let middle = [(a[0] + b[0]).div_euclid(2), (a[1] + b[1]).div_euclid(2)];
         let too_long = || {
+            let normals = here.nodes.map(|node| nodes[node as usize].normal.unwrap_or([0.0; 3]));
+            if span(side) < 1e-6 * extent && (0..3).any(|k| dot(normals[k], normals[after(k)]) < 0.99) {
+                let detail = String::from("the surface has a fold or a crease there, on which no triangle can lie");
+                return Fault::new(CREASED, subject.clone(), detail).at(nodes[here.nodes[after(side)] as usize].at);
+            }
             let detail = String::from("no triangle beside it looks along the surface, so its segments turn too far");
             Fault::new(TOO_LONG, subject.clone(), detail).at(nodes[here.nodes[after(side)] as usize].at)
         };

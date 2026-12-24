@@ -34,10 +34,50 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 15. **Second-order meshes are shown valid on their whole surface**, not only in each element. Elements that are each valid can still
     cross a neighbour's curved face in a thin wall, or a facet can fold over an edge.
 16. **The surface nodes of second-order meshes never move.** If an element would fold, only middle nodes inside give way, and else the
-    mesh is refused. A straight edge in place of a curved one would be a silent loss of accuracy.
+    mesh is refused. A straight edge in place of a curved one would be a silent loss of accuracy. Changed by 26.
 17. **A side may turn by at most 60 degrees**, and 30 is the default. Beyond that, neither differences nor curved elements are reliable.
 18. **The checker compares the solver's file with the native one.** The native file has what the check needs (bodies, measures, facets), and
     the Abaqus file has to hold exactly the same mesh. So both are covered, and the check exists once. This settles 7.
 19. **Input files have no materials.** Until a job file can state them, a file without them is honest: a solver stops, where invented
     values would give a result.
 20. **CalculiX and VTK are in the gate**, as programs that only tests start. They are the only judges of our tables of node orders.
+21. **Our own reader for STEP**, with no geometry kernel behind it. The mission calls the backend `solidcore`, and its table of fixed inputs
+    says "build from first principles". So `geom_source` is ours, and Gmsh's kernel is only a second opinion in tests.
+22. **The file's gaps stay as they are and are measured.** STEP edges often miss their surfaces a little. The nodes of an edge lie on its
+    curve, both faces share them, and `looseness` says how far off that may be. So no gap can open, and nothing is moved in silence.
+23. **Loops decide what a face is, not flags.** Files get orientation flags wrong more often than the order of points in a loop.
+24. **Volumes come from the exact boundary**, by integrals along the loops, never from a mesh. That makes the checker's comparison of
+    volumes independent of the mesher.
+25. **`smallest` yields where the mesh would be wrong.** Fillets smaller than that get one element across, so a user's limit makes a mesh
+    coarse and never invalid.
+26. **Middle nodes may leave the surface where nothing else gives a valid element**, up to a stated part of the side's length, and each is
+    listed. This replaces 16. Where two faces touch without an angle, no second-order element that follows both is valid, at any size, and
+    37 of 170 real parts have such a place or a fillet too small to follow. Refusing them all would help nobody, and saying so is no
+    silent loss. `give = 0` brings the strict rule back.
+27. **The checker's refusals lead the engine.** `checked` writes the file, lets `meshcheck` read it, and mends the places that it names. The
+    checker still knows nothing of the engine, and its last word stands.
+28. **Preparation changes a `geom_model`, not any `Geometry`.** The trait stays small and only answers questions. A backend that wants to be
+    repaired gives a `geom_model::Draft`.
+29. **Every step is a copy.** Undo keeps the models before each step instead of inverse operations, which are one more place for mistakes.
+    Models are small beside meshes.
+30. **Groups hold a step back.** A step that would lose a member of a group, or let a load act on more than it did, is refused for that
+    entity, and the others go on.
+31. **A hole is as large as what is behind it.** A nozzle's bore leads into the vessel, and filling "holes up to 400 mm" mustn't fill that
+    with steel. So the mean width counts, and not only the mouth.
+32. **A sliver goes only if the volume hardly changes**, since the surfaces stay where they are.
+33. **Volumes count the strips between surfaces and edges.** With them the faces of a loose model close, and its volume no longer depends on
+    where it is seen from. The error stated with a volume still contains all gaps.
+34. **The vessel parts come from Gmsh's CAD kernel**, by a script that writes STEP files outside of the repository. A second kernel's files
+    test the reader as well. Volumes by formulas judge, where Gmsh reads its own files wrongly.
+35. **Four of the first 20 vessel parts were held back** and first looked at in the gate, to see whether the engine was tuned to the rest.
+36. **The file holds CAD edges and vertices, and not only faces.** Loads and supports attach to them, and what isn't in the file nobody checks.
+    That made version 3 of the format.
+37. **A job file has one statement on a line**, in words a user would say. A format such as JSON has no comments and asks for quotes and
+    brackets around every number.
+38. **A selection that picks nothing is an error**, and so is a place with two entities that are nearly as close. A guess would put a load on the
+    wrong face without a word.
+39. **Groups are named before the steps** and are carried through them, since numbers change with each step and names don't.
+40. **`mesh` writes only what the checker accepted.** A refused mesh is told by its reasons and places, and no file is left behind that someone
+    might use anyway.
+41. **A reason has to be the cause.** A surface that folds over itself made the mesher give up with another reason somewhere near. `job` looks for
+    the fold when a mesh fails, and names it.

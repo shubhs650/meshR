@@ -3,8 +3,8 @@
 use fault::{Fault, Reason, Subject};
 use geom_api::Geometry;
 use geom_api::vector::{Vector, add, between, cross, dot, scale, sub};
-use mesh_core::{Entity, Facet, Mesh, Region, Section, Shape};
-use skin::Skin;
+use mesh_core::{Corner, Entity, Facet, Mesh, Region, Section, Segment, Shape};
+use skin::{Skin, Spot};
 
 use crate::recover::Recovery;
 use crate::tets::Tets;
@@ -72,7 +72,15 @@ impl Volume {
                 return Err(Fault::new(SKIN_FOLDS, Subject::Face(triangle.face.number()), detail).at(middle));
             }
         }
-        mesh.measures = self.skin.measures(geometry, &self.skin.middles(geometry)?, false);
+        for segment in &self.skin.segments {
+            mesh.segments.push(Segment { edge: segment.edge.number(), nodes: segment.nodes.map(|node| numbers[node as usize]) });
+        }
+        for (node, spot) in self.skin.spots.iter().enumerate() {
+            if let Spot::Vertex(vertex) = spot {
+                mesh.corners.push(Corner { vertex: vertex.number(), node: numbers[node] });
+            }
+        }
+        mesh.measures = self.skin.measures(geometry, &self.skin.middles(geometry)?, None);
         Ok(mesh)
     }
 }

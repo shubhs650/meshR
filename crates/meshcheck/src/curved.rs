@@ -200,7 +200,8 @@ pub(crate) fn check_boundary(file: &File, middles: &Middles) -> Result<(), Refus
     let mut search = Search::default();
     for (number, facet) in facets.iter().enumerate() {
         if !search.is_one_to_one(facet) {
-            found.add("facets-not-shown-apart", place(number), || format!("the facet of nodes {:?} may cross itself", outside[number]));
+            let detail = || format!("the facet of nodes {:?} may cross itself", outside[number]);
+            found.add_facets("facets-not-shown-apart", place(number), &[outside[number]], detail);
         }
     }
     let boxes: Vec<Bounds> = facets.iter().map(|facet| Bounds::of_steps(facet.points.iter().flatten())).collect();
@@ -208,7 +209,7 @@ pub(crate) fn check_boundary(file: &File, middles: &Middles) -> Result<(), Refus
         let (one, other) = (one as usize, other as usize);
         if !search.are_apart([&facets[one], &facets[other]], [outside[one], outside[other]]) {
             let detail = || format!("the facets of nodes {:?} and {:?} may meet where they share nothing", outside[one], outside[other]);
-            found.add("facets-not-shown-apart", place(one), detail);
+            found.add_facets("facets-not-shown-apart", place(one), &[outside[one], outside[other]], detail);
         }
     });
     found.finish()

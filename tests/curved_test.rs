@@ -216,6 +216,41 @@ fn random_pairs(random: &mut Random) -> [[usize; 4]; 3] {
     counts
 }
 
+/// Two triangles at a common side, one or both of them needles, whose sides bend by a small part of their height. They have to be shown
+/// apart if they don't lie on each other.
+fn needles(random: &mut Random) -> usize {
+    let pieces = pieces(4);
+    let long = 1e7;
+    let mut thin = 0;
+    for round in 0..4000 {
+        let mut part = || random.below(1 << 20) as f64 / (1 << 20) as f64;
+        let heights = [10f64.powf(-3.5 * part()), if round % 2 == 0 { 10f64.powf(-3.5 * part()) } else { 1.0 }];
+        let turn = part() * 6.0;
+        let apart = turn + 0.6 + 5.0 * part();
+        let corner = |k: usize, along: f64| {
+            let (s, c) = [turn, apart][k].sin_cos();
+            [along, heights[k] * c, heights[k] * s].map(|at| (long * at) as i64)
+        };
+        let (v, w) = ([0; 3], [long as i64, 0, 0]);
+        let mut sides = [0, 1].map(|k| CurvedTriangle { nodes: [0, 1, 2 + k as u32], corners: [v, w, corner(k, 1.4 * part() - 0.2)], middles: [v; 3] });
+        let least = heights[0].min(heights[1]);
+        for t in &mut sides {
+            for k in 0..3 {
+                let (a, b) = (t.corners[k], t.corners[(k + 1) % 3]);
+                t.middles[k] = [0, 1, 2].map(|x| (a[x] + b[x]) / 2 + (0.04 * least * long * (2.0 * part() - 1.0)) as i64);
+            }
+        }
+        let [p, mut q] = sides;
+        q.middles[0] = p.middles[0];
+        // Neighbours have their common side in the other order.
+        let q = CurvedTriangle { nodes: [1, 0, 3], corners: [w, v, q.corners[2]], middles: [q.middles[0], q.middles[2], q.middles[1]] };
+        assert!(!cross_somewhere(&p, &q, &pieces), "{:?} {:?}", p, q);
+        assert!(shown_apart(&p, &q), "not shown apart: {:?} {:?}", p, q);
+        thin += usize::from(least < 0.01);
+    }
+    thin
+}
+
 // Elements
 
 fn reason(text: &str) -> &'static str {
@@ -469,5 +504,6 @@ fn main() {
     let (elements, refused) = random_elements(&mut random);
     println!("  random elements: {:?}, and {} of those not shown valid look good at 286 points", elements, refused);
     println!("  pairs sharing 0, 1 and 2 corners, [shown apart, crossing, crossing on the way or folded, not shown]: {:?}", random_pairs(&mut random));
-    println!("curved: ok, {} good meshes pass, {} kinds of broken ones are refused for the right reason", good, kinds);
+    let thin = needles(&mut random);
+    println!("curved: ok, {} good meshes pass, {} kinds of broken ones are refused for the right reason, {} needles are apart", good, kinds, thin);
 }

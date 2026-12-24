@@ -6,8 +6,9 @@
 |---|---|---|
 | `exact` | functionally proved | Each test returns the sign of the integer expression in `specs/Tests.antt`, for all points on the grid, always ends, and never overflows. The filter never changes an answer. With distinct ranks, `in_sphere_moved` isn't 0 unless a, b, c, d are flat. |
 | `tet_rules` | functionally proved | `all_positive` says yes exactly if every element has four nodes in the list and positive volume. If `fit_together` says yes, no two element faces are the same oriented triangle, each one has its reverse in another element or is an outer facet, and each outer facet is listed once and has an element behind it and none in front (`specs/Mesh.antt`). |
-| `fault`, `arena`, `geom_api`, `geom_analytic`, `size_field`, `mesh_core`, `skin`, `mesh_line`, `mesh_surface`, `survey`, `mesh_tet`, `optimise`, `high_order`, `fit`, `pipeline`, `io`, `meshcheck` | memory-safe | No access out of bounds, no use of freed memory. Nothing about results. |
-| `samples`, programs and tests | unproved | Only tests use them. |
+| `fault`, `arena`, `step_file`, `geom_api`, `geom_shape`, `geom_analytic`, `geom_model`, `geom_source`, `virtual_topo`, `prep`, `size_field`, `mesh_core`, `skin`, `mesh_line`, `mesh_surface`, `survey`, `mesh_tet`, `optimise`, `high_order`, `fit`, `pipeline`, `io`, `meshcheck`, `checked`, `job` | memory-safe | No access out of bounds, no use of freed memory. Nothing about results. |
+| `step_samples` | memory-safe | Only tests use it. |
+| `samples`, `model_samples`, programs and tests | unproved | Only tests use the crates. |
 
 A label says what `tools/rt prove` establishes about the source. `tools/rt build` compiles the same source without checking
 the proofs, and trusts that they were checked.
@@ -15,8 +16,8 @@ the proofs, and trusts that they were checked.
 ## Not proved
 
 - **The step from the checker's rules to "no two elements overlap".** `docs/algorithms/tet-check.md` argues it on paper.
-- **Parsing, body tags, interfaces, crossing triangles, the cover test and measures** in `meshcheck`. Tests cover them:
-  57 kinds of damage, 6,000 random meshes and 155,000 pairs of triangles against a second method, and 18 planted bugs.
+- **Parsing, body tags, interfaces, segments and points, crossing triangles, the cover test and measures** in `meshcheck`. Tests cover them:
+  83 kinds of damage, 6,000 random meshes and 155,000 pairs of triangles against a second method, and 18 planted bugs.
 - **Curved elements.** `docs/algorithms/curved-tets.md` argues on paper that its four steps exclude overlaps. Tests compare each step with
   dense sampling, on 6,000 random elements and 9,000 random pairs of facets, and 11 kinds of damage.
 - **`fit_together` saying no.** A wrong no would show up as `internal-disagreement`, which refuses a good mesh and never

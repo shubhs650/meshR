@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use exact::{LIMIT, Point};
 use fault::{Fault, INTERNAL, NOT_SUPPORTED, Reason, Subject};
 use geom_api::Geometry;
-use geom_api::vector::{Vector, add, scale};
+use geom_api::vector::{Vector, add, between, distance, scale};
 use mesh_core::{Mesh, Shape};
 use mesh_tet::Volume;
 
@@ -24,18 +24,35 @@ pub(crate) const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3
 /// Elements whose bound is below this part of their straight volume are worked on.
 const GOAL: f64 = 0.4;
 
+/// Where moves inside leave an element's bound below this part of its straight volume, middle nodes on the skin give way.
+const LEAST: f64 = 0.1;
+
+/// How much of the way from the straight side to the true surface a middle node keeps each time that it gives way
+const KEPT: [f64; 4] = [1.0, 0.5, 0.25, 0.0];
+
+/// A middle node on the skin that isn't on the true curve or surface
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Given {
+    pub node: u32,
+    pub distance: f64,
+    pub at: Vector,
+}
+
 /// What was done
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Outcome {
     /// Moves of middle nodes inside
     pub moves: usize,
+    /// The middle nodes on the skin that gave way
+    pub given: Vec<Given>,
     /// The least bound of an element's determinant, as a part of six times its straight volume
     pub evenness: f64,
 }
 
-/// The mesh of the volume with curved elements. All middle nodes on the skin are on the true curve or surface, and stay there.
-/// Each element was found to be positive all over, by exact numbers.
-pub fn second_order(geometry: &dyn Geometry, volume: &Volume) -> Result<(Mesh, Outcome), Fault> {
+/// The mesh of the volume with curved elements. Middle nodes on the skin are on the true curve or surface. Where an element would fold,
+/// they give way towards the straight side, by up to `give` times its length, and the outcome lists them. So do those of the sides in
+/// `asked`, one step for each time that a side is there. Each element was found to be positive all over, by exact numbers.
+pub fn second_order(geometry: &dyn Geometry, volume: &Volume, give: f64, asked: &[[u32; 2]]) -> Result<(Mesh, Outcome), Fault> {
     let middles = volume.skin.middles(geometry)?;
     let straight = volume.into_mesh(geometry)?;
     let on_skin = volume.skin.nodes.len();
@@ -56,13 +73,16 @@ pub fn second_order(geometry: &dyn Geometry, volume: &Volume) -> Result<(Mesh, O
     mesh.regions = straight.regions.clone();
     mesh.sections = straight.sections.clone();
     mesh.facets = straight.facets.clone();
+    mesh.segments = straight.segments.clone();
+    mesh.corners = straight.corners.clone();
     mesh.groups = straight.groups.clone();
-    mesh.measures = volume.skin.measures(geometry, &middles, true);
 
     let block = &straight.blocks()[0];
     let mut known: HashMap<[u32; 2], u32> = HashMap::with_capacity(block.len() * 5 / 4);
     // Whether each middle node may move, which those inside may
     let mut free = Vec::new();
+    // The corners at the ends of its side
+    let mut ends: Vec<[u32; 2]> = Vec::new();
     let first_middle = mesh.nodes().len();
     let mut elements = Vec::with_capacity(block.len());
     for number in 0..block.len() {
@@ -80,6 +100,7 @@ pub fn second_order(geometry: &dyn Geometry, volume: &Volume) -> Result<(Mesh, O
                         None => half(straight.nodes()[a as usize], straight.nodes()[b as usize]),
                     });
                     free.push(place.is_none());
+                    ends.push([a, b]);
                     known.insert([a, b], node);
                     node
                 }
@@ -88,8 +109,86 @@ pub fn second_order(geometry: &dyn Geometry, volume: &Volume) -> Result<(Mesh, O
         elements.push(nodes);
     }
 
-    let moves = relax::relax(&mut mesh, &elements, first_middle, &free);
-    let mut outcome = Outcome { moves, evenness: f64::INFINITY };
+    let step = mesh.frame.step();
+    // How often each middle node gave way
+    let mut times = vec![0usize; free.len()];
+    // Where the middle node of a side goes the next time, if that is allowed and makes any difference
+    let next_place = |k: usize, times: usize| -> Option<Vector> {
+        let [a, b] = ends[k];
+        let truth = middles.find(a, b)?;
+        let (from, to) = (volume.skin.position(a), volume.skin.position(b));
+        let straight = between(from, to, 0.5);
+        let place = between(straight, truth, *KEPT.get(times + 1)?);
+        let is_bent = distance(straight, truth) > 2.0 * step;
+        (is_bent && distance(place, truth) <= give * distance(from, to)).then_some(place)
+    };
+    for &[a, b] in asked {
+        let Some(&node) = known.get(&[a.min(b), a.max(b)]) else { continue };
+        let k = node as usize - first_middle;
+        if let Some(place) = next_place(k, times[k]) {
+            times[k] += 1;
+            let place = mesh.frame.snap(place)?;
+            mesh.set_node(node, place);
+        }
+    }
+    let mut moves = relax::relax(&mut mesh, &elements, first_middle, &free);
+    loop {
+        let mut chosen: Vec<usize> = Vec::new();
+        // Middle nodes inside, of elements that are bad because of what others around them need
+        let mut pulled: Vec<u32> = Vec::new();
+        for nodes in &elements {
+            let places = nodes.map(|node| steps(mesh.nodes()[node as usize]));
+            if evenness(&places) >= LEAST {
+                continue;
+            }
+            // The side on the skin that helps most if it gives way
+            let gain = |place: usize| {
+                let k = nodes[place] as usize - first_middle;
+                let mut moved = places;
+                moved[place] = steps(mesh.frame.snap(next_place(k, times[k])?).ok()?);
+                Some((evenness(&moved), k))
+            };
+            match (4..10).filter_map(gain).max_by(|a, b| a.0.total_cmp(&b.0)) {
+                Some((_, k)) => chosen.push(k),
+                None => pulled.extend(nodes[4..].iter().filter(|&&node| free[node as usize - first_middle])),
+            }
+        }
+        if !pulled.is_empty() {
+            pulled.sort_unstable();
+            pulled.dedup();
+            for nodes in elements.iter().filter(|nodes| nodes[4..].iter().any(|node| pulled.binary_search(node).is_ok())) {
+                let sides = nodes[4..].iter().map(|&node| node as usize - first_middle);
+                chosen.extend(sides.filter(|&k| next_place(k, times[k]).is_some()));
+            }
+        }
+        chosen.sort_unstable();
+        chosen.dedup();
+        if chosen.is_empty() {
+            break;
+        }
+        for k in chosen {
+            let place = next_place(k, times[k]).expect("it was looked at before");
+            times[k] += 1;
+            let place = mesh.frame.snap(place)?;
+            mesh.set_node((first_middle + k) as u32, place);
+        }
+        // Back to where they start from
+        for &node in &pulled {
+            let [a, b] = ends[node as usize - first_middle].map(|end| straight.nodes()[end as usize]);
+            mesh.set_node(node, half(a, b));
+        }
+        moves += relax::relax(&mut mesh, &elements, first_middle, &free);
+    }
+    let mut used = middles.clone();
+    let mut given = Vec::new();
+    for (k, _) in times.iter().enumerate().filter(|(_, times)| **times > 0) {
+        let (node, [a, b]) = ((first_middle + k) as u32, ends[k]);
+        let at = mesh.position(node);
+        used.set(a, b, at);
+        given.push(Given { node, distance: distance(at, middles.get(a, b)), at });
+    }
+    mesh.measures = volume.skin.measures(geometry, &middles, Some(&used));
+    let mut outcome = Outcome { moves, given, evenness: f64::INFINITY };
     for (number, nodes) in elements.iter().enumerate() {
         let points = nodes.map(|node| mesh.nodes()[node as usize]);
         if !is_surely_positive(&points) {

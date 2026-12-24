@@ -2,3 +2,4 @@
 /build/
 /user.bazelrc
 MODULE.bazel.lock
+__pycache__/
