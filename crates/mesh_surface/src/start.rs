@@ -5,7 +5,7 @@ use std::f64::consts::TAU;
 use arena::Id;
 use fault::{Fault, INTERNAL, NOT_SUPPORTED, Reason, Subject};
 use geom_api::vector::{cross, distance, dot, length, sub, unit};
-use geom_api::{Face, Geometry, Range};
+use geom_api::{Face, Geometry, Range, is_tip};
 use size_field::Sizes;
 use skin::{Skin, Spot};
 
@@ -215,7 +215,7 @@ pub(crate) fn first_triangles(
         node.at = skin.position(loops.nodes[k]);
         node.number = Some(loops.nodes[k]);
         if let Spot::Vertex(_) = skin.spots[loops.nodes[k] as usize] {
-            if is_tip(geometry, face, loops.uv[k], stretch, extent) {
+            if is_tip(geometry, face, loops.uv[k], stretch.map(|stretch| 1e-7 * extent / stretch)) {
                 node.normal = None;
             }
         }
@@ -279,14 +279,6 @@ fn clear_of(places: impl Iterator<Item = f64>, step: f64) -> f64 {
         if one.0 > best.0 * (1.0 + 1e-9) { one } else { best }
     });
     middle.rem_euclid(step)
-}
-
-/// Whether the surface has no normal at a point, since those around it look in different directions. That is so at a cone's tip.
-fn is_tip(geometry: &dyn Geometry, face: Id<Face>, uv: [f64; 2], stretch: [f64; 2], extent: f64) -> bool {
-    let normals = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]].map(|way: [f64; 2]| {
-        geometry.on_face(face, [0, 1].map(|k| uv[k] + way[k] * 1e-7 * extent / stretch[k])).normal
-    });
-    (0..4).any(|k| dot(normals[k], normals[(k + 1) % 4]) < 0.99)
 }
 
 fn node_at(geometry: &dyn Geometry, face: Id<Face>, uv: [f64; 2]) -> Node {

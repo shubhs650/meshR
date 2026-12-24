@@ -29,6 +29,9 @@ pub const LOOPS_REVERSED: Reason = Reason("loops-reversed");
 /// A note: an edge's flags contradict its vertices, which counted.
 pub const SENSE_IGNORED: Reason = Reason("sense-ignored");
 
+/// A vertex moves to a tip that is no further away than this part of the shortest edge.
+const SETTLED: f64 = 1e-4;
+
 /// Edges, vertices and faces of one body, while they can still go away
 struct Draft {
     vertices: Vec<(u64, Vector)>,
@@ -350,6 +353,7 @@ impl<'a> Builder<'a> {
             // A pole where the surface is smooth is a place like others.
             let DraftFace { surface, inner, .. } = &mut draft.faces[number];
             inner.retain(|&vertex| is_tip(surface, draft.vertices[vertex].1));
+            self.settle_tip(number, &mut draft);
         }
 
         // Which edges are left, and which vertices they and the faces need
@@ -433,6 +437,26 @@ impl<'a> Builder<'a> {
         let body = model.topology.bodies.push(Body { name, kind, shells, edges: Vec::new() });
         model.volumes.push(crate::model::volume(&model.topology, &model.faces, body));
         Ok(())
+    }
+
+    /// Puts a vertex close to the tip of an unrolled cone on it. A cone bends without end towards its tip, so a node beside it would
+    /// need tiny triangles. The edges' gaps grow by as much, and with them the uncertainty of areas and volumes.
+    fn settle_tip(&self, number: usize, draft: &mut Draft) {
+        let Surface::Fan(fan) = &draft.faces[number].surface else { return };
+        let tip = fan.tip();
+        let edges: Vec<usize> = draft.faces[number].loops.iter().flatten().map(|step| step.0).collect();
+        let shortest = edges.iter().map(|&edge| length_of(&draft.edges[edge].path).value).fold(f64::INFINITY, f64::min);
+        for edge in edges {
+            for end in draft.edges[edge].ends {
+                let away = distance(draft.vertices[end].1, tip);
+                if away > 0.0 && away <= SETTLED * shortest {
+                    draft.vertices[end].1 = tip;
+                    for edge in draft.edges.iter_mut().filter(|edge| edge.ends.contains(&end)) {
+                        edge.off += away;
+                    }
+                }
+            }
+        }
     }
 
     /// An edge of a solid is between two faces that see it in opposite directions.
@@ -525,17 +549,18 @@ impl<'a> Builder<'a> {
             Fault::new(reason, Subject::Line(face.line), format!("#{}: {}", face.id, detail))
         };
         let surface = &face.surface;
-        let trace = trace(surface, &model.edges, loops);
+        let mut trace = trace(surface, &model.edges, loops);
         let points = loops.iter().flatten().flat_map(|&(edge, _)| {
             let path = &model.edges[edge].path;
             path.parameters().into_iter().map(|t| path.at(t).point)
         });
         let box_of_loops = around(points);
-        let mut size = diagonal(box_of_loops);
-        if !self.is_near(trace.off, size) {
-            let detail = format!("an edge is {:.3e} away from the face's surface, and the face's size is {:.3e}", trace.off, size);
-            return Err(fault(EDGE_OFF_SURFACE, detail).at(trace.off_at));
-        }
+        let size_of_loops = diagonal(box_of_loops);
+        let check = |off: f64, at: Vector| {
+            let detail = format!("an edge is {:.3e} away from the face's surface, and the face's size is {:.3e}", off, size_of_loops);
+            if self.is_near(off, size_of_loops) { Ok(()) } else { Err(fault(EDGE_OFF_SURFACE, detail).at(at)) }
+        };
+        check(trace.off, trace.off_at)?;
         let own = surface.range();
         let extent = trace.extent();
         // Tips at the ends of v that the face holds
@@ -565,6 +590,7 @@ impl<'a> Builder<'a> {
         if !range.iter().all(|range| range.low.is_finite() && range.high > range.low) {
             return Err(fault(OPEN_FACE, String::from("nothing bounds the face")));
         }
+        let mut size = size_of_loops;
         if loops.is_empty() {
             size = diagonal(around((0..64).map(|k| {
                 let at = |k: usize, of: Range| of.low + (of.high - of.low) * k as f64 / 8.0;
@@ -578,6 +604,9 @@ impl<'a> Builder<'a> {
                 Trouble::Reversed => fault(LOOPS_REVERSED, String::from("its loops have it on their right")).at(at),
             }
         })?;
+        // The integrals look at more places than the trace did.
+        (trace.off, trace.off_at) = measured.off;
+        check(trace.off, trace.off_at)?;
         let [mut area, mut share] = measured.sums;
         // Strips between the edges and the surface
         if !loops.is_empty() {

@@ -117,3 +117,12 @@ pub trait Geometry {
 
     fn length(&self, edge: Id<Edge>) -> Extent;
 }
+
+/// Whether a surface has no normal at a point, since those around it look in different directions. That is so at a cone's tip.
+/// `by` are small steps of the parameters.
+pub fn is_tip(geometry: &dyn Geometry, face: Id<Face>, uv: [f64; 2], by: [f64; 2]) -> bool {
+    let normals = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]].map(|way: [f64; 2]| {
+        geometry.on_face(face, [uv[0] + way[0] * by[0], uv[1] + way[1] * by[1]]).normal
+    });
+    (0..4).any(|k| dot(normals[k], normals[(k + 1) % 4]) < 0.99)
+}

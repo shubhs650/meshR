@@ -15,7 +15,7 @@ const AHEAD: f64 = 0.707_106_781_186_547_5;
 /// How often a segment is halved at most to follow a gap
 const DEEP: u32 = 3;
 
-struct Rough<'a>(&'a Rules);
+struct Rough<'a>(&'a Rules<'a>);
 
 impl Sizes for Rough<'_> {
     fn at(&self, _: Vector) -> f64 {

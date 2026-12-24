@@ -5,10 +5,12 @@ mod gaps;
 mod rays;
 mod walls;
 
+use std::f64::consts::TAU;
+
 use arena::Id;
 use fault::{Fault, Reason, Subject};
 use geom_api::vector::{Vector, between, cross, distance, dot, length};
-use geom_api::{CurvePoint, Edge, Face, Geometry, SurfacePoint, Vertex};
+use geom_api::{CurvePoint, Edge, Face, Geometry, SurfacePoint, Vertex, is_tip};
 use mesh_core::Frame;
 use size_field::{Field, Sizes, Source, Uniform};
 use skin::Skin;
@@ -74,9 +76,9 @@ pub struct Thinnest {
 }
 
 /// The wanted sizes everywhere
-pub struct Survey {
+pub struct Survey<'a> {
     field: Field,
-    rules: Rules,
+    rules: Rules<'a>,
     /// About how many tetrahedra this takes
     pub estimate: f64,
     pub thinnest: Option<Thinnest>,
@@ -84,7 +86,8 @@ pub struct Survey {
 
 /// The rules that need no samples
 #[derive(Clone)]
-struct Rules {
+struct Rules<'a> {
+    geometry: &'a dyn Geometry,
     size: f64,
     smallest: f64,
     /// In radians
@@ -94,12 +97,17 @@ struct Rules {
     edges: Vec<Option<f64>>,
     /// Where the rule for curvature stops, because the face has a tip
     floors: Vec<f64>,
+    /// A size that is small for each face, below which bends are looked at more closely
+    small: Vec<f64>,
 }
 
 /// The most that a curve or a surface may turn along an edge, in radians: 60 degrees
 const MOST_TURN: f64 = 1.047_197_551_196_597_6;
 
-impl Rules {
+/// A size below this part of a face's own is a small one.
+const SMALL: f64 = 0.01;
+
+impl Rules<'_> {
     fn on_bend(&self, bend: f64) -> f64 {
         (self.turn / bend).max(self.smallest.min(MOST_TURN / bend))
     }
@@ -109,12 +117,44 @@ impl Rules {
     }
 
     fn on_face(&self, face: Id<Face>, at: &SurfacePoint) -> f64 {
-        let own = self.faces[face.index()];
-        own.unwrap_or_else(|| self.on_bend(bend_of_surface(at)).max(self.floors[face.index()])).min(self.size)
+        let by_bend = || {
+            let size = self.on_bend(bend_of_surface(at)).max(self.floors[face.index()]);
+            let small = self.small[face.index()].min(self.size);
+            if size < small { self.steady(face, at, size, small) } else { size }
+        };
+        self.faces[face.index()].unwrap_or_else(by_bend).min(self.size)
+    }
+
+    /// Patches of B-splines may bend without end towards a corner, over ever shorter ways, and hardly turn. So this finds the largest of
+    /// some sizes up to `most` over which the surface turns no more than it may, if that is above `least`.
+    fn steady(&self, face: Id<Face>, at: &SurfacePoint, least: f64, most: f64) -> f64 {
+        let (e, f, g) = (dot(at.du, at.du), dot(at.du, at.dv), dot(at.dv, at.dv));
+        let area = (e * g - f * f).sqrt();
+        if !(area > 0.0) {
+            return least;
+        }
+        let uv = self.geometry.project_to_face(face, at.point).uv;
+        let ranges = self.geometry.face_range(face);
+        let mut size = most;
+        while size > 2.0 * least {
+            // A step along u, and one across it
+            let is_steady = (0..8).all(|k| {
+                let (s, c) = (TAU * k as f64 / 8.0).sin_cos();
+                let across = size * s * e.sqrt() / area;
+                let to = [uv[0] + (size * c - across * f / e.sqrt()) / e.sqrt(), uv[1] + across];
+                let to = [0, 1].map(|k| if ranges[k].period.is_some() { to[k] } else { to[k].max(ranges[k].low).min(ranges[k].high) });
+                dot(self.geometry.on_face(face, to).normal, at.normal) > self.turn.cos()
+            });
+            if is_steady {
+                return size;
+            }
+            size /= 2.0;
+        }
+        least
     }
 }
 
-impl Sizes for Survey {
+impl Sizes for Survey<'_> {
     fn at(&self, point: Vector) -> f64 {
         self.field.at(point)
     }
@@ -148,16 +188,18 @@ fn chord(room: f64, bend: f64) -> f64 {
 const ROUGH: f64 = 20.0;
 
 /// Looks at the whole model.
-pub fn survey(geometry: &dyn Geometry, wishes: &Wishes) -> Result<Survey, Fault> {
+pub fn survey<'a>(geometry: &'a dyn Geometry, wishes: &Wishes) -> Result<Survey<'a>, Fault> {
     wishes.check()?;
     let topology = geometry.topology();
     let mut rules = Rules {
+        geometry,
         size: wishes.size,
         smallest: wishes.smallest,
         turn: wishes.turn.to_radians(),
         faces: vec![None; topology.faces.len()],
         edges: vec![None; topology.edges.len()],
         floors: vec![0.0; topology.faces.len()],
+        small: topology.faces.ids().map(|face| SMALL * geometry.area(face).value.sqrt()).collect(),
     };
     for &(face, size) in &wishes.faces {
         rules.faces[face.index()] = Some(size);
@@ -167,8 +209,8 @@ pub fn survey(geometry: &dyn Geometry, wishes: &Wishes) -> Result<Survey, Fault>
     }
     for face in topology.faces.ids() {
         let has_no_normal = |vertex: Id<Vertex>| {
-            let on = geometry.on_face(face, geometry.project_to_face(face, topology.vertices[vertex].point).uv);
-            dot(on.normal, on.normal) < 0.5
+            let uv = geometry.project_to_face(face, topology.vertices[vertex].point).uv;
+            is_tip(geometry, face, uv, geometry.face_range(face).map(|range| 1e-7 * (range.high - range.low)))
         };
         let mut ends = topology.faces[face].loops.iter().flat_map(|ring| &ring.edges).filter_map(|step| topology.edges[step.edge].ends);
         if !topology.faces[face].points.is_empty() || ends.any(|ends| has_no_normal(ends[0])) {
@@ -212,7 +254,7 @@ pub fn survey(geometry: &dyn Geometry, wishes: &Wishes) -> Result<Survey, Fault>
     Ok(survey)
 }
 
-/// A quarter of the largest size that curvature asks for on a face
+/// A fifth of the largest size that curvature asks for on a face. Of the parts tried, this gives curved elements the most room.
 fn floor_at_tip(geometry: &dyn Geometry, face: Id<Face>, rules: &Rules) -> f64 {
     let ranges = geometry.face_range(face);
     let mut largest = 0.0f64;
@@ -225,5 +267,5 @@ fn floor_at_tip(geometry: &dyn Geometry, face: Id<Face>, rules: &Rules) -> f64 {
             }
         }
     }
-    0.25 * largest.min(rules.size)
+    0.2 * largest.min(rules.size)
 }

@@ -143,12 +143,12 @@ fn wrong_side() {
 }
 
 /// One digit changed anywhere outside of comments has to be noticed, and no change may stop the program.
-fn random_changes() -> [usize; 2] {
+fn random_changes() -> [usize; 3] {
     let mesh = made("cylinder", Place::HOME, 1.5, Order::Second);
     let (native, input) = (io::native(&mesh), io::abaqus(&mesh).unwrap());
     let file = input.as_bytes();
     let mut random = Random(5);
-    let (mut digits, mut others) = (0, 0);
+    let (mut digits, mut same, mut others) = (0, 0, 0);
     for round in 0..3000 {
         let place = random.below(file.len());
         let mut text = file.to_vec();
@@ -156,10 +156,15 @@ fn random_changes() -> [usize; 2] {
         let is_comment = input[start..].starts_with("**") || input[start..].starts_with("meshR");
         if round % 2 == 0 && file[place].is_ascii_digit() && !is_comment {
             text[place] = b'0' + (file[place] - b'0' + 1 + random.below(9) as u8) % 10;
-            // A coordinate's last digits are below what the grid can hold.
-            let in_line = &input[start..place];
-            let is_coordinate = input[start..].lines().next().unwrap().contains('.');
-            if is_coordinate && in_line.contains(',') && in_line.rsplit(',').next().unwrap().len() > 11 {
+            // Digits of a coordinate that change it by less than the grid's steps say the same.
+            let line = |text: &[u8]| String::from_utf8_lossy(&text[start..]).lines().next().unwrap().to_string();
+            let (before, after) = (line(file), line(&text));
+            let numbers = |line: &str| line.split(',').map(|part| part.trim().parse::<f64>().unwrap_or(f64::NAN)).collect::<Vec<f64>>();
+            let (before, after) = (numbers(&before), numbers(&after));
+            let is_node = input[start..].lines().next().unwrap().contains('.');
+            if is_node && before[0] == after[0] && before.iter().zip(&after).all(|(a, b)| (a - b).abs() <= 0.25 * mesh.frame.step()) {
+                assert!(check_with_abaqus(native.as_bytes(), &text).is_ok());
+                same += 1;
                 continue;
             }
             digits += 1;
@@ -175,7 +180,7 @@ fn random_changes() -> [usize; 2] {
             others += 1;
         }
     }
-    [digits, others]
+    [digits, same, others]
 }
 
 /// Numbers that need more characters than a solver reads
@@ -252,12 +257,12 @@ fn main() {
     elements += same("two blocks", &samples::two_blocks(3));
     let kinds = damage();
     wrong_side();
-    let [digits, others] = random_changes();
+    let [digits, finer, others] = random_changes();
     long_numbers();
     each_shape();
     refusals();
     println!(
-        "writers: ok, {} meshes with {} elements read back the same, {} kinds of damage refused, {} changed digits noticed, {} other changes survived",
-        meshes + 1, elements, kinds + 1, digits, others
+        "writers: ok, {} meshes with {} elements read back the same, {} kinds of damage refused, {} changed digits noticed and {} finer than the grid, {} other changes survived",
+        meshes + 1, elements, kinds + 1, digits, finer, others
     );
 }

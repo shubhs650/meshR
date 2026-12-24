@@ -76,6 +76,8 @@ pub(crate) enum Density {
 
 pub(crate) struct Enclosed {
     pub sums: [Extent; 2],
+    /// How far the edges are from the surface at the most, and where
+    pub off: (f64, Vector),
     /// How often the whole surface was added
     pub times: f64,
 }
@@ -207,7 +209,8 @@ pub(crate) fn enclosed(
         }
         Density::View(_) => [VIEW / 100.0, 1.0],
     };
-    let close = 2.0 * trace.off + 1e-9 * size;
+    let close = 4.0 * trace.off + 1e-6 * size;
+    let mut off = (trace.off, trace.off_at);
     // Minus the integral of F du along the loops, or the integral of F dv if F goes along u
     let sign = if along == 1 { -1.0 } else { 1.0 };
     for stretch in trace.loops.iter().flatten() {
@@ -219,7 +222,11 @@ pub(crate) fn enclosed(
                 Some(path) => {
                     let on = path.at(t);
                     let beside = near(t);
-                    let at = surface.project_near(on.point, beside, close).uv;
+                    let near = surface.project_near(on.point, beside, close);
+                    if near.distance > off.0 {
+                        off = (near.distance, on.point);
+                    }
+                    let at = near.uv;
                     let uv = [0, 1].map(|k| unwrapped(at[k], beside[k], ranges[k]));
                     (speed(&surface.at(at), on.first)[1 - along], uv)
                 }
@@ -266,7 +273,7 @@ pub(crate) fn enclosed(
         return Err(if trace.loops.is_empty() { Trouble::Open } else { Trouble::Reversed });
     }
     let rounding = [sum[0].abs(), sum[1].abs() + sum[0].abs() * size];
-    Ok(Enclosed { sums: [0, 1].map(|k| Extent { value: sum[k], error: error[k] + 1e-13 * rounding[k] }), times: added })
+    Ok(Enclosed { off, sums: [0, 1].map(|k| Extent { value: sum[k], error: error[k] + 1e-13 * rounding[k] }), times: added })
 }
 
 /// The point between two samples at a parameter
