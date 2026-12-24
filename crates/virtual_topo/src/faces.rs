@@ -24,7 +24,7 @@ fn no(draft: &Draft, face: usize, why: String) -> Fault {
 /// Parameters of a face on a grid, within its loops
 pub fn places(surface: &Surface, trace: &Trace, count: usize) -> Vec<[f64; 2]> {
     let ranges = surface.range();
-    let extent = trace.extent();
+    let extent = trace.extent(ranges);
     let ends = [0, 1].map(|k| {
         let Range { low, high, period } = ranges[k];
         let [from, to] = extent[k];

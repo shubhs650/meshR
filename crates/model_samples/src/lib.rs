@@ -1,12 +1,12 @@
 //! Models for tests of whatever changes them, built face by face, with or without gaps between the faces. Only tests use it.
 
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 use fault::Subject;
 use geom_api::{BodyKind, Geometry};
 use geom_api::vector::{Vector, add, cross, distance, dot, scale, sub, unit};
 use geom_model::{Draft, DraftBody, DraftEdge, DraftFace, DraftVertex, Model};
-use geom_shape::{Basic, Curve, Kind, Path, Place, Surface};
+use geom_shape::{Basic, Curve, Kind, Path, Place, Surface, Swept};
 use prep::Work;
 
 pub type Step = (usize, bool);
@@ -113,6 +113,25 @@ impl Maker {
         self.edge(ends, Path::new(Curve::Ellipse { place: own, radii: [radius; 2] }, [0.0, turn], false))
     }
 
+    /// A quarter of an ellipse whose axes lead from its centre to its ends
+    pub fn oval(&mut self, centre: Vector, a: Vector, b: Vector) -> Step {
+        let ends = [self.vertex(a), self.vertex(b)];
+        self.edge(ends, Path::new(oval(centre, a, b), [0.0, FRAC_PI_2], false))
+    }
+
+    /// The outline of what a curve leaves when it moves along z, seen with the way of the curve across z towards the eye
+    pub fn strip(&mut self, curve: Curve, range: [f64; 2], height: f64) -> Vec<Step> {
+        let mut along = |by: Vector| {
+            let path = Path::new(curve.moved(&Place::at(by), 1.0), range, false);
+            let ends = range.map(|t| self.vertex(path.at(t).point));
+            self.edge(ends, path)
+        };
+        let [low, high] = [along([0.0; 3]), along([0.0, 0.0, height])];
+        let [a, b] = range.map(|t| curve.at(t).point);
+        let [start, end] = [a, b].map(|at| self.line(at, add(at, [0.0, 0.0, height])));
+        vec![low, end, (high.0, !high.1), (start.0, !start.1)]
+    }
+
     /// Around a way by the right hand
     pub fn circle(&mut self, centre: Vector, z: Vector, radius: f64) -> Step {
         self.circle_from(centre, z, if z[0].abs() < 0.9 { X } else { Y }, radius)
@@ -171,6 +190,11 @@ impl Maker {
     }
 }
 
+fn oval(centre: Vector, a: Vector, b: Vector) -> Curve {
+    let (x, y) = (sub(a, centre), sub(b, centre));
+    Curve::Ellipse { place: place(centre, cross(x, y), x), radii: [distance(a, centre), distance(b, centre)] }
+}
+
 /// The steps of a loop the other way around
 pub fn reversed(steps: &[Step]) -> Vec<Step> {
     steps.iter().rev().map(|&(edge, is_forward)| (edge, !is_forward)).collect()
@@ -186,12 +210,14 @@ pub enum Side {
     Straight(Vector),
     /// Around a centre by the right hand, or against it
     Around(Vector, Vector, bool),
+    /// A quarter of an ellipse around a centre, by the right hand
+    Oval(Vector, Vector),
 }
 
 impl Side {
     fn start(&self) -> Vector {
         match self {
-            Side::Straight(start) | Side::Around(start, _, _) => *start,
+            Side::Straight(start) | Side::Around(start, _, _) | Side::Oval(start, _) => *start,
         }
     }
 }
@@ -207,6 +233,7 @@ impl Maker {
                 let [a, b] = [outline[k].start(), outline[(k + 1) % count].start()].map(|at| add(at, by));
                 match outline[k] {
                     Side::Straight(_) => maker.line(a, b),
+                    Side::Oval(_, centre) => maker.oval(add(centre, by), a, b),
                     Side::Around(_, centre, true) => maker.arc(add(centre, by), Z, a, b),
                     Side::Around(_, centre, false) => {
                         let (edge, is_forward) = maker.arc(add(centre, by), Z, b, a);
@@ -223,6 +250,7 @@ impl Maker {
             let (a, b) = (outline[k].start(), outline[(k + 1) % count].start());
             let [low, high] = [[0.0; 3], up].map(|by| match outline[k] {
                 Side::Straight(_) => self.line(add(a, by), add(b, by)),
+                Side::Oval(_, centre) => self.oval(add(centre, by), add(a, by), add(b, by)),
                 Side::Around(_, centre, true) => self.arc(add(centre, by), Z, add(a, by), add(b, by)),
                 Side::Around(_, centre, false) => {
                     let (edge, is_forward) = self.arc(add(centre, by), Z, add(b, by), add(a, by));
@@ -233,6 +261,10 @@ impl Maker {
             let mut loops = vec![low, posts[0], (high.0, !high.1), (posts[1].0, !posts[1].1)];
             let surface = match outline[k] {
                 Side::Straight(_) => plane(a, unit(cross(sub(b, a), Z)).expect("it has a length")),
+                Side::Oval(_, centre) => {
+                    let swept = Swept::new(oval(centre, a, b), Z, [0.0, FRAC_PI_2], false).expect("it has a direction");
+                    Surface::Swept(Box::new(swept))
+                }
                 Side::Around(_, centre, is_out) => {
                     // The normal of a cylinder points away from its axis, which is into the solid at a hollow side.
                     if !is_out {
@@ -295,10 +327,36 @@ pub fn is_close(what: &str, value: f64, truth: f64) {
     assert!((value - truth).abs() <= 1e-9 * truth.abs(), "{}: {} in place of {}", what, value, truth);
 }
 
+/// Checks that a model knows how far its vertices are from its curves, and its curves from its surfaces.
+pub fn fits(what: &str, model: &Model) {
+    let all = model.topology();
+    for edge in all.edges.ids() {
+        let Some(ends) = all.edges[edge].ends else { continue };
+        let (range, gap) = (model.edge_range(edge), model.gap_of_edge(edge));
+        for (end, t) in ends.into_iter().zip([range.low, range.high]) {
+            let away = distance(all.vertices[end].point, model.on_edge(edge, t).point);
+            assert!(away <= gap + 1e-12, "{}: {} ends {:.3e} away from its vertex, and says {:.3e}", what, all.edges[edge].name, away, gap);
+        }
+    }
+    for face in all.faces.ids() {
+        let gap = model.gap_of_face(face).0;
+        for stretch in model.shape(face).trace.loops.iter().flatten() {
+            let Some(edge) = stretch.edge else { continue };
+            let range = model.edge_range(arena::Id::new(edge));
+            for &(t, uv) in &stretch.samples {
+                assert!(t >= range.low && t <= range.high, "{}: {} was measured with another path of its edges", what, all.faces[face].name);
+                let away = distance(model.on_edge(arena::Id::new(edge), t).point, model.on_face(face, uv).point);
+                assert!(away <= gap + 1e-9, "{}: the loops of {} are {:.3e} away from its edges, and it says {:.3e}", what, all.faces[face].name, away, gap);
+            }
+        }
+    }
+}
+
 /// Checks the result of the last step, and that one step back everything is as it was.
 pub fn check(what: &str, work: &mut Work, truth: f64, expected: [usize; 3], before: (f64, [usize; 3])) {
     let model = work.model();
     assert!(work.open().is_empty() && model.topology().faults().is_empty(), "{}: {:?}", what, work.open());
+    fits(what, model);
     is_close(what, volume(model), truth);
     assert_eq!(counts(model), expected, "{}: faces, edges and vertices", what);
     let last = &work.changes()[work.changes().len() - 1];

@@ -282,9 +282,10 @@ impl Work {
             let all = edited(draft.clone(), &tried, true, edit);
             match self.finished(what, all.draft, all.deviation) {
                 Ok(state) => {
-                    good = all.works;
                     failed.extend(all.failed);
-                    done = Some(state);
+                    if all.works.len() > good.len() {
+                        (good, done) = (all.works, Some(state));
+                    }
                 }
                 Err(fault) if list.len() == 1 => failed.push((list.remove(0), fault)),
                 Err(_) => {

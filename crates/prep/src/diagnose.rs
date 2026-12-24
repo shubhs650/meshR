@@ -206,7 +206,7 @@ fn grid(model: &Model, face: Id<Face>, count: usize) -> Vec<([f64; 2], Vector)> 
     virtual_topo::places(&shape.surface, &shape.trace, count).into_iter().map(|uv| (uv, model.on_face(face, uv).point)).collect()
 }
 
-/// A place where the normal turns around at once. Between two samples whose normals differ much, the half with the larger turn is cut
+/// A place where the normal turns by more than 90 degrees at once. Between two samples whose normals differ much, the half with the larger turn is cut
 /// again and again: on a surface that bends, the turn goes away, and at a crease it stays.
 fn crease(model: &Model, face: Id<Face>) -> Option<Vector> {
     let shape = model.shape(face);
@@ -215,7 +215,7 @@ fn crease(model: &Model, face: Id<Face>) -> Option<Vector> {
     }
     const FINE: usize = 24;
     let ranges = shape.range;
-    let extent = shape.trace.extent();
+    let extent = shape.trace.extent(shape.surface.range());
     let ends = [0, 1].map(|k| {
         let [from, to] = extent[k];
         match ranges[k] {
@@ -239,7 +239,8 @@ fn crease(model: &Model, face: Id<Face>) -> Option<Vector> {
                 let (mut a, mut b) = (at(i, j), at(k, l));
                 let mut turned = -1.0;
                 for _ in 0..40 {
-                    let middle = [0, 1].map(|k| (a[k] + b[k]) / 2.0);
+                    // Not in the middle, since the normal is 0 at a cusp, and that may be just there.
+                    let middle = [0, 1].map(|k| a[k] + 0.487 * (b[k] - a[k]));
                     let halves = [dot(normal(a), normal(middle)), dot(normal(middle), normal(b))];
                     if halves[0] < halves[1] { b = middle } else { a = middle }
                     turned = halves[0].min(halves[1]);
@@ -247,7 +248,8 @@ fn crease(model: &Model, face: Id<Face>) -> Option<Vector> {
                         break;
                     }
                 }
-                if turned < 0.0 && shape.trace.contains(&shape.surface, a) {
+                // A square corner in a profile isn't a fold.
+                if turned < -1e-6 && shape.trace.contains(&shape.surface, a) {
                     return Some(shape.surface.at(a).point);
                 }
             }
@@ -297,7 +299,7 @@ fn crossings(model: &Model, gap: f64) -> Vec<(Id<Face>, Id<Face>, Vector)> {
 fn passes_through(
     model: &Model, one: Id<Face>, places: &[([f64; 2], Vector)], other: Id<Face>, reach: &[Vector; 2], gap: f64,
 ) -> Option<Vector> {
-    // The distance in front of the other face, and in all. Beside the end of a surface only the second one is large.
+    // The distance in front of the other face, and in all. Beside the end of a surface and beyond a tip, only the second one is large.
     let side = |point: Vector| {
         let on = model.project_to_face(other, point);
         let away = [0, 1, 2].map(|k| point[k] - on.point[k]);
@@ -323,12 +325,12 @@ fn passes_through(
         for round in 0..50 {
             let middle = [0, 1].map(|k| (a[k] + b[k]) / 2.0);
             let at = model.on_face(one, middle).point;
-            let (front, away, uv) = side(at);
+            let (front, _, uv) = side(at);
             if (front > 0.0) == (before > 0.0) { a = middle } else { b = middle }
-            // Most ways lead to a common edge, or to where the other surface goes on beyond its face. That shows early.
+            // Most ways lead to a common edge, or to where the other surface goes on beyond its face or ends. That shows early.
             if round == 6 {
                 let left = distance(model.on_face(one, a).point, model.on_face(one, b).point);
-                is_hopeless = away > 2.0 * left + gap || !model.is_within(one, middle) || !model.is_within(other, uv) || !is_free(at, left);
+                is_hopeless = !model.is_within(one, middle) || !model.is_within(other, uv) || !is_free(at, left);
                 if is_hopeless {
                     break;
                 }
@@ -339,10 +341,9 @@ fn passes_through(
         }
         let at = model.on_face(one, a).point;
         let (_, away, uv) = side(at);
-        let is_inside = away <= gap && model.is_within(one, a) && model.is_within(other, uv);
         let normals = [model.on_face(one, a).normal, model.on_face(other, uv).normal];
         let is_across = length(geom_api::vector::cross(normals[0], normals[1])) > 1e-3;
-        if is_inside && is_across && is_free(at, 10.0 * gap) {
+        if away <= gap && is_across && is_free(at, 10.0 * gap) {
             return Some(at);
         }
     }

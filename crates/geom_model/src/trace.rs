@@ -135,12 +135,36 @@ impl Trace {
         self.loops.iter().map(of_loop).collect()
     }
 
-    /// The least and the greatest values of u and v on the loops
-    pub fn extent(&self) -> [[f64; 2]; 2] {
-        let mut extent = [[f64::INFINITY, f64::NEG_INFINITY]; 2];
-        for (_, uv) in self.loops.iter().flatten().flat_map(|stretch| &stretch.samples) {
-            for k in 0..2 {
-                extent[k] = [extent[k][0].min(uv[k]), extent[k][1].max(uv[k])];
+    /// The edges that the loops use on both sides. They are cuts within the face, and bound nothing.
+    pub fn cuts(&self) -> Vec<usize> {
+        let mut edges: Vec<usize> = self.loops.iter().flatten().filter_map(|stretch| stretch.edge).collect();
+        edges.sort();
+        edges.windows(2).filter(|pair| pair[0] == pair[1]).map(|pair| pair[0]).collect()
+    }
+
+    /// The least and the greatest values of u and v between which the face is, by samples of its loops
+    pub fn extent(&self, ranges: [Range; 2]) -> [[f64; 2]; 2] {
+        let of_loops = |loops: &mut dyn Iterator<Item = &Vec<Stretch>>, k: usize| {
+            let samples = loops.flatten().flat_map(|stretch| &stretch.samples).map(|sample| sample.1[k]);
+            samples.fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], value| [low.min(value), high.max(value)])
+        };
+        let mut extent = [0, 1].map(|k| of_loops(&mut self.loops.iter(), k));
+        // A band around a torus is above one loop and below another one, and values mean the same again after a period. The face is on the
+        // left, so it is above a loop that runs along u, and below one that runs along v, with u to the right.
+        let turns = self.turns(ranges).unwrap_or_default();
+        for k in 0..2 {
+            let Some(period) = ranges[k].period else { continue };
+            let around = |sign: i64| {
+                let loops = self.loops.iter().zip(&turns).filter(move |(_, turns)| turns[1 - k].signum() == sign).map(|(ring, _)| ring);
+                of_loops(&mut { loops }, k)
+            };
+            let above = if k == 1 { 1 } else { -1 };
+            let ([low, _], [_, high]) = (around(above), around(-above));
+            if low.is_finite() && high.is_finite() {
+                let wide = (high - low).rem_euclid(period);
+                // Both sides of a cut all around
+                let is_whole = wide < 1e-9 * period || wide > (1.0 - 1e-9) * period;
+                extent[k] = [low, low + if is_whole { period } else { wide }];
             }
         }
         extent
@@ -150,10 +174,12 @@ impl Trace {
     /// some place on a loop has the face on its left.
     pub fn contains(&self, surface: &Surface, uv: [f64; 2]) -> bool {
         let ranges = surface.range();
+        let cuts = self.cuts();
         let steps: Vec<[[f64; 2]; 2]> = self
             .loops
             .iter()
             .flatten()
+            .filter(|stretch| !stretch.edge.is_some_and(|edge| cuts.contains(&edge)))
             .flat_map(|stretch| stretch.samples.windows(2).map(|pair| [pair[0].1, pair[1].1]))
             .filter(|[a, b]| a != b)
             .collect();

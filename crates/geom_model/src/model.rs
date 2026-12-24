@@ -74,7 +74,7 @@ impl Model {
             if let Surface::Basic(Basic { kind: Kind::Plane, .. }) = shape.surface {
                 continue;
             }
-            let extent = shape.trace.extent();
+            let extent = shape.trace.extent(shape.surface.range());
             let samples = 24;
             // A surface that doesn't close ends at its loops, or before. One that does may go on behind them, around a pole.
             let closes = shape.range.iter().any(|range| range.period.is_some());

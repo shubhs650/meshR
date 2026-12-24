@@ -22,8 +22,6 @@ struct Run {
     steps: Vec<(usize, bool)>,
     face: usize,
     long: f64,
-    /// The largest curvature in the middle of its edges
-    bend: f64,
     /// The cosine of the angle between the outward normals on both sides
     turn: f64,
 }
@@ -73,19 +71,14 @@ fn runs(draft: &Draft, face: usize, ring: &[(usize, bool)]) -> Option<Vec<Run>> 
         let points: Vec<Vector> = (0..=8).map(|k| point_of(draft, edge, k as f64 / 8.0)).collect();
         let long = points.windows(2).map(|pair| distance(pair[0], pair[1])).sum();
         let at = points[4];
-        let path = &draft.edges[edge].path;
-        let on = path.at((path.range().low + path.range().high) / 2.0);
-        let speed = length(on.first);
-        let bend = length(cross(on.first, on.second)) / (speed * speed * speed);
         let turn = dot(normal(draft, face, at), normal(draft, other, at));
         match runs.last_mut().filter(|run| run.face == other) {
             Some(run) => {
                 run.steps.push((edge, is_forward));
                 run.long += long;
-                run.bend = run.bend.max(bend);
                 run.turn = run.turn.min(turn);
             }
-            None => runs.push(Run { steps: vec![(edge, is_forward)], face: other, long, bend, turn }),
+            None => runs.push(Run { steps: vec![(edge, is_forward)], face: other, long, turn }),
         }
     }
     // The loop may start in the middle of a run.
@@ -95,7 +88,6 @@ fn runs(draft: &Draft, face: usize, ring: &[(usize, bool)]) -> Option<Vec<Run>> 
         last.steps.append(&mut first.steps);
         first.steps = last.steps;
         first.long += last.long;
-        first.bend = first.bend.max(last.bend);
         first.turn = first.turn.min(last.turn);
     }
     Some(runs)
@@ -115,17 +107,17 @@ fn strip(draft: &Draft, face: usize, is_going: &dyn Fn(usize) -> bool) -> Option
     if runs.len() != 4 {
         return None;
     }
-    // Two opposite runs are the rails: those at which it goes on smoothly. If all four do, it leads to other fillets at its ends, and is most
-    // bent there. If none does, those at which it is slanted, and then the longer ones.
+    // Two opposite runs are the rails: those at which it goes on smoothly. If none does, those at which it is slanted, and then the longer
+    // ones, unless all are as long. If all four do, it leads to other fillets at its ends, which go away with it.
     let rank = |k: usize| {
         let (one, other) = (&runs[k], &runs[k + 2]);
         let is_free = one.face != other.face && !is_going(one.face) && !is_going(other.face);
         let is_smooth = one.turn > SMOOTH && other.turn > SMOOTH;
         let kind = if is_smooth { 2 } else if one.is_slanted() && other.is_slanted() { 1 } else { 0 };
-        is_free.then(|| (kind, if is_smooth { -one.bend - other.bend } else { one.long + other.long }))
+        is_free.then(|| (kind, one.long + other.long))
     };
     let first = match (rank(0), rank(1)) {
-        (Some(a), Some(b)) if a == b => return None,
+        (Some(a), Some(b)) if a.0 == b.0 && a.0 < 2 && (a.1 - b.1).abs() <= 1e-9 * a.1 => return None,
         (Some(a), Some(b)) => if a > b { 0 } else { 1 },
         (Some(_), None) => 0,
         (None, Some(_)) => 1,
@@ -238,8 +230,8 @@ impl Together {
     }
 }
 
-/// The parameter at which the plane across a curve passes a point, near another parameter. The way there along the curve is about as long as
-/// the straight one, and so never goes around a circle.
+/// The parameter at which the plane across a curve passes a point, near another parameter. The way there along the curve is up to twice as
+/// long as the straight one, and so never goes around a circle.
 fn across(curve: &Curve, near: f64, point: Vector) -> Option<f64> {
     let mut t = near;
     let start = curve.at(near).point;
@@ -252,16 +244,15 @@ fn across(curve: &Curve, near: f64, point: Vector) -> Option<f64> {
             return None;
         }
         let step = dot(gap, at.first) / slope;
-        if step.abs() * length(at.first) > far {
+        t -= step;
+        if (t - near).abs() * length(at.first) > far {
             return None;
         }
-        t -= step;
         if step.abs() <= 1e-15 * (1.0 + t.abs()) {
             break;
         }
     }
-    let is_near = (1..=8).all(|k| distance(curve.at(near + (t - near) * k as f64 / 8.0).point, start) <= far);
-    is_near.then_some(t)
+    Some(t)
 }
 
 fn remove(draft: &mut Draft, faces: &[usize]) -> Result<Deviation, Fault> {
@@ -430,14 +421,15 @@ fn remove(draft: &mut Draft, faces: &[usize]) -> Result<Deviation, Fault> {
     let first = draft.edges.len();
     for (strip, (path, ends)) in strips.iter().zip(new) {
         let name = format!("in place of {}", draft.faces[strip.face].name);
-        let ends = if strip.is_ring {
-            let point = path.at(path.range().low).point;
-            draft.vertices.push(DraftVertex { name: format!("on {}", name), point, from: Vec::new() });
-            [draft.vertices.len() - 1; 2]
+        let range = path.range();
+        let (ends, off) = if strip.is_ring {
+            draft.vertices.push(DraftVertex { name: format!("on {}", name), point: path.at(range.low).point, from: Vec::new() });
+            ([draft.vertices.len() - 1; 2], 0.0)
         } else {
-            ends
+            let [start, end] = [(range.low, ends[0]), (range.high, ends[1])].map(|(t, end)| distance(path.at(t).point, points[&end]));
+            (ends, start.max(end))
         };
-        draft.edges.push(DraftEdge { name, ends, path, off: 0.0, from: Vec::new(), length: None });
+        draft.edges.push(DraftEdge { name, ends, path, off, from: Vec::new(), length: None });
     }
 
     // Edges that stay go on to the new vertices.
@@ -471,6 +463,9 @@ fn remove(draft: &mut Draft, faces: &[usize]) -> Result<Deviation, Fault> {
                     if side == 1 { Path::joined(&[(path, true), (&more, true)], false) } else { Path::joined(&[(&more, false), (path, true)], false) }
                 }
             };
+            let range = longer.range();
+            let away = distance(longer.at(if side == 0 { range.low } else { range.high }).point, point);
+            draft.edges[edge].off = draft.edges[edge].off.max(away);
             draft.edges[edge].path = longer;
             draft.edges[edge].ends[side] = end;
             draft.edge_changed(edge);

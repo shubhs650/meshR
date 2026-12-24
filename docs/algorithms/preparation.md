@@ -74,8 +74,9 @@ inside is a single ball that is much larger than the mouth, the hole ends where 
 **Fillets and chamfers.** Such a face is a strip between two others, the rails. It goes, and the two faces go on until they meet:
 
 1. A strip has one loop of four runs, or two loops that lead to one face each. Its rails are the two opposite runs at which it goes on
-   smoothly, or for chamfers those at which it turns by 10 to 80 degrees. If it goes on smoothly on all sides, the rails are the runs that
-   bend less.
+   smoothly, or for chamfers those at which it turns by 10 to 80 degrees. If both pairs are alike, the longer runs are the rails, and a
+   slanted square is no strip. A fillet whose ends go on smoothly into others is one of these, and the others go away with it, so they
+   can't be its rails.
 2. Faces between strips, such as the ball at a corner of three fillets, go along with them.
 3. All vertices at one end of a strip become one. It lies where the faces that stay there meet: three of them in a point, found by Newton's
    method, or two and an edge that goes on.
@@ -83,6 +84,13 @@ inside is a single ball that is much larger than the mouth, the hole ends where 
    on to the new vertices along their own curve, or along the crossing of their faces.
 
 It is refused (`not-removable`) if the surfaces don't meet all along the strip, or not in one point at its end.
+
+## Tests
+
+`tests/prep_test.rs`, `tests/repair_test.rs` and `tests/topology_test.rs` have models with one flaw or feature each, with volumes from
+formulas. `tests/outside/try_files.py` does every step with all real files. Nobody has written down what should come of those, so it only
+looks for what is wrong for certain. One rule is noticed there alone: that a crossing of two faces counts only where they really touch, since
+beyond the tip of a cone and beside the end of a surface a point can seem to change sides.
 
 ## What can go wrong
 

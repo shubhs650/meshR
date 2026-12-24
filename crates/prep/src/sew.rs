@@ -1,7 +1,7 @@
 //! Brings edges together that lie on each other up to a tolerance
 
 use fault::{Fault, Subject};
-use geom_api::BodyKind;
+use geom_api::{BodyKind, Geometry};
 use geom_api::vector::{Vector, distance};
 use geom_model::{Draft, length_of};
 use geom_shape::Path;
@@ -166,9 +166,8 @@ pub(crate) fn zip(draft: &mut Draft, mut edges: Vec<usize>, tolerance: f64) -> R
         worst = worst.or(gap);
         let is_along = runs_along(&draft.edges[edge].path, &draft.edges[other].path);
         draft.replace_edge(edge, &[(other, is_along)]);
-        let (from, off) = (std::mem::take(&mut draft.edges[edge].from), draft.edges[edge].off);
+        let from = std::mem::take(&mut draft.edges[edge].from);
         draft.edges[other].from.extend(from);
-        draft.edges[other].off = draft.edges[other].off.max(off);
     }
     Ok((left, worst))
 }
@@ -207,9 +206,14 @@ pub(crate) fn orient(draft: &mut Draft, body: usize) {
 
 impl Work {
     /// Joins the faces of each body where their edges lie on each other up to the tolerance, and makes a solid of each sheet that is closed
-    /// then. Refuses if a solid stays open.
+    /// then. Refuses if a solid stays open. If all bodies are closed solids, there is nothing to do.
     pub fn sew(&mut self, tolerance: f64) -> Result<Deviation, Fault> {
         let mut worst = Deviation::default();
+        let model = self.model();
+        let all = &model.topology().bodies;
+        if self.open().is_empty() && all.ids().all(|body| all[body].kind == BodyKind::Solid && model.volume(body).value > 0.0) {
+            return Ok(worst);
+        }
         for is_turned in [false, true] {
             let done = self.apply(&format!("sew with {:.3e}", tolerance), &mut |draft| {
                 draft.tolerance = draft.tolerance.max(tolerance);
@@ -222,7 +226,7 @@ impl Work {
                     if is_turned {
                         draft.bodies[body].shells.iter_mut().flatten().for_each(|side| side.1 = !side.1);
                     }
-                    if uses(draft, body).iter().all(|uses| *uses == (0, 0) || *uses == (2, 0)) {
+                    if uses(draft, body).iter().all(|uses| uses.1 == 0) {
                         draft.bodies[body].kind = BodyKind::Solid;
                     } else if draft.bodies[body].kind == BodyKind::Solid {
                         let left = free_edges(draft, body);

@@ -107,10 +107,6 @@ fn behind(draft: &Draft, start: Ring) -> Option<(Feature, Vec<Ring>)> {
             if rings.contains(&(face, ring)) {
                 continue;
             }
-            // The first loop's own face can't be a part of what is behind it.
-            if face == start.0 && !is_inner(draft, (face, ring)) {
-                return None;
-            }
             if ends_at(draft, (face, ring), kind) {
                 rings.push((face, ring));
                 continue;
@@ -161,12 +157,12 @@ fn width_of(draft: &Draft, faces: &[usize], rings: &[Ring]) -> Option<f64> {
         volume += if is_outward { known.share.value } else { -known.share.value };
         area += known.area.value;
     }
-    // Flat lids over the loops close it.
+    // Flat lids over the loops close it. A loop runs around its hole as the lid's edge does, seen from outside of the body.
     for &ring in rings {
         let (turn, middle) = turn_of(draft, ring);
         let is_outward = draft.sides(ring.0).first()?.1;
         let share = dot(turn, sub(middle, centre)) / 6.0;
-        volume += if is_outward { -share } else { share };
+        volume += if is_outward { share } else { -share };
     }
     Some(4.0 * volume.abs() / area)
 }

@@ -238,7 +238,7 @@ impl Draft {
         };
         check(trace.off, trace.off_at)?;
         let own = surface.range();
-        let extent = trace.extent();
+        let extent = trace.extent(own);
         // Tips at the ends of v that the face holds
         let tips = [own[1].low, own[1].high].map(|v| {
             if !v.is_finite() || !is_tip(surface, surface.at([0.0, v]).point) {

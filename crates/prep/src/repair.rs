@@ -30,11 +30,7 @@ fn remove_sliver(draft: &mut Draft, face: usize, width: f64) -> Result<Deviation
     let (name, at) = (draft.faces[face].name.clone(), beside(draft, face));
     let no = |reason, why: &str| Fault::new(reason, Subject::Face(face as u32), format!("{}: {}", name, why)).at(at);
     edges.sort();
-    let count = edges.len();
     edges.dedup();
-    if edges.len() < count {
-        return Err(no(NOT_REMOVABLE, "it has both sides of an edge"));
-    }
     if draft.sides(face).len() != 1 {
         return Err(no(NOT_REMOVABLE, "it is between two bodies"));
     }
@@ -90,7 +86,6 @@ impl Work {
                 let detail = format!("{}: it is a closed edge now", draft.edges[edge].name);
                 return Err(Fault::new(NOT_REMOVABLE, Subject::Edge(edge as u32), detail));
             }
-            draft.tolerance = draft.tolerance.max(length);
             Ok(collapse(draft, edge))
         })
     }

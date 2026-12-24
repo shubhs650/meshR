@@ -342,7 +342,9 @@ pub(crate) fn enclosed<'a>(
             let part = gauss(pair[0], pair[1], &mut |t| column.up_to(t, high));
             all = [all[0] + part[0], all[1] + part[1]];
         }
-        added = times.unwrap_or(if trace.loops.is_empty() { 1.0 } else { -(sum[0] / all[0]).floor() });
+        let cuts = trace.cuts();
+        let is_whole = trace.loops.iter().flatten().filter_map(|stretch| stretch.edge).all(|edge| cuts.contains(&edge));
+        added = times.unwrap_or(if is_whole { 1.0 } else { -(sum[0] / all[0]).floor() });
         sum = [0, 1].map(|k| sum[k] + added * all[k]);
     }
     if matches!(density, Density::Volume(_)) && !(sum[0] > 0.0) {
