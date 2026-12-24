@@ -38,7 +38,7 @@ pub fn find(geometry: &dyn Geometry, rules: &Rules) -> Vec<Narrow> {
                 }
                 let long = (size / length(geometry.on_edge(edge, t).first)).max(whole / MOST).min(whole / SAMPLES as f64);
                 let point = geometry.on_edge(edge, t + long / 2.0).point;
-                sources.push(Narrow { edge, source: Source { point, radius: size / 2.0, size }, rough: size });
+                sources.push(Narrow { edge, source: Source { point, radius: size / 2.0, size }, rough: size, is_layered: false });
                 t += long;
             }
         }

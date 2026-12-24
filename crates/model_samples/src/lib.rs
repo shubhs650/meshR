@@ -2,10 +2,12 @@
 
 mod frames;
 mod sheets;
+mod sweeps;
 mod thin;
 
 pub use frames::{Bar, Expected, FrameSample, Shape, frames, hollow, i_beam, other_solids, pipe, rectangle, round, strip};
 pub use sheets::{SheetSample, sheets};
+pub use sweeps::{Bend, SweepSample, head, head_solid, no_sweeps, sweeps};
 pub use thin::{ThinSample, thick_solids, thin_solids};
 
 use std::f64::consts::{FRAC_PI_2, TAU};

@@ -23,6 +23,14 @@ impl Skin {
             fine.segments.push(Segment { nodes: [a, node], edge: segment.edge });
             fine.segments.push(Segment { nodes: [node, b], edge: segment.edge });
         }
+        let numbers: Vec<u32> = (0..self.nodes.len() as u32).collect();
+        self.halve_into(geometry, &mut fine, &numbers, middles)?;
+        Ok(fine)
+    }
+
+    /// Adds the cells of this skin to a finer one, cut in the same way. `numbers` are the finer one's for all nodes, and `middles` its nodes
+    /// in the middle of sides, by the nodes of this one. Those that are missing are added.
+    pub fn halve_into(&self, geometry: &dyn Geometry, fine: &mut Skin, numbers: &[u32], mut middles: HashMap<[u32; 2], u32>) -> Result<(), Fault> {
         let mut cut = |nodes: &[u32], face: Id<Face>, middle_of: &dyn Fn(&[Vector], &[Vector]) -> Vector| -> Result<(), Fault> {
             let count = nodes.len();
             let mut sides = Vec::with_capacity(count);
@@ -38,11 +46,11 @@ impl Skin {
                     }
                 });
             }
-            let at = |nodes: &[u32]| nodes.iter().map(|&node| fine.position(node)).collect::<Vec<Vector>>();
-            let near = middle_of(&at(nodes), &at(&sides));
-            let middle = fine.add_on_face(geometry, face, near)?;
+            let corners: Vec<Vector> = nodes.iter().map(|&node| self.position(node)).collect();
+            let between: Vec<Vector> = sides.iter().map(|&node| fine.position(node)).collect();
+            let middle = fine.add_on_face(geometry, face, middle_of(&corners, &between))?;
             for k in 0..count {
-                fine.quads.push(Quad { nodes: [nodes[k], sides[k], middle, sides[(k + count - 1) % count]], face });
+                fine.quads.push(Quad { nodes: [numbers[nodes[k] as usize], sides[k], middle, sides[(k + count - 1) % count]], face });
             }
             Ok(())
         };
@@ -54,6 +62,6 @@ impl Skin {
                 thin::centre([corners[0], corners[1], corners[2], corners[3]], [sides[0], sides[1], sides[2], sides[3]])
             })?;
         }
-        Ok(fine)
+        Ok(())
     }
 }

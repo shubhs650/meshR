@@ -1,8 +1,8 @@
-//! Areas of quadrilaterals and lengths of beams, as `middles` has them for triangles
+//! What quadrilaterals miss, and lengths of beams, as `middles` has them for triangles
 
 use arena::Id;
 use fault::Fault;
-use geom_api::vector::{Vector, add, cross, distance, length, scale, sub};
+use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub};
 use geom_api::{Edge, Geometry};
 use mesh_core::{Entity, Measure};
 
@@ -17,6 +17,9 @@ const GAUSS: [[f64; 2]; 5] = [
     [0.769_234_655_052_841_5, 0.239_314_335_249_683_2],
     [0.953_089_922_969_332, 0.118_463_442_528_094_5],
 ];
+
+/// What may be wrong with a volume where the centre isn't where the sides promise, as a part of the prism over it
+const OFF: f64 = 0.1;
 
 /// Weights of three points at 0, 1/2 and 1 for the parabola through them, and for its slope
 fn parabola(t: f64) -> [[f64; 3]; 2] {
@@ -36,6 +39,33 @@ fn area(points: &[[Vector; 3]; 3]) -> f64 {
         }
     }
     total
+}
+
+/// How much the space under such a surface counts, seen from the origin: the volume of a closed one is the sum over its parts
+fn under(points: &[[Vector; 3]; 3]) -> f64 {
+    let mut total = 0.0;
+    for [s, one] in GAUSS {
+        for [t, other] in GAUSS {
+            let ([x, dx], [y, dy]) = (parabola(s), parabola(t));
+            let sum = |along: [f64; 3], across: [f64; 3]| {
+                (0..3).flat_map(|j| (0..3).map(move |k| (j, k))).fold([0.0; 3], |sum, (j, k)| add(sum, scale(points[j][k], across[j] * along[k])))
+            };
+            total += one * other * dot(sum(x, y), cross(sum(dx, y), sum(x, dy))) / 3.0;
+        }
+    }
+    total
+}
+
+/// The volume between a quadrilateral with straight sides and one with curved ones, positive in front. `centres` are theirs, and all points are
+/// relative to the first corner.
+fn between(corners: [Vector; 4], straight: [Vector; 4], curved: [Vector; 4], centres: [Vector; 2]) -> f64 {
+    let whole = under(&points(corners, curved, centres[1])) - under(&points(corners, straight, centres[0]));
+    // At each side, the flat piece between a line and a parabola closes it. It has 4/3 of the area of the triangle in it.
+    let walls: f64 = (0..4).map(|k| {
+        let [from, to, middle] = [corners[k], corners[(k + 1) % 4], curved[k]].map(|at| sub(at, corners[0]));
+        dot(cross(from, to), middle) * 4.0 / 3.0 / 6.0
+    }).sum();
+    whole + walls
 }
 
 /// The length of the parabola through three points
@@ -73,10 +103,19 @@ impl Skin {
         // Where the surface inside isn't what the sides promise, as beside the tip of a cone
         let bulge = distance(guess, middle);
         let part = if bulge > 0.0 { on.distance / bulge } else { 0.0 };
-        let doubt = part * (2.0 + part) + doubt((0..4).map(|k| (corners[k], corners[(k + 1) % 4], sides[k])));
+        let turns = doubt((0..4).map(|k| (corners[k], corners[(k + 1) % 4], sides[k])));
+        let volume = between(corners, straight, sides, [middle, on.point]);
         // Eight nodes on a ball put the centre below it.
-        let has = nodes.map(of).map_or(flat, |own| area(&points(corners, own, centre(corners, own))));
-        Missing { area: truth - has, area_doubt: doubt * (truth - flat).abs(), ..Missing::default() }
+        let (has, has_volume) = nodes.map(of).map_or((flat, 0.0), |own| {
+            let centre = centre(corners, own);
+            (area(&points(corners, own, centre)), between(corners, straight, own, [middle, centre]))
+        });
+        Missing {
+            area: truth - has,
+            area_doubt: (part * (2.0 + part) + turns) * (truth - flat).abs(),
+            volume: volume - has_volume,
+            volume_doubt: turns * volume.abs() + OFF * on.distance * truth,
+        }
     }
 
     /// The lengths of edges with beams, and how much those of the mesh should differ from them. `nodes` are the middles of curved beams.

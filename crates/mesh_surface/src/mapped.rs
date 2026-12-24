@@ -1,12 +1,14 @@
 //! Quadrilaterals on faces with four corners and on those between two rings. `docs/algorithms/quad-mesh.md` describes the method.
 
 use arena::Id;
+use fault::{Fault, INTERNAL, Subject};
 use geom_api::vector::{Vector, add, cross, distance, dot, scale, sub, unit};
-use geom_api::{BodyKind, Edge, Face, Geometry};
+use geom_api::{BodyKind, Edge, Face, Geometry, OnSurface};
 use size_field::Sizes;
 use skin::{Skin, Spot};
 
 use crate::pairs::sines;
+use crate::way::{Start, Way};
 
 /// The sine of the angle by which a corner may differ from a right one, and a vertex between two corners from a straight way: 45 and 30
 /// degrees
@@ -23,9 +25,10 @@ const LONGEST: f64 = 1.6;
 const ALIKE: f64 = 2.0;
 
 /// A side of a face, or a ring: its edges, and whether they are passed along their direction
-type Side = Vec<(Id<Edge>, bool)>;
+pub type Side = Vec<(Id<Edge>, bool)>;
 
-enum Outline {
+#[derive(Clone, Debug)]
+pub enum Outline {
     /// Four sides, one after the other with the face on their left
     Corners([Side; 4]),
     Rings([Side; 2]),
@@ -70,8 +73,8 @@ pub(crate) fn goes_on(geometry: &dyn Geometry, skin: &Skin, face: Id<Face>, node
     }).collect()
 }
 
-/// The outline of a face that maps to a rectangle or a ring
-fn outline(geometry: &dyn Geometry, face: Id<Face>) -> Option<Outline> {
+/// The outline of a face that maps to a rectangle or a ring by its angles
+pub fn outline(geometry: &dyn Geometry, face: Id<Face>) -> Option<Outline> {
     let own = &geometry.topology().faces[face];
     if !own.points.is_empty() {
         return None;
@@ -184,45 +187,30 @@ struct Net {
 }
 
 /// Adds the cells of a face that maps to a rectangle or a ring, if all of them are good. If not, nothing changes.
-pub(crate) fn map(
+pub fn map(
     geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>],
 ) -> Option<Vec<[u32; 4]>> {
     let net = match outline(geometry, face)? {
         Outline::Corners(sides) => rectangle(geometry, skin, face, sides.map(|side| nodes_along(&side, by_edge))),
         Outline::Rings(rings) => ring(geometry, sizes, skin, face, rings.map(|side| nodes_along(&side, by_edge))),
     }?;
-    let height = net.points.len() / net.width;
-    let across = if net.is_ring { net.width } else { net.width - 1 };
     let normals: Vec<Vector> = net.points.iter().map(|point| geometry.on_face(face, point.1).normal).collect();
     let own_sizes: Vec<f64> = net.points.iter().map(|point| sizes.on_face(face, &geometry.on_face(face, point.1))).collect();
-    let mut cells = Vec::with_capacity(across * (height - 1));
-    for j in 0..height - 1 {
-        for i in 0..across {
-            let next = (i + 1) % net.width;
-            let cell = [j * net.width + i, j * net.width + next, (j + 1) * net.width + next, (j + 1) * net.width + i];
-            let corners = cell.map(|k| net.points[k].0);
-            let is_small = (0..4).all(|k| {
-                let next = (k + 1) % 4;
-                // Segments on edges are as they are.
-                let is_given = net.points[cell[k]].2.is_some() && net.points[cell[next]].2.is_some();
-                is_given || distance(corners[k], corners[next]) <= LONGEST * own_sizes[cell[k]].max(own_sizes[cell[next]])
-            });
-            // The normals themselves may not turn too far either.
-            let turns = (0..4).any(|k| dot(normals[cell[k]], normals[cell[(k + 1) % 4]]) < 0.5);
-            if !is_small || turns || sines(&corners, &cell.map(|k| Some(normals[k]))) < LEAST {
-                return None;
-            }
-            cells.push(cell);
+    for cell in net.cells() {
+        let corners = cell.map(|k| net.points[k].0);
+        let is_small = (0..4).all(|k| {
+            let next = (k + 1) % 4;
+            // Segments on edges are as they are.
+            let is_given = net.points[cell[k]].2.is_some() && net.points[cell[next]].2.is_some();
+            is_given || distance(corners[k], corners[next]) <= LONGEST * own_sizes[cell[k]].max(own_sizes[cell[next]])
+        });
+        // The normals themselves may not turn too far either.
+        let turns = (0..4).any(|k| dot(normals[cell[k]], normals[cell[(k + 1) % 4]]) < 0.5);
+        if !is_small || turns || sines(&corners, &cell.map(|k| Some(normals[k]))) < LEAST {
+            return None;
         }
     }
-    let mut numbers = Vec::with_capacity(net.points.len());
-    for (at, uv, node) in net.points {
-        numbers.push(match node {
-            Some(node) => node,
-            None => skin.add_node(at, Spot::Face(face, uv)).ok()?,
-        });
-    }
-    Some(cells.into_iter().map(|cell| cell.map(|k| numbers[k])).collect())
+    net.add(skin, face).ok()
 }
 
 /// The net between four sides, which follow each other
@@ -272,24 +260,10 @@ fn ring(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>,
     let (from, to) = (at(&one), at(&other));
     let far = |turn: usize| (0..count).map(|k| distance(from[k], to[(k + turn) % count]).powi(2)).sum::<f64>();
     let turn = (0..count).map(|turn| (far(turn), turn)).min_by(|a, b| (a.0 * (1.0 + 1e-9)).total_cmp(&b.0))?.1;
-    let ranges = geometry.face_range(face);
-    let is_closed = ranges.iter().any(|range| range.period.is_some());
-    // The way from one ring to the other
-    let place = |k: usize, t: f64| -> (Vector, [f64; 2]) {
-        let (p, q) = (from[k], to[(k + turn) % count]);
-        if !is_closed {
-            let on = geometry.project_to_face(face, add(scale(p, 1.0 - t), scale(q, t)));
-            return (on.point, on.uv);
-        }
-        let [a, b] = [p, q].map(|at| geometry.project_to_face(face, at).uv);
-        let uv = [0, 1].map(|x| {
-            let step = b[x] - a[x];
-            let step = ranges[x].period.map_or(step, |period| step - period * (step / period).round());
-            let at = a[x] + t * step;
-            ranges[x].period.map_or(at, |period| ranges[x].low + (at - ranges[x].low).rem_euclid(period))
-        });
-        (geometry.on_face(face, uv).point, uv)
-    };
+    let way = Way::new(geometry, face);
+    let from = starts(&way, &from);
+    let to: Vec<OnSurface> = to.iter().map(|&point| way.on(point)).collect();
+    let place = |k: usize, t: f64| way.at(&from[k], &to[(k + turn) % count], t);
     // How many cells fit on a few of these ways, up to each of some places
     const PIECES: usize = 24;
     let mut sums = vec![0.0; PIECES + 1];
@@ -312,21 +286,84 @@ fn ring(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>,
         return None;
     }
     let rows = (whole.round() as usize).max((0.75 * whole).ceil() as usize).max(1);
-    let mut points = Vec::with_capacity((rows + 1) * count);
-    for j in 0..=rows {
+    let parts: Vec<f64> = (0..=rows).map(|j| {
         let wanted = whole * j as f64 / rows as f64;
         let piece = (1..PIECES).find(|&piece| sums[piece] >= wanted).unwrap_or(PIECES);
-        let t = (piece as f64 - (sums[piece] - wanted) / (sums[piece] - sums[piece - 1])) / PIECES as f64;
+        (piece as f64 - (sums[piece] - wanted) / (sums[piece] - sums[piece - 1])) / PIECES as f64
+    }).collect();
+    let other: Vec<u32> = (0..count).map(|k| other[(k + turn) % count]).collect();
+    Some(between_rings(geometry, skin, face, [&one, &other], &parts))
+}
+
+/// The starts of ways at the nodes of a ring that has the face on its left
+fn starts(way: &Way, ring: &[Vector]) -> Vec<Start> {
+    let count = ring.len();
+    (0..count).map(|k| way.start(ring[k], sub(ring[(k + 1) % count], ring[(k + count - 1) % count]))).collect()
+}
+
+/// The net between two rings of which each pair of nodes is across from each other, with rows at some parts of the way
+fn between_rings(geometry: &dyn Geometry, skin: &Skin, face: Id<Face>, [one, other]: [&[u32]; 2], parts: &[f64]) -> Net {
+    let way = Way::new(geometry, face);
+    let [from, to] = [one, other].map(|nodes| nodes.iter().map(|&node| skin.position(node)).collect::<Vec<Vector>>());
+    let from = starts(&way, &from);
+    let to: Vec<OnSurface> = to.iter().map(|&point| way.on(point)).collect();
+    let count = one.len();
+    let mut points = Vec::with_capacity(parts.len() * count);
+    for (j, &part) in parts.iter().enumerate() {
         for k in 0..count {
-            points.push(if j == 0 || j == rows {
-                let node = if j == 0 { one[k] } else { other[(k + turn) % count] };
-                let at = skin.position(node);
-                (at, geometry.project_to_face(face, at).uv, Some(node))
+            points.push(if j == 0 {
+                (skin.position(one[k]), from[k].on.uv, Some(one[k]))
+            } else if j == parts.len() - 1 {
+                (skin.position(other[k]), to[k].uv, Some(other[k]))
             } else {
-                let (at, uv) = place(k, t);
+                let (at, uv) = way.at(&from[k], &to[k], part);
                 (at, uv, None)
             });
         }
     }
-    Some(Net { width: count, points, is_ring: true })
+    Net { width: count, points, is_ring: true }
+}
+
+impl Net {
+    fn height(&self) -> usize {
+        self.points.len() / self.width
+    }
+
+    /// All cells row by row, by the numbers of their points
+    fn cells(&self) -> Vec<[usize; 4]> {
+        let across = if self.is_ring { self.width } else { self.width - 1 };
+        let cell = |j: usize, i: usize| {
+            let next = (i + 1) % self.width;
+            [j * self.width + i, j * self.width + next, (j + 1) * self.width + next, (j + 1) * self.width + i]
+        };
+        (0..self.height() - 1).flat_map(|j| (0..across).map(move |i| cell(j, i))).collect()
+    }
+
+    /// Adds the points that aren't nodes yet, and gives the cells by nodes.
+    fn add(self, skin: &mut Skin, face: Id<Face>) -> Result<Vec<[u32; 4]>, Fault> {
+        let mut numbers = Vec::with_capacity(self.points.len());
+        for &(at, uv, node) in &self.points {
+            numbers.push(match node {
+                Some(node) => node,
+                None => skin.add_node(at, Spot::Face(face, uv))?,
+            });
+        }
+        Ok(self.cells().into_iter().map(|cell| cell.map(|k| numbers[k])).collect())
+    }
+}
+
+/// Adds a net between four sides of nodes, which follow each other with the face on their left. Opposite ones have to be of the same length.
+/// The first row of cells is at the first side. Nobody looks whether the cells are good.
+pub fn add_between_sides(geometry: &dyn Geometry, skin: &mut Skin, face: Id<Face>, sides: [Vec<u32>; 4]) -> Result<Vec<[u32; 4]>, Fault> {
+    let detail = || String::from("opposite sides of a net have different numbers of nodes");
+    let net = rectangle(geometry, skin, face, sides).ok_or_else(|| Fault::new(INTERNAL, Subject::Face(face.number()), detail()))?;
+    net.add(skin, face)
+}
+
+/// The same between two rings. The first one has the face on its left, and each of its nodes is across from the same one of the other.
+/// Rows are at `parts` of the way, from 0 to 1.
+pub fn add_between_rings(
+    geometry: &dyn Geometry, skin: &mut Skin, face: Id<Face>, rings: [&[u32]; 2], parts: &[f64],
+) -> Result<Vec<[u32; 4]>, Fault> {
+    between_rings(geometry, skin, face, rings, parts).add(skin, face)
 }

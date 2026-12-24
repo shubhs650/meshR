@@ -61,16 +61,22 @@ pub fn cut(geometry: &dyn Geometry, sizes: &dyn Sizes, edge: Id<Edge>) -> Result
     Ok(course.cut(course.count))
 }
 
+/// The nearest whole number of segments, but never so few that they are more than a third longer than wanted: a single one could be half as long
+/// again.
+pub fn whole(sum: f64) -> usize {
+    (sum.round() as usize).max((0.75 * sum).ceil() as usize)
+}
+
 /// An edge as the sizes see it
-struct Course {
+pub struct Course {
     /// How many segments lead from the start to each of these parameters
-    table: Vec<(f64, f64)>,
+    pub table: Vec<(f64, f64)>,
     /// How many whole ones fit best
-    count: usize,
+    pub count: usize,
 }
 
 impl Course {
-    fn of(geometry: &dyn Geometry, sizes: &dyn Sizes, edge: Id<Edge>) -> Result<Course, Fault> {
+    pub fn of(geometry: &dyn Geometry, sizes: &dyn Sizes, edge: Id<Edge>) -> Result<Course, Fault> {
         let range = geometry.edge_range(edge);
         let is_closed = geometry.topology().edges[edge].ends.is_none_or(|[start, end]| start == end);
         // A piece is as long as its first half says.
@@ -101,8 +107,7 @@ impl Course {
                 return Err(Fault::new(BAD_SIZE, Subject::Edge(edge.number()), detail));
             }
         }
-        // The nearest number, but never segments more than a third longer than wanted: a single one could be half as long again.
-        let count = (sum.round() as usize).max((0.75 * sum).ceil() as usize).max(if is_closed { 3 } else { 1 });
+        let count = whole(sum).max(if is_closed { 3 } else { 1 });
         Ok(Course { table, count })
     }
 

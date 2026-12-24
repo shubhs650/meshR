@@ -1,0 +1,157 @@
+//! One body as seen from outside, and the angles between its faces
+
+use arena::Id;
+use geom_api::vector::{Vector, cross, dot, scale, unit};
+use geom_api::{Body, Edge, EdgeUse, Face, Geometry};
+
+/// At how many places of an edge its angle is looked at
+const PLACES: usize = 9;
+
+/// The least and the greatest angle of material along an edge, in degrees
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Angles {
+    pub least: f64,
+    pub most: f64,
+}
+
+impl Angles {
+    /// By how much the way across the edge is off a straight one, at most
+    pub fn turn(&self) -> f64 {
+        (180.0 - self.least).max(self.most - 180.0)
+    }
+}
+
+/// A body's edge with the two faces beside it, each with the direction in which its loop runs as seen from outside
+#[derive(Clone, Copy)]
+pub struct Beside {
+    pub faces: [(Id<Face>, bool); 2],
+    pub angles: Angles,
+}
+
+pub struct View<'a> {
+    pub geometry: &'a dyn Geometry,
+    pub body: Id<Body>,
+    /// The faces of each shell
+    pub shells: Vec<Vec<Id<Face>>>,
+    /// By the number of the face: whether its normal points out of the body, if it is one of its faces
+    outward: Vec<Option<bool>>,
+    /// By the number of the edge
+    beside: Vec<Option<Beside>>,
+}
+
+impl<'a> View<'a> {
+    /// None if an edge doesn't have two different faces, or a face is on both sides of the body.
+    pub fn new(geometry: &'a dyn Geometry, body: Id<Body>) -> Option<View<'a>> {
+        let topology = geometry.topology();
+        let mut outward = vec![None; topology.faces.len()];
+        let mut shells = Vec::new();
+        for &shell in &topology.bodies[body].shells {
+            let mut faces = Vec::new();
+            for side in &topology.shells[shell].faces {
+                if outward[side.face.index()].replace(side.is_outward).is_some() {
+                    return None;
+                }
+                faces.push(side.face);
+            }
+            shells.push(faces);
+        }
+        let mut view = View { geometry, body, shells, outward, beside: vec![None; topology.edges.len()] };
+        let mut uses: Vec<Vec<(Id<Face>, bool)>> = vec![Vec::new(); topology.edges.len()];
+        for &face in view.shells.iter().flatten() {
+            for step in (0..topology.faces[face].loops.len()).flat_map(|ring| view.ring(face, ring)) {
+                uses[step.edge.index()].push((face, step.is_forward));
+            }
+        }
+        for edge in topology.edges.ids() {
+            view.beside[edge.index()] = match uses[edge.index()][..] {
+                [] => None,
+                [one, other] if one.0 != other.0 && one.1 != other.1 => {
+                    Some(Beside { faces: [one, other], angles: view.angles_at(edge, [one, other])? })
+                }
+                _ => return None,
+            };
+        }
+        Some(view)
+    }
+
+    pub fn faces(&self) -> impl Iterator<Item = Id<Face>> + '_ {
+        self.shells.iter().flatten().copied()
+    }
+
+    pub fn is_outward(&self, face: Id<Face>) -> bool {
+        self.outward[face.index()] == Some(true)
+    }
+
+    /// None if it isn't an edge of the body
+    pub fn beside(&self, edge: Id<Edge>) -> Option<&Beside> {
+        self.beside[edge.index()].as_ref()
+    }
+
+    /// The face on the other side of an edge
+    pub fn across(&self, edge: Id<Edge>, from: Id<Face>) -> Option<Id<Face>> {
+        let [one, other] = self.beside(edge)?.faces;
+        Some(if one.0 == from { other.0 } else { one.0 })
+    }
+
+    /// A loop of a face with the face on its left, as seen from outside
+    pub fn ring(&self, face: Id<Face>, ring: usize) -> Vec<EdgeUse> {
+        let mut steps = self.geometry.topology().faces[face].loops[ring].edges.clone();
+        if !self.is_outward(face) {
+            steps.reverse();
+            steps.iter_mut().for_each(|step| step.is_forward = !step.is_forward);
+        }
+        steps
+    }
+
+    /// The way from a point of an edge into a face, along the face and across the edge
+    pub fn inward(&self, face: Id<Face>, edge: Id<Edge>, is_forward: bool, t: f64) -> Option<(Vector, Vector)> {
+        let on = self.geometry.on_edge(edge, t);
+        let along = scale(unit(on.first)?, if is_forward { 1.0 } else { -1.0 });
+        let normal = self.geometry.on_face(face, self.geometry.project_to_face(face, on.point).uv).normal;
+        let normal = if self.is_outward(face) { normal } else { scale(normal, -1.0) };
+        Some((unit(cross(normal, along))?, normal))
+    }
+
+    fn angles_at(&self, edge: Id<Edge>, faces: [(Id<Face>, bool); 2]) -> Option<Angles> {
+        let range = self.geometry.edge_range(edge);
+        let mut angles = Angles { least: 360.0, most: 0.0 };
+        for place in 0..PLACES {
+            let t = range.low + (range.high - range.low) * (place as f64 + 0.5) / PLACES as f64;
+            let [(one, normal), (other, _)] = [self.inward(faces[0].0, edge, faces[0].1, t)?, self.inward(faces[1].0, edge, faces[1].1, t)?];
+            // The material begins at the first face and is below it.
+            let angle = (-dot(other, normal)).atan2(dot(other, one)).to_degrees();
+            // Two faces that nearly touch have either nothing or everything between them. Both are far from smooth.
+            let angle = if angle < 0.0 { angle + 360.0 } else { angle };
+            angles = Angles { least: angles.least.min(angle), most: angles.most.max(angle) };
+        }
+        Some(angles)
+    }
+
+    /// The groups of faces that meet at edges where the way across turns by less than some degrees
+    pub fn smooth_groups(&self, turn: f64) -> Vec<Vec<Id<Face>>> {
+        let mut group = vec![usize::MAX; self.outward.len()];
+        let mut groups: Vec<Vec<Id<Face>>> = Vec::new();
+        for start in self.faces() {
+            if group[start.index()] != usize::MAX {
+                continue;
+            }
+            let mut own = vec![start];
+            group[start.index()] = groups.len();
+            let mut next = 0;
+            while next < own.len() {
+                let face = own[next];
+                next += 1;
+                for step in (0..self.geometry.topology().faces[face].loops.len()).flat_map(|ring| self.ring(face, ring)) {
+                    let (Some(beside), Some(other)) = (self.beside(step.edge), self.across(step.edge, face)) else { continue };
+                    if beside.angles.turn() < turn && group[other.index()] == usize::MAX {
+                        group[other.index()] = groups.len();
+                        own.push(other);
+                    }
+                }
+            }
+            own.sort_unstable();
+            groups.push(own);
+        }
+        groups
+    }
+}

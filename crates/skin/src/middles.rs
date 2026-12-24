@@ -145,7 +145,9 @@ impl Skin {
         for quad in &self.quads {
             let more = self.missing_of_quad(geometry, quad, middles, nodes);
             let sum = &mut faces[quad.face.index()];
+            sum.volume += more.volume;
             sum.area += more.area;
+            sum.volume_doubt += more.volume_doubt;
             sum.area_doubt += more.area_doubt;
         }
         let mut measures = Vec::new();

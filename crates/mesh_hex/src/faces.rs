@@ -1,0 +1,417 @@
+//! Meshes the edges and faces of a model so that both ends of every sweep have the same cells
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use arena::Id;
+use fault::{Fault, INTERNAL, Subject};
+use geom_api::vector::{Vector, add, distance, sub};
+use geom_api::{CurvePoint, Edge, Face, Geometry, SurfacePoint};
+use mesh_core::Frame;
+use mesh_surface::{Outline, Side};
+use size_field::Sizes;
+use skin::{Quad, Segment, Skin, Spot, Triangle};
+
+use crate::arc::Arc;
+use crate::counts::{Counts, count};
+use crate::spread::Spread;
+use crate::sweep::{Pair, Sweep};
+use crate::turn::{Turn, turned};
+
+/// Opposite sides of a source are only paired if none is longer than the other by more than this factor.
+const ALIKE: f64 = 2.0;
+
+/// Three or four nodes, which turn counterclockwise as seen with the face's normal towards the eye
+pub type Cell = Vec<u32>;
+
+/// What is known of the surface of a model
+pub struct Faces {
+    pub skin: Skin,
+    /// The nodes of each edge in the order of its class
+    pub strung: Vec<Vec<u32>>,
+    /// The cells of each face
+    pub cells: Vec<Vec<Cell>>,
+    pub counts: Counts,
+}
+
+/// Twice the wanted sizes
+struct Twice<'a>(&'a dyn Sizes);
+
+impl Sizes for Twice<'_> {
+    fn at(&self, point: Vector) -> f64 {
+        2.0 * self.0.at(point)
+    }
+
+    fn on_edge(&self, edge: Id<Edge>, at: &CurvePoint) -> f64 {
+        2.0 * self.0.on_edge(edge, at)
+    }
+
+    fn on_face(&self, face: Id<Face>, at: &SurfacePoint) -> f64 {
+        2.0 * self.0.on_face(face, at)
+    }
+}
+
+impl Pair {
+    pub fn back(&self) -> Pair {
+        Pair { edges: [self.edges[1], self.edges[0]], turn: self.turn.back() }
+    }
+}
+
+/// Faces that get the same cells because some sweep leads from one to the other
+struct Links {
+    /// For each face, the faces across from it, by sweep and whether it is on the source's side
+    near: Vec<Vec<(Id<Face>, usize, bool)>>,
+    /// The groups that hang together, each by the numbers of its faces
+    groups: Vec<Vec<Id<Face>>>,
+}
+
+fn links(geometry: &dyn Geometry, sweeps: &[Sweep]) -> Links {
+    let topology = geometry.topology();
+    let mut near = vec![Vec::new(); topology.faces.len()];
+    for (number, sweep) in sweeps.iter().enumerate() {
+        for &[from, to] in &sweep.caps {
+            near[from.index()].push((to, number, true));
+            near[to.index()].push((from, number, false));
+        }
+    }
+    let mut is_seen = vec![false; near.len()];
+    let mut groups = Vec::new();
+    for start in topology.faces.ids() {
+        if near[start.index()].is_empty() || is_seen[start.index()] {
+            continue;
+        }
+        is_seen[start.index()] = true;
+        let mut group = vec![start];
+        let mut next = 0;
+        while next < group.len() {
+            for &(face, _, _) in &near[group[next].index()] {
+                if !std::mem::replace(&mut is_seen[face.index()], true) {
+                    group.push(face);
+                }
+            }
+            next += 1;
+        }
+        groups.push(group);
+    }
+    Links { near, groups }
+}
+
+/// The pairs of edges that let a face be mapped, or None if it can't be
+fn across(geometry: &dyn Geometry, face: Id<Face>) -> Option<Vec<Pair>> {
+    let long = |side: &Side| side.iter().map(|step| geometry.length(step.0).value).sum::<f64>();
+    let are_alike = |one: &Side, other: &Side| {
+        let (a, b) = (long(one), long(other));
+        one.len() == other.len() && a <= ALIKE * b && b <= ALIKE * a
+    };
+    match mesh_surface::outline(geometry, face)? {
+        Outline::Corners([a, b, c, d]) => {
+            if !are_alike(&a, &c) || !are_alike(&b, &d) {
+                return None;
+            }
+            let pairs = |one: &Side, other: &Side| -> Vec<Pair> {
+                one.iter().zip(other.iter().rev()).map(|(a, b)| Pair { edges: [a.0, b.0], turn: Turn::plain(a.1 != b.1) }).collect()
+            };
+            Some(pairs(&a, &c).into_iter().chain(pairs(&b, &d)).collect())
+        }
+        Outline::Rings([one, other]) => if are_alike(&one, &other) { turned(geometry, face, &one, &other) } else { None },
+    }
+}
+
+/// Meshes all edges and faces. `has_wedges` lets triangles stay on faces that can't be mapped.
+pub fn mesh(
+    geometry: &dyn Geometry, sizes: &dyn Sizes, frame: Frame, sweeps: &[Sweep], through: usize, has_wedges: bool,
+) -> Result<Faces, Fault> {
+    let topology = geometry.topology();
+    let bands: BTreeSet<Id<Face>> = sweeps.iter().flat_map(|sweep| &sweep.rims).flat_map(|rim| rim.steps.iter().flatten()).map(|band| band.face).collect();
+    let links = links(geometry, sweeps);
+    // The largest face of each group leads, unless some body uses one as a band.
+    let leaders: Vec<Id<Face>> = links.groups.iter().filter(|group| !group.iter().any(|face| bands.contains(face))).map(|group| {
+        let area = |face: Id<Face>| geometry.area(face).value;
+        group.iter().copied().fold(group[0], |best, face| if area(face) > area(best) * (1.0 + 1e-9) { face } else { best })
+    }).collect();
+    let mut nets: BTreeMap<Id<Face>, Vec<Pair>> = leaders.iter().filter_map(|&face| Some((face, across(geometry, face)?))).collect();
+    loop {
+        let pairs: Vec<Pair> = nets.values().flatten().copied().collect();
+        let of_others = leaders.iter().filter(|face| !has_wedges && !nets.contains_key(face));
+        // With half of the segments, a loop still needs three.
+        let least = |edges: usize| 2 * 3usize.div_ceil(edges);
+        let even: Vec<(Id<Edge>, usize)> = of_others
+            .flat_map(|&face| &topology.faces[face].loops)
+            .flat_map(|ring| ring.edges.iter().map(move |step| (step.edge, least(ring.edges.len()))))
+            .collect();
+        let counts = count(geometry, sizes, sweeps, &pairs, &even, through)?;
+        let (skin, strung) = string(geometry, frame.clone(), &counts)?;
+        let mut faces = Faces { skin, strung, cells: vec![Vec::new(); topology.faces.len()], counts };
+        faces.add_bands(geometry, sweeps)?;
+        let by_edge = faces.by_edge(topology.edges.len());
+        let mut bad = None;
+        for &face in &leaders {
+            if !nets.contains_key(&face) {
+                continue;
+            }
+            match mesh_surface::map(geometry, sizes, &mut faces.skin, face, &by_edge) {
+                Some(cells) => faces.cells[face.index()] = cells.into_iter().map(|cell| cell.to_vec()).collect(),
+                None => {
+                    bad = Some(face);
+                    break;
+                }
+            }
+        }
+        // Its cells aren't good, so it is meshed in the other way, which needs other counts.
+        if let Some(face) = bad {
+            nets.remove(&face);
+            continue;
+        }
+        for &face in leaders.iter().filter(|face| !nets.contains_key(face)) {
+            faces.fill(geometry, sizes, face, &by_edge, has_wedges)?;
+        }
+        faces.follow(geometry, sweeps, &links)?;
+        for face in topology.faces.ids() {
+            for cell in &faces.cells[face.index()] {
+                match cell[..] {
+                    [a, b, c] => faces.skin.triangles.push(Triangle { nodes: [a, b, c], face }),
+                    [a, b, c, d] => faces.skin.quads.push(Quad { nodes: [a, b, c, d], face }),
+                    _ => return Err(Fault::new(INTERNAL, Subject::Face(face.number()), format!("a cell has {} corners", cell.len()))),
+                }
+            }
+        }
+        return Ok(faces);
+    }
+}
+
+/// Puts nodes on all vertices and edges.
+fn string(geometry: &dyn Geometry, frame: Frame, counts: &Counts) -> Result<(Skin, Vec<Vec<u32>>), Fault> {
+    let topology = geometry.topology();
+    let mut skin = Skin::new(frame);
+    let mut vertices = Vec::new();
+    for vertex in topology.vertices.ids() {
+        vertices.push(skin.add_node(topology.vertices[vertex].point, Spot::Vertex(vertex))?);
+    }
+    let mut strung = Vec::new();
+    for edge in topology.edges.ids() {
+        let (arc, places) = (Arc::new(geometry, edge), counts.places(edge));
+        let count = places.len() - 1;
+        let mut own = vec![u32::MAX; count + 1];
+        match topology.edges[edge].ends {
+            Some(ends) => {
+                let is_back = places[0] > places[count];
+                let order: Vec<usize> = if is_back { (0..=count).rev().collect() } else { (0..=count).collect() };
+                for (place, &k) in order.iter().enumerate() {
+                    own[k] = if place == 0 || place == count {
+                        vertices[ends[if place == 0 { 0 } else { 1 }].index()]
+                    } else {
+                        let t = arc.at(places[k]);
+                        skin.add_node(geometry.on_edge(edge, t).point, Spot::Edge(edge, t))?
+                    };
+                }
+                skin.segments.extend(order.windows(2).map(|pair| Segment { nodes: [own[pair[0]], own[pair[1]]], edge }));
+            }
+            None => {
+                let mut order: Vec<(f64, usize)> = (0..count).map(|k| (arc.at(places[k]), k)).collect();
+                order.sort_by(|a, b| a.0.total_cmp(&b.0));
+                for &(t, k) in &order {
+                    own[k] = skin.add_node(geometry.on_edge(edge, t).point, Spot::Edge(edge, t))?;
+                }
+                own[count] = own[0];
+                skin.segments.extend((0..count).map(|k| Segment { nodes: [own[order[k].1], own[order[(k + 1) % count].1]], edge }));
+            }
+        }
+        strung.push(own);
+    }
+    Ok((skin, strung))
+}
+
+impl Faces {
+    pub fn by_edge(&self, count: usize) -> Vec<Vec<[u32; 2]>> {
+        let mut by_edge = vec![Vec::new(); count];
+        for segment in &self.skin.segments {
+            by_edge[segment.edge.index()].push(segment.nodes);
+        }
+        by_edge
+    }
+
+    /// The nodes along a side, each as an edge and its place in the edge's class. A ring has its first node only once.
+    fn along(&self, geometry: &dyn Geometry, side: &Side, is_ring: bool) -> Vec<(Id<Edge>, usize)> {
+        let mut nodes = Vec::new();
+        for &(edge, is_forward) in side {
+            let places = self.counts.places(edge);
+            let count = places.len() - 1;
+            // The class's own order may be against the edge.
+            let is_up = if geometry.topology().edges[edge].ends.is_none() { places[count] > places[0] } else { places[0] < places[count] };
+            let order: Vec<usize> = if is_up == is_forward { (0..=count).collect() } else { (0..=count).rev().collect() };
+            if !nodes.is_empty() {
+                nodes.pop();
+            }
+            nodes.extend(order.into_iter().map(|k| (edge, k)));
+        }
+        if is_ring {
+            nodes.pop();
+        }
+        nodes
+    }
+
+    fn node(&self, (edge, k): (Id<Edge>, usize)) -> u32 {
+        self.strung[edge.index()][k]
+    }
+
+    fn add_bands(&mut self, geometry: &dyn Geometry, sweeps: &[Sweep]) -> Result<(), Fault> {
+        for (number, sweep) in sweeps.iter().enumerate() {
+            for (rim, step, band) in sweep.rims.iter().enumerate().flat_map(|(rim, own)| {
+                own.steps.iter().enumerate().flat_map(move |(step, bands)| bands.iter().map(move |band| (rim, step, band)))
+            }) {
+                if !self.cells[band.face.index()].is_empty() {
+                    continue;
+                }
+                let cells = match &band.outline {
+                    Outline::Corners(sides) => {
+                        let nodes = sides.each_ref().map(|side| self.along(geometry, side, false).into_iter().map(|at| self.node(at)).collect::<Vec<u32>>());
+                        mesh_surface::add_between_sides(geometry, &mut self.skin, band.face, nodes)?
+                    }
+                    Outline::Rings([low, _]) => {
+                        let low = self.along(geometry, low, true);
+                        let high: Vec<u32> = low.iter().map(|&(edge, k)| {
+                            let pair = sweep.rungs.iter().find(|pair| pair.edges[0] == edge).expect("both rings are paired");
+                            self.node((pair.edges[1], self.counts.across(pair, k)))
+                        }).collect();
+                        let low: Vec<u32> = low.into_iter().map(|at| self.node(at)).collect();
+                        let rows = self.counts.rows(number, rim, step);
+                        mesh_surface::add_between_rings(geometry, &mut self.skin, band.face, [&low, &high], &rows)?
+                    }
+                };
+                self.cells[band.face.index()] = cells.into_iter().map(|cell| cell.to_vec()).collect();
+            }
+        }
+        Ok(())
+    }
+
+    /// Meshes a face that can't be mapped.
+    fn fill(&mut self, geometry: &dyn Geometry, sizes: &dyn Sizes, face: Id<Face>, by_edge: &[Vec<[u32; 2]>], has_wedges: bool) -> Result<(), Fault> {
+        let (quads, triangles) = (self.skin.quads.len(), self.skin.triangles.len());
+        if has_wedges {
+            mesh_surface::mesh_with_quads(geometry, sizes, &mut self.skin, face, by_edge)?;
+        } else {
+            // Every second node
+            let mut coarse = Skin::new(self.skin.frame.clone());
+            let mut numbers: Vec<u32> = Vec::new();
+            let mut known: BTreeMap<u32, u32> = BTreeMap::new();
+            let mut middles: HashMap<[u32; 2], u32> = HashMap::new();
+            let mut segments: Vec<Vec<[u32; 2]>> = vec![Vec::new(); by_edge.len()];
+            let steps = geometry.topology().faces[face].loops.iter().flat_map(|ring| &ring.edges);
+            for edge in steps.map(|step| step.edge).collect::<BTreeSet<Id<Edge>>>() {
+                for pair in by_edge[edge.index()].chunks(2) {
+                    let &[[a, middle], [_, b]] = pair else {
+                        return Err(Fault::new(INTERNAL, Subject::Edge(edge.number()), String::from("an even number of segments was asked for")));
+                    };
+                    let nodes = [a, b].map(|node| *known.entry(node).or_insert_with(|| {
+                        numbers.push(node);
+                        coarse.nodes.push(self.skin.nodes[node as usize]);
+                        coarse.spots.push(self.skin.spots[node as usize]);
+                        numbers.len() as u32 - 1
+                    }));
+                    middles.insert([nodes[0].min(nodes[1]), nodes[0].max(nodes[1])], middle);
+                    segments[edge.index()].push(nodes);
+                    coarse.segments.push(Segment { nodes, edge });
+                }
+            }
+            mesh_surface::mesh_with_quads(geometry, &Twice(sizes), &mut coarse, face, &segments)?;
+            for node in numbers.len()..coarse.nodes.len() {
+                self.skin.nodes.push(coarse.nodes[node]);
+                self.skin.spots.push(coarse.spots[node]);
+                numbers.push(self.skin.nodes.len() as u32 - 1);
+            }
+            self.skin.snapped = self.skin.snapped.max(coarse.snapped);
+            coarse.halve_into(geometry, &mut self.skin, &numbers, middles)?;
+        }
+        let cells = &mut self.cells[face.index()];
+        cells.extend(self.skin.quads.drain(quads..).map(|quad| quad.nodes.to_vec()));
+        cells.extend(self.skin.triangles.drain(triangles..).map(|triangle| triangle.nodes.to_vec()));
+        Ok(())
+    }
+
+    /// Gives the cells of faces that have some to those across from them, until all have cells.
+    fn follow(&mut self, geometry: &dyn Geometry, sweeps: &[Sweep], links: &Links) -> Result<(), Fault> {
+        for group in &links.groups {
+            let mut queue: Vec<Id<Face>> = group.iter().copied().filter(|face| !self.cells[face.index()].is_empty()).collect();
+            let mut next = 0;
+            while next < queue.len() {
+                let face = queue[next];
+                next += 1;
+                for &(to, sweep, is_source) in &links.near[face.index()] {
+                    if self.cells[to.index()].is_empty() {
+                        self.carry(geometry, &sweeps[sweep], is_source, face, to)?;
+                        queue.push(to);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The nodes across from those on the edges of a face at one end of a sweep
+    pub fn opposite(&self, geometry: &dyn Geometry, sweep: &Sweep, is_source: bool, face: Id<Face>) -> BTreeMap<u32, u32> {
+        let mut opposite = BTreeMap::new();
+        for step in geometry.topology().faces[face].loops.iter().flat_map(|ring| &ring.edges) {
+            let own = sweep.pairs.iter().find(|pair| pair.edges[if is_source { 0 } else { 1 }] == step.edge);
+            let pair = own.map(|pair| if is_source { *pair } else { pair.back() }).expect("all edges of both ends are paired");
+            for (k, &node) in self.strung[step.edge.index()].iter().enumerate() {
+                opposite.insert(node, self.strung[pair.edges[1].index()][self.counts.across(&pair, k)]);
+            }
+        }
+        opposite
+    }
+
+    /// Puts the cells of one face on the one across from it.
+    fn carry(&mut self, geometry: &dyn Geometry, sweep: &Sweep, is_source: bool, from: Id<Face>, to: Id<Face>) -> Result<(), Fault> {
+        let mut opposite = self.opposite(geometry, sweep, is_source, from);
+        let cells = self.cells[from.index()].clone();
+        let mut numbers: BTreeMap<u32, usize> = BTreeMap::new();
+        let mut nodes: Vec<u32> = Vec::new();
+        for &node in cells.iter().flatten() {
+            numbers.entry(node).or_insert_with(|| {
+                nodes.push(node);
+                nodes.len() - 1
+            });
+        }
+        let places: Vec<Vector> = nodes.iter().map(|&node| self.skin.position(node)).collect();
+        let targets: Vec<Option<Vector>> = nodes.iter().map(|node| opposite.get(node).map(|&node| self.skin.position(node))).collect();
+        let mut sides = BTreeSet::new();
+        for cell in &cells {
+            for k in 0..cell.len() {
+                let (a, b) = (numbers[&cell[k]], numbers[&cell[(k + 1) % cell.len()]]);
+                sides.insert([a.min(b), a.max(b)]);
+            }
+        }
+        let is_known: Vec<bool> = targets.iter().map(|target| target.is_some()).collect();
+        let spread = Spread::new(places.clone(), &is_known, &sides);
+        let near = |place: Vector| geometry.project_to_face(to, place).point;
+        let known: Vec<(usize, Vector)> = targets.iter().enumerate().filter_map(|(k, target)| Some((k, (*target)?))).collect();
+        // How far the boundary would be off, and how far away it is
+        let off = |first: &dyn Fn(Vector) -> Vector| {
+            let sum: f64 = known.iter().map(|&(k, target)| distance(near(first(places[k])), target).powi(2)).sum();
+            (sum / known.len().max(1) as f64).sqrt()
+        };
+        let height = known.iter().map(|&(k, target)| distance(places[k], target)).sum::<f64>() / known.len().max(1) as f64;
+        let ends: Vec<[f64; 3]> = targets.iter().map(|target| target.unwrap_or([0.0; 3])).collect();
+        let affine = spread.affine(&ends);
+        let is_plain = known.is_empty() || off(&|place| place) <= off(&affine) + 0.05 * height;
+        let first: Vec<Vector> = places.iter().map(|&place| near(if is_plain { place } else { affine(place) })).collect();
+        let mut rest: Vec<[f64; 3]> = targets.iter().zip(&first).map(|(target, &first)| target.map_or([0.0; 3], |target| sub(target, first))).collect();
+        spread.over(&mut rest, 1e-9 * height);
+        for (k, &node) in nodes.iter().enumerate() {
+            if targets[k].is_none() {
+                let own = self.skin.add_on_face(geometry, to, add(first[k], rest[k]))?;
+                opposite.insert(node, own);
+            }
+        }
+        // Outside is on the other side of the body, so cells turn the other way if both normals point out of it, or into it.
+        let outward = |face: Id<Face>| geometry.topology().sides(face)[0] == Some(sweep.body);
+        let is_turned = outward(from) == outward(to);
+        self.cells[to.index()] = cells.iter().map(|cell| {
+            let mut own: Cell = cell.iter().map(|node| opposite[node]).collect();
+            if is_turned {
+                own.reverse();
+            }
+            own
+        }).collect();
+        Ok(())
+    }
+}

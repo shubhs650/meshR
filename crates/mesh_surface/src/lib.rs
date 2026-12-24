@@ -7,9 +7,11 @@ mod pairs;
 mod patch;
 mod rows;
 mod start;
+mod way;
 
-pub use mapped::alike;
+pub use mapped::{Outline, Side, add_between_rings, add_between_sides, alike, map, outline};
 pub use start::{CREASED, LOOPS_CROSS, OPEN_FACE, TOO_LONG};
+pub use way::{Start, Way};
 
 use arena::Id;
 use fault::{Fault, Reason, Subject};
@@ -68,7 +70,8 @@ fn mesh_face(
     Ok(())
 }
 
-fn mesh_with_quads(
+/// Covers one face with quadrilaterals, and with triangles only where none fit. `by_edge` has the segments of each edge along its parameter.
+pub fn mesh_with_quads(
     geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>],
 ) -> Result<(), Fault> {
     let mut patch = start::first_triangles(geometry, sizes, skin, face, by_edge)?;

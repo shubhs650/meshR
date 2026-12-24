@@ -42,6 +42,8 @@ pub struct Narrow {
     pub source: Source,
     /// The size that keeps chords apart, which is enough for a rough skin
     pub rough: f64,
+    /// Whether only the rough skin has to know
+    pub is_layered: bool,
 }
 
 /// The rules here are those of the rough skin.
@@ -59,7 +61,8 @@ pub fn find(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules) -> Result<V
             // A closed edge has at least three segments.
             let size = if topology.edges[edge].ends.is_none() { length / 3.0 } else { length };
             let size = size.max(rules.smallest);
-            sources.extend(ends.map(|point| Narrow { edge, source: Source { point, radius: 0.0, size }, rough: size }));
+            let is_layered = wishes.layered.1.contains(&edge);
+            sources.extend(ends.map(|point| Narrow { edge, source: Source { point, radius: 0.0, size }, rough: size, is_layered }));
         }
         let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
         for at in nodes.iter().copied().chain(middles.iter().map(|at| at.point)) {
@@ -82,6 +85,7 @@ fn between_edges(
     sources: &mut Vec<Narrow>,
 ) {
     let topology = geometry.topology();
+    let is_layered = wishes.layered.0.contains(&face);
     let uses: Vec<_> = topology.faces[face].loops.iter().flat_map(|ring| ring.edges.iter()).collect();
     // The direction into the face, at a point of one of its edges
     let inwards = |at: &CurvePoint, is_forward: bool| {
@@ -127,11 +131,11 @@ fn between_edges(
             let middle = (low + high) / 2.0;
             let at = geometry.on_edge(one.edge, middle);
             let Some(width) = gap(&at) else { continue };
-            let limit = if wishes.across > 0.0 { width / wishes.across } else { f64::INFINITY };
+            let limit = if wishes.across > 0.0 && !is_layered { width / wishes.across } else { f64::INFINITY };
             let rough = chord(width, bend_of_curve(&at));
             let size = limit.max(rules.smallest).min(rough);
             let long = distance(geometry.on_edge(one.edge, low).point, geometry.on_edge(one.edge, high).point);
-            sources.push(Narrow { edge: one.edge, source: Source { point: at.point, radius: long / 2.0, size }, rough });
+            sources.push(Narrow { edge: one.edge, source: Source { point: at.point, radius: long / 2.0, size }, rough, is_layered });
             if long > 1.5 * size && depth < DEEP {
                 open.push((low, middle, depth + 1));
                 open.push((middle, high, depth + 1));

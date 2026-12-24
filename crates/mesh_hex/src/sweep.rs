@@ -1,0 +1,546 @@
+//! Finds a way in which a body can be swept. `docs/algorithms/sweep.md` has the rules.
+
+use std::collections::BTreeMap;
+
+use arena::Id;
+use fault::{Fault, NOT_SUPPORTED, Reason, Subject};
+use geom_api::{Body, Edge, EdgeUse, Face, Geometry};
+use mesh_surface::Outline;
+
+use crate::arc::Arc;
+use crate::turn::{Turn, matched, turned};
+use crate::view::View;
+
+/// A body isn't a stack of equal layers in any direction.
+pub const NOT_SWEPT: Reason = Reason("not-sweepable");
+
+/// What counts as smooth, in degrees off a straight way
+const SMOOTH: [f64; 3] = [25.0, 50.0, 75.0];
+
+/// The angles that an element can have between a band and an end
+const LEAST: f64 = 20.0;
+const MOST: f64 = 160.0;
+
+/// How far a side may turn on its way, in degrees. The layers above and below share the angle.
+const BENT: f64 = 70.0;
+
+/// Beyond this, an edge is an inner corner.
+const INNER: f64 = 205.0;
+
+/// An edge and the one across from it. A place at a part of the first one's length is across from the turned part of the other one's.
+#[derive(Clone, Copy, Debug)]
+pub struct Pair {
+    pub edges: [Id<Edge>; 2],
+    pub turn: Turn,
+}
+
+/// A face that leads from one layer to another
+#[derive(Clone, Debug)]
+pub struct Band {
+    pub face: Id<Face>,
+    /// The side nearer to the source is the first one.
+    pub outline: Outline,
+}
+
+/// Bands beside each other all around the source or a hole in it, one list for each step on the way to the target
+#[derive(Clone, Debug, Default)]
+pub struct Rim {
+    pub steps: Vec<Vec<Band>>,
+}
+
+/// A way to sweep a body
+#[derive(Clone, Debug)]
+pub struct Sweep {
+    pub body: Id<Body>,
+    /// Faces of the source with those of the target
+    pub caps: Vec<[Id<Face>; 2]>,
+    /// All edges of the source with those of the target
+    pub pairs: Vec<Pair>,
+    /// Edges across from each other on bands
+    pub rungs: Vec<Pair>,
+    /// None if source and target are closed
+    pub rims: Vec<Rim>,
+}
+
+/// How far one attempt came, and why it ended there
+struct Stuck {
+    /// How many faces had found their place
+    done: usize,
+    fault: Fault,
+}
+
+/// How good a way is: first whether its source can be mapped, then how even the numbers of steps around it are, how close to right angles its corners
+/// are, and how large the source is
+struct Worth {
+    is_mapped: bool,
+    uneven: usize,
+    /// In degrees off a right angle, at most
+    slant: f64,
+    area: f64,
+}
+
+impl Worth {
+    fn is_above(&self, other: &Worth) -> bool {
+        if self.is_mapped != other.is_mapped {
+            return self.is_mapped;
+        }
+        if self.uneven != other.uneven {
+            return self.uneven < other.uneven;
+        }
+        // Differences of rounding don't count.
+        if (self.slant - other.slant).abs() > 1.0 {
+            return self.slant < other.slant;
+        }
+        self.area > other.area * (1.0 + 1e-9)
+    }
+}
+
+/// The best way to sweep a body
+pub fn sweep(geometry: &dyn Geometry, body: Id<Body>) -> Result<Sweep, Fault> {
+    let name = &geometry.topology().bodies[body].name;
+    let Some(view) = View::new(geometry, body) else {
+        let detail = format!("{} has an edge that isn't between two different faces, and can't be swept", name);
+        return Err(Fault::new(NOT_SUPPORTED, Subject::Body(body.number()), detail));
+    };
+    // Source and target, both of the same kind of group
+    let mut ends: Vec<[Vec<Id<Face>>; 2]> = Vec::new();
+    let mut add = |groups: Vec<Vec<Id<Face>>>| {
+        for (k, one) in groups.iter().enumerate() {
+            for (j, other) in groups.iter().enumerate() {
+                let is_new = !ends.iter().any(|known| known[0] == *one && known[1] == *other);
+                if k != j && one.len() == other.len() && is_new {
+                    ends.push([one.clone(), other.clone()]);
+                }
+            }
+        }
+    };
+    for turn in SMOOTH {
+        add(view.smooth_groups(turn));
+    }
+    if view.shells.len() == 2 {
+        add(view.shells.iter().cloned().map(|mut shell| {
+            shell.sort_unstable();
+            shell
+        }).collect());
+    }
+    let mut best: Option<(Worth, Sweep)> = None;
+    let mut furthest: Option<Stuck> = None;
+    for [source, target] in &ends {
+        match Attempt::new(&view, source, target).run() {
+            Ok(sweep) => {
+                let steps = || sweep.rims.iter().map(|rim| rim.steps.len());
+                let worth = Worth {
+                    is_mapped: source.iter().all(|&face| mesh_surface::outline(geometry, face).is_some()),
+                    uneven: steps().max().unwrap_or(0) - steps().min().unwrap_or(0),
+                    slant: slant(&view, source).max(slant(&view, target)),
+                    area: source.iter().map(|&face| geometry.area(face).value).sum(),
+                };
+                if best.as_ref().is_none_or(|last| worth.is_above(&last.0)) {
+                    best = Some((worth, sweep));
+                }
+            }
+            Err(stuck) => {
+                if furthest.as_ref().is_none_or(|last| stuck.done > last.done) {
+                    furthest = Some(stuck);
+                }
+            }
+        }
+    }
+    if let Some((_, sweep)) = best {
+        return Ok(sweep);
+    }
+    Err(refusal(&view, furthest))
+}
+
+/// By how many degrees the corners around some faces are off right ones, at most
+fn slant(view: &View, faces: &[Id<Face>]) -> f64 {
+    let mut most = 0.0f64;
+    for &face in faces {
+        for step in (0..view.geometry.topology().faces[face].loops.len()).flat_map(|ring| view.ring(face, ring)) {
+            if let (Some(beside), Some(other)) = (view.beside(step.edge), view.across(step.edge, face)) {
+                if !faces.contains(&other) {
+                    most = most.max((beside.angles.least - 90.0).abs()).max((beside.angles.most - 90.0).abs());
+                }
+            }
+        }
+    }
+    most
+}
+
+/// Names the inner corners, which a cut takes away, or else what was in the way of the attempt that came furthest
+fn refusal(view: &View, furthest: Option<Stuck>) -> Fault {
+    let topology = view.geometry.topology();
+    let name = &topology.bodies[view.body].name;
+    let inner: Vec<Id<Edge>> = topology.edges.ids().filter(|&edge| view.beside(edge).is_some_and(|beside| beside.angles.most > INNER)).collect();
+    let why = furthest.map_or(String::from("no two of its sides can be the ends"), |stuck| format!("the best try ended at {}: {}", stuck.fault.subject, stuck.fault.detail));
+    let Some(&edge) = inner.first() else {
+        return Fault::new(NOT_SWEPT, Subject::Body(view.body.number()), format!("{} isn't a stack of equal layers in any direction; {}", name, why));
+    };
+    let range = view.geometry.edge_range(edge);
+    let detail = format!(
+        "{} isn't a stack of equal layers in any direction. It has {} edge(s) with an inner corner, this one with {:.0} degrees of material, and a cut from there \
+         into the material may help; {}",
+        name, inner.len(), view.beside(edge).map_or(0.0, |beside| beside.angles.most), why
+    );
+    Fault::new(NOT_SWEPT, Subject::Edge(edge.number()), detail).at(view.geometry.on_edge(edge, (range.low + range.high) / 2.0).point)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Role {
+    Source,
+    Band(usize),
+    Target,
+}
+
+struct Attempt<'v, 'g> {
+    view: &'v View<'g>,
+    source: &'v [Id<Face>],
+    target: &'v [Id<Face>],
+    roles: BTreeMap<Id<Face>, Role>,
+    /// Edges of the source and of bands with the ones above them
+    above: BTreeMap<Id<Edge>, Pair>,
+    /// All pairs across bands
+    rungs: Vec<Pair>,
+    bands: Vec<Vec<Band>>,
+    /// The other face of each face of the source, and the other way round
+    partners: BTreeMap<Id<Face>, Id<Face>>,
+    pairs: BTreeMap<Id<Edge>, Pair>,
+}
+
+/// A loop of a face, by its number
+type Ring = (Id<Face>, usize);
+
+impl<'v, 'g> Attempt<'v, 'g> {
+    fn new(view: &'v View<'g>, source: &'v [Id<Face>], target: &'v [Id<Face>]) -> Attempt<'v, 'g> {
+        let roles = source.iter().map(|&face| (face, Role::Source)).chain(target.iter().map(|&face| (face, Role::Target)));
+        Attempt {
+            view, source, target, roles: roles.collect(), above: BTreeMap::new(), rungs: Vec::new(),
+            bands: Vec::new(), partners: BTreeMap::new(), pairs: BTreeMap::new(),
+        }
+    }
+
+    fn stuck(&self, subject: Subject, detail: String) -> Stuck {
+        Stuck { done: self.roles.len() - self.target.len() + self.partners.len(), fault: Fault::new(NOT_SWEPT, subject, detail) }
+    }
+
+    fn run(mut self) -> Result<Sweep, Stuck> {
+        self.find_bands()?;
+        self.pair_ends()?;
+        let bands = std::mem::take(&mut self.bands);
+        Ok(Sweep {
+            body: self.view.body,
+            caps: self.source.iter().map(|face| [*face, self.partners[face]]).collect(),
+            rims: self.rims(bands),
+            pairs: self.pairs.into_values().collect(),
+            rungs: self.rungs,
+        })
+    }
+
+    fn rings(&self, face: Id<Face>) -> usize {
+        self.view.geometry.topology().faces[face].loops.len()
+    }
+
+    fn has_role(&self, face: Id<Face>, wanted: impl Fn(Role) -> bool) -> bool {
+        self.roles.get(&face).is_some_and(|&role| wanted(role))
+    }
+
+    /// The edges between a set of faces and others, as those faces pass them
+    fn border(&self, faces: &[Id<Face>], is_beyond: impl Fn(Id<Face>) -> bool) -> Vec<(Id<Face>, EdgeUse)> {
+        let mut border = Vec::new();
+        for &face in faces {
+            for step in (0..self.rings(face)).flat_map(|ring| self.view.ring(face, ring)) {
+                if self.view.across(step.edge, face).is_some_and(&is_beyond) {
+                    border.push((face, step));
+                }
+            }
+        }
+        border
+    }
+
+    fn check_corner(&self, edge: Id<Edge>) -> Result<(), Stuck> {
+        let angles = self.view.beside(edge).expect("the edge belongs to the body").angles;
+        if angles.least >= LEAST && angles.most <= MOST {
+            return Ok(());
+        }
+        let wrong = if angles.least < LEAST { angles.least } else { angles.most };
+        let detail = format!("there are {:.0} degrees between an end and a side, and elements there need {} to {}", wrong, LEAST, MOST);
+        Err(self.stuck(Subject::Edge(edge.number()), detail))
+    }
+
+    /// Follows bands from the source to the target. Holes may need different numbers of steps.
+    fn find_bands(&mut self) -> Result<(), Stuck> {
+        let mut front = self.border(self.source, |face| !self.source.contains(&face));
+        for level in 0.. {
+            let mut faces: Vec<Id<Face>> = Vec::new();
+            for &(face, step) in &front {
+                let other = self.view.across(step.edge, face).expect("the edge belongs to the body");
+                match self.roles.get(&other) {
+                    Some(Role::Target) if level == 0 => {
+                        return Err(self.stuck(Subject::Edge(step.edge.number()), String::from("the source and the target touch at this edge")));
+                    }
+                    Some(Role::Target) => self.check_corner(step.edge)?,
+                    _ => {
+                        let turn = self.view.beside(step.edge).expect("the edge belongs to the body").angles.turn();
+                        if level > 0 && turn > BENT {
+                            let detail = format!("the way from the source to the target turns by {:.0} degrees here, and {} are possible", turn, BENT);
+                            return Err(self.stuck(Subject::Edge(step.edge.number()), detail));
+                        }
+                        faces.push(other);
+                    }
+                }
+                if level == 0 {
+                    self.check_corner(step.edge)?;
+                }
+            }
+            faces.sort_unstable();
+            faces.dedup();
+            if faces.is_empty() {
+                break;
+            }
+            for &face in &faces {
+                self.roles.insert(face, Role::Band(level));
+            }
+            let mut bands = Vec::new();
+            for &face in &faces {
+                bands.push(self.band(face, level)?);
+            }
+            self.bands.push(bands);
+            front = self.border(&faces, |face| self.roles.get(&face).is_none_or(|&role| role == Role::Target));
+        }
+        match self.view.faces().find(|face| !self.roles.contains_key(face)) {
+            Some(face) => Err(self.stuck(Subject::Face(face.number()), String::from("nothing leads from the source to this face"))),
+            None => Ok(()),
+        }
+    }
+
+    /// The sides of a face that leads upwards, and the pairs that they make
+    fn band(&mut self, face: Id<Face>, level: usize) -> Result<Band, Stuck> {
+        let topology = self.view.geometry.topology();
+        let own = &topology.faces[face];
+        if !own.points.is_empty() {
+            return Err(self.stuck(Subject::Face(face.number()), String::from("a face at the side has a tip")));
+        }
+        let kind = |step: &EdgeUse| {
+            let other = self.view.across(step.edge, face).expect("the edge belongs to the body");
+            // 0 below, 1 beside and 2 above
+            match self.roles.get(&other) {
+                Some(Role::Band(own)) if *own == level => 1,
+                Some(Role::Target) | None => 2,
+                Some(_) => 0,
+            }
+        };
+        let wrong = |attempt: &Attempt, detail: &str| Err(attempt.stuck(Subject::Face(face.number()), String::from(detail)));
+        let outline = match &own.loops[..] {
+            [ring] => {
+                let steps = &ring.edges;
+                let kinds: Vec<u8> = steps.iter().map(kind).collect();
+                let count = steps.len();
+                let starts: Vec<usize> = (0..count).filter(|&k| kinds[k] != kinds[(k + count - 1) % count]).collect();
+                let Some(low) = starts.iter().position(|&k| kinds[k] == 0) else { return wrong(self, "a side touches the layer below all around") };
+                let order: Vec<u8> = (0..starts.len()).map(|k| kinds[starts[(low + k) % starts.len()]]).collect();
+                if order != [0, 1, 2, 1] {
+                    return wrong(self, "a face at the side doesn't lead from the source to the target between two others");
+                }
+                let side = |k: usize| {
+                    let (from, to) = (starts[(low + k) % 4], starts[(low + k + 1) % 4]);
+                    (0..(to + count - from) % count).map(|j| (steps[(from + j) % count].edge, steps[(from + j) % count].is_forward)).collect::<Vec<_>>()
+                };
+                Outline::Corners([side(0), side(1), side(2), side(3)])
+            }
+            [one, other] => {
+                let is_all = |ring: &geom_api::Loop, wanted: u8| ring.edges.iter().all(|step| kind(step) == wanted);
+                let side = |ring: &geom_api::Loop| ring.edges.iter().map(|step| (step.edge, step.is_forward)).collect::<Vec<_>>();
+                if is_all(one, 0) && is_all(other, 2) {
+                    Outline::Rings([side(one), side(other)])
+                } else if is_all(other, 0) && is_all(one, 2) {
+                    Outline::Rings([side(other), side(one)])
+                } else {
+                    return wrong(self, "a face with two loops at the side doesn't lead from the source to the target");
+                }
+            }
+            loops => return wrong(self, &format!("a face at the side has {} loops, and one or two are possible", loops.len())),
+        };
+        let pairs = match &outline {
+            Outline::Corners([low, right, high, left]) => {
+                for (one, other, what) in [(low, high, "below and above"), (right, left, "on its left and right")] {
+                    if one.len() != other.len() {
+                        let detail = format!("a face at the side has {} and {} edges {}, which can't be paired", one.len(), other.len(), what);
+                        return Err(self.stuck(Subject::Face(face.number()), detail));
+                    }
+                }
+                let across = |one: &Vec<(Id<Edge>, bool)>, other: &Vec<(Id<Edge>, bool)>| -> Vec<Pair> {
+                    one.iter().zip(other.iter().rev()).map(|(a, b)| Pair { edges: [a.0, b.0], turn: Turn::plain(a.1 != b.1) }).collect()
+                };
+                self.rungs.extend(across(right, left));
+                across(low, high)
+            }
+            Outline::Rings([low, high]) => {
+                let Some(pairs) = turned(self.view.geometry, face, low, high) else {
+                    return wrong(self, "the two loops of a face at the side have vertices that aren't across from each other");
+                };
+                pairs
+            }
+        };
+        for pair in &pairs {
+            self.above.insert(pair.edges[0], *pair);
+        }
+        self.rungs.extend(pairs);
+        Ok(Band { face, outline })
+    }
+
+    /// The edge of the target above one of the source
+    fn top(&self, edge: Id<Edge>) -> Option<Pair> {
+        let mut pair = *self.above.get(&edge)?;
+        while let Some(next) = self.above.get(&pair.edges[1]) {
+            pair = Pair { edges: [edge, next.edges[1]], turn: pair.turn.then(next.turn) };
+        }
+        Some(pair)
+    }
+
+    /// Pairs all faces and edges of the source and the target, beginning at the bands.
+    fn pair_ends(&mut self) -> Result<(), Stuck> {
+        let border = self.border(self.source, |face| !self.source.contains(&face));
+        let mut queue: Vec<(Id<Face>, Id<Face>, Pair)> = Vec::new();
+        for (face, step) in border {
+            let above = self.top(step.edge).and_then(|pair| {
+                let faces = self.view.beside(pair.edges[1])?.faces.map(|side| side.0);
+                Some((faces.into_iter().find(|&face| self.has_role(face, |role| role == Role::Target))?, pair))
+            });
+            let Some((other, pair)) = above else {
+                return Err(self.stuck(Subject::Edge(step.edge.number()), String::from("the sides above this edge don't lead to the target")));
+            };
+            queue.push((face, other, pair));
+        }
+        let mut open: Vec<(Ring, Ring)> = Vec::new();
+        loop {
+            while let Some((face, other, pair)) = queue.pop() {
+                self.pair_rings(face, other, pair, &mut queue)?;
+            }
+            // Loops inside that nothing has reached
+            open.clear();
+            for &face in self.source {
+                let others: Vec<Id<Face>> = match self.partners.get(&face) {
+                    Some(&other) => vec![other],
+                    None if self.partners.is_empty() => self.target.to_vec(),
+                    None => continue,
+                };
+                let is_free = |face: Id<Face>, ring: usize| self.view.ring(face, ring).iter().all(|step| !self.pairs.contains_key(&step.edge));
+                let taken: Vec<Id<Edge>> = self.pairs.values().map(|pair| pair.edges[1]).collect();
+                for ring in (0..self.rings(face)).filter(|&ring| is_free(face, ring)) {
+                    for &other in &others {
+                        let free = (0..self.rings(other)).filter(|&ring| self.view.ring(other, ring).iter().all(|step| !taken.contains(&step.edge)));
+                        open.extend(free.map(|own| ((face, ring), (other, own))));
+                    }
+                }
+            }
+            let mut best: Option<(f64, Id<Face>, Id<Face>, Vec<Pair>)> = None;
+            for &((face, ring), (other, own)) in &open {
+                if let Some((far, pairs)) = matched(self.view, (face, ring), (other, own)) {
+                    if best.as_ref().is_none_or(|last| far < last.0) {
+                        best = Some((far, face, other, pairs));
+                    }
+                }
+            }
+            match best {
+                Some((_, face, other, pairs)) => queue.push((face, other, pairs[0])),
+                None if open.is_empty() => break,
+                None => {
+                    let ((face, _), (other, _)) = open[0];
+                    let detail = format!("one of its loops has no loop like it in face {}, which is across from it", other.number());
+                    return Err(self.stuck(Subject::Face(face.number()), detail));
+                }
+            }
+        }
+        // Whole surfaces with no edge
+        if let (true, &[face]) = (self.partners.is_empty(), self.source) {
+            if self.rings(self.target[0]) == 0 && self.rings(face) == 0 {
+                self.partners.insert(face, self.target[0]);
+            }
+        }
+        for &face in self.source {
+            if !self.partners.contains_key(&face) {
+                return Err(self.stuck(Subject::Face(face.number()), String::from("no face is across from it")));
+            }
+        }
+        Ok(())
+    }
+
+    /// Pairs two loops, which are known to have one pair of edges, and their faces. Neighbours follow in the queue.
+    fn pair_rings(&mut self, face: Id<Face>, other: Id<Face>, first: Pair, queue: &mut Vec<(Id<Face>, Id<Face>, Pair)>) -> Result<(), Stuck> {
+        let subject = Subject::Face(face.number());
+        let differ = |attempt: &Attempt, detail: String| Err(attempt.stuck(subject.clone(), detail));
+        let known = self.partners.get(&face).copied();
+        if known.is_some_and(|known| known != other) || known.is_none() && self.partners.values().any(|&taken| taken == other) {
+            return differ(self, format!("more than one face is across from it or from face {}", other.number()));
+        }
+        self.partners.insert(face, other);
+        let place = |edge: Id<Edge>, face: Id<Face>| {
+            let rings = (0..self.rings(face)).map(|ring| self.view.ring(face, ring));
+            rings.enumerate().find_map(|(_, steps)| Some((steps.iter().position(|step| step.edge == edge)?, steps)))
+        };
+        let (Some((from, one)), Some((to, two))) = (place(first.edges[0], face), place(first.edges[1], other)) else {
+            return differ(self, format!("its loops and those of face {} across from it don't fit", other.number()));
+        };
+        let count = one.len();
+        if two.len() != count {
+            return differ(self, format!("it has a loop with {} edge(s), and the one across from it on face {} has {}", count, other.number(), two.len()));
+        }
+        for k in 0..count {
+            let (a, b) = (one[(from + k) % count], two[(to + count - k) % count]);
+            let is_same_way = a.is_forward != b.is_forward;
+            let pair = if k == 0 { first } else { self.top(a.edge).unwrap_or(Pair { edges: [a.edge, b.edge], turn: Turn::plain(is_same_way) }) };
+            if pair.edges != [a.edge, b.edge] || pair.turn.is_back == is_same_way {
+                return differ(self, format!("its loop and the one across from it on face {} don't fit at edge {}", other.number(), a.edge.number()));
+            }
+            if let Some(known) = self.pairs.get(&a.edge) {
+                if known.edges != pair.edges || known.turn.is_back != pair.turn.is_back {
+                    return differ(self, format!("two edges are across from its edge {}", a.edge.number()));
+                }
+                continue;
+            }
+            if self.pairs.values().any(|known| known.edges[1] == b.edge) {
+                return differ(self, format!("two edges are across from edge {} of face {}", b.edge.number(), other.number()));
+            }
+            self.pairs.insert(a.edge, pair);
+            let (next, beyond) = (self.view.across(a.edge, face), self.view.across(b.edge, other));
+            let (next, beyond) = (next.expect("the edge belongs to the body"), beyond.expect("the edge belongs to the body"));
+            match (self.has_role(next, |role| role == Role::Source), self.has_role(beyond, |role| role == Role::Target)) {
+                (true, true) => queue.push((next, beyond, pair)),
+                (false, false) => {}
+                _ => return differ(self, format!("edge {} is inside the source or the target, but not in both", a.edge.number())),
+            }
+        }
+        Ok(())
+    }
+
+    /// Bands that touch belong to one rim.
+    fn rims(&self, bands: Vec<Vec<Band>>) -> Vec<Rim> {
+        let mut rim_of: BTreeMap<Id<Face>, usize> = BTreeMap::new();
+        let mut count = 0;
+        for start in bands.iter().flatten().map(|band| band.face) {
+            if rim_of.contains_key(&start) {
+                continue;
+            }
+            let mut own = vec![start];
+            rim_of.insert(start, count);
+            while let Some(face) = own.pop() {
+                for step in (0..self.rings(face)).flat_map(|ring| self.view.ring(face, ring)) {
+                    let other = self.view.across(step.edge, face).expect("the edge belongs to the body");
+                    if self.has_role(other, |role| matches!(role, Role::Band(_))) && !rim_of.contains_key(&other) {
+                        rim_of.insert(other, count);
+                        own.push(other);
+                    }
+                }
+            }
+            count += 1;
+        }
+        let mut rims = vec![Rim { steps: vec![Vec::new(); bands.len()] }; count];
+        for (level, bands) in bands.into_iter().enumerate() {
+            for band in bands {
+                rims[rim_of[&band.face]].steps[level].push(band);
+            }
+        }
+        rims.iter_mut().for_each(|rim| rim.steps.retain(|bands| !bands.is_empty()));
+        rims
+    }
+}
