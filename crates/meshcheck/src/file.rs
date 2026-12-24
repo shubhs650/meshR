@@ -1,5 +1,7 @@
 //! Reads the native format, which `docs/FORMAT.md` defines, and refuses what doesn't follow it.
 
+use std::collections::BTreeSet;
+
 use exact::Point;
 
 use crate::refusal::{Refusals, one};
@@ -47,6 +49,12 @@ pub struct Measure {
     pub allowance: f64,
 }
 
+/// Entities under a name
+pub struct Group {
+    pub name: String,
+    pub members: Vec<(Kind, u32)>,
+}
+
 pub struct File {
     pub origin: [f64; 3],
     pub step: f64,
@@ -60,7 +68,12 @@ pub struct File {
     /// The region of each tetrahedron
     pub region: Vec<u32>,
     pub facets: Vec<Facet>,
+    /// CAD edges, each with a side of facets that lies on it
+    pub segments: Vec<(u32, [u32; 2])>,
+    /// CAD vertices, each with its node
+    pub points: Vec<(u32, u32)>,
     pub measures: Vec<Measure>,
+    pub groups: Vec<Group>,
 }
 
 impl File {
@@ -248,8 +261,8 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
         return Err(one("bad-header", "this is no native mesh file: it doesn't start with `meshr-mesh`".to_string()));
     }
     let version = from.item();
-    if version != b"2" {
-        return Err(from.wrong("bad-header", version, "version 2"));
+    if version != b"3" {
+        return Err(from.wrong("bad-header", version, "version 3"));
     }
 
     from.word("frame")?;
@@ -351,6 +364,21 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
         facets.push(Facet { face, front, back, nodes: corners });
     }
 
+    from.word("segments")?;
+    let count = from.count()?;
+    let mut segments = Vec::with_capacity(count);
+    for _ in 0..count {
+        let edge = from.tag()?;
+        segments.push((edge, [from.index(nodes.len(), "no-such-node")?, from.index(nodes.len(), "no-such-node")?]));
+    }
+    from.word("points")?;
+    let count = from.count()?;
+    let mut points = Vec::with_capacity(count);
+    for _ in 0..count {
+        let vertex = from.tag()?;
+        points.push((vertex, from.index(nodes.len(), "no-such-node")?));
+    }
+
     from.word("measures")?;
     let count = from.count()?;
     let mut measures = Vec::with_capacity(count);
@@ -368,30 +396,39 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
     from.word("groups")?;
     let count = from.count()?;
     from.line()?;
-    let mut faces: Vec<u32> = facets.iter().map(|facet| facet.face).collect();
-    faces.sort_unstable();
-    faces.dedup();
+    let known = |all: &mut dyn Iterator<Item = u32>| all.collect::<BTreeSet<u32>>();
+    let bodies = known(&mut regions.iter().copied());
+    let faces = known(&mut facets.iter().map(|facet| facet.face));
+    let edges = known(&mut segments.iter().map(|segment| segment.0));
+    let vertices = known(&mut points.iter().map(|point| point.0));
+    let mut groups: Vec<Group> = Vec::with_capacity(count);
     for _ in 0..count {
-        from.line()?;
+        let name = String::from_utf8_lossy(from.line()?).into_owned();
+        if name.is_empty() || groups.iter().any(|group| group.name == name) {
+            return Err(one("bad-group", format!("line {}: a group has the name `{}` of another one, or none", from.line_number(), name)));
+        }
+        let mut members = Vec::new();
         for _ in 0..from.count()? {
             let (kind, entity) = (from.kind()?, from.tag()?);
-            let exists = match kind {
-                Kind::Body => regions.contains(&entity),
-                Kind::Face => faces.binary_search(&entity).is_ok(),
-                // The format doesn't say yet which nodes lie on them.
-                Kind::Edge | Kind::Vertex => true,
+            let all = match kind {
+                Kind::Body => &bodies,
+                Kind::Face => &faces,
+                Kind::Edge => &edges,
+                Kind::Vertex => &vertices,
             };
-            if !exists {
+            if !all.contains(&entity) {
                 let detail = format!("line {}: the mesh has no {} {}", from.line_number(), kind.name(), entity);
                 return Err(one("no-such-entity", detail));
             }
+            members.push((kind, entity));
         }
         from.line()?;
+        groups.push(Group { name, members });
     }
     from.word("end")?;
     let rest = from.item();
     if !rest.is_empty() {
         return Err(from.wrong("trailing-data", rest, "the end of the file"));
     }
-    Ok(File { origin: [x, y, z], step, nodes, regions, tets, middles, region, facets, measures })
+    Ok(File { origin: [x, y, z], step, nodes, regions, tets, middles, region, facets, segments, points, measures, groups })
 }

@@ -73,6 +73,8 @@ pub fn second_order(geometry: &dyn Geometry, volume: &Volume, give: f64, asked: 
     mesh.regions = straight.regions.clone();
     mesh.sections = straight.sections.clone();
     mesh.facets = straight.facets.clone();
+    mesh.segments = straight.segments.clone();
+    mesh.corners = straight.corners.clone();
     mesh.groups = straight.groups.clone();
 
     let block = &straight.blocks()[0];

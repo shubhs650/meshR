@@ -12,6 +12,7 @@ mod crossing;
 mod curved;
 mod faces;
 mod file;
+mod lines;
 mod measures;
 mod proved;
 mod quality;
@@ -57,6 +58,7 @@ fn judge(file: &File) -> Result<Accepted, Refusals> {
     faces::check_elements(file)?;
     faces::check_nodes(file)?;
     faces::check_faces(file)?;
+    lines::check_lines(file)?;
     let pieces = faces::boundary_pieces(file)?;
     crossing::check_boundary(file)?;
     cover::check_cover(file, &pieces)?;

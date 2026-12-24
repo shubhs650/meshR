@@ -34,8 +34,13 @@ It holds the mesh and names for its parts, and no materials:
 | `N_FACE_f` | the nodes on a CAD face, with middles |
 | `S_FACE_f` | the element faces on a CAD face, for pressure and contact. Between two bodies they belong to the one behind the face |
 
+| the name of a group | the elements of its bodies as a set, the nodes on its faces, edges and vertices as another, and the element faces on its faces as a surface |
+
 Include it first, then define materials and give each `E_REGION_r` a section. Node n and element e of the native file, counted from 0, are
 n + 1 and e + 1.
+
+**Names of groups** have to be the same thing everywhere, so `bad-name` refuses what a solver would change or mix up: other characters than
+letters, digits, `_` and `-`, more than 50 of them, two names that differ in capitals only, and names that start like the ones above.
 
 **Limits.** Abaqus takes [256 characters in a line, 80 in a name and nine digits in an
 integer](https://ceae-server.colorado.edu/v2016/books/usb/pt01ch01s02aus01.html), and up to
@@ -49,7 +54,7 @@ as fit. The rest has to be under a quarter of a grid step, so that every node ca
 
 ## The VTK file
 
-Legacy text format, version 3.0, with body, region, material and section of each element. It is for looking at, and `meshcheck` doesn't
+Legacy text format, version 3.0, with body, region, material and section of each element, and for each group whether a node is in it. It is for looking at, and `meshcheck` doesn't
 read it. [Format](https://docs.vtk.org/en/latest/vtk_file_formats/vtk_legacy_file_format.html).
 
 ## What is checked

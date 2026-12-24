@@ -146,7 +146,7 @@ fn broken_meshes_are_refused() -> usize {
     // The file
     add("another kind of file", "bad-header", text.replacen("meshr-mesh", "solid", 1));
     add("an empty file", "bad-header", String::new());
-    add("a later version", "bad-header", text.replacen("meshr-mesh 2", "meshr-mesh 3", 1));
+    add("a later version", "bad-header", text.replacen("meshr-mesh 3", "meshr-mesh 4", 1));
     add("a count beyond the file", "truncated", text.replacen(&line("nodes"), "nodes 4000000000", 1));
     add("a count that is too high", "bad-number", text.replacen(&line("nodes"), "nodes 28", 1));
     add("a count that is too low", "bad-structure", text.replacen(&line("nodes"), "nodes 26", 1));
@@ -157,7 +157,11 @@ fn broken_meshes_are_refused() -> usize {
     add("a node that isn't there", "no-such-node", damaged(&block, &|d| d.tets[5].1[2] = 27));
     add("a region that isn't there", "no-such-region", damaged(&block, &|d| d.tets[5].0 = 1));
     add("a section that isn't there", "no-such-section", text.replacen("0 body 0 0 0", "0 body 0 0 1", 1));
-    add("a group of a missing face", "no-such-entity", text.replacen("groups 0", "groups 1\nload\n1 face 77", 1));
+    for (what, member) in [("body", "body 1"), ("face", "face 77"), ("edge", "edge 12"), ("vertex", "vertex 8")] {
+        add(what, "no-such-entity", text.replacen("groups 0", &format!("groups 1\nload\n1 {}", member), 1));
+    }
+    add("two groups with one name", "bad-group", text.replacen("groups 0", "groups 2\nload\n1 face 1\nload\n1 face 2", 1));
+    add("a group without a name", "bad-group", text.replacen("groups 0", "groups 1\n\n1 face 1", 1));
     add("more after the end", "trailing-data", format!("{}end\n", text));
     add("a hexahedron", "not-supported", text.replacen("tet4", "hex8", 1));
     add("two kinds of elements", "not-supported", text.replacen("facets", "elements tet10 0\nfacets", 1));
@@ -275,6 +279,65 @@ fn broken_meshes_are_refused() -> usize {
     same.measures = vec!["body 0 1e0 0e0 1e300".to_string(), "face 0 1e0 0e0 1e300".to_string()];
     add("a part of a body that is there twice", "overlapping-elements", same.text());
 
+    // Edges and vertices
+    let ring = Draft::of(&samples::cylinder(3));
+    let (of_edge, touching) = {
+        let nodes = |edge: u32| -> BTreeSet<u32> { block.segments.iter().filter(|segment| segment.0 == edge).flat_map(|segment| segment.1).collect() };
+        let place = |edge: u32| block.segments.iter().position(|segment| segment.0 == edge).unwrap();
+        let next = (1..12).find(|&edge| nodes(0).intersection(&nodes(edge)).count() == 1).unwrap();
+        (place, next)
+    };
+    let apart = (1..12).find(|&edge| {
+        let nodes = |edge: u32| block.segments.iter().filter(move |segment| segment.0 == edge).flat_map(|segment| segment.1);
+        nodes(0).all(|node| nodes(edge).all(|other| node != other))
+    }).unwrap();
+    let renamed = |from: u32, to: u32| damaged(&block, &move |d| {
+        for segment in d.segments.iter_mut().filter(|segment| segment.0 == from) {
+            segment.0 = to;
+        }
+    });
+    let first = of_edge(0);
+    add("a segment lost", "side-without-segment", damaged(&block, &|d| { d.segments.remove(first); }));
+    add("a segment twice", "duplicate-segment", damaged(&block, &|d| d.segments.push(d.segments[first])));
+    add("a segment on two edges", "duplicate-segment", damaged(&block, &|d| d.segments.push((12, d.segments[first].1))));
+    add("a segment through the body", "segment-without-facet", damaged(&block, &|d| d.segments.push((12, [d.points[0].1, middle as u32]))));
+    add("a segment that is a node", "segment-without-facet", damaged(&block, &|d| d.segments.push((12, [d.points[0].1; 2]))));
+    add("a segment on the wrong edge", "end-without-point", damaged(&block, &|d| d.segments[first].0 = apart));
+    add("two edges far apart as one", "broken-edge", renamed(apart, 0));
+    add("two edges at a vertex as one", "point-within-edge", renamed(touching, 0));
+    add("an edge that goes on into a face", "end-without-point", damaged(&block, &|d| {
+        // From the end of edge 0 to a node in the middle of a face
+        let is_on_edge = |node: u32| d.segments.iter().any(|segment| segment.1.contains(&node));
+        let ends: Vec<u32> = d.points.iter().map(|point| point.1).filter(|node| d.segments.iter().any(|s| s.0 == 0 && s.1.contains(node))).collect();
+        let side = d.facets.iter().flat_map(|f| [[f.3[0], f.3[1]], [f.3[1], f.3[2]], [f.3[2], f.3[0]]]);
+        let found = side.clone().find(|&[a, b]| ends.contains(&a) && !is_on_edge(b)).unwrap();
+        d.segments.push((12, found));
+    }));
+    add("three edges as one", "broken-edge", damaged(&block, &|d| {
+        let node = d.points[0].1;
+        let edges: Vec<u32> = d.segments.iter().filter(|segment| segment.1.contains(&node)).map(|segment| segment.0).collect();
+        assert_eq!(edges.len(), 3);
+        for segment in d.segments.iter_mut().filter(|segment| edges.contains(&segment.0)) {
+            segment.0 = edges[0];
+        }
+    }));
+    add("a point lost", "end-without-point", damaged(&block, &|d| { d.points.remove(5); }));
+    add("a point twice", "duplicate-point", damaged(&block, &|d| d.points.push(d.points[5])));
+    add("a vertex at two nodes", "duplicate-point", damaged(&block, &|d| d.points[5].0 = 4));
+    add("a point in the middle of the body", "point-without-facet", damaged(&block, &|d| d.points.push((8, middle as u32))));
+    add("a point in the middle of an edge", "point-within-edge", damaged(&block, &|d| {
+        let corners: Vec<u32> = d.points.iter().map(|point| point.1).collect();
+        d.points.push((8, d.segments[first].1.into_iter().find(|node| !corners.contains(node)).unwrap()));
+    }));
+    let around: Vec<u32> = ring.segments.iter().filter(|segment| segment.0 == 0).map(|segment| segment.1[0]).collect();
+    assert!(ring.points.is_empty() && around.len() > 4, "both edges of a cylinder close on themselves");
+    add("a ring with two points", "point-within-edge", damaged(&ring, &|d| d.points = vec![(0, around[0]), (1, around[3])]));
+    add("a ring with a gap", "end-without-point", damaged(&ring, &|d| {
+        let gap = d.segments.iter().position(|segment| segment.0 == 0).unwrap();
+        d.segments[gap].0 = 2;
+        d.points = d.segments[gap].1.iter().take(1).map(|&node| (0, node)).collect();
+    }));
+
     // Measures
     let of_body = block.measures.iter().position(|m| m.starts_with("body")).unwrap();
     let of_face = block.measures.iter().position(|m| m.starts_with("face 2")).unwrap();
@@ -300,6 +363,11 @@ fn broken_meshes_are_refused() -> usize {
     assert_eq!(wrong, 0);
     let close = damaged(&block, &|d| d.measures[of_body] = "body 0 9.995e-1 0e0 1e-3".to_string());
     assert_eq!(reason(&close), "valid");
+    for point in [around[0], around[3]] {
+        assert_eq!(reason(&damaged(&ring, &|d| d.points = vec![(0, point)])), "valid", "a ring may start at a vertex");
+    }
+    let named = text.replacen("groups 0", "groups 2\nload\n3 face 5 edge 11 vertex 7\nall of it\n1 body 0", 1);
+    assert_eq!(reason(&named), "valid");
     let explained = damaged(&block, &|d| d.measures[of_body] = "body 0 1.5e0 -5e-1 1e-3".to_string());
     assert_eq!(reason(&explained), "valid");
 

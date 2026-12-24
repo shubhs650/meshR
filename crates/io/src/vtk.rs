@@ -2,8 +2,9 @@
 
 use std::fmt::Write;
 
-use mesh_core::{Mesh, Region, Shape};
+use mesh_core::{Entity, Mesh, Region, Shape};
 
+use crate::groups::nodes_of;
 use crate::put::digits;
 
 fn cell_type(shape: Shape) -> u8 {
@@ -68,6 +69,31 @@ pub fn vtk(mesh: &Mesh) -> String {
                 digits(&mut out, tag(region, &mesh.regions[region as usize]) as i64);
                 out.push('\n');
             }
+        }
+    }
+    if !mesh.groups.is_empty() {
+        writeln!(out, "POINT_DATA {}", mesh.nodes().len()).expect(text);
+    }
+    for group in &mesh.groups {
+        // The nodes of a body's elements, too
+        let mut is_in = vec![false; mesh.nodes().len()];
+        for node in nodes_of(mesh, group) {
+            is_in[node as usize] = true;
+        }
+        for block in mesh.blocks() {
+            for element in 0..block.len() {
+                if group.members.contains(&Entity::Body(mesh.regions[block.region(element) as usize].body)) {
+                    for &node in block.nodes(element) {
+                        is_in[node as usize] = true;
+                    }
+                }
+            }
+        }
+        // VTK takes no space in a name.
+        let name: String = group.name.chars().map(|c| if c.is_whitespace() || c.is_control() { '_' } else { c }).collect();
+        writeln!(out, "SCALARS {} int 1\nLOOKUP_TABLE default", name).expect(text);
+        for is_in in is_in {
+            out.push_str(if is_in { "1\n" } else { "0\n" });
         }
     }
     out

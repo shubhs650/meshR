@@ -97,6 +97,20 @@ impl Facet {
     }
 }
 
+/// A side of facets that lies on a CAD edge
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Segment {
+    pub edge: u32,
+    pub nodes: [u32; 2],
+}
+
+/// The node at a CAD vertex
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Corner {
+    pub vertex: u32,
+    pub node: u32,
+}
+
 /// A volume, area or length that the geometry states, and what the mesh should have instead.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Measure {
@@ -124,6 +138,8 @@ pub struct Mesh {
     pub regions: Vec<Region>,
     pub sections: Vec<Section>,
     pub facets: Vec<Facet>,
+    pub segments: Vec<Segment>,
+    pub corners: Vec<Corner>,
     pub measures: Vec<Measure>,
     pub groups: Vec<Group>,
 }
@@ -137,6 +153,8 @@ impl Mesh {
             regions: Vec::new(),
             sections: Vec::new(),
             facets: Vec::new(),
+            segments: Vec::new(),
+            corners: Vec::new(),
             measures: Vec::new(),
             groups: Vec::new(),
         }

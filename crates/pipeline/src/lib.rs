@@ -7,7 +7,7 @@ use std::time::Instant;
 use fault::{BAD_REQUEST, Fault, NOT_SUPPORTED, Subject};
 use fit::Furthest;
 use geom_api::{BodyKind, Geometry};
-use mesh_core::{Frame, Mesh};
+use mesh_core::{Frame, Group, Mesh};
 use mesh_tet::{Options, Recovery, TOO_MANY, Volume};
 use optimise::Goals;
 use skin::Skin;
@@ -25,6 +25,8 @@ pub enum Order {
 pub struct Request {
     pub wishes: Wishes,
     pub order: Order,
+    /// Entities of the geometry under a name, which the mesh passes on
+    pub groups: Vec<Group>,
     /// The most elements that the mesh may have
     pub limit: usize,
     /// How far the middle node of a side may leave the true surface where a curved element would fold, as a part of the side's length
@@ -42,7 +44,7 @@ impl Request {
     }
 
     pub fn with(wishes: Wishes) -> Request {
-        Request { wishes, order: Order::First, limit: Options::default().limit, give: GIVE }
+        Request { wishes, order: Order::First, groups: Vec::new(), limit: Options::default().limit, give: GIVE }
     }
 }
 
@@ -117,13 +119,14 @@ pub fn mesh_solids(geometry: &dyn Geometry, request: &Request) -> Result<Made, F
 fn elements(
     geometry: &dyn Geometry, volume: &Volume, request: &Request, asked: &[[u32; 2]],
 ) -> Result<(Mesh, Option<high_order::Outcome>, Option<Furthest>), Fault> {
-    let (mesh, curved) = match request.order {
+    let (mut mesh, curved) = match request.order {
         Order::First => (volume.into_mesh(geometry)?, None),
         Order::Second => {
             let (mesh, outcome) = high_order::second_order(geometry, volume, request.give, asked)?;
             (mesh, Some(outcome))
         }
     };
+    mesh.groups = request.groups.clone();
     let [low, high] = geometry.bounds();
     let given: Vec<(u32, f64)> = curved.iter().flat_map(|outcome| &outcome.given).map(|given| (given.node, given.distance)).collect();
     let furthest = fit::check(geometry, &mesh, CLOSE * geom_api::vector::distance(low, high) + 2.0 * mesh.frame.step(), &given)?;

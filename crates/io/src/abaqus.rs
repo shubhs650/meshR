@@ -4,8 +4,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
 use fault::{Fault, INTERNAL, NOT_SUPPORTED, Reason, Subject};
-use mesh_core::{Mesh, Section, Shape};
+use mesh_core::{Entity, Mesh, Section, Shape};
 
+use crate::groups::{check_names, nodes_of};
 use crate::put::digits;
 
 /// A coordinate needs more characters than a solver reads.
@@ -81,9 +82,7 @@ struct OnFace {
 
 /// The whole file. The same mesh gives the same bytes.
 pub fn abaqus(mesh: &Mesh) -> Result<String, Fault> {
-    if !mesh.groups.is_empty() {
-        return Err(refuse("groups"));
-    }
+    check_names(&mesh.groups)?;
     if mesh.sections.iter().any(|section| *section != Section::Solid) {
         return Err(refuse("sections other than solid ones"));
     }
@@ -151,15 +150,38 @@ pub fn abaqus(mesh: &Mesh) -> Result<String, Fault> {
             writeln!(out, "E_REGION_{}", region).expect(text);
         }
     }
-    for (face, on_face) in &on_faces {
-        writeln!(out, "*NSET, NSET=N_FACE_{}", face).expect(text);
-        list(&mut out, on_face.nodes.iter().map(|&node| node + 1), false);
-        writeln!(out, "*SURFACE, NAME=S_FACE_{}, TYPE=ELEMENT", face).expect(text);
-        for &(element, side) in &on_face.faces {
-            digits(&mut out, element as i64);
+    let nodes = |out: &mut String, name: &str, nodes: &[u32]| {
+        writeln!(out, "*NSET, NSET={}", name).expect(text);
+        list(out, nodes.iter().map(|&node| node + 1), false);
+    };
+    let surface = |out: &mut String, name: &str, faces: &mut dyn Iterator<Item = &ElementFace>| {
+        writeln!(out, "*SURFACE, NAME={}, TYPE=ELEMENT", name).expect(text);
+        for &(element, side) in faces {
+            digits(out, element as i64);
             out.push_str(",S");
-            digits(&mut out, side as i64);
+            digits(out, side as i64);
             out.push('\n');
+        }
+    };
+    for (face, on_face) in &on_faces {
+        nodes(&mut out, &format!("N_FACE_{}", face), &on_face.nodes);
+        surface(&mut out, &format!("S_FACE_{}", face), &mut on_face.faces.iter());
+    }
+    for group in &mesh.groups {
+        let mut of_bodies = bodies.iter().filter(|(&body, _)| group.members.contains(&Entity::Body(body))).peekable();
+        if of_bodies.peek().is_some() {
+            writeln!(out, "*ELSET, ELSET={}", group.name).expect(text);
+            for (body, _) in of_bodies {
+                writeln!(out, "E_BODY_{}", body).expect(text);
+            }
+        }
+        let on_group = nodes_of(mesh, group);
+        if !on_group.is_empty() {
+            nodes(&mut out, &group.name, &on_group);
+        }
+        let mut faces = on_faces.iter().filter(|(&face, _)| group.members.contains(&Entity::Face(face))).peekable();
+        if faces.peek().is_some() {
+            surface(&mut out, &group.name, &mut faces.flat_map(|(_, on_face)| &on_face.faces));
         }
     }
     Ok(out)
