@@ -1,4 +1,4 @@
-//! crates: arena fault geom_api geom_model prep pipeline mesh_core survey meshcheck checked job step_samples
+//! crates: arena fault geom_api geom_model prep pipeline io mesh_core survey meshcheck checked job step_samples
 //! build: release
 //! Job files: what they say, what they select, and that the mesh is the one that was asked for. The example in `docs/FORMAT.md` is read as well.
 
@@ -9,6 +9,7 @@ use fault::{NOT_SUPPORTED, Subject};
 use geom_api::Geometry;
 use geom_api::vector::{Vector, distance};
 use job::{BAD_JOB, Job, Kind, Kinds, Length, NOT_CLEAR, NOTHING_SELECTED, Prepared, Rule, Selection, Step, place_of, prepare, read, select};
+use io::Solver;
 use mesh_core::Entity;
 use pipeline::Order;
 use step_samples::{Step as Sample, plate};
@@ -63,7 +64,7 @@ fn good_files() {
     let inside = Selection { kind: Kind::Edge, rule: Rule::Group(String::from("INSIDE")) };
     assert_eq!(found.sizes, [(line("size 5"), 5.0, inside)]);
     assert_eq!((found.order, found.limit), (Order::Second, 5_000_000));
-    assert_eq!(found.outputs, [(String::from("vessel.inp"), Kinds::Abaqus), (String::from("vessel.vtk"), Kinds::Vtk)]);
+    assert_eq!(found.outputs, [(String::from("vessel.inp"), Kinds::Input(Solver::Abaqus)), (String::from("vessel.vtk"), Kinds::Vtk)]);
 
     // Each statement of the tables is there, and the tables have all that there is.
     let mut statements = 0;
@@ -90,7 +91,7 @@ fn good_files() {
     assert_eq!(all.outputs, [(String::from("a b.mesh"), Kinds::Native)]);
     // Within a word a `#` starts no comment, and a box has any two corners.
     let odd = job("output a#1.inp #x\ngroup A faces named \"#17 # 3\" #x\ngroup B vertices in box 3 0 5 1 2 4");
-    assert_eq!(odd.outputs, [(String::from("a#1.inp"), Kinds::Abaqus)]);
+    assert_eq!(odd.outputs, [(String::from("a#1.inp"), Kinds::Input(Solver::Abaqus))]);
     let group = |name: &str, selection: Selection| Step::Group { name: String::from(name), selection };
     let steps: Vec<Step> = odd.steps.into_iter().map(|step| step.1).collect();
     assert_eq!(steps, [
@@ -327,7 +328,7 @@ fn meshes() -> usize {
             }
             let names: Vec<&str> = mesh.groups.iter().map(|group| group.name.as_str()).collect();
             assert_eq!(names, ["FIX", "HOLE", "CORNER", "RIM", "PART"]);
-            let input = checked.abaqus().unwrap_or_else(|trouble| panic!("{}", trouble));
+            let input = checked.abaqus(Solver::Abaqus).unwrap_or_else(|trouble| panic!("{}", trouble));
             for name in ["*NSET, NSET=FIX\n", "*SURFACE, NAME=FIX, ", "*NSET, NSET=RIM\n", "*NSET, NSET=CORNER\n", "*ELSET, ELSET=PART\n"] {
                 assert!(input.contains(name), "there is no {}", name);
             }

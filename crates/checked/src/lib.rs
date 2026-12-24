@@ -8,6 +8,7 @@ use std::fmt;
 
 use fault::Fault;
 use geom_api::Geometry;
+use io::Solver;
 use meshcheck::{Accepted, Refusals};
 use pipeline::{Made, Order, Request, mesh_solids};
 
@@ -39,9 +40,9 @@ impl fmt::Display for Trouble {
 }
 
 impl Checked {
-    /// The mesh as an Abaqus input file, in which the checker found the same mesh
-    pub fn abaqus(&self) -> Result<String, Trouble> {
-        let input = io::abaqus(&self.made.mesh).map_err(Trouble::Fault)?;
+    /// The mesh as an input file for a solver, in which the checker found the same mesh
+    pub fn abaqus(&self, solver: Solver) -> Result<String, Trouble> {
+        let input = io::abaqus(&self.made.mesh, solver).map_err(Trouble::Fault)?;
         match meshcheck::check_with_abaqus(self.text.as_bytes(), input.as_bytes()) {
             Ok(_) => Ok(input),
             Err(found) => Err(Trouble::Refused(found)),

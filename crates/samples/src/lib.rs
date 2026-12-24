@@ -4,7 +4,9 @@
 mod draft;
 mod flat;
 mod shapes;
+mod sheets;
 mod skins;
+mod thin;
 mod turned;
 
 use std::collections::HashMap;
@@ -20,6 +22,8 @@ use skin::Spot;
 pub use draft::{Draft, EDGES, Random};
 pub use flat::Flat;
 pub use shapes::{Sample, shapes};
+pub use sheets::Sheets;
+pub use thin::{ThinDraft, angle, pipe, plate, portal, shell, table, barrel, tee};
 pub use skins::{shuffled, skin_of};
 pub use turned::{Turned, any_place, mesh_at};
 

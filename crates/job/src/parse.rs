@@ -2,6 +2,7 @@
 
 use fault::{Fault, NOT_SUPPORTED, Reason, Subject};
 use geom_api::vector::{Vector, length};
+use io::Solver;
 use pipeline::Order;
 
 use crate::select::{Kind, Rule, Selection};
@@ -36,7 +37,8 @@ pub enum Step {
 /// A file to write
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kinds {
-    Abaqus,
+    /// An input file for a solver
+    Input(Solver),
     Vtk,
     Native,
 }
@@ -298,11 +300,21 @@ pub fn read(text: &str) -> Result<Job, Fault> {
             }
             "output" => {
                 let path = String::from(line.word("a file's name")?);
-                let kinds = [(".inp", Kinds::Abaqus), (".vtk", Kinds::Vtk), (".mesh", Kinds::Native)];
-                let Some(&(_, kind)) = kinds.iter().find(|kind| path.ends_with(kind.0)) else {
+                let kinds = [(".inp", Kinds::Input(Solver::Abaqus)), (".vtk", Kinds::Vtk), (".mesh", Kinds::Native)];
+                let Some(&(_, mut kind)) = kinds.iter().find(|kind| path.ends_with(kind.0)) else {
                     let detail = format!("`{}` ends with none of `.inp`, `.vtk` and `.mesh`", path);
                     return Err(Fault::new(NOT_SUPPORTED, Subject::Line(number), detail));
                 };
+                if matches!(kind, Kinds::Input(_)) && line.at < line.words.len() {
+                    kind = match line.word("a solver")? {
+                        "abaqus" => Kinds::Input(Solver::Abaqus),
+                        "calculix" => Kinds::Input(Solver::CalculiX),
+                        other => {
+                            let detail = format!("`{}` is where `abaqus` or `calculix` should be", other);
+                            return Err(line.wrong(detail));
+                        }
+                    };
+                }
                 if job.outputs.iter().any(|output| output.0 == path) {
                     return Err(line.wrong(format!("`{}` is an output already", path)));
                 }

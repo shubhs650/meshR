@@ -490,6 +490,8 @@ pub(crate) fn compare(file: &File, text: &[u8]) -> Result<(), Refusals> {
     // An element's items so far, if more lines follow. If the file ends there, the element is missing.
     let mut open: Vec<&str> = Vec::new();
     let mut items: Vec<&str> = Vec::new();
+    // A keyword's lines so far, if it goes on
+    let mut keyword = String::new();
     for line in text.lines() {
         reader.line += 1;
         if line.len() > LINE && !line.starts_with("**") {
@@ -503,7 +505,18 @@ pub(crate) fn compare(file: &File, text: &[u8]) -> Result<(), Refusals> {
             if !open.is_empty() {
                 return Err(reader.stop("comes in the middle of an element", line));
             }
-            part = Some(reader.keyword(line)?);
+            if !keyword.is_empty() {
+                return Err(reader.stop("comes in the middle of a keyword", line));
+            }
+        }
+        if line.starts_with('*') || !keyword.is_empty() {
+            keyword.push_str(line);
+            // If the file ends after such a comma, what should follow is missing.
+            part = None;
+            if !line.ends_with(',') {
+                part = Some(reader.keyword(&keyword)?);
+                keyword.clear();
+            }
             continue;
         }
         items.clear();

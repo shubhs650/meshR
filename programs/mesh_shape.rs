@@ -42,7 +42,7 @@ fn main() -> ExitCode {
     let start = Instant::now();
     let made = mesh_solids(&model, &Request { order, limit: 5_000_000, ..Request::with(wishes) });
     let time = start.elapsed().as_secs_f64();
-    let result = made.and_then(|made| Ok((io::native(&made.mesh), io::abaqus(&made.mesh)?, io::vtk(&made.mesh), made)));
+    let result = made.and_then(|made| Ok((io::native(&made.mesh), io::abaqus(&made.mesh, io::Solver::CalculiX)?, io::vtk(&made.mesh), made)));
     match result {
         Ok((native, input, view, made)) => {
             println!("{} elements, {:.2} of the estimate, in {:.2} s, then written in {:.2} s", made.mesh.element_count(),

@@ -12,7 +12,8 @@ pub const BAD_NAME: Reason = Reason("bad-name");
 const LONGEST: usize = 50;
 
 /// How the names start that every file has
-const TAKEN: [&str; 4] = ["E_REGION_", "E_BODY_", "N_FACE_", "S_FACE_"];
+const TAKEN: [&str; 9] =
+    ["E_REGION_", "E_BODY_", "E_FACE_", "E_EDGE_", "N_FACE_", "N_EDGE_", "S_FACE_", "S_BACK_", "S_EDGE_"];
 
 /// Whether all solvers would take the name as it is
 pub fn check_name(name: &str) -> Result<(), Fault> {
@@ -26,17 +27,19 @@ pub fn check_name(name: &str) -> Result<(), Fault> {
     } else {
         return Ok(());
     };
-    Err(Fault::new(BAD_NAME, Subject::Request, format!("the group `{}` {}", name, what)))
+    Err(Fault::new(BAD_NAME, Subject::Request, format!("the name `{}` {}", name, what)))
 }
 
-/// Whether the groups of a mesh can go into a file for a solver
-pub(crate) fn check_names(groups: &[Group]) -> Result<(), Fault> {
-    let mut known: HashMap<String, &str> = HashMap::new();
-    for group in groups {
-        check_name(&group.name)?;
-        if let Some(other) = known.insert(group.name.to_ascii_uppercase(), &group.name) {
-            let detail = format!("the groups `{}` and `{}` have the same name for a solver", other, group.name);
-            return Err(Fault::new(BAD_NAME, Subject::Request, detail));
+/// Whether the groups and materials of a mesh can go into a file for a solver
+pub(crate) fn check_names(groups: &[Group], materials: &[String]) -> Result<(), Fault> {
+    for (what, names) in [("groups", groups.iter().map(|group| &group.name).collect()), ("materials", materials.iter().collect::<Vec<_>>())] {
+        let mut known: HashMap<String, &str> = HashMap::new();
+        for name in names {
+            check_name(name)?;
+            if let Some(other) = known.insert(name.to_ascii_uppercase(), name) {
+                let detail = format!("the {} `{}` and `{}` have the same name for a solver", what, other, name);
+                return Err(Fault::new(BAD_NAME, Subject::Request, detail));
+            }
         }
     }
     Ok(())
@@ -52,6 +55,15 @@ pub(crate) fn nodes_of(mesh: &Mesh, group: &Group) -> Vec<u32> {
         for (k, &a) in corners.iter().enumerate() {
             let b = corners[(k + 1) % corners.len()];
             sides.insert([a.min(b), a.max(b)], None);
+        }
+    }
+    for block in mesh.blocks().iter().filter(|block| block.shape().dimension() == 2) {
+        for element in 0..block.len() {
+            if let Entity::Face(face) = mesh.regions[block.region(element) as usize].entity {
+                if group.members.contains(&Entity::Face(face)) || group.members.contains(&Entity::Back(face)) {
+                    nodes.extend_from_slice(block.nodes(element));
+                }
+            }
         }
     }
     for segment in mesh.segments.iter().filter(|segment| group.members.contains(&Entity::Edge(segment.edge))) {

@@ -6,14 +6,15 @@ use fault::NOT_SUPPORTED;
 use geom_analytic::Place;
 use geom_api::Geometry;
 use geom_api::vector::distance;
-use mesh_core::{Entity, Facet, Frame, Group, Mesh, Region, Section, Shape};
+use io::Solver;
+use mesh_core::{Entity, Facet, Frame, Group, Mesh, Profile, Section, Shape};
 use meshcheck::check_with_abaqus;
 use pipeline::{Order, Request, mesh_solids};
 use samples::{Random, any_place, shapes};
 use survey::Wishes;
 
 fn same(name: &str, mesh: &Mesh) -> usize {
-    let (native, input) = (io::native(mesh), io::abaqus(mesh).unwrap_or_else(|fault| panic!("{}: {}", name, fault)));
+    let (native, input) = (io::native(mesh), io::abaqus(mesh, Solver::Abaqus).unwrap_or_else(|fault| panic!("{}: {}", name, fault)));
     if let Err(found) = check_with_abaqus(native.as_bytes(), input.as_bytes()) {
         panic!("{}: {}", name, found.first[0]);
     }
@@ -43,7 +44,7 @@ fn made(name: &str, place: Place, size: f64, order: Order) -> Mesh {
 
 /// What the checker says of a file in which `old` was replaced once
 fn damaged(mesh: &Mesh, what: &str, old: &str, new: &str) -> &'static str {
-    let input = io::abaqus(mesh).unwrap();
+    let input = io::abaqus(mesh, Solver::Abaqus).unwrap();
     assert!(input.contains(old), "{}: there is no `{}`", what, old);
     let input = input.replacen(old, new, 1);
     match check_with_abaqus(io::native(mesh).as_bytes(), input.as_bytes()) {
@@ -61,7 +62,7 @@ fn line(input: &str, start: &str, skip: usize) -> String {
 fn damage() -> usize {
     let mesh = made("block", Place::HOME, 0.7, Order::Second);
     let blocks = samples::two_blocks(2);
-    let input = io::abaqus(&mesh).unwrap();
+    let input = io::abaqus(&mesh, Solver::Abaqus).unwrap();
     let node = line(&input, "*NODE", 3);
     let element = line(&input, "*ELEMENT", 1);
     let rest = line(&input, "*ELEMENT", 2);
@@ -84,7 +85,7 @@ fn damage() -> usize {
         let item = numbers(side)[1].clone();
         with(side, 1, ["S1", "S2", "S3", "S4"].into_iter().find(|other| *other != item).unwrap())
     };
-    let two = io::abaqus(&blocks).unwrap();
+    let two = io::abaqus(&blocks, Solver::Abaqus).unwrap();
     let block = |name: &str| -> String {
         let from = two.find(name).unwrap();
         let end = two[from + 1..].find('*').map_or(two.len(), |end| from + 1 + end);
@@ -148,7 +149,7 @@ fn wrong_side() {
         let &[a, b, c] = facet.corners() else { panic!() };
         *facet = Facet::triangle([a, c, b], facet.face, facet.back, facet.front);
     }
-    let found = check_with_abaqus(io::native(&mesh).as_bytes(), io::abaqus(&other).unwrap().as_bytes());
+    let found = check_with_abaqus(io::native(&mesh).as_bytes(), io::abaqus(&other, Solver::Abaqus).unwrap().as_bytes());
     let Err(found) = found else { panic!("faces from the wrong side were accepted") };
     assert_eq!(found.first[0].reason, "input-surface-differs");
     assert!(found.first[0].detail.contains("wrong side"), "{}", found.first[0]);
@@ -157,7 +158,7 @@ fn wrong_side() {
 /// One digit changed anywhere outside of comments has to be noticed, and no change may stop the program.
 fn random_changes() -> [usize; 3] {
     let mesh = made("cylinder", Place::HOME, 1.5, Order::Second);
-    let (native, input) = (io::native(&mesh), io::abaqus(&mesh).unwrap());
+    let (native, input) = (io::native(&mesh), io::abaqus(&mesh, Solver::Abaqus).unwrap());
     let file = input.as_bytes();
     let mut random = Random(5);
     let (mut digits, mut same, mut others) = (0, 0, 0);
@@ -202,7 +203,7 @@ fn long_numbers() {
         let mut mesh = samples::block(2, [scale, 1.1 * scale, 0.9 * scale]);
         let near = [shift - 2.0 * scale, shift - scale, shift - scale];
         mesh.frame = Frame::around(near, near.map(|at| at + 3.0 * scale)).unwrap();
-        let input = match io::abaqus(&mesh) {
+        let input = match io::abaqus(&mesh, Solver::Abaqus) {
             Ok(input) => input,
             Err(fault) => panic!("{} {}: {}", shift, scale, fault),
         };
@@ -223,7 +224,7 @@ fn each_shape() {
     let shapes = [Shape::Hex20, Shape::Tet4, Shape::Wedge6, Shape::Pyramid5, Shape::Hex8, Shape::Wedge15, Shape::Tet10];
     let types = ["C3D20", "C3D4", "C3D6", "C3D5", "C3D8", "C3D15", "C3D10"];
     let mesh = samples::one_of_each(&shapes);
-    let input = io::abaqus(&mesh).unwrap();
+    let input = io::abaqus(&mesh, Solver::Abaqus).unwrap();
     let mut rest = input.as_str();
     let (mut node, mut face) = (1, 0);
     for (number, (shape, kind)) in shapes.into_iter().zip(types).enumerate() {
@@ -267,7 +268,7 @@ fn groups() {
     let is_on_face = |p: [f64; 3]| near(p[flat], low[flat]);
     let is_on_edge = |p: [f64; 3]| (0..3).all(|k| k == along || near(p[k], ends[0][k]));
     let is_corner = |p: [f64; 3]| (0..3).all(|k| near(p[k], place[k]));
-    let input = io::abaqus(&mesh).unwrap();
+    let input = io::abaqus(&mesh, Solver::Abaqus).unwrap();
     let numbers = |start: &str| -> Vec<u32> {
         let lines = input.lines().skip_while(|line| *line != start).skip(1).take_while(|line| !line.starts_with('*'));
         lines.flat_map(|line| line.split(',')).filter_map(|item| item.parse().ok()).collect()
@@ -283,7 +284,7 @@ fn groups() {
         input.lines().skip_while(|line| **line != start).skip(1).take_while(|line| !line.starts_with('*')).count()
     };
     assert_eq!((sides("Face"), sides("Three"), sides("EDGE"), sides("All")), (32, 32, 0, 0));
-    assert!(input.contains("*ELSET, ELSET=All\nE_BODY_0\n") && !input.contains("NSET=All"));
+    assert!(input.contains("*ELSET, ELSET=All\nE_REGION_0\n") && !input.contains("NSET=All"));
     same("a block with groups", &mesh);
     let view = io::vtk(&mesh);
     for (name, count) in [("Face", 25), ("EDGE", 5), ("Point", 1), ("All", 125)] {
@@ -292,7 +293,7 @@ fn groups() {
         assert_eq!(values.filter(|line| *line == "1").count(), count, "{}", name);
     }
 
-    let input = io::abaqus(&mesh).unwrap();
+    let input = io::abaqus(&mesh, Solver::Abaqus).unwrap();
     let block = |start: &str| -> String {
         let from = input.find(start).unwrap();
         let end = input[from + 1..].find('*').map_or(input.len(), |end| from + 1 + end);
@@ -323,23 +324,155 @@ fn groups() {
 
     for name in ["", "1st", "_a", "two words", "a,b", "a*b", "Größe", "s_face_1", "N_FACE_", "e_body_0", "E_REGION_X", &"x".repeat(51)] {
         mesh.groups = vec![group(name, &[Entity::Face(0)])];
-        assert_eq!(io::abaqus(&mesh).unwrap_err().reason, io::BAD_NAME, "{}", name);
+        assert_eq!(io::abaqus(&mesh, Solver::Abaqus).unwrap_err().reason, io::BAD_NAME, "{}", name);
     }
     mesh.groups = vec![group("load", &[Entity::Face(0)]), group("LOAD", &[Entity::Face(1)])];
-    assert_eq!(io::abaqus(&mesh).unwrap_err().reason, io::BAD_NAME);
+    assert_eq!(io::abaqus(&mesh, Solver::Abaqus).unwrap_err().reason, io::BAD_NAME);
     mesh.groups = vec![group(&"x".repeat(50), &[Entity::Face(0), Entity::Edge(0)])];
     same("a long name", &mesh);
 }
 
-fn refusals() {
-    let mut shell = Mesh::new(Frame::around([0.0; 3], [1.0; 3]).unwrap());
-    for (x, y) in [(0, 0), (1, 0), (0, 1)] {
-        shell.add_node(Point::new(x, y, 0).unwrap());
+/// What the checker finds wrong with a file for shells, beams or 2D elements in which `old` was replaced once
+fn damaged_thin(mesh: &Mesh, solver: Solver, old: &str, new: &str) -> &'static str {
+    let input = io::abaqus(mesh, solver).unwrap();
+    assert!(input.contains(old), "there is no `{}` in\n{}", old, input);
+    match check_with_abaqus(io::native(mesh).as_bytes(), input.replacen(old, new, 1).as_bytes()) {
+        Ok(_) => "accepted",
+        Err(found) => found.first[0].reason,
     }
-    let section = shell.add_section(Section::Shell { thickness: 0.1, offset: 0.0 });
-    let region = shell.add_region(Region { body: 0, entity: Entity::Face(0), material: 0, section });
-    shell.add_element(Shape::Tri3, &[0, 1, 2], region);
-    assert_eq!(io::abaqus(&shell).unwrap_err().reason, NOT_SUPPORTED);
+}
+
+/// Shells, beams and 2D elements: types, order of nodes, sides, sections and names
+fn thin() -> usize {
+    let group = |name: &str, members: &[Entity]| Group { name: String::from(name), members: members.to_vec() };
+    let has = |input: &str, all: &[&str]| all.iter().for_each(|part| assert!(input.contains(part), "there is no `{}` in\n{}", part, input));
+    let mut count = 0;
+    let mut check = |what: &str, mesh: &Mesh, solver: Solver| -> String {
+        let input = io::abaqus(mesh, solver).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+        if let Err(found) = check_with_abaqus(io::native(mesh).as_bytes(), input.as_bytes()) {
+            panic!("{}: {}\n{}", what, found.first[0], input);
+        }
+        assert!(input.lines().all(|line| line.len() <= 80), "{}", input);
+        count += 1;
+        input
+    };
+    let flat = [Shape::Tri3, Shape::Quad4, Shape::Tri6, Shape::Quad8];
+    let kinds = [
+        (samples::shell(0.01), ["S3", "S4", "STRI65", "S8R"]),
+        (Section::PlaneStress { thickness: 0.1 }, ["CPS3", "CPS4", "CPS6", "CPS8"]),
+        (Section::PlaneStrain { thickness: 0.1 }, ["CPE3", "CPE4", "CPE6", "CPE8"]),
+        (Section::Axisymmetric, ["CAX3", "CAX4", "CAX6", "CAX8"]),
+    ];
+    for (section, names) in &kinds {
+        for (shape, name) in flat.into_iter().zip(names) {
+            let mut mesh = samples::plate(shape, section);
+            mesh.groups = vec![group("Rim", &[Entity::Edge(1), Entity::Vertex(0)]), group("Front", &[Entity::Face(0)])];
+            let input = check(name, &mesh, Solver::Abaqus);
+            has(&input, &[&format!("*ELEMENT, TYPE={}, ELSET=E_REGION_0\n", name), "*ELSET, ELSET=E_FACE_0\nE_REGION_0\n", "*NSET, NSET=N_EDGE_1\n"]);
+            let is_shell = matches!(section, Section::Shell { .. });
+            assert!(input.contains("*SURFACE, NAME=S_FACE_0") == is_shell && input.contains("*SURFACE, NAME=S_EDGE_1") != is_shell);
+            assert!(input.contains("*SURFACE, NAME=Front") == is_shell && input.contains("*SURFACE, NAME=Rim") != is_shell);
+        }
+    }
+    let six = check("six nodes for CalculiX", &samples::plate(Shape::Tri6, &samples::shell(0.01)), Solver::CalculiX);
+    has(&six, &["TYPE=S6,"]);
+    let mut tee = samples::tee(Shape::Quad8);
+    tee.sections[1] = Section::Shell { thickness: 0.0125, offset: -0.5 };
+    tee.materials.push(String::from("P265GH"));
+    tee.regions[1].material = 1;
+    tee.groups = vec![group("Inside", &[Entity::Face(1), Entity::Back(0)]), group("foot", &[Entity::Edge(6)])];
+    let input = check("two plates", &tee, Solver::Abaqus);
+    has(&input, &[
+        "** *MATERIAL, NAME=P265GH\n",
+        "*SHELL SECTION, ELSET=E_REGION_0, MATERIAL=MATERIAL\n0.02\n",
+        "*SHELL SECTION, ELSET=E_REGION_1, MATERIAL=P265GH, OFFSET=-0.5\n0.0125\n",
+        "*SURFACE, NAME=S_BACK_0, TYPE=ELEMENT\n1,SNEG\n",
+        // Face 0 has the first eight elements.
+        "*SURFACE, NAME=Inside, TYPE=ELEMENT\n9,SPOS\n",
+        "*ELSET, ELSET=Inside\nE_REGION_0\nE_REGION_1\n",
+    ]);
+    assert!(input.contains("8,SNEG\n") && !input.contains("ELSET=foot") && !input.contains("NAME=foot"));
+
+    // Beams: their middle nodes come second, and each profile has its sizes in the solver's order.
+    let mut portal = samples::portal(Shape::Line3);
+    portal.sections[1] = samples::pipe([0.0, 1.0, 0.0]);
+    portal.groups = vec![group("Columns", &[Entity::Edge(0), Entity::Edge(1)])];
+    let input = check("portal", &portal, Solver::Abaqus);
+    let nodes = portal.blocks()[0].nodes(0).to_vec();
+    has(&input, &[
+        &format!("*ELEMENT, TYPE=B32, ELSET=E_REGION_0\n1,{},{},{}\n", nodes[0] + 1, nodes[2] + 1, nodes[1] + 1),
+        "*ELEMENT, TYPE=T3D3, ELSET=E_REGION_4\n",
+        "*BEAM SECTION, ELSET=E_REGION_0, MATERIAL=MATERIAL, SECTION=PIPE\n0.05,0.005\n0.0,1.0,0.0\n",
+        "*SOLID SECTION, ELSET=E_REGION_4, MATERIAL=MATERIAL\n0.0001\n",
+        "*ELSET, ELSET=Columns\nE_REGION_0\nE_REGION_1\n",
+    ]);
+    let direction = [0.0, 1.0, 0.0];
+    let angle = Profile::Path { points: vec![[0.03, -0.01], [-0.01, -0.01], [-0.01, 0.03]], walls: vec![0.004, 0.005] };
+    let i = Profile::I { height: 0.2, widths: [0.1, 0.08], flanges: [0.01, 0.008], web: 0.006 };
+    let from_below = i.middle()[1];
+    for (profile, offset, solver, line) in [
+        (Profile::Circle { radius: 0.02 }, [0.0; 2], Solver::Abaqus, String::from("MATERIAL=MATERIAL, SECTION=CIRC\n0.02\n0.0,1.0,0.0\n")),
+        (Profile::Rectangle { width: 0.05, height: 0.1 }, [0.0; 2], Solver::Abaqus, String::from("MATERIAL=MATERIAL, SECTION=RECT\n0.05,0.1\n")),
+        (Profile::Rectangle { width: 0.05, height: 0.1 }, [0.0, 0.025], Solver::CalculiX, String::from("MATERIAL=MATERIAL, SECTION=RECT, OFFSET1=0.0,\nOFFSET2=0.25\n0.05,0.1\n")),
+        (Profile::Box { width: 0.05, height: 0.1, wall: 0.004 }, [0.0; 2], Solver::CalculiX, String::from("MATERIAL=MATERIAL, SECTION=BOX\n0.05,0.1,0.004,0.004,0.004,0.004\n")),
+        (i.clone(), [0.0; 2], Solver::Abaqus, format!("MATERIAL=MATERIAL, SECTION=I\n{:?},0.2,0.1,0.08,0.01,0.008,0.006\n", from_below)),
+        (i.clone(), [0.0, 0.03], Solver::Abaqus, format!("MATERIAL=MATERIAL, SECTION=I\n{:?},0.2,", from_below - 0.03)),
+        (angle.clone(), [0.0; 2], Solver::Abaqus, String::from("MATERIAL=MATERIAL, SECTION=ARBITRARY\n2,0.03,-0.01,-0.01,-0.01,0.004\n-0.01,0.03,0.005\n0.0,1.0,0.0\n")),
+        (angle.clone(), [0.01, 0.0], Solver::Abaqus, String::from("MATERIAL=MATERIAL, SECTION=ARBITRARY\n2,0.04,-0.01,0.0,-0.01,0.004\n0.0,0.03,0.005\n")),
+    ] {
+        portal.sections[0] = Section::Beam { profile, direction, offset };
+        has(&check("a beam", &portal, solver), &[&line]);
+    }
+    let mut refused = |profile: &Profile, offset: [f64; 2], solver: Solver| {
+        portal.sections[0] = Section::Beam { profile: profile.clone(), direction, offset };
+        assert_eq!(io::abaqus(&portal, solver).unwrap_err().reason, NOT_SUPPORTED, "{:?} {:?} {:?}", solver, profile, offset);
+    };
+    refused(&i, [0.0; 2], Solver::CalculiX);
+    refused(&angle, [0.0; 2], Solver::CalculiX);
+    refused(&i, [0.01, 0.0], Solver::Abaqus);
+    refused(&Profile::Circle { radius: 0.02 }, [0.01, 0.0], Solver::Abaqus);
+    let mut both = samples::table(Shape::Quad4, Shape::Line2);
+    both.groups = vec![group("Stiff", &[Entity::Edge(0), Entity::Vertex(2)])];
+    let input = check("a plate with a stiffener", &both, Solver::CalculiX);
+    has(&input, &["*ELSET, ELSET=Stiff\nE_REGION_1\n", "*ELSET, ELSET=E_EDGE_4\nE_REGION_2\n"]);
+
+    // Damage
+    portal.sections[0] = Section::Beam { profile: i, direction, offset: [0.0; 2] };
+    let plane = samples::plate(Shape::Quad4, &Section::PlaneStress { thickness: 0.1 });
+    let solver = Solver::Abaqus;
+    for (what, mesh, old, new, reason) in [
+        ("another thickness", &tee, "\n0.0125\n", "\n0.0126\n", "input-section-differs"),
+        ("another offset", &tee, "OFFSET=-0.5", "OFFSET=0.5", "input-section-differs"),
+        ("no offset", &tee, ", OFFSET=-0.5", "", "input-section-differs"),
+        ("another material", &tee, "MATERIAL=P265GH, ", "MATERIAL=S235, ", "input-section-differs"),
+        ("a section for another set", &tee, "ELSET=E_REGION_1, MATERIAL", "ELSET=E_REGION_7, MATERIAL", "input-section-differs"),
+        ("a section twice", &tee, "ELSET=E_REGION_1, MATERIAL", "ELSET=E_REGION_0, MATERIAL", "input-not-understood"),
+        ("the other side", &tee, "9,SPOS", "9,SNEG", "input-surface-differs"),
+        ("a side twice", &tee, "9,SPOS", "9,SPOS\n9,SPOS", "input-surface-differs"),
+        ("another type", &tee, "TYPE=S8R", "TYPE=CPS8", "input-element-differs"),
+        ("a solid's section", &tee, "*SHELL SECTION", "*SOLID SECTION", "input-section-differs"),
+        ("another profile", &portal, "SECTION=I", "SECTION=T", "input-section-differs"),
+        ("a keyword cut", &portal, "MATERIAL=MATERIAL, SECTION=I", "MATERIAL=MATERIAL,\n*NODE", "input-not-understood"),
+        ("another height", &portal, ",0.2,0.1,", ",0.21,0.1,", "input-section-differs"),
+        ("another first axis", &portal, "0.0,1.0,0.0\n", "0.0,0.0,1.0\n", "input-section-differs"),
+        ("no first axis", &portal, "0.0,1.0,0.0\n", "", "input-section-differs"),
+        ("another type of line", &portal, "TYPE=B32", "TYPE=B31", "input-not-understood"),
+        ("a truss as a beam", &portal, "TYPE=T3D3", "TYPE=B32", "input-element-differs"),
+        ("another side of a 2D element", &plane, "1,S1\n", "1,S2\n", "input-surface-differs"),
+        ("a beam of a group lost", &portal, "ELSET=Columns\nE_REGION_0\n", "ELSET=Columns\n", "input-set-differs"),
+    ] {
+        assert_eq!(damaged_thin(mesh, solver, old, new), reason, "{}", what);
+    }
+    let straight = format!("1,{},{},{}\n", nodes[0] + 1, nodes[2] + 1, nodes[1] + 1);
+    let ours = format!("1,{},{},{}\n", nodes[0] + 1, nodes[1] + 1, nodes[2] + 1);
+    assert_eq!(damaged_thin(&portal, solver, &straight, &ours), "input-element-differs", "a middle node at the end");
+    tee.materials[1] = String::from("material");
+    assert_eq!(io::abaqus(&tee, solver).unwrap_err().reason, io::BAD_NAME);
+    let mut mixed = samples::one_of_each(&[Shape::Pyramid5]);
+    assert_eq!(io::abaqus(&mixed, Solver::CalculiX).unwrap_err().reason, NOT_SUPPORTED);
+    mixed.sections[0] = samples::shell(0.1);
+    assert_eq!(io::abaqus(&mixed, Solver::Abaqus).unwrap_err().reason, NOT_SUPPORTED);
+    count
 }
 
 fn main() {
@@ -361,9 +494,9 @@ fn main() {
     long_numbers();
     each_shape();
     groups();
-    refusals();
+    let files = thin();
     println!(
-        "writers: ok, {} meshes with {} elements read back the same, {} kinds of damage refused, {} changed digits noticed and {} finer than the grid, {} other changes survived",
-        meshes + 1, elements, kinds + 1, digits, finer, others
+        "writers: ok, {} meshes with {} elements read back the same, {} kinds of damage refused, {} changed digits noticed and {} finer than the grid, {} other changes survived; {} files of shells, beams and 2D elements",
+        meshes + 1, elements, kinds + 1, digits, finer, others, files
     );
 }
