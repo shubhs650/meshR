@@ -66,8 +66,8 @@ impl<const N: usize> Ties<N> {
         for (number, tie) in file.ties.iter().enumerate() {
             let sides = [&tie.first, &tie.second].map(|faces| faces.iter().copied().collect::<BTreeSet<u32>>());
             let mut wrong = |what: String| found.add("bad-tie", None, || format!("tie {} {}", number, what));
-            if sides.iter().any(|faces| faces.is_empty()) || !sides[0].is_disjoint(&sides[1]) || !(tie.tolerance > 0.0) {
-                wrong(String::from("has a side without faces, a face on both sides, or no tolerance"));
+            if sides.iter().any(|faces| faces.is_empty()) || !(tie.tolerance > 0.0) {
+                wrong(String::from("has a side without faces, or no tolerance"));
                 continue;
             }
             if let Some(face) = sides.iter().flatten().find(|face| !on_face.contains_key(face)) {

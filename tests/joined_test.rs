@@ -244,6 +244,7 @@ fn broken_ties() -> usize {
             let cells = [[3, 3, 1], [2, 2, 1]];
             let good = stack(fills, is_second_order, cells, 0.55, 0.0, &same);
             let mut add = |what: &str, reason, mesh: &Mesh| kinds.push((format!("{}, {:?}, second order {}", what, fills, is_second_order), reason, io::native(mesh)));
+            let good_count = block(fills[0], is_second_order, cells[0], [-1.0, -1.0, 0.0], [1.0, 1.0, 1.0], &same).nodes().len() as u32;
             let damaged = |damage: &dyn Fn(&mut Mesh)| {
                 let mut copy = good.clone();
                 damage(&mut copy);
@@ -320,6 +321,31 @@ fn broken_ties() -> usize {
                 mesh
             };
             add("a body beside the tie that bends into the other side", "facets-not-shown-apart", &bent);
+            if is_second_order {
+                // Only a parabola goes there and comes out again: the facet that starts at the tie is the one that crosses the other side.
+                let lower = block(fills[0], true, [1, 1, 1], [-1.0, -1.0, 0.0], [1.0, 1.0, 1.0], &same);
+                let place = |[x, y, z]: Vector| {
+                    let beyond = (x - 1.0).max(0.0);
+                    [0.4 * x - 0.4, 0.6 * y - 0.3, 1.0 + 0.5 * z + 0.4 * beyond * (beyond - 0.7) * (1.0 - z)].map(|x| x * SIZE)
+                };
+                let upper = Mixture { cells: [2, 1, 1], fill: &|[i, _, _]| Some((fills[1], i as u32)), is_second_order, place: &place }.draft();
+                let upper = upper.mesh_in(lower.frame, 1.0 / SIZE);
+                let mut dips = both(&lower, &upper);
+                let first = faces_where(&upper, &|at| near(at[2], 1.0) && at[0] < 0.01).into_iter().map(|face| face + NEXT).collect();
+                dips.ties.push(Tie { first, second: faces_where(&lower, &|at| near(at[2], 1.0)), tolerance: 1e-3 });
+                dips.parts = Some(1);
+                add("a facet beside the tie that dips into the other side", "facets-not-shown-apart", &dips);
+
+                // The small block's lower face has a node in the middle of a side that is higher than its corners.
+                add("a middle node that is off", "tie-gap", &damaged(&|mesh| {
+                    let corners: Vec<u32> = mesh.facets.iter().flat_map(|facet| facet.corners().iter().copied()).collect();
+                    let is_own = |node: u32| near(mesh.position(node)[2], 1.0) && mesh.position(node)[0].abs() < 0.4 && !corners.contains(&node);
+                    let node = (good_count..mesh.nodes().len() as u32).find(|&node| is_own(node)).expect("it has middle nodes");
+                    let [x, y, z] = mesh.position(node);
+                    let point = mesh.frame.snap([x, y, z + 5e-3]).unwrap();
+                    mesh.set_node(node, point);
+                }));
+            }
         }
     }
     let mut wrong = 0;
@@ -392,6 +418,17 @@ fn broken_links() -> usize {
     add("a beam that nothing holds, beside the solid", "wrong-parts", &held(None, Some(Shape::Line2), false, 0.1), &|mesh| mesh.links.clear());
     add("a beam that goes far into the solid", "solid-pierced", &held(None, Some(Shape::Line2), false, -0.5), &|_| {});
     add("a shell that goes far into the solid", "solid-pierced", &held(Some(Shape::Quad4), None, false, -0.5), &|_| {});
+    // Elements are a third long, and may start inside by a quarter of that.
+    add("a beam that goes too far into the solid", "solid-pierced", &held(None, Some(Shape::Line2), false, -0.15), &|_| {});
+    add("a shell that goes too far into the solid", "solid-pierced", &held(Some(Shape::Quad4), None, false, -0.15), &|_| {});
+    add("a beam whose second half goes through a solid", "solid-pierced", &{
+        let solid = block(Fill::Hex, true, [1; 3], [0.0; 3], [1.0; 3], &same);
+        let mut sheets = Sheets::new([-3.0; 3], [3.0; 3]);
+        sheets.bar(0, &pipe([0.0, 1.0, 0.0]), Shape::Line3, 1, 4.5, &|t| [4.5 * t - 2.5, 0.4, 0.5]);
+        let mut mesh = both(&solid, &in_frame(&sheets.finish()));
+        mesh.parts = Some(2);
+        mesh
+    }, &|_| {});
     add("a beam that goes through the solid", "solid-pierced", &held(None, Some(Shape::Line2), false, -1.5), &|_| {});
     add("a link to nodes on one line", "loose-link", &beam, &|mesh| {
         let all = nodes(mesh, 0).into_iter().filter(|&node| near(mesh.position(node)[1], 0.5)).collect();
@@ -408,6 +445,11 @@ fn broken_links() -> usize {
         mesh.links.push(Link { hold: Hold::Rigid, node: mesh.links[0].node, reach: Reach::Nodes(all[4..].to_vec()) });
     });
     add("a node that two links hold", "held-twice", &wall, &|mesh| { let mut all = nodes(mesh, 0); all.push(nodes(mesh, 1)[0]); set(mesh, 0, all); });
+    add("a node that a tie and a link hold", "held-twice", &stack([Fill::Hex; 2], false, [[3, 3, 1], [2, 2, 1]], 0.55, 0.0, &same), &|mesh| {
+        let point = mesh.frame.snap([0.0, 0.0, 3.0]).unwrap();
+        let node = mesh.add_node(point);
+        mesh.links.push(Link { hold: Hold::Rigid, node, reach: Reach::Faces(mesh.ties[0].first.clone()) });
+    });
     add("a node that holds others and is held", "held-twice", &load, &|mesh| {
         let point = mesh.frame.snap([0.0, 0.0, 2.5]).unwrap();
         let node = mesh.add_node(point);

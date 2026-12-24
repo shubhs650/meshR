@@ -544,6 +544,19 @@ fn joints() -> [usize; 2] {
         check("a shell on a solid", &wall(is_second_order), Solver::Abaqus, &["*COUPLING, CONSTRAINT NAME=LINK_1, REF NODE=", "SURFACE=S_LINK_1\n*KINEMATIC\n1,3\n", "TYPE=NODE\nN_LINK_0\n"]);
         check("a shell on a solid", &wall(is_second_order), Solver::CalculiX, &["*ELEMENT, TYPE=B31, ELSET=E_LINK_0\n", "MATERIAL=MESHR_LINK, SECTION=RECT\n", "*EQUATION\n2\n"]);
     }
+    // Here the stiff beams lie along x, and need another direction for their section.
+    let far = Continued { flat: Some(Shape::Quad4), line: None, is_second_order: false, start: 0.6, long: 1.0, cells: [2, 2, 2] }.mesh();
+    check("a shell in front of a solid", &far, Solver::CalculiX, &["SECTION=RECT\n0.25,0.25\n0.0,1.0,0.0\n"]);
+    // All faces of a pyramid as a surface
+    let unit = 1i64 << 30;
+    let corners = vec![[-unit, -unit, 0], [unit, -unit, 0], [unit, unit, 0], [-unit, unit, 0], [0, 0, unit]];
+    let mut pyramid = samples::BrickDraft::plain(corners, vec![(0, vec![0, 1, 2, 3, 4])], 1);
+    pyramid.close_by(&|_, face| face as u32);
+    let mut pyramid = pyramid.mesh_in(samples::joined::frame(), 1.0 / unit as f64);
+    let faces: BTreeSet<Entity> = pyramid.facets.iter().map(|facet| Entity::Face(facet.face)).collect();
+    pyramid.groups = vec![Group { name: String::from("Sides"), members: faces.into_iter().collect() }];
+    check("a pyramid", &pyramid, Solver::Abaqus, &["TYPE=C3D5,", "1,S1\n1,S2\n1,S5\n1,S3\n1,S4\n"]);
+    check("a pyramid", &pyramid, Solver::CalculiX, &["TYPE=C3D8,", "1,S1\n1,S3\n1,S6\n1,S4\n1,S5\n"]);
     check("a beam on a solid", &beam(0.05), Solver::Abaqus, &["*KINEMATIC\n1,3\n"]);
     check("a beam on a plate", &post(0.0), Solver::Abaqus, &["*KINEMATIC\n1,6\n"]);
     check("a beam on a plate", &{
@@ -562,6 +575,9 @@ fn joints() -> [usize; 2] {
     }
     // CalculiX would leave out the mass and the spring there.
     let mut spread = loaded(Hold::Distributing);
+    let as_if = io::abaqus(&above, Solver::CalculiX).unwrap().replace("*KINEMATIC\n1,3\n", "*DISTRIBUTING\n1,6\n");
+    let found = check_with_abaqus(io::native(&spread).as_bytes(), as_if.as_bytes()).err().expect("the mass counts for nothing there");
+    assert_eq!(found.first[0].reason, "input-surface-differs", "no surface is needed for a link that the solver can't have");
     check("a node with loads", &spread, Solver::Abaqus, &["*DISTRIBUTING\n1,6\n"]);
     assert_eq!(io::abaqus(&spread, Solver::CalculiX).unwrap_err().reason, NOT_SUPPORTED);
     spread.masses.clear();
