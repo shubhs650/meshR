@@ -43,6 +43,8 @@ pub(crate) struct Ties<const N: usize> {
     pub far: Vec<(u32, u32)>,
     /// The node of a first side that is furthest from the second one, and how far
     pub furthest: Option<(u32, f64)>,
+    /// The largest tolerance
+    pub loosest: f64,
 }
 
 /// A tolerance may be up to this part of the longest side of the facets that it is about. Chords of a circle's sixth are a fifteenth of
@@ -54,7 +56,7 @@ impl<const N: usize> Ties<N> {
     /// outer facets, with control points that are `scale` times as large as steps.
     pub fn of(file: &File, halves: &[Half<N>], scale: i64, middles: Option<&Middles>) -> Result<Ties<N>, Refusals> {
         let mut found = Refusals::new();
-        let mut ties = Ties { all: Vec::new(), shrunk: Shrunk::new(), far: Vec::new(), furthest: None };
+        let mut ties = Ties { all: Vec::new(), shrunk: Shrunk::new(), far: Vec::new(), furthest: None, loosest: 0.0 };
         let unit = file.step / scale as f64;
         let mut on_face: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
         if !file.ties.is_empty() {
@@ -95,6 +97,7 @@ impl<const N: usize> Ties<N> {
                 found.add("tie-too-loose", None, || format!("tie {} has a tolerance of {}, and the longest side there is {}", number, tie.tolerance, longest));
                 continue;
             }
+            ties.loosest = ties.loosest.max(tie.tolerance);
             let trees = [0, 1].map(|k: usize| Tree::new(&own[k].iter().map(|half| Bounds::of_steps(half.shape.last().iter())).collect::<Vec<_>>()));
             let reach = (tie.tolerance / unit).ceil() as i64;
             // The distance of a node from the other side, or none if it is more than the tolerance

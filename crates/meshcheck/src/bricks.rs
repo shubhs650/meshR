@@ -298,7 +298,7 @@ fn check_cover<const N: usize>(
     file: &File, pieces: &[u32], scale: i64, all: &[Half<N>], around: &Around, ties: &Ties<N>,
 ) -> Result<(), Refusals> {
     let mut found = Refusals::new();
-    let mut search: Search<2, N> = Search::new();
+    let (mut search, mut search_own): (Search<2, N>, Search<2, N>) = (Search::new(), Search::new());
     for &piece in pieces {
         let place = Some(file.middle(&file.facets[piece as usize].nodes));
         let (own, others): (Vec<&Half<N>>, Vec<&Half<N>>) = all.iter().partition(|half| half.piece == piece);
@@ -308,14 +308,23 @@ fn check_cover<const N: usize>(
         let mut is_passed = |at: Steps| others.iter().any(|half| !search.misses(at, &half.shape));
         let of_others = |half: usize| all[half].piece != piece;
         let is_free = |node: &u32| !is_other[*node as usize] && !ties.has(*node);
-        let first = own.iter().flat_map(|half| half.nodes).find(is_free).or_else(|| own.iter().flat_map(|half| half.nodes).find(|&node| !is_other[node as usize]));
+        let nodes = || own.iter().flat_map(|half| half.nodes);
+        let first = nodes().find(is_free).or_else(|| nodes().find(|&node| ties.is_empty() && !is_other[node as usize]));
         let mut turns = first.filter(|&node| !is_passed(steps(file, node).map(|at| at * scale))).and_then(|node| around.turns(file.nodes[node as usize], &of_others));
         if turns.is_none() && !ties.is_empty() {
-            // All its nodes are on ties, so a place between them has to do.
+            // All its nodes are on ties, so a place between them has to do, or one behind the facets if all of those are on ties too.
             let middles = own.iter().filter(|half| !ties.is_on(half)).map(|half| half.shape.at([1.0 / 3.0; 3])[0]).take(PLACES);
             turns = middles.map(|at| at.map(|x| (x / scale as f64).round() as i64)).find_map(|at| {
                 let start = Point::new(at[0], at[1], at[2])?;
                 if is_passed(at.map(|x| x * scale)) { None } else { around.turns(start, &of_others) }
+            }).or_else(|| {
+                let behind = places_behind(&own, scale, 2.0 * ties.loosest * scale as f64 / file.step);
+                behind.into_iter().find_map(|start| {
+                    let at = [start.x(), start.y(), start.z()].map(|x| x * scale);
+                    let is_in_material = own.iter().all(|half| search_own.misses(at, &half.shape))
+                        && around.turns(start, &|half| !of_others(half)) == Some(if is_outer(&own)? { 1 } else { 0 });
+                    if is_in_material && !is_passed(at) { around.turns(start, &of_others) } else { None }
+                })
             });
         }
         let turns = turns.filter(|_| is_closed(&own)).and_then(|turns| Some((turns, is_outer(&own)?)));
@@ -332,6 +341,33 @@ fn check_cover<const N: usize>(
         }
     }
     found.finish()
+}
+
+/// Places in the material behind some facets that are more than `clear` away from all of them, in units of control points. What is tied to the facets doesn't
+/// reach that far.
+fn places_behind<const N: usize>(own: &[&Half<N>], scale: i64, clear: f64) -> Vec<Point> {
+    let boxes: Vec<Bounds> = own.iter().map(|half| Bounds::of_steps(half.shape.last().iter())).collect();
+    let tree = Tree::new(&boxes);
+    let mut places = Vec::new();
+    for half in own.iter().step_by(own.len().div_ceil(PLACES)) {
+        let [at, u, v] = half.shape.at([1.0 / 3.0; 3]);
+        let normal = cross(u, v);
+        let size = length(normal);
+        for by in [1.5 * clear, 0.2 * size.sqrt(), 0.5 * size.sqrt()] {
+            let place = [0, 1, 2].map(|k| ((at[k] + if half.is_front { -by } else { by } * normal[k] / size) / scale as f64).round() as i64);
+            let Some(start) = Point::new(place[0], place[1], place[2]) else { continue };
+            let place = place.map(|x| x * scale);
+            let reach = clear.ceil() as i64 + 1;
+            let mut is_clear = by > clear;
+            tree.touching(&Bounds { low: place.map(|x| x - reach), high: place.map(|x| x + reach) }, |near| {
+                is_clear = is_clear && own[near as usize].shape.distance(place) > clear;
+            });
+            if is_clear {
+                places.push(start);
+            }
+        }
+    }
+    places
 }
 
 /// Whether the triangles pass each edge as often forward as back

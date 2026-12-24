@@ -80,6 +80,26 @@ pub fn stack(fills: [Fill; 2], is_second_order: bool, cells: [[usize; 3]; 2], wi
     all
 }
 
+/// A cube that is tied all around, in the hollow of a larger one, or to a full one that is in the same place
+pub fn plug(fills: [Fill; 2], is_second_order: bool, is_hollow: bool, tolerance: f64, place: &dyn Fn(Vector) -> Vector) -> Mesh {
+    let from = if is_hollow { 1.5 } else { 0.5 };
+    let cells = if is_hollow { [3; 3] } else { [1; 3] };
+    // Not even inside of the full one, so that no nodes of both are in one place
+    let uneven = |z: f64| if is_hollow { z } else { z + 0.1 * (z * z - 0.25) };
+    let at = |[x, y, z]: Vector| place([x - from, y - from, uneven(z - from)]).map(|x| x * SIZE);
+    let fill = |cell: [usize; 3]| if is_hollow && cell == [1; 3] { None } else { Some((fills[0], 0)) };
+    let outer = Mixture { cells, fill: &fill, is_second_order, place: &at }.draft().mesh_in(frame(), 1.0 / SIZE);
+    let inner = block(fills[1], is_second_order, [2; 3], [-0.5; 3], [0.5; 3], place);
+    // The faces of the hollow are found before it is bent.
+    let flat = Mixture { cells, fill: &fill, is_second_order, place: &|at| at.map(|x| (x - from) * SIZE) }.draft().mesh_in(frame(), 1.0 / SIZE);
+    let second = faces_where(&flat, &|at| at.iter().all(|x| x.abs() < 0.5 + 1e-6));
+    let mut all = both(&outer, &inner);
+    let first = faces_where(&inner, &|_| true).into_iter().map(|face| face + NEXT).collect();
+    all.ties.push(Tie { first, second, tolerance });
+    all.parts = Some(1);
+    all
+}
+
 pub fn same(at: Vector) -> Vector {
     at
 }

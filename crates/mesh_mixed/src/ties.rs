@@ -86,13 +86,16 @@ pub fn tie(mesh: &mut Mesh, wanted: &[Tied]) {
         let sides = tied.sides.each_ref().map(|faces| side_of(mesh, faces));
         let is_free = [0, 1].map(|k: usize| sides[k].nodes.is_disjoint(&held));
         let first = if is_free[0] != is_free[1] { if is_free[0] { 0 } else { 1 } } else if sides[1].nodes.len() > sides[0].nodes.len() { 1 } else { 0 };
-        let near = Near::new(sides[1 - first].pieces.clone());
-        let far = sides[first].nodes.iter().filter_map(|&node| near.nearest(mesh.position(node))).map(|near| near.0).fold(0.0, f64::max);
+        // Both ways: on a round face, nodes of either side are in front of the other one's flat facets or behind them.
+        let apart = [0, 1].map(|k: usize| {
+            let near = Near::new(sides[1 - k].pieces.clone());
+            sides[k].nodes.iter().filter_map(|&node| near.nearest(mesh.position(node))).map(|near| near.0).fold(0.0, f64::max) + sides[1 - k].bend
+        });
         held.extend(sides[first].nodes.iter().copied());
         mesh.ties.push(Tie {
             first: tied.sides[first].clone(), second: tied.sides[1 - first].clone(),
             // With some room for rounding to the grid
-            tolerance: 1.01 * (far + sides[1 - first].bend) + tied.tolerance.max(4.0 * mesh.frame.step()),
+            tolerance: 1.01 * apart[0].max(apart[1]) + tied.tolerance.max(4.0 * mesh.frame.step()),
         });
     }
 }

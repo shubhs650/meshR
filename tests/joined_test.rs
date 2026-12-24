@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use mesh_core::{Corner, Entity, Frame, Group, Hold, Link, Mesh, PointMass, Reach, Section, Shape, Spring, Tie};
-use samples::joined::{Continued, NEXT, block, both, faces_where, in_frame, loaded, moved, near, post, rolled, same, stack};
+use samples::joined::{Continued, NEXT, block, both, faces_where, in_frame, loaded, moved, near, plug, post, rolled, same, stack};
 use samples::{BrickDraft, Fill, Mixture, Random, Sheets, pipe, shell};
 
 type Vector = [f64; 3];
@@ -77,7 +77,7 @@ fn random_pyramids(random: &mut Random) {
 
 // Several shapes that share faces
 
-fn bent([x, y, z]: Vector) -> Vector {
+fn arched([x, y, z]: Vector) -> Vector {
     [x + 0.1 * (y + 0.5 * z).sin(), y + 0.08 * (x * 1.7).cos(), z + 0.1 * (0.9 * x + 0.4 * y).sin()].map(|x| x * SIZE)
 }
 
@@ -121,7 +121,7 @@ fn mixtures(random: &mut Random) -> usize {
                 continue;
             }
             // Two bodies in curved cells, straight between the corners
-            let draft = Mixture { cells: [3, 2, 2], fill: &|[i, _, _]| Some((fill, (i == 2) as u32)), is_second_order, place: &bent }.draft();
+            let draft = Mixture { cells: [3, 2, 2], fill: &|[i, _, _]| Some((fill, (i == 2) as u32)), is_second_order, place: &arched }.draft();
             let found = check(&format!("{:?}, second order {}", fill, is_second_order), &if is_second_order { draft.straightened() } else { draft.clone() });
             assert_eq!(found.parts, 1);
             if is_second_order {
@@ -139,7 +139,7 @@ fn mixtures(random: &mut Random) -> usize {
             3 => Some((Fill::Hex, 1)),
             _ => Some((Fill::Between, 2)),
         };
-        let draft = Mixture { cells, fill: &fill, is_second_order: false, place: &bent }.draft();
+        let draft = Mixture { cells, fill: &fill, is_second_order: false, place: &arched }.draft();
         draft.bricks.iter().for_each(|brick| *shapes.entry(brick.1.len()).or_default() += 1);
         check(&format!("mixture {}", round), &draft);
         assert_eq!(reason(&draft.renumbered(random).text()), "valid", "mixture {} in another order", round);
@@ -194,6 +194,11 @@ fn broken_mixtures() -> usize {
 
 // Parts that are tied
 
+/// A bend that a cube around the origin has room for
+fn around_origin([x, y, z]: Vector) -> Vector {
+    rolled([0.5 * x, y, z + 2.5])
+}
+
 fn good_ties() -> usize {
     let mut count = 0;
     let firsts = [Fill::Hex, Fill::Wedges, Fill::Tets, Fill::Between];
@@ -219,6 +224,13 @@ fn good_ties() -> usize {
                     assert!(widest <= if is_second_order { 0.1 * most } else { most } + 1e-9, "{}, rolled: {} and at most {}", what, widest, most);
                     count += 4;
                 }
+                // All around, where no node of the inner one is free
+                for (what, tolerance, place) in [("a plug", 1e-3, &same as &dyn Fn(Vector) -> Vector), ("a bent plug", 0.1, &around_origin)] {
+                    let what = format!("{} of {:?} in {:?}, second order {}", what, upper, lower, is_second_order);
+                    let found = accepted(&what, &plug([lower, upper], is_second_order, true, tolerance, place));
+                    assert!(found.parts == 1, "{}: {}", what, found.parts);
+                    count += 1;
+                }
             }
         }
     }
@@ -243,6 +255,8 @@ fn broken_ties() -> usize {
             // Tetrahedra alone are judged by exact signs.
             let apart = if fills == [Fill::Tets; 2] { "boundary-crosses" } else { "facets-not-shown-apart" };
             add("no tie", apart, &damaged(&|mesh| { mesh.ties.clear(); mesh.parts = None; }));
+            add("two in one place, tied all around", "overlapping-elements", &plug(fills, is_second_order, false, 1e-3, &same));
+            add("two bent ones in one place, tied all around", "overlapping-elements", &plug(fills, is_second_order, false, 0.1, &around_origin));
             add("no tolerance", "bad-tie", &damaged(&|mesh| mesh.ties[0].tolerance = 0.0));
             add("too much tolerance", "tie-too-loose", &damaged(&|mesh| mesh.ties[0].tolerance = 0.5));
             add("a side without faces", "bad-tie", &damaged(&|mesh| mesh.ties[0].first.clear()));

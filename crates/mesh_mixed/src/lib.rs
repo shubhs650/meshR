@@ -8,7 +8,7 @@ mod taken;
 mod ties;
 
 pub use groups::groups;
-pub use near::Near;
+pub use near::{Near, on_triangle};
 pub use parts::{Sets, parts};
 pub use pyramids::{NO_PYRAMID, pyramids};
 pub use taken::Taken;

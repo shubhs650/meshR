@@ -50,7 +50,8 @@ under its two pairs of triangles. The volume that the body's mesh should have is
 Every node of one side of a tie follows the other side. The side with more nodes is the one that follows, because then no element of the other one is left without a neighbour, and because the
 results are much better that way ([writers.md](writers.md)). A side whose nodes follow something already has to be the other one.
 
-The tolerance of a tie in the mesh is what is measured: how far the first side's nodes are from the facets of the second one. Those of second order are covered with flat pieces between corners,
+The tolerance of a tie in the mesh is what is measured: how far the nodes of each side are from the facets of the other one. On a pin in a hole, those of the pin are in front of the hole's
+flat facets, and those of the hole behind the pin's. Facets of second order are covered with flat pieces between corners,
 middles and the centre, and the room between a piece and its parabola is added.
 
 ## Parts
