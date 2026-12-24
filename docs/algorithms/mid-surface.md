@@ -24,7 +24,17 @@ Starting from the wall with the largest area, which gets its middle, the distanc
 
 1. to walls that have a side in common with it, such as a pad and the shell below it, which are both walls with the inside of the shell,
 2. over edges at which the sides go on smoothly, with a turn of up to 20 degrees,
-3. over steps, whose height adds to the distance.
+3. over steps, whose height adds to the distance,
+4. between sides that only have the end of a wall in common, such as those of a plate that goes on behind another one. They have to be parallel, and their walls
+   partly as high as each other. Walls that hang together by the first three ways already get no such link.
+
+A **step** is an end with two sides on opposite edges of it: no further apart than the end is wide. The front of a bent plate has edges with both of its parts as
+well, but the middles of those edges are far from each other. How high one part is there above the plane of the other one says nothing, and taking
+that for a step refuses plates that are bent by a few degrees, and joggles.
+
+The height of a step is measured from both sides, as each goes on straight over the other one's edge. If they differ, the side that turns less between the two edges
+counts more. Over a small bend, one side is as much below the plane of the other as that is below its own, so the height is 0. The difference is how much
+the height depends on where it is measured, and two ways to a wall may differ by that much.
 
 A wall whose thickness varies is parallel to its reference surface on one side only: the side by which the distance came. Its distance from the other
 side, where the next wall begins, is measured there and isn't taken from the mean thickness. For a head of 9 between two ellipses that is 0.25 of a
@@ -48,7 +58,8 @@ Reference surfaces that are the same, as those on both sides of a skirt are, are
 So both edges at the foot of a skirt become one line, in which three faces meet: a joint. The foot of a plate that ends on a shell becomes a slit in the
 shell's face: an edge with that face on both sides.
 
-A vertex becomes the point where the leaves and ends around it meet. Three of them that cross well give it, and all others have to pass it.
+A vertex becomes the point where the leaves and ends around it meet. Three of them that cross well give it, and all others have to pass it. If no three do,
+as where two walls meet at 2 degrees, those that cross a little are asked.
 
 Then lines are cut where vertices of others lie on them and where they cross on a leaf, which happens if something is attached to the outside of a wall and
 something else to the inside. Lines with the same ends and middle are one.
@@ -79,7 +90,8 @@ made the step five times as slow.
 
 ## What it can't do
 
-- Fillets and chamfers at joints aren't walls. `remove-fillets` and `remove-chamfers` come first.
+- Fillets and chamfers at joints aren't walls. `remove-fillets` and `remove-chamfers` come first. The same goes for a bend whose round faces are
+  narrower than the wall is thick, and it is refused as that. The end of a plate may be flat, and not half round.
 - Solid parts in a thin body, such as thick lugs: refused. They need solids beside shells, which phase 5 joins.
 - Walls of separate bodies that touch aren't joined before phase 5.
 - Whether a shell is good engineering for the part. The ratio of thickness to width is reported, and no more.

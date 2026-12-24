@@ -1,9 +1,12 @@
 //! Holes, pockets, logos and bosses: faces that hang together, whose outline is made of whole inner loops of other faces
 
+use std::collections::BTreeSet;
+use std::f64::consts::{FRAC_PI_2, SQRT_2};
+
 use fault::{Fault, Subject};
 use geom_api::vector::{Vector, add, cross, dot, length, scale, sub, unit};
 use geom_api::{Geometry, Range};
-use geom_model::{Draft, around, diagonal, is_tip};
+use geom_model::{Draft, is_tip};
 use virtual_topo::{Deviation, is_tip_or_pole};
 
 use crate::NOT_REMOVABLE;
@@ -61,13 +64,67 @@ fn is_inner(draft: &Draft, (face, ring): Ring) -> bool {
     !is_tip(surface, pole.point) && samples().all(|uv| dot(surface.at(uv).normal, pole.normal) > 0.5)
 }
 
-/// The size of a loop: the diagonal of the box around it, over that of a square around a circle of diameter 1
-fn wide(draft: &Draft, (face, ring): Ring) -> f64 {
-    let points = draft.faces[face].loops[ring].iter().flat_map(|&(edge, _)| {
+/// Angles over a quarter of a turn at which a box around a loop is tried first
+const ANGLES: usize = 32;
+
+/// Steps of a search that narrows to two thirds in each one: ten million times in all
+const NARROWINGS: usize = 40;
+
+/// Where a function is least between two ends, if it has one valley there
+fn least(mut low: f64, mut high: f64, of: &dyn Fn(f64) -> f64) -> f64 {
+    for _ in 0..NARROWINGS {
+        let third = (high - low) / 3.0;
+        if of(low + third) <= of(high - third) { high -= third } else { low += third }
+    }
+    (low + high) / 2.0
+}
+
+/// How far a loop reaches along a way
+fn reach(draft: &Draft, ring: &[(usize, bool)], way: Vector) -> f64 {
+    ring.iter().map(|&(edge, _)| {
         let path = &draft.edges[edge].path;
-        path.points().into_iter()
-    });
-    diagonal(around(points)) / 2f64.sqrt()
+        let along = |t: f64| dot(path.point(t), way);
+        let places = path.parameters();
+        let best = (0..places.len()).max_by(|&a, &b| along(places[a]).total_cmp(&along(places[b]))).unwrap_or(0);
+        let beside = [places[best.saturating_sub(1)], places[(best + 1).min(places.len() - 1)]];
+        // The furthest point of a curve is mostly between two samples.
+        along(places[best]).max(along(least(beside[0], beside[1], &|t| -along(t))))
+    }).fold(f64::NEG_INFINITY, f64::max)
+}
+
+/// The size of a loop, seen along the way around which it runs: the diagonal of the box around it, over that of a square around a circle of
+/// diameter 1. That is the diameter of a circle and the side of a square. The box may lie at any angle, and the one with the least diagonal
+/// counts, so it doesn't matter how the model lies.
+fn wide(draft: &Draft, (face, ring): Ring) -> f64 {
+    let Some(axis) = unit(turn_of(draft, (face, ring)).0) else { return f64::INFINITY };
+    let beside = if axis[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+    let Some(x) = unit(cross(axis, beside)) else { return f64::INFINITY };
+    let y = cross(axis, x);
+    let way = |angle: f64| add(scale(x, angle.cos()), scale(y, angle.sin()));
+    let ring = &draft.faces[face].loops[ring];
+    let points: Vec<Vector> = ring.iter().flat_map(|&(edge, _)| {
+        let path = &draft.edges[edge].path;
+        path.points()
+    }).collect();
+    let diagonal_at = |angle: f64| {
+        let sides = [angle, angle + FRAC_PI_2].map(|angle| {
+            let way = way(angle);
+            let along = points.iter().map(|&point| dot(point, way));
+            let (low, high) = along.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), at| (low.min(at), high.max(at)));
+            high - low
+        });
+        sides[0].hypot(sides[1])
+    };
+    let step = FRAC_PI_2 / ANGLES as f64;
+    let first = (0..ANGLES).map(|k| k as f64 * step).min_by(|&a, &b| diagonal_at(a).total_cmp(&diagonal_at(b))).unwrap_or(0.0);
+    let angle = least(first - step, first + step, &diagonal_at);
+    let sides = [angle, angle + FRAC_PI_2].map(|angle| reach(draft, ring, way(angle)) + reach(draft, ring, scale(way(angle), -1.0)));
+    sides[0].hypot(sides[1]) / SQRT_2
+}
+
+/// Whether something of a size is within a limit. Something exactly as large as that is, however its last digits are rounded.
+fn is_within(size: f64, limit: f64) -> bool {
+    size <= limit * (1.0 + 1e-6)
 }
 
 /// A hole or boss: its faces, and an edge of each loop that is around it, with that loop's face. Edges keep their numbers in a draft, and
@@ -183,20 +240,22 @@ impl Work {
     /// go come back with the reason, by a face and one of its loops.
     pub fn remove_features(&mut self, kind: Kind, diameter: f64) -> Vec<(Ring, Fault)> {
         let draft = self.model().draft();
-        let mut taken: Vec<usize> = Vec::new();
+        let mut seen: BTreeSet<Vec<usize>> = BTreeSet::new();
         let mut items: Vec<(Ring, Feature)> = Vec::new();
         for face in 0..draft.faces.len() {
             for ring in 0..draft.faces[face].loops.len() {
                 let start = (face, ring);
-                if !is_inner(&draft, start) || wide(&draft, start) > diameter {
+                if !is_inner(&draft, start) || !is_within(wide(&draft, start), diameter) {
                     continue;
                 }
                 let Some((feature, rings)) = behind(&draft, start) else { continue };
-                let is_new = !feature.faces.iter().any(|face| taken.contains(face));
-                let is_small = rings.iter().all(|&ring| wide(&draft, ring) <= diameter)
-                    && width_of(&draft, &feature.faces, &rings).is_some_and(|wide| wide <= diameter * (1.0 + 1e-6));
-                if is_new && is_small && feature.kind == kind {
-                    taken.extend_from_slice(&feature.faces);
+                let is_small = rings.iter().all(|&ring| is_within(wide(&draft, ring), diameter))
+                    && width_of(&draft, &feature.faces, &rings).is_some_and(|wide| is_within(wide, diameter));
+                let mut faces = feature.faces.clone();
+                faces.sort_unstable();
+                // Most have several loops, each of which leads to it. The narrow part of a hole in steps is a hole as well, and so is the
+                // whole. Both are taken, in either order, so that one still goes if the other has to stay.
+                if feature.kind == kind && is_small && seen.insert(faces) {
                     items.push((start, feature));
                 }
             }

@@ -25,6 +25,9 @@ const SLANTED: f64 = 1.6;
 /// The cosine of the angle up to which walls go on into each other: 20 degrees
 pub const GOES_ON: f64 = 0.94;
 
+/// Heights and depths that differ by less than this part of a wall's thickness are the same.
+const SAME: f64 = 1e-3;
+
 /// A face with what questions about it need
 pub struct Side<'a> {
     pub surface: &'a Surface,
@@ -155,13 +158,42 @@ fn middle_of(draft: &Draft, edge: usize) -> Vector {
     path.point((range.low + range.high) / 2.0)
 }
 
+/// Where two sides that go on into each other meet, from the best place to know it to the worst
+#[derive(Clone, Copy, Debug)]
+enum Meeting {
+    /// At an edge
+    Edge,
+    /// On opposite edges of the end of a wall, such as a step
+    Step,
+    /// Somewhere along the end of a wall. What is between them there may be anything
+    Along,
+}
+
 /// How walls hang together
 #[derive(Clone, Copy, Debug)]
 enum Link {
     /// Both have this face.
     Common(usize),
-    /// The second face is as high as this above the first one, both on the same side. `at` is a place on the second one where they meet
-    Beside { faces: [usize; 2], height: f64, is_step: bool, at: Vector },
+    /// The second face is as high as this above the first one, both on the same side, and `doubt` is how much that depends on where it is
+    /// measured. `at` is a place on the second one where they meet
+    Beside { faces: [usize; 2], height: f64, doubt: f64, meeting: Meeting, at: Vector },
+}
+
+/// How much further apart than an end is wide two edges of it may be to be opposite ones
+const OPPOSITE_EDGES: f64 = 1.25;
+
+/// How high a face is above another one that is beside it, between a place on each, and how much that depends on where it is measured. The
+/// face that bends less between the two places counts more. Two flat faces that meet at an angle within an end are equally high.
+fn height_of([a, b]: [&Side; 2], [on_a, on_b]: [Vector; 2]) -> (f64, f64) {
+    // Of a point above a side, and how much that side turns up to there
+    let above = |side: &Side, from: Vector, to: Vector| {
+        let normal = side.normal(to);
+        (dot(sub(to, side.surface.project(to).point), normal), length(sub(normal, side.normal(from))))
+    };
+    let ((up, turn_a), (down, turn_b)) = (above(a, on_a, on_b), above(b, on_b, on_a));
+    let part = if turn_a + turn_b > 1e-9 { turn_b / (turn_a + turn_b) } else { 0.5 };
+    let height = part * up - (1.0 - part) * down;
+    (height, (up - height).abs().max((down + height).abs()))
 }
 
 impl<'a> Walls<'a> {
@@ -260,40 +292,72 @@ impl<'a> Walls<'a> {
                 }
             }
         }
-        // `at` is a place on the second face. The first one goes on below or above it.
-        let mut connect = |[a, b]: [usize; 2], at: Vector, is_step: bool, most: f64| {
-            let normals = [a, b].map(|face| self.sides[&face].normal(at));
-            if dot(normals[0], normals[1]) < GOES_ON {
-                return;
-            }
-            let height = if is_step { dot(sub(at, self.sides[&a].surface.project(at).point), normals[0]) } else { 0.0 };
-            if height.abs() > most {
-                return;
-            }
-            for &one in walls_of.get(&a).into_iter().flatten() {
-                for &other in walls_of.get(&b).into_iter().flatten().filter(|&&other| other != one) {
-                    links.push(([one, other], Link::Beside { faces: [a, b], height, is_step, at }));
-                }
-            }
+        // The walls of two faces, two by two
+        let pairs = |[a, b]: [usize; 2]| -> Vec<[usize; 2]> {
+            walls_of[&a].iter().flat_map(|&one| walls_of[&b].iter().filter(move |&&other| other != one).map(move |&other| [one, other])).collect()
         };
+        let goes_on = |[a, b]: [usize; 2], at: Vector| dot(self.sides[&a].normal(at), self.sides[&b].normal(at)) >= GOES_ON;
         let is_side = |face: usize| walls_of.contains_key(&face);
-        let mut at_end: BTreeMap<usize, Vec<(usize, Vector)>> = BTreeMap::new();
+        // The sides around each end, with their edges there
+        let mut at_end: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
         for (&edge, &[a, b]) in &self.beside {
-            let at = middle_of(draft, edge);
             match [is_side(a), is_side(b)] {
-                [true, true] if a != b => connect([a, b], at, false, 0.0),
-                [true, false] => at_end.entry(b).or_default().push((a, at)),
-                [false, true] => at_end.entry(a).or_default().push((b, at)),
+                [true, true] if a != b => {
+                    let at = middle_of(draft, edge);
+                    if goes_on([a, b], at) {
+                        let link = Link::Beside { faces: [a, b], height: 0.0, doubt: 0.0, meeting: Meeting::Edge, at };
+                        links.extend(pairs([a, b]).into_iter().map(|pair| (pair, link)));
+                    }
+                }
+                [true, false] => at_end.entry(b).or_default().push((a, edge)),
+                [false, true] => at_end.entry(a).or_default().push((b, edge)),
                 _ => {}
             }
         }
-        for (_, faces) in at_end {
-            for (k, &(a, _)) in faces.iter().enumerate() {
-                for &(b, at) in faces[k + 1..].iter().filter(|other| other.0 != a) {
-                    let thick = [a, b].iter().flat_map(|face| &walls_of[face]).map(|&wall| self.walls[wall].thickness).fold(0.0, f64::max);
-                    connect([a, b], at, true, 2.0 * thick);
+        let mut along: Vec<[(usize, usize); 2]> = Vec::new();
+        for (end, sides) in at_end {
+            let most = OPPOSITE_EDGES * self.sides[&end].width;
+            for (k, &(a, edge_a)) in sides.iter().enumerate() {
+                for &(b, edge_b) in sides[k + 1..].iter().filter(|other| other.0 != a) {
+                    // The middle of one edge, and the place on the other one that is nearest to it
+                    let [from_a, from_b] = [[edge_a, edge_b], [edge_b, edge_a]].map(|[from, to]| {
+                        let at = middle_of(draft, from);
+                        (at, draft.edges[to].path.project(at))
+                    });
+                    let places = if from_b.1.distance <= from_a.1.distance { [from_b.1.point, from_b.0] } else { [from_a.0, from_a.1.point] };
+                    if !goes_on([a, b], places[1]) {
+                        continue;
+                    }
+                    if from_a.1.distance.min(from_b.1.distance) <= most {
+                        let (height, doubt) = height_of([&self.sides[&a], &self.sides[&b]], places);
+                        let link = Link::Beside { faces: [a, b], height, doubt, meeting: Meeting::Step, at: places[1] };
+                        links.extend(pairs([a, b]).into_iter().map(|pair| (pair, link)));
+                    } else {
+                        along.push([(a, edge_a), (b, edge_b)]);
+                    }
                 }
             }
+        }
+        // Which walls hang together already
+        let mut part: Vec<usize> = (0..count).collect();
+        for ([one, other], _) in &links {
+            let (from, to) = (part[*one], part[*other]);
+            part.iter_mut().filter(|part| **part == from).for_each(|part| *part = to);
+        }
+        // Two sides along the same end that have nothing else in common may still be meant as one, such as those of a plate that goes through
+        // another one. Then they are parallel, and their walls partly as high as each other.
+        for [(a, _), (b, edge)] in along {
+            let path = &draft.edges[edge].path;
+            let range = path.range();
+            let places = [0.0, 0.5, 1.0].map(|t| path.at(range.low + (range.high - range.low) * t).point);
+            let heights = places.map(|at| dot(sub(at, self.sides[&a].surface.project(at).point), self.sides[&a].normal(at)));
+            let height = heights[1];
+            let doubt = (heights[0] - height).abs().max((heights[2] - height).abs());
+            let link = Link::Beside { faces: [a, b], height, doubt, meeting: Meeting::Along, at: places[1] };
+            links.extend(pairs([a, b]).into_iter().filter(|&[one, other]| {
+                let thick = [one, other].map(|wall| self.walls[wall].thickness);
+                part[one] != part[other] && doubt <= SAME * thick[0].min(thick[1]) && height > -thick[0] && height < thick[1]
+            }).map(|pair| (pair, link)));
         }
         links
     }
@@ -303,8 +367,7 @@ impl<'a> Walls<'a> {
         let links = self.links(draft);
         let rank = |link: &Link| match link {
             Link::Common(_) => 0,
-            Link::Beside { is_step: false, .. } => 1,
-            Link::Beside { is_step: true, .. } => 2,
+            Link::Beside { meeting, .. } => 1 + *meeting as usize,
         };
         // The depth that a link gives to its second wall below one of that one's faces, and the face of the first wall on the same side
         let sides = &self.sides;
@@ -357,7 +420,8 @@ impl<'a> Walls<'a> {
             let wall = &self.walls[pair[1]];
             let away = (wall.below(face) - depth).abs();
             let varies = wall.range[1] - wall.range[0] + self.walls[pair[0]].range[1] - self.walls[pair[0]].range[0];
-            if away > 1e-3 * wall.thickness + varies {
+            let doubt = if let Link::Beside { doubt, .. } = link { *doubt } else { 0.0 };
+            if away > SAME * wall.thickness + varies + doubt {
                 let detail = format!(
                     "{}: the surface through its wall would be {:.6} below it from one side and {:.6} from the other", draft.faces[face].name, wall.below(face), depth
                 );

@@ -1,14 +1,4 @@
 [
- {"bug": "narrow-gap", "about": "A gap between two edges of a face that is far narrower than it is long asks for its fine size in balls as wide as 1/8 of a rough segment, and not along the gap alone (crates/survey/src/gaps.rs, `radius: long / 2.0` with DEEP = 3). So a slit of 0.02 in a block of 20 is refused as too many elements, and with `across 0` it takes 21,539. In random_03 it makes 1.47 million elements out of 16,051, 29 times what `plan` says.", "jobs": [
-  ["slit", "size 1/10; elements tet4", "drawn", "turned", "shuffled"],
-  ["slit", "size 1/10; elements tet10", "drawn", "turned", "shuffled"],
-  ["rounded_box_full", "size 1/10; elements tet4", "drawn", "turned", "shuffled"],
-  ["rounded_box_full", "size 1/10; elements tet10", "drawn", "turned", "shuffled"],
-  ["random_03", "size 1/12; elements tet4", "drawn"],
-  ["random_03", "size 1/12; elements tet10", "drawn"]]},
- {"bug": "estimate-too-high", "about": "`plan` expects 10 million elements between two holes that are 0.01 apart, and the job is refused for that. With `limit 1000000000` it takes 213,036 elements and 5 s.", "jobs": [
-  ["holes_close_1000", "size 1/10; elements tet4", "drawn", "turned", "shuffled"],
-  ["holes_close_1000", "size 1/10; elements tet10", "drawn", "turned", "shuffled"]]},
  {"bug": "leaning-tube", "about": "The skin of a round spline surface that leans sideways has folds, so it is refused as skin-folds or, with an inner side, skin-crosses, at any size and turn. The rod alone fails with `turn 20`. It begins at a lean of 5 over a length of 50.", "jobs": [
   ["tube_bent", "size 1/10; elements tet4", "drawn", "turned", "shuffled"],
   ["tube_bent", "size 1/10; elements tet10", "drawn", "turned", "shuffled"],
@@ -16,12 +6,6 @@
  {"bug": "ring-nearly-closed", "about": "A ring whose hole is 0.5% as wide as its tube is refused as segments-too-long at its inside, at any size and turn. With a hole of 2% it is meshed at a turn of 30 and not at 10.", "jobs": [
   ["torus_fat", "size 1/10; elements tet4", "drawn", "turned", "shuffled"],
   ["torus_fat", "size 1/10; elements tet10", "drawn", "turned", "shuffled"]]},
- {"bug": "flat-bend", "about": "`idealise shells` refuses a plate that is bent by less than 10 degrees as no-common-surface: it takes both flat parts for one wall. From 10 degrees on it works.", "jobs": [
-  ["angle_flat", "size 1/15; idealise shells; elements quad8", "drawn", "turned", "shuffled"],
-  ["angle_flat", "size 1/15; idealise shells; elements quad4", "drawn", "turned", "shuffled"],
-  ["angle_flat", "size 1/15; idealise shells; elements tri6", "drawn", "turned", "shuffled"],
-  ["angle_flat", "size 1/15; idealise shells; elements tri3", "drawn", "turned", "shuffled"],
-  ["angle_flat", "size 1/15; idealise shells; elements quad8 only", "drawn", "turned", "shuffled"]]},
  {"bug": "ring-as-shell", "about": "`idealise shells` isn't built for a wall all around a ring, and says so.", "jobs": [
   ["ring_tube_thin", "size 1/15; idealise shells; elements quad8", "drawn", "turned", "shuffled"],
   ["ring_tube_thin", "size 1/15; idealise shells; elements quad4", "drawn", "turned", "shuffled"],
@@ -31,16 +15,8 @@
  {"bug": "fold-in-face", "about": "A face with a sharp fold in it is refused as segments-too-long and not as creased-surface, so the reason doesn't say what is wrong with the file.", "jobs": [
   ["roof_in_one_face", "size 1/10; elements tet4", "drawn", "turned", "shuffled"],
   ["roof_in_one_face", "size 1/10; elements tet10", "drawn", "turned", "shuffled"]]},
- {"bug": "hole-in-steps", "about": "`remove-holes 25` fills the hole of 12 and leaves the one of 24 around it, which has become a pocket by then. The same line a second time fills that too.", "jobs": [
-  ["counterbore", "remove-holes 25; size 1/12; elements tet10", "drawn", "turned", "shuffled"]]},
- {"bug": "width-by-axes", "about": "How wide a hole or boss is depends on how the part lies: `wide` in crates/prep/src/features.rs takes the box along the axes. A pocket of 10 x 10 goes with `remove-holes 12`, and stays if the part is turned.", "jobs": [
-  ["pocket", "remove-holes 12; size 1/12; elements tet10", "turned"],
-  ["pad", "remove-bosses 12; size 1/12; elements tet10", "turned"]]},
  {"bug": "middle-nodes-off", "about": "At the inner knuckle of a flat head, 170 middle nodes stay up to 2.2 mm off the surface of a wall of 10 mm, so the volume is 0.24% too large. The log says so, but with `turn 20` none has to.", "jobs": [
   ["head_flat", "size 1/12; elements tet10", "drawn", "turned", "shuffled"]]},
- {"bug": "flat-elements", "about": "In a cone with a half angle of 1 degree, 20,629 of 63,457 first-order elements and 48 of those of second order are lower than a millionth of their edges. They have a volume, so the checker accepts them, and no solver could use them. It also takes 70 s, of which quality takes 54.", "jobs": [
-  ["cone_needle", "size 1/10; elements tet4", "drawn"],
-  ["cone_needle", "size 1/10; elements tet10", "drawn"]]},
  {"bug": "tets-for-quads", "about": "`elements quad8` for a solid gives tetrahedra of second order without a word. The rule is that nothing is replaced in silence.", "jobs": [
   ["bracket", "size 5; elements quad8", "drawn", "turned", "shuffled"]]},
  {"bug": "job-fault-as-bug", "about": "An axisymmetric face behind the axis is noticed by the checker alone. So meshr exits with 3, which stands for a bug in meshR, though the job or the drawing is wrong.", "jobs": [
