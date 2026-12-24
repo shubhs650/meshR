@@ -57,7 +57,7 @@ impl Lattice<'_> {
             for j in 0..self.cells[1] {
                 for k in 0..self.cells[2] {
                     let Some(body) = (self.body)([i, j, k]) else { continue };
-                    let region = mesh.add_region(Region { body, entity: Entity::Body(body), material: body, section });
+                    let region = mesh.add_region(Region { body, entity: Entity::Body(body), material: 0, section });
                     for (path, is_even) in PATHS {
                         let mut corner = [i, j, k];
                         let mut tet = [0u32; 4];

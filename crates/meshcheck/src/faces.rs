@@ -38,6 +38,9 @@ pub(crate) fn check_nodes(file: &File) -> Result<(), Refusals> {
     for &node in file.tets.iter().flatten().chain(file.middles.iter().flatten()) {
         is_used[node as usize] = true;
     }
+    for &node in file.flats.iter().flat_map(|flat| flat.nodes()).chain(file.lines.iter().flat_map(|line| line.ends.iter().chain(&line.middle))) {
+        is_used[node as usize] = true;
+    }
     for (node, &is_used) in is_used.iter().enumerate() {
         if !is_used {
             found.add("unused-node", Some(file.place(node as u32)), || format!("node {} is in no element", node));
@@ -222,7 +225,7 @@ pub(crate) fn boundary_pieces(file: &File) -> Result<Vec<u32>, Refusals> {
     Ok((0..file.facets.len() as u32).filter(is_first).collect())
 }
 
-fn find(leader: &mut [u32], mut number: u32) -> u32 {
+pub(crate) fn find(leader: &mut [u32], mut number: u32) -> u32 {
     while leader[number as usize] != number {
         let up = leader[leader[number as usize] as usize];
         leader[number as usize] = up;

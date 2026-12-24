@@ -39,10 +39,10 @@ fn good_meshes_pass(random: &mut Random) -> usize {
         assert_eq!(text, io::native(&mesh));
         let accepted = check(text.as_bytes()).unwrap_or_else(|found| panic!("{}: {}", name, found.first[0]));
         assert_eq!(accepted.elements, mesh.element_count());
-        assert_eq!(accepted.pieces, if name.starts_with("hollow") { 2 } else { 1 });
+        assert_eq!(accepted.solid.unwrap().pieces, if name.starts_with("hollow") { 2 } else { 1 });
         let volume: f64 = accepted.measures.iter().filter(|m| m.kind.name() == "body").map(|m| m.of_mesh).sum();
         assert!((volume - samples::volume(&mesh)).abs() < 1e-9 * volume, "{}: volume {}", name, volume);
-        let quality = accepted.quality;
+        let quality = accepted.solid.unwrap().quality;
         assert!(0.0 < quality.smallest_angle.value && quality.largest_angle.value < 180.0);
         assert!(0.0 < quality.radius_ratio.value && quality.radius_ratio.value <= 1.0);
         assert!(0.0 < quality.scaled_jacobian.value && quality.scaled_jacobian.value <= 1.0);
@@ -146,7 +146,7 @@ fn broken_meshes_are_refused() -> usize {
     // The file
     add("another kind of file", "bad-header", text.replacen("meshr-mesh", "solid", 1));
     add("an empty file", "bad-header", String::new());
-    add("a later version", "bad-header", text.replacen("meshr-mesh 3", "meshr-mesh 4", 1));
+    add("a later version", "bad-header", text.replacen("meshr-mesh 4", "meshr-mesh 5", 1));
     add("a count beyond the file", "truncated", text.replacen(&line("nodes"), "nodes 4000000000", 1));
     add("a count that is too high", "bad-number", text.replacen(&line("nodes"), "nodes 28", 1));
     add("a count that is too low", "bad-structure", text.replacen(&line("nodes"), "nodes 26", 1));
@@ -156,8 +156,11 @@ fn broken_meshes_are_refused() -> usize {
     add("a step that isn't finite", "bad-number", damaged(&block, &|d| d.frame = "0e0 0e0 0e0 inf".to_string()));
     add("a node that isn't there", "no-such-node", damaged(&block, &|d| d.tets[5].1[2] = 27));
     add("a region that isn't there", "no-such-region", damaged(&block, &|d| d.tets[5].0 = 1));
+    add("a material that isn't there", "no-such-material", text.replacen("0 body 0 0 0", "0 body 0 1 0", 1));
+    add("a material without a name", "bad-material", text.replacen("STEEL", "", 1));
+    add("a region on a face", "wrong-entity", text.replacen("0 body 0 0 0", "0 face 0 0 0", 1));
     add("a section that isn't there", "no-such-section", text.replacen("0 body 0 0 0", "0 body 0 0 1", 1));
-    for (what, member) in [("body", "body 1"), ("face", "face 77"), ("edge", "edge 12"), ("vertex", "vertex 8")] {
+    for (what, member) in [("body", "body 1"), ("the back of a facet", "back 0"), ("face", "face 77"), ("edge", "edge 12"), ("vertex", "vertex 8")] {
         add(what, "no-such-entity", text.replacen("groups 0", &format!("groups 1\nload\n1 {}", member), 1));
     }
     add("two groups with one name", "bad-group", text.replacen("groups 0", "groups 2\nload\n1 face 1\nload\n1 face 2", 1));
@@ -165,7 +168,7 @@ fn broken_meshes_are_refused() -> usize {
     add("more after the end", "trailing-data", format!("{}end\n", text));
     add("a hexahedron", "not-supported", text.replacen("tet4", "hex8", 1));
     add("two kinds of elements", "not-supported", text.replacen("facets", "elements tet10 0\nfacets", 1));
-    add("a shell section", "not-supported", text.replacen("\nsolid", "\nshell 1e0 0e0", 1));
+    add("a shell section", "wrong-section", text.replacen("\nsolid", "\nshell 1e0 0e0", 1));
     add("no elements", "no-elements", damaged(&block, &|d| d.tets.clear()));
 
     // Elements and nodes

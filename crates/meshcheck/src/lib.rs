@@ -1,33 +1,39 @@
-//! Decides whether a mesh file is valid. `docs/algorithms/tet-check.md` and `curved-tets.md` say what that means and why the steps
-//! are enough.
+//! Decides whether a mesh file is valid. `docs/algorithms/tet-check.md`, `curved-tets.md` and `shell-check.md` say what that means and why
+//! the steps are enough.
 //!
 //! This crate shares the exact sign tests with the engine and nothing else, so that a mistake in the engine's tables or
 //! its adjacency can't hide here as well. Keep it that way. Its other dependency, `tet_rules`, is a part of the checker
 //! that is a crate of its own because it is proved, and the engine doesn't use it.
 
 mod abaqus;
+mod abaqus_thin;
 mod apart;
+mod bend;
 mod cover;
 mod crossing;
 mod curved;
 mod faces;
 mod file;
+mod flatness;
 mod lines;
 mod measures;
 mod proved;
 mod quality;
 mod refusal;
+mod thin;
 mod tree;
 
 use std::fmt;
 
 pub use crossing::{Triangle, meet};
 pub use curved::{CurvedTriangle, shown_apart};
-pub use file::{File, Kind};
+pub use file::{File, Kind, Section};
+pub use flatness::Figures;
 pub use measures::Compared;
 pub use proved::{Found, find_hints};
 pub use quality::{Extreme, Quality};
 pub use refusal::{Refusal, Refusals};
+pub use thin::Thin;
 pub use tree::{Bounds, Tree};
 
 /// What a valid file holds.
@@ -35,11 +41,20 @@ pub struct Accepted {
     pub is_second_order: bool,
     pub nodes: usize,
     pub elements: usize,
-    pub facets: usize,
     pub bodies: usize,
+    pub measures: Vec<Compared>,
+    /// If it has tetrahedra
+    pub solid: Option<Solid>,
+    /// If it has shells, beams or 2D elements
+    pub thin: Option<Thin>,
+}
+
+/// What a mesh of tetrahedra holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Solid {
+    pub facets: usize,
     /// Pieces of the outer surface: one for each body and one more for each cavity, if no two touch
     pub pieces: usize,
-    pub measures: Vec<Compared>,
     pub quality: Quality,
 }
 
@@ -47,11 +62,26 @@ impl fmt::Display for Accepted {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "nodes {}", self.nodes)?;
         writeln!(f, "elements {}, {} order", self.elements, if self.is_second_order { "second" } else { "first" })?;
-        writeln!(f, "facets {}", self.facets)?;
+        if let Some(solid) = &self.solid {
+            writeln!(f, "facets {}", solid.facets)?;
+        }
+        if let Some(thin) = &self.thin {
+            writeln!(f, "triangles {}, quadrilaterals {}, lines {}", thin.triangles, thin.quadrilaterals, thin.lines)?;
+        }
         writeln!(f, "bodies {}", self.bodies)?;
-        writeln!(f, "boundary pieces {}", self.pieces)?;
+        if let Some(solid) = &self.solid {
+            writeln!(f, "boundary pieces {}", solid.pieces)?;
+        }
+        if let Some(thin) = &self.thin {
+            writeln!(f, "connected parts {}", thin.parts)?;
+            writeln!(f, "free edges {}, junctions {}, free ends of beams {}", thin.free_edges, thin.junctions, thin.free_ends)?;
+        }
         for compared in &self.measures {
-            let what = if compared.kind == Kind::Body { "volume" } else { "area" };
+            let what = match compared.kind {
+                Kind::Body => "volume",
+                Kind::Edge => "length",
+                _ => "area",
+            };
             let part = |of: f64| 100.0 * of / compared.of_geometry;
             let off = part(compared.of_mesh - compared.of_geometry);
             writeln!(
@@ -59,20 +89,31 @@ impl fmt::Display for Accepted {
                 compared.of_mesh, compared.of_geometry, off, part(compared.difference), part(compared.allowance)
             )?;
         }
-        let quality = &self.quality;
-        for (name, extreme) in [
-            ("smallest dihedral angle", quality.smallest_angle),
-            ("largest dihedral angle", quality.largest_angle),
-            ("smallest radius ratio", quality.radius_ratio),
-            ("smallest scaled Jacobian", quality.scaled_jacobian),
-            ("largest aspect ratio", quality.aspect),
-        ] {
+        let mut figures: Vec<(&str, Extreme)> = Vec::new();
+        if let Some(Solid { quality, .. }) = &self.solid {
+            figures.extend([
+                ("smallest dihedral angle", quality.smallest_angle),
+                ("largest dihedral angle", quality.largest_angle),
+                ("smallest radius ratio", quality.radius_ratio),
+                ("smallest scaled Jacobian", quality.scaled_jacobian),
+                ("largest aspect ratio", quality.aspect),
+            ]);
+            figures.extend(quality.evenness.map(|extreme| ("least determinant over the mean one, at least", extreme)));
+        }
+        if let Some(of) = self.thin.and_then(|thin| thin.figures) {
+            figures.extend([
+                ("smallest corner angle", of.smallest_angle),
+                ("largest corner angle", of.largest_angle),
+                ("largest aspect ratio", of.aspect),
+                ("largest skew", of.skew),
+                ("largest warp in degrees", of.warp),
+                ("smallest scaled Jacobian", of.scaled_jacobian),
+            ]);
+        }
+        for (name, extreme) in figures {
             writeln!(f, "{} {:.4} in element {}", name, extreme.value, extreme.element)?;
         }
-        match quality.evenness {
-            Some(extreme) => writeln!(f, "least determinant over the mean one, at least {:.4} in element {}", extreme.value, extreme.element),
-            None => Ok(()),
-        }
+        Ok(())
     }
 }
 
@@ -90,6 +131,20 @@ pub fn check_with_abaqus(text: &[u8], input: &[u8]) -> Result<Accepted, Refusals
 }
 
 fn judge(file: &File) -> Result<Accepted, Refusals> {
+    let accepted = |measures, solid, thin| Accepted {
+        is_second_order: file.is_second_order(),
+        nodes: file.nodes.len(),
+        elements: file.elements(),
+        bodies: file.bodies().len(),
+        measures,
+        solid,
+        thin,
+    };
+    thin::check_tags(file)?;
+    if file.tets.is_empty() {
+        let (thin, measures) = thin::judge(file)?;
+        return Ok(accepted(measures, None, Some(thin)));
+    }
     faces::check_elements(file)?;
     faces::check_nodes(file)?;
     faces::check_faces(file)?;
@@ -109,14 +164,5 @@ fn judge(file: &File) -> Result<Accepted, Refusals> {
     let measures = measures::check_measures(file, curved.as_ref())?;
     let mut quality = quality::measure(file);
     quality.evenness = curved.map(|(elements, _)| elements.evenness);
-    Ok(Accepted {
-        is_second_order: file.is_second_order(),
-        nodes: file.nodes.len(),
-        elements: file.tets.len(),
-        facets: file.facets.len(),
-        bodies: file.bodies().len(),
-        pieces: pieces.len(),
-        measures,
-        quality,
-    })
+    Ok(accepted(measures, Some(Solid { facets: file.facets.len(), pieces: pieces.len(), quality }), None))
 }

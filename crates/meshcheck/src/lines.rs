@@ -13,7 +13,25 @@ fn side(a: u32, b: u32) -> [u32; 2] {
 pub(crate) fn check_lines(file: &File) -> Result<(), Refusals> {
     let mut found = Refusals::new();
     check_sides(file, &mut found);
-    check_points(file, &mut found);
+    let mut is_outer = vec![false; file.nodes.len()];
+    for &node in file.facets.iter().flat_map(|facet| &facet.nodes) {
+        is_outer[node as usize] = true;
+    }
+    check_points(file, &is_outer, &mut found);
+    found.finish()?;
+    let mut found = Refusals::new();
+    check_edges(file, &mut found);
+    found.finish()
+}
+
+/// The same for a mesh of shells and beams, whose segments were compared with its elements before
+pub(crate) fn check_ends(file: &File) -> Result<(), Refusals> {
+    let mut found = Refusals::new();
+    let mut is_corner = vec![false; file.nodes.len()];
+    for &node in file.flats.iter().flat_map(|flat| flat.corners()).chain(file.lines.iter().flat_map(|line| &line.ends)) {
+        is_corner[node as usize] = true;
+    }
+    check_points(file, &is_corner, &mut found);
     found.finish()?;
     let mut found = Refusals::new();
     check_edges(file, &mut found);
@@ -72,18 +90,15 @@ fn loose(file: &File, [a, b]: [u32; 2], edge: u32, found: &mut Refusals) {
     found.add("segment-without-facet", Some(file.middle(&[a, b])), detail);
 }
 
-/// No vertex and no node comes twice, and all are on the surface.
-fn check_points(file: &File, found: &mut Refusals) {
-    let mut is_outer = vec![false; file.nodes.len()];
-    for &node in file.facets.iter().flat_map(|facet| &facet.nodes) {
-        is_outer[node as usize] = true;
-    }
+/// No vertex and no node comes twice, and all are on the surface, or at corners of elements if those are the surface.
+fn check_points(file: &File, is_outer: &[bool], found: &mut Refusals) {
     let mut vertices: BTreeMap<u32, u32> = BTreeMap::new();
     let mut nodes: BTreeMap<u32, u32> = BTreeMap::new();
     for &(vertex, node) in &file.points {
         let place = Some(file.place(node));
         if !is_outer[node as usize] {
-            found.add("point-without-facet", place, || format!("node {} at vertex {} is on no facet", node, vertex));
+            let (reason, what) = if file.tets.is_empty() { ("point-without-element", "no corner of an element") } else { ("point-without-facet", "on no facet") };
+            found.add(reason, place, || format!("node {} at vertex {} is {}", node, vertex, what));
         }
         if let Some(other) = vertices.insert(vertex, node) {
             found.add("duplicate-point", place, || format!("vertex {} is at the nodes {} and {}", vertex, other, node));

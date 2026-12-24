@@ -50,6 +50,17 @@ pub(crate) fn check_middles(file: &File) -> Result<Middles, Refusals> {
             edges.push([tet[a].min(tet[b]), tet[a].max(tet[b]), middle]);
         }
     }
+    for flat in &file.flats {
+        let corners = flat.corners();
+        for (k, &middle) in flat.middles().iter().enumerate() {
+            let (a, b) = (corners[k], corners[(k + 1) % corners.len()]);
+            edges.push([a.min(b), a.max(b), middle]);
+        }
+    }
+    for line in &file.lines {
+        let [a, b] = line.ends;
+        edges.extend(line.middle.map(|middle| [a.min(b), a.max(b), middle]));
+    }
     edges.sort_unstable();
     edges.dedup();
     for pair in edges.windows(2) {
@@ -60,7 +71,8 @@ pub(crate) fn check_middles(file: &File) -> Result<Middles, Refusals> {
         }
     }
     let mut is_taken = vec![false; file.nodes.len()];
-    for &corner in file.tets.iter().flatten() {
+    let of_thin = file.flats.iter().flat_map(|flat| flat.corners()).chain(file.lines.iter().flat_map(|line| &line.ends));
+    for &corner in file.tets.iter().flatten().chain(of_thin) {
         is_taken[corner as usize] = true;
     }
     for &[a, b, middle] in &edges {
@@ -216,7 +228,7 @@ pub(crate) fn check_boundary(file: &File, middles: &Middles) -> Result<(), Refus
 }
 
 /// Nodes and weights of Gauss's rule on 0 to 1, by Newton's method on Legendre's polynomial
-fn gauss<const N: usize>() -> [[f64; 2]; N] {
+pub(crate) fn gauss<const N: usize>() -> [[f64; 2]; N] {
     let mut rule = [[0.0; 2]; N];
     for (k, entry) in rule.iter_mut().enumerate() {
         let mut x = (std::f64::consts::PI * (k as f64 + 0.75) / (N as f64 + 0.5)).cos();

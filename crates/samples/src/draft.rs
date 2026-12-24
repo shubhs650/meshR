@@ -93,11 +93,11 @@ impl Draft {
     }
 
     pub fn text(&self) -> String {
-        let mut out = format!("meshr-mesh 3\nframe {}\nnodes {}\n", self.frame, self.nodes.len());
+        let mut out = format!("meshr-mesh 4\nframe {}\nnodes {}\n", self.frame, self.nodes.len());
         for [x, y, z] in &self.nodes {
             out += &format!("{} {} {}\n", x, y, z);
         }
-        out += &format!("sections 1\nsolid\nregions {}\n", self.regions.len());
+        out += &format!("materials 1\nSTEEL\nsections 1\nsolid\nregions {}\n", self.regions.len());
         for body in &self.regions {
             out += &format!("{} body {} 0 0\n", body, body);
         }
@@ -122,7 +122,7 @@ impl Draft {
         for (vertex, node) in &self.points {
             out += &format!("{} {}\n", vertex, node);
         }
-        out += &format!("measures {}\n", self.measures.len());
+        out += &format!("joints 0\nmeasures {}\n", self.measures.len());
         for measure in &self.measures {
             out += measure;
             out += "\n";

@@ -3,6 +3,7 @@
 use exact::Point;
 
 use crate::frame::Frame;
+use crate::profile::Profile;
 use crate::shape::Shape;
 
 /// The CAD entity that an element or a group stands for, by its number in the geometry.
@@ -12,6 +13,8 @@ pub enum Entity {
     Face(u32),
     Edge(u32),
     Vertex(u32),
+    /// The side of a face of a sheet that its normal points away from, in groups alone. `Face` is the other side there.
+    Back(u32),
 }
 
 /// What an element's cross-section adds to its nodes.
@@ -20,18 +23,25 @@ pub enum Section {
     Solid,
     /// `offset` is how far the reference surface lies from the middle one, along the normal, in thicknesses.
     Shell { thickness: f64, offset: f64 },
-    /// `direction` is the section's first axis. The offset runs along its two axes.
-    Beam { profile: String, direction: [f64; 3], offset: [f64; 2] },
+    /// `direction` is the section's first axis. The second one is the direction of the element times the first. `offset` is how far the
+    /// middle of the section is from the element's line, along these axes.
+    Beam { profile: Profile, direction: [f64; 3], offset: [f64; 2] },
+    /// A bar with joints at its ends, which takes no bending
+    Truss { area: f64 },
     PlaneStress { thickness: f64 },
     PlaneStrain { thickness: f64 },
     Axisymmetric,
 }
+
+/// The name of the material if nobody gave one
+pub const MATERIAL: &str = "MATERIAL";
 
 /// The tags that a set of elements shares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Region {
     pub body: u32,
     pub entity: Entity,
+    /// An index of `Mesh::materials`
     pub material: u32,
     /// An index of `Mesh::sections`
     pub section: u32,
@@ -97,7 +107,7 @@ impl Facet {
     }
 }
 
-/// A side of facets that lies on a CAD edge
+/// A side of facets or shells that lies on a CAD edge, or an element of a beam. It runs as the edge does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Segment {
     pub edge: u32,
@@ -109,6 +119,14 @@ pub struct Segment {
 pub struct Corner {
     pub vertex: u32,
     pub node: u32,
+}
+
+/// Which CAD faces meet at a CAD edge of a sheet, and whether each one's elements run along the edge as its segments do. A face that goes
+/// on behind the edge is there twice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Joint {
+    pub edge: u32,
+    pub sides: Vec<(u32, bool)>,
 }
 
 /// A volume, area or length that the geometry states, and what the mesh should have instead.
@@ -137,9 +155,13 @@ pub struct Mesh {
     blocks: Vec<Block>,
     pub regions: Vec<Region>,
     pub sections: Vec<Section>,
+    /// By name only. What they are, a solver has to be told.
+    pub materials: Vec<String>,
     pub facets: Vec<Facet>,
     pub segments: Vec<Segment>,
     pub corners: Vec<Corner>,
+    /// One for each CAD edge that has segments, if the mesh has shells
+    pub joints: Vec<Joint>,
     pub measures: Vec<Measure>,
     pub groups: Vec<Group>,
 }
@@ -152,9 +174,11 @@ impl Mesh {
             blocks: Vec::new(),
             regions: Vec::new(),
             sections: Vec::new(),
+            materials: vec![String::from(MATERIAL)],
             facets: Vec::new(),
             segments: Vec::new(),
             corners: Vec::new(),
+            joints: Vec::new(),
             measures: Vec::new(),
             groups: Vec::new(),
         }

@@ -325,7 +325,7 @@ fn random_elements(random: &mut Random) -> (BTreeMap<&'static str, usize>, usize
         match check(draft.text().as_bytes()) {
             Ok(accepted) => {
                 assert!(least > 0.0, "accepted with a determinant of {}: {:?}", least, nodes);
-                let evenness = accepted.quality.evenness.unwrap().value;
+                let evenness = accepted.solid.unwrap().quality.evenness.unwrap().value;
                 assert!(evenness > 0.0 && evenness <= least / whole + 1e-9);
                 let [of_volume, of_area] = [0, 1].map(|k| accepted.measures[k].of_mesh);
                 assert!((of_volume - whole / 6.0).abs() < 1e-9 * of_volume, "{} and {}", of_volume, whole / 6.0);
@@ -406,7 +406,7 @@ fn good_meshes_pass(random: &mut Random) -> usize {
         let volume = |draft: &Draft| {
             let accepted = check(draft.text().as_bytes()).unwrap_or_else(|found| panic!("{}: {}", name, found.first[0]));
             assert!(accepted.is_second_order && accepted.elements == mesh.element_count());
-            let evenness = accepted.quality.evenness.unwrap().value;
+            let evenness = accepted.solid.unwrap().quality.evenness.unwrap().value;
             (accepted.measures.iter().filter(|m| m.kind.name() == "body").map(|m| m.of_mesh).sum::<f64>(), evenness)
         };
         let (whole, evenness) = volume(&straight);
