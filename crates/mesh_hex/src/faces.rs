@@ -249,7 +249,7 @@ pub fn mesh(
         for (&face, _) in methods.iter().filter(|(_, method)| matches!(method, Method::Free)) {
             faces.fill(geometry, sizes, face, &by_edge, has_wedges)?;
         }
-        faces.follow(geometry, sweeps, &links)?;
+        faces.follow(geometry, sweeps, &links, &by_edge)?;
         for face in topology.faces.ids() {
             for cell in &faces.cells[face.index()] {
                 match cell[..] {
@@ -413,7 +413,7 @@ impl Faces {
     }
 
     /// Gives the cells of faces that have some to those across from them, until all have cells.
-    fn follow(&mut self, geometry: &dyn Geometry, sweeps: &[Sweep], links: &Links) -> Result<(), Fault> {
+    fn follow(&mut self, geometry: &dyn Geometry, sweeps: &[Sweep], links: &Links, by_edge: &[Vec<[u32; 2]>]) -> Result<(), Fault> {
         for group in &links.groups {
             let mut queue: Vec<Id<Face>> = group.iter().copied().filter(|face| !self.cells[face.index()].is_empty()).collect();
             let mut next = 0;
@@ -423,6 +423,8 @@ impl Faces {
                 for &(to, sweep, is_source) in &links.near[face.index()] {
                     if self.cells[to.index()].is_empty() {
                         self.carry(geometry, &sweeps[sweep], is_source, face, to)?;
+                        // Where its edges are closer together than those of the first one, cells got narrow.
+                        mesh_surface::even(geometry, &mut self.skin, to, &self.cells[to.index()], by_edge)?;
                         queue.push(to);
                     }
                 }

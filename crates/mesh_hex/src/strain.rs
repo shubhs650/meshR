@@ -14,8 +14,10 @@ use crate::view::View;
 const LEAN: f64 = 0.36;
 /// or if the ends or the layers are off a right angle with the sides by this many degrees,
 const SLANT: f64 = 50.0;
-/// or if the body is this many times as thick at one place as at another.
+/// or if the body is this many times as thick at one place as at another,
 const UNEVEN: f64 = 3.0;
+/// or if two of its sides are this many times as far apart at one end as at the other.
+const PINCH: f64 = 2.2;
 
 /// How badly the elements of a sweep will be shaped, with elements of about some size: up to 1 is good enough. `slant` is by how many degrees the
 /// ends are off a right angle with the sides.
@@ -28,12 +30,66 @@ pub fn strain(view: &View, sweep: &Sweep, slant: f64, size: f64) -> f64 {
     ways.push(geometry.volume(sweep.body).value / area);
     let most = ways.iter().fold(0.0f64, |most, &way| most.max(way));
     let least = ways.iter().fold(f64::INFINITY, |least, &way| least.min(way));
-    let mut slant = slant.max(tilt(view, sweep, &rims, size));
+    let above: BTreeMap<Id<Edge>, Pair> = sweep.rungs.iter().map(|pair| (pair.edges[0], *pair)).collect();
+    let climbs: Vec<Climb> = sweep.rims.iter().map(|rim| Climb::new(view, rim, &above)).collect();
+    let rails: Vec<Vec<Rail>> = climbs.iter().map(Climb::rails).collect();
+    let mut slant = slant.max(tilt(view, &rails, &rims, size));
     // A way that is short for how wide the body is goes straight.
     if ways[ways.len() - 1] < area.sqrt() {
         slant = slant.max(skew(view, sweep));
     }
-    (lean(geometry, &rims, size) / LEAN).max(slant / SLANT).max((most / least - 1.0) / (UNEVEN - 1.0))
+    (lean(geometry, &rims, size) / LEAN).max(slant / SLANT).max((most / least - 1.0) / (UNEVEN - 1.0)).max((pinch(&climbs) - 1.0) / (PINCH - 1.0))
+}
+
+/// How many times as far apart two rims are at one end of the sweep as at the other, at most, where they are the closest to each other
+fn pinch(climbs: &[Climb]) -> f64 {
+    let mut most = 1.0f64;
+    for (k, one) in climbs.iter().enumerate() {
+        for other in &climbs[k + 1..] {
+            for end in [0, 1] {
+                let apart = |places: [f64; 2]| [end, 1 - end].map(|end| distance(one.ends(places[0])[end], other.ends(places[1])[end]));
+                let [near, far] = apart(closest(one, other, end));
+                most = most.max(far / near);
+            }
+        }
+    }
+    most
+}
+
+/// How many places of each edge are compared before the best two are refined
+const ROUGH: usize = 32;
+/// How often the reach of that is halved
+const FINER: usize = 10;
+
+/// The places of two rims that are the closest to each other at one end of the sweep
+fn closest(one: &Climb, other: &Climb, end: usize) -> [f64; 2] {
+    let points = |climb: &Climb| {
+        let places = (0..climb.low.len() * ROUGH).map(|k| (k as f64 + 0.5) / ROUGH as f64);
+        places.map(|place| (place, climb.ends(place)[end])).collect::<Vec<_>>()
+    };
+    let others = points(other);
+    let mut best = ([0.0; 2], f64::INFINITY);
+    for (a, from) in points(one) {
+        for &(b, to) in &others {
+            let apart = distance(from, to);
+            if apart < best.1 {
+                best = ([a, b], apart);
+            }
+        }
+    }
+    let mut reach = 0.5 / ROUGH as f64;
+    for _ in 0..FINER {
+        let [a, b] = best.0;
+        for (up, along) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+            let places = [one.kept(a + up * reach), other.kept(b + along * reach)];
+            let apart = distance(one.ends(places[0])[end], other.ends(places[1])[end]);
+            if apart < best.1 {
+                best = (places, apart);
+            }
+        }
+        reach *= 0.5;
+    }
+    best.0
 }
 
 /// By how many degrees a way is off the one that leads from a face straight into the material
@@ -69,38 +125,61 @@ struct Rail {
     faces: Vec<Id<Face>>,
 }
 
-fn rails(view: &View, rim: &Rim, above: &BTreeMap<Id<Edge>, Pair>) -> Vec<Rail> {
-    // The face above each edge
-    let mut beyond: BTreeMap<Id<Edge>, Id<Face>> = BTreeMap::new();
-    let low = |outline: &Outline| match outline {
-        Outline::Corners([low, ..]) | Outline::Rings([low, _]) => low.iter().map(|step| step.0).collect::<Vec<_>>(),
-    };
-    for band in rim.steps.iter().flatten() {
-        low(&band.outline).into_iter().for_each(|edge| drop(beyond.insert(edge, band.face)));
-    }
-    let mut rails = Vec::new();
-    for edge in rim.steps[0].iter().flat_map(|band| low(&band.outline)) {
-        for place in 0..PLACES {
-            let (mut edge, mut part) = (edge, (place as f64 + 0.5) / PLACES as f64);
-            let mut rail = Rail { points: vec![view.strand(edge).point(part)], faces: Vec::new() };
-            while let (Some(&face), Some(pair)) = (beyond.get(&edge), above.get(&edge)) {
-                (edge, part) = (pair.edges[1], pair.turn.of(part));
-                rail.points.push(view.strand(edge).point(part));
-                rail.faces.push(face);
-            }
-            rails.push(rail);
+/// The ways up along a rim
+struct Climb<'b, 'a> {
+    view: &'b View<'a>,
+    /// The edges at the source
+    low: Vec<Id<Edge>>,
+    /// The face above each edge
+    beyond: BTreeMap<Id<Edge>, Id<Face>>,
+    above: &'b BTreeMap<Id<Edge>, Pair>,
+}
+
+impl<'b, 'a> Climb<'b, 'a> {
+    fn new(view: &'b View<'a>, rim: &Rim, above: &'b BTreeMap<Id<Edge>, Pair>) -> Climb<'b, 'a> {
+        let mut beyond: BTreeMap<Id<Edge>, Id<Face>> = BTreeMap::new();
+        let low = |outline: &Outline| match outline {
+            Outline::Corners([low, ..]) | Outline::Rings([low, _]) => low.iter().map(|step| step.0).collect::<Vec<_>>(),
+        };
+        for band in rim.steps.iter().flatten() {
+            low(&band.outline).into_iter().for_each(|edge| drop(beyond.insert(edge, band.face)));
         }
+        Climb { view, low: rim.steps[0].iter().flat_map(|band| low(&band.outline)).collect(), beyond, above }
     }
-    rails
+
+    /// The way that starts at a place: the number of an edge at the source and a part of it
+    fn rail(&self, place: f64) -> Rail {
+        let k = (place.floor() as usize).min(self.low.len() - 1);
+        let (mut edge, mut part) = (self.low[k], place - k as f64);
+        let mut rail = Rail { points: vec![self.view.strand(edge).point(part)], faces: Vec::new() };
+        while let (Some(&face), Some(pair)) = (self.beyond.get(&edge), self.above.get(&edge)) {
+            (edge, part) = (pair.edges[1], pair.turn.of(part));
+            rail.points.push(self.view.strand(edge).point(part));
+            rail.faces.push(face);
+        }
+        rail
+    }
+
+    fn ends(&self, place: f64) -> [Vector; 2] {
+        let points = self.rail(place).points;
+        [points[0], points[points.len() - 1]]
+    }
+
+    /// A place that may be past the last one or before the first one
+    fn kept(&self, place: f64) -> f64 {
+        place.rem_euclid(self.low.len() as f64)
+    }
+
+    fn rails(&self) -> Vec<Rail> {
+        (0..self.low.len() * PLACES).map(|k| self.rail((k as f64 + 0.5) / PLACES as f64)).collect()
+    }
 }
 
 /// By how many degrees the layers between two rims are off right angles with the sides, at most, where a step of one of them ends
-fn tilt(view: &View, sweep: &Sweep, rims: &[(Vec<f64>, Vec<Id<Edge>>)], size: f64) -> f64 {
+fn tilt(view: &View, rails: &[Vec<Rail>], rims: &[(Vec<f64>, Vec<Id<Edge>>)], size: f64) -> f64 {
     if rims.len() < 2 || rims.iter().all(|rim| rim.0.len() < 2) {
         return 0.0;
     }
-    let above: BTreeMap<Id<Edge>, Pair> = sweep.rungs.iter().map(|pair| (pair.edges[0], *pair)).collect();
-    let rails: Vec<Vec<Rail>> = sweep.rims.iter().map(|rim| rails(view, rim, &above)).collect();
     let mut most = 0.0f64;
     for (i, (steps, _)) in rims.iter().enumerate() {
         let ends = heights(steps, size);
