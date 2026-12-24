@@ -82,6 +82,8 @@ pub struct Survey<'a> {
     rules: Rules<'a>,
     /// About how many elements this takes: tetrahedra for solids, triangles for sheets and beams for wires
     pub estimate: f64,
+    /// Those on sheets among them
+    pub on_sheets: f64,
     pub thinnest: Option<Thinnest>,
 }
 
@@ -229,7 +231,7 @@ pub fn survey<'a>(geometry: &'a dyn Geometry, wishes: &Wishes) -> Result<Survey<
     let mut gaps = gaps::find(geometry, wishes, &rough_rules)?;
     gaps.append(&mut beside::find(geometry, &rough_rules));
     let rough_field = field(gaps.iter().map(|gap| Source { size: gap.rough, ..gap.source }).collect(), rough_size);
-    let rough = Survey { field: rough_field, rules: rough_rules, estimate: 0.0, thinnest: None };
+    let rough = Survey { field: rough_field, rules: rough_rules, estimate: 0.0, on_sheets: 0.0, thinnest: None };
     let mut skin = Skin::new(Frame::around(low, high)?);
     mesh_line::mesh_edges(geometry, &rough, &mut skin)?;
     mesh_surface::mesh_faces(geometry, &rough, &mut skin)?;
@@ -250,8 +252,10 @@ pub fn survey<'a>(geometry: &'a dyn Geometry, wishes: &Wishes) -> Result<Survey<
     }
     let samples = walls::samples(geometry, wishes, &rules, &skin);
     let thinnest = walls::add_sources(geometry, wishes, &rules, &samples, &mut sources);
-    let mut survey = Survey { field: field(sources, wishes.size), rules, estimate: 0.0, thinnest };
-    survey.estimate = walls::estimate(geometry, &samples, &survey) + thin::estimate(geometry, &samples, &skin, &survey);
+    let mut survey = Survey { field: field(sources, wishes.size), rules, estimate: 0.0, on_sheets: 0.0, thinnest };
+    let [triangles, beams] = thin::estimate(geometry, &samples, &skin, &survey);
+    survey.estimate = walls::estimate(geometry, &samples, &survey) + triangles + beams;
+    survey.on_sheets = triangles;
     Ok(survey)
 }
 

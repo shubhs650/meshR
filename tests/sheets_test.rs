@@ -8,8 +8,8 @@ use fault::NOT_SUPPORTED;
 use geom_api::vector::{cross, dot, sub};
 use geom_api::{BodyKind, Geometry};
 use mesh_core::{Entity, Section};
-use model_samples::{SheetSample, sheets};
-use pipeline::{NO_SECTION, Order, Request};
+use model_samples::{Maker, SheetSample, sheets};
+use pipeline::{Cells, NO_SECTION, Order, Request};
 use survey::Wishes;
 
 fn request(sample: &SheetSample, wishes: Wishes) -> Request {
@@ -78,9 +78,9 @@ fn bounds() {
     assert!(folded > 200, "only {} were folded", folded);
 }
 
-fn look(sample: &SheetSample, order: Order, size: f64, turn: f64) -> (usize, f64) {
-    let what = format!("{}, {:?}, size {}, turn {}", sample.name, order, size, turn);
-    let request = Request { order, ..request(sample, Wishes { turn, ..Wishes::new(size) }) };
+fn look(sample: &SheetSample, cells: Cells, order: Order, size: f64, turn: f64) -> Seen {
+    let what = format!("{}, {:?}, {:?}, size {}, turn {}", sample.name, cells, order, size, turn);
+    let request = Request { order, cells, ..request(sample, Wishes { turn, ..Wishes::new(size) }) };
     let found = mesh_checked(&sample.model, &request).unwrap_or_else(|trouble| panic!("{}: {}", what, trouble));
     let (thin, accepted) = (found.accepted.thin.expect("it is thin"), &found.accepted);
     assert_eq!([thin.free_edges, thin.junctions, thin.free_ends, thin.parts], sample.counts, "{}", what);
@@ -124,7 +124,149 @@ fn look(sample: &SheetSample, order: Order, size: f64, turn: f64) -> (usize, f64
             assert!((dot(normal, truth) > 0.0) == is_outward, "{}: element {} looks the wrong way", what, element);
         }
     }
-    (accepted.elements, accepted.elements as f64 / found.made.estimate)
+    match cells {
+        Cells::Triangles => assert_eq!(thin.quadrilaterals, 0, "{}", what),
+        Cells::MostlyQuads => {}
+        Cells::Quads => assert_eq!(thin.triangles, 0, "{}", what),
+    }
+    Seen { elements: accepted.elements, ratio: accepted.elements as f64 / found.made.estimate, triangles: thin.triangles, quads: thin.quadrilaterals, figures: thin.figures }
+}
+
+/// What a test wants to know of an accepted mesh
+struct Seen {
+    elements: usize,
+    ratio: f64,
+    triangles: usize,
+    quads: usize,
+    figures: Option<meshcheck::Figures>,
+}
+
+/// Faces with four sides or two rings have rows of quadrilaterals, with as many segments on both ends, whichever size either asks for.
+fn mapped(samples: &[SheetSample]) {
+    let of = |name: &str| samples.iter().find(|sample| sample.name == name).unwrap();
+    let cells = |sample: &SheetSample, wishes: Wishes| {
+        let made = pipeline::mesh(&sample.model, &request(sample, wishes)).unwrap_or_else(|fault| panic!("{}: {}", sample.name, fault));
+        let count = sample.faces.len();
+        let mut found = vec![[0; 2]; count];
+        for block in made.mesh.blocks() {
+            for element in 0..block.len() {
+                if let Entity::Face(face) = made.mesh.regions[block.region(element) as usize].entity {
+                    found[face as usize][if block.shape().corners() == 4 { 1 } else { 0 }] += 1;
+                }
+            }
+        }
+        (found, made.mesh)
+    };
+    // The box is 1 by 0.8 by 0.6, cut at 0.4.
+    let chest = of("chest");
+    let (found, mesh) = cells(chest, Wishes::new(0.1));
+    assert_eq!(found, [[0, 32], [0, 24], [0, 32], [0, 24], [0, 48], [0, 36], [0, 48], [0, 36], [0, 48], [0, 48], [0, 48]]);
+    let again = cells(chest, Wishes::new(0.1)).1;
+    assert_eq!(io::native(&mesh), io::native(&again));
+    // One edge with small segments takes the opposite ones along, over three faces and more. Sizes that grow away from it need more rows.
+    let edge = |mesh: &mesh_core::Mesh, edge: u32| mesh.segments.iter().filter(|segment| segment.edge == edge).count();
+    let topology = chest.model.topology();
+    let (first, long) = topology.edges.ids().map(|edge| (edge, chest.model.length(edge).value)).find(|edge| (edge.1 - 0.8).abs() < 1e-9).unwrap();
+    let wishes = Wishes { edges: vec![(first, long / 11.0)], ..Wishes::new(0.1) };
+    let (found, mesh) = cells(chest, wishes);
+    let alike = mesh_surface::alike(&chest.model);
+    let class: Vec<usize> = (0..alike.len()).filter(|&edge| alike[edge] == alike[first.index()]).collect();
+    assert_eq!(class.len(), 6, "all edges along y are alike");
+    assert!(class.iter().all(|&own| edge(&mesh, own as u32) == 11) && found.iter().all(|found| found[0] == 0), "{:?}", found);
+    // The nozzle's rings belong together, and the shell's rims don't, since the hole is between them.
+    let nozzle = of("nozzle");
+    let (found, mesh) = cells(nozzle, Wishes::new(0.1));
+    assert!(found[1][0] == 0 && found[0][0] > 0, "{:?}", found);
+    let rings: Vec<usize> = nozzle.model.topology().faces[Id::new(1)].loops.iter().map(|ring| edge(&mesh, ring.edges[0].edge.number())).collect();
+    assert!(rings[0] == rings[1] && found[1][1] % rings[0] == 0, "{:?} on rings, {:?}", rings, found);
+    // As many segments on both rims only if they are nearly as long
+    let rings = of("rings");
+    let (found, mesh) = cells(rings, Wishes::new(0.1));
+    assert!(found[0][0] == 0 && found[1][0] == 0 && found[2][0] > 0, "{:?}", found);
+    // Whatever the shift between the rims' nodes is, and so which of them are on both sides of the angle 0
+    for size in [0.07, 0.08, 0.09, 0.11, 0.12, 0.13, 0.14] {
+        let (_, mesh) = cells(rings, Wishes::new(size));
+        let nodes = (0..mesh.nodes().len() as u32).map(|node| mesh.position(node)).filter(|at| at[0].hypot(at[1]) > 0.999);
+        let mut heights: Vec<i64> = nodes.map(|at| (at[2] * 1e6).round() as i64).collect();
+        heights.sort_unstable();
+        heights.dedup();
+        assert!(heights.len() as f64 <= 1.0 / size + 2.0, "{}: {} heights", size, heights.len());
+    }
+    // The tube's rows go straight up. The rims start 0.2 radians apart, and a side is 0.1 long.
+    let nodes: Vec<[f64; 3]> = (0..mesh.nodes().len() as u32).map(|node| mesh.position(node)).filter(|at| at[0].hypot(at[1]) > 0.999).collect();
+    let lean = nodes.iter().filter(|at| at[2] < 0.5).map(|at| {
+        let turn = |to: &[f64; 3]| (at[0] * to[1] - at[1] * to[0]).abs();
+        nodes.iter().filter(|to| to[2] > 0.5 && at[0] * to[0] + at[1] * to[1] > 0.0).map(turn).fold(f64::INFINITY, f64::min)
+    }).fold(0.0, f64::max);
+    assert!(lean < 0.06, "{}", lean);
+    // One side of two edges has 2 + 4 segments, and the other 7.
+    let panels = of("panels");
+    let (found, _) = cells(panels, Wishes::new(0.15));
+    assert!(found[0][0] == 0 && found[1][0] == 0 && found[2][0] > 0, "{:?}", found);
+    // With one small side, nodes are where straight lines between opposite sides cross.
+    let first = chest.model.topology().vertices.ids().next().unwrap();
+    let (_, mesh) = cells(chest, Wishes { vertices: vec![(first, 0.03)], ..Wishes::new(0.15) });
+    let place = |edge: u32| {
+        let own = mesh.segments.iter().filter(move |segment| segment.edge == edge);
+        let mut nodes: Vec<u32> = own.flat_map(|segment| segment.nodes).collect();
+        nodes.dedup();
+        nodes.into_iter().map(|node| mesh.position(node)).collect::<Vec<[f64; 3]>>()
+    };
+    // The first face has the corners (0, 0), (0, 0.8), (0.4, 0.8) and (0.4, 0) at z = 0.
+    let loops = &chest.model.topology().faces[Id::new(0)].loops[0].edges;
+    let mut sides = [0, 1, 2, 3].map(|k| place(loops[k].edge.number()));
+    for (k, side) in sides.iter_mut().enumerate() {
+        let along = if k % 2 == 0 { 1 } else { 0 };
+        side.sort_by(|a, b| a[along].total_cmp(&b[along]));
+    }
+    let [west, north, east, south] = &sides;
+    let mut most = 0.0f64;
+    for i in 1..south.len() - 1 {
+        for j in 1..west.len() - 1 {
+            let (a, b, c, d) = (south[i][0], north[i][0] - south[i][0], west[j][1], east[j][1] - west[j][1]);
+            // x = a + b y / 0.8 and y = c + d x / 0.4
+            let y = (c + d * a / 0.4) / (1.0 - d * b / 0.32);
+            let x = a + b * y / 0.8;
+            let near = |node: u32| { let at = mesh.position(node); (at[0] - x).hypot(at[1] - y).hypot(at[2]) };
+            most = most.max((0..mesh.nodes().len() as u32).map(near).fold(f64::INFINITY, f64::min));
+        }
+    }
+    assert!(most < 1e-9 && (south[1][0] - north[1][0]).abs() > 0.01, "{} beside the crossing", most);
+
+    // A small size close to the middle of a face that could be mapped has its way.
+    let mut maker = Maker::default();
+    maker.flat("plate", &[[0.0; 3], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]], Vec::new());
+    maker.body("plate", BodyKind::Sheet, &[]);
+    let post = maker.line([0.5, 0.5, 0.02], [0.5, 0.5, 0.5]);
+    maker.wire("post", &[post]);
+    let model = maker.draft.clone().finish().unwrap().model;
+    let foot = model.topology().vertices.ids().find(|&vertex| (model.topology().vertices[vertex].point[2] - 0.02).abs() < 1e-9).unwrap();
+    let plate = SheetSample { name: "plate", model, faces: vec![chest.faces[0].clone()], edges: vec![(4, of("table").edges[0].1.clone())], area: None, length: 0.0, counts: [0; 4] };
+    assert_eq!(cells(&plate, Wishes::new(0.1)).0, [[0, 100]]);
+    let (found, _) = cells(&plate, Wishes { vertices: vec![(foot, 0.01)], ..Wishes::new(0.1) });
+    assert!(found[0][1] > 150, "{:?}", found);
+}
+
+/// Rows follow the boundary: most of the angles of all quadrilaterals are nearly right ones.
+fn square(samples: &[SheetSample]) {
+    for (name, least) in [("nozzle", 0.75), ("skirt", 0.85), ("ball", 0.68), ("hat", 0.8), ("sail", 0.55), ("table", 0.78)] {
+        let sample = samples.iter().find(|sample| sample.name == name).unwrap();
+        let mesh = pipeline::mesh(&sample.model, &request(sample, Wishes { turn: 20.0, ..Wishes::new(0.07) })).unwrap().mesh;
+        let (mut right, mut all) = (0, 0);
+        for block in mesh.blocks().iter().filter(|block| block.shape().corners() == 4) {
+            for element in 0..block.len() {
+                let at: Vec<[f64; 3]> = block.nodes(element).iter().map(|&node| mesh.position(node)).collect();
+                for k in 0..4 {
+                    let (u, v) = (sub(at[(k + 1) % 4], at[k]), sub(at[(k + 3) % 4], at[k]));
+                    let cosine = dot(u, v) / (dot(u, u) * dot(v, v)).sqrt();
+                    right += if cosine.abs() < 0.174 { 1 } else { 0 };
+                    all += 1;
+                }
+            }
+        }
+        let part = right as f64 / all as f64;
+        assert!(part > least, "{}: {} of the angles are within 10 degrees of right ones", name, part);
+    }
 }
 
 fn refused(what: &str, sample: &SheetSample, request: &Request, reason: fault::Reason) {
@@ -138,19 +280,39 @@ fn refused(what: &str, sample: &SheetSample, request: &Request, reason: fault::R
 fn main() {
     bounds();
     let samples = sheets();
-    let (mut elements, mut worst) = (0, [f64::INFINITY, 0.0f64]);
+    let (mut elements, mut worst, mut most) = (0, [f64::INFINITY, 0.0f64], 0.0f64);
     for sample in &samples {
-        for order in [Order::First, Order::Second] {
-            for (size, turn) in [(1.0, 45.0), (0.3, 30.0), (0.1, 20.0)] {
-                let (count, ratio) = look(sample, order, size, turn);
-                elements += count;
-                if size < 0.2 {
-                    worst = [worst[0].min(ratio), worst[1].max(ratio)];
+        for cells in [Cells::Triangles, Cells::MostlyQuads, Cells::Quads] {
+            for order in [Order::First, Order::Second] {
+                for (size, turn) in [(1.0, 45.0), (0.3, 30.0), (0.1, 20.0)] {
+                    let turn = if cells == Cells::Quads && turn > 30.0 { 30.0 } else { turn };
+                    let seen = look(sample, cells, order, size, turn);
+                    elements += seen.elements;
+                    if let (Some(figures), Cells::MostlyQuads, true) = (seen.figures, cells, size < 0.2) {
+                        let part = seen.triangles as f64 / (seen.triangles + seen.quads) as f64;
+                        let (low, high) = (figures.smallest_angle.value, figures.largest_angle.value);
+                        // The blade has an angle of 0 itself.
+                        assert!(sample.name == "blade" || part < 0.2 && low > 29.0 && high < 151.0, "{}: {:.2} are triangles, {} to {} degrees", sample.name, part, low, high);
+                        most = most.max(part);
+                    }
+                    if size < 0.2 {
+                        worst = [worst[0].min(seen.ratio), worst[1].max(seen.ratio)];
+                    }
                 }
             }
         }
     }
     assert!(worst[0] > 0.6 && worst[1] < 1.6, "{:?} of the estimate", worst);
+
+    mapped(&samples);
+    square(&samples);
+    let ball = samples.iter().find(|sample| sample.name == "ball").unwrap();
+    let count = |cells: Cells| look(ball, cells, Order::First, 1.0, 12.0).elements as f64;
+    let ratio = count(Cells::Quads) / count(Cells::MostlyQuads);
+    assert!(ratio > 0.6 && ratio < 1.6, "quadrilaterals alone need {} times as many", ratio);
+    let turn = Request { cells: Cells::Quads, ..request(ball, Wishes { turn: 31.0, ..Wishes::new(1.0) }) };
+    refused("coarse sides that turn too far", ball, &turn, survey::BAD_WISH);
+    assert!(matches!(pipeline::mesh(&ball.model, &turn), Err(fault) if fault.to_string().contains("30 degrees at most")));
 
     // A shell node beside its face is noticed when the mesh is made.
     let ball = samples.iter().find(|sample| sample.name == "ball").unwrap();
@@ -170,5 +332,8 @@ fn main() {
     draft.bodies[0].kind = BodyKind::Solid;
     let mixed = SheetSample { model: draft.finish().unwrap().model, faces: Vec::new(), edges: Vec::new(), ..sheets().pop().unwrap() };
     refused("a solid beside wires", &mixed, &whole, NOT_SUPPORTED);
-    println!("sheets: ok, {} models, {} elements, {:.2} to {:.2} of the estimate", samples.len(), elements, worst[0], worst[1]);
+    println!(
+        "sheets: ok, {} models, {} elements, {:.2} to {:.2} of the estimate, up to {:.0}% triangles among quadrilaterals", samples.len(), elements, worst[0],
+        worst[1], 100.0 * most
+    );
 }

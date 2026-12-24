@@ -54,7 +54,7 @@ fn six(b: Vector, c: Vector, d: Vector) -> f64 {
 }
 
 /// The centre of the curved triangle through the middles
-fn centre(corners: [Vector; 3], middles: [Vector; 3]) -> Vector {
+pub(crate) fn centre(corners: [Vector; 3], middles: [Vector; 3]) -> Vector {
     let sum = |all: [Vector; 3]| add(add(all[0], all[1]), all[2]);
     add(scale(sum(middles), 4.0 / 9.0), scale(sum(corners), -1.0 / 9.0))
 }
@@ -98,7 +98,10 @@ impl Skin {
         for &segment in &self.segments {
             let [a, b] = segment.nodes;
             let range = self.ends(geometry, segment)?;
-            middles.insert([a.min(b), a.max(b)], halfway(geometry, segment.edge, range, [self.position(a), self.position(b)]));
+            middles.insert([a.min(b), a.max(b)], {
+                let t = halfway(geometry, segment.edge, range, [self.position(a), self.position(b)]);
+                geometry.on_edge(segment.edge, t).point
+            });
         }
         let mut add = |nodes: &[u32], face: arena::Id<geom_api::Face>| {
             for k in 0..nodes.len() {
@@ -171,8 +174,8 @@ impl Skin {
     }
 }
 
-/// The point of the curve that is as far from one end as from the other
-fn halfway(geometry: &dyn Geometry, edge: arena::Id<geom_api::Edge>, [mut low, mut high]: [f64; 2], [a, b]: [Vector; 2]) -> Vector {
+/// Where the curve is as far from one end as from the other
+pub(crate) fn halfway(geometry: &dyn Geometry, edge: arena::Id<geom_api::Edge>, [mut low, mut high]: [f64; 2], [a, b]: [Vector; 2]) -> f64 {
     let at = |t: f64| geometry.on_edge(edge, t).point;
     // The curve starts nearer to `a` and ends nearer to `b`.
     for _ in 0..60 {
@@ -183,5 +186,5 @@ fn halfway(geometry: &dyn Geometry, edge: arena::Id<geom_api::Edge>, [mut low, m
         let point = at(middle);
         if distance(point, a) < distance(point, b) { low = middle } else { high = middle }
     }
-    at((low + high) / 2.0)
+    (low + high) / 2.0
 }

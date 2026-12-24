@@ -11,11 +11,36 @@ use high_order::{Given, Outcome};
 use mesh_core::{Corner, Entity, Joint, Mesh, Region, Section, Segment, Shape};
 use mesh_tet::TOO_MANY;
 use skin::{Middles, Skin, Spot};
+use survey::{BAD_WISH, Wishes};
 
-use crate::{Clock, Made, Order, Request, closeness, frame, look};
+use crate::{Cells, Clock, Made, Order, Request, closeness, frame, look};
 
 /// Nobody said how thick a face is, or what section a beam has.
 pub const NO_SECTION: Reason = Reason("no-section");
+
+/// How many elements a mesh of mostly quadrilaterals has for one of triangles with the same sizes
+const PER_TRIANGLE: f64 = 0.5;
+
+/// The most that a side of the coarse mesh turns, in degrees
+const MOST_TURN: f64 = 60.0;
+
+/// Twice the sizes, for a mesh whose sides are cut in two
+fn coarse(wishes: &Wishes) -> Result<Wishes, Fault> {
+    if !(2.0 * wishes.turn <= MOST_TURN) {
+        let detail = format!("sides of quadrilaterals alone may turn by {} degrees at most, and {} are asked for", MOST_TURN / 2.0, wishes.turn);
+        return Err(Fault::new(BAD_WISH, Subject::Request, detail));
+    }
+    Ok(Wishes {
+        size: 2.0 * wishes.size,
+        smallest: 2.0 * wishes.smallest,
+        turn: 2.0 * wishes.turn,
+        across: if wishes.across > 1.0 { wishes.across / 2.0 } else { wishes.across },
+        faces: wishes.faces.iter().map(|&(face, size)| (face, 2.0 * size)).collect(),
+        edges: wishes.edges.iter().map(|&(edge, size)| (edge, 2.0 * size)).collect(),
+        vertices: wishes.vertices.iter().map(|&(vertex, size)| (vertex, 2.0 * size)).collect(),
+        ..wishes.clone()
+    })
+}
 
 /// What an entity has besides its shape
 #[derive(Clone, Copy)]
@@ -31,11 +56,26 @@ struct Tags<'a> {
 pub fn mesh_sheets(geometry: &dyn Geometry, request: &Request) -> Result<Made, Fault> {
     let (faces, edges) = tags(geometry, request)?;
     let mut clock = Clock::new();
-    let sizes = look(geometry, request)?;
+    let is_halved = request.cells == Cells::Quads;
+    let sizes = if is_halved { look(geometry, &Request { wishes: coarse(&request.wishes)?, ..request.clone() })? } else { look(geometry, request)? };
+    let beams = sizes.estimate - sizes.on_sheets;
+    let estimate = match request.cells {
+        Cells::Triangles => beams + sizes.on_sheets,
+        Cells::MostlyQuads => beams + PER_TRIANGLE * sizes.on_sheets,
+        Cells::Quads => 2.0 * beams + 4.0 * PER_TRIANGLE * sizes.on_sheets,
+    };
     clock.done("sizes");
     let mut skin = Skin::new(frame(geometry, request.order)?);
-    mesh_line::mesh_edges(geometry, &sizes, &mut skin)?;
-    mesh_surface::mesh_faces(geometry, &sizes, &mut skin)?;
+    if request.cells == Cells::Triangles {
+        mesh_line::mesh_edges(geometry, &sizes, &mut skin)?;
+        mesh_surface::mesh_faces(geometry, &sizes, &mut skin)?;
+    } else {
+        mesh_line::mesh_edges_alike(geometry, &sizes, &mut skin, &mesh_surface::alike(geometry))?;
+        mesh_surface::mesh_faces_with_quads(geometry, &sizes, &mut skin)?;
+    }
+    if is_halved {
+        skin = skin.halved(geometry)?;
+    }
     clock.done("surfaces");
     let count = skin.triangles.len() + skin.quads.len() + skin.segments.iter().filter(|segment| edges[segment.edge.index()].is_some()).count();
     if count > request.limit {
@@ -52,7 +92,7 @@ pub fn mesh_sheets(geometry: &dyn Geometry, request: &Request) -> Result<Made, F
     let given: Vec<(u32, f64)> = curved.iter().flat_map(|outcome| &outcome.given).map(|given| (given.node, given.distance)).collect();
     let furthest: Option<Furthest> = fit::check(geometry, &mesh, closeness(geometry, &mesh), &given)?;
     clock.done("elements");
-    Ok(Made { mesh, estimate: sizes.estimate, thinnest: None, curved, furthest, filled: None, steps: clock.steps })
+    Ok(Made { mesh, estimate, thinnest: None, curved, furthest, filled: None, steps: clock.steps })
 }
 
 /// What each face and each edge gets, or None for edges without beams
@@ -188,7 +228,7 @@ fn elements(
     mesh.joints = joints(geometry, faces);
     mesh.measures = skin.measures(geometry, truth, nodes.middles);
     let beams: Vec<Id<Edge>> = topology.edges.ids().filter(|edge| edges[edge.index()].is_some()).collect();
-    mesh.measures.extend(skin.lengths(geometry, truth, is_second, &beams)?);
+    mesh.measures.extend(skin.lengths(geometry, truth, nodes.middles, &beams)?);
     let mut given = Vec::new();
     for &(side, _) in own.map_or(&[][..], |own| own.1) {
         let node = nodes.known[&side];

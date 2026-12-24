@@ -38,13 +38,22 @@ fn area(points: &[[Vector; 3]; 3]) -> f64 {
     total
 }
 
+/// The length of the parabola through three points
+fn arc(a: Vector, middle: Vector, b: Vector) -> f64 {
+    let speed = |t: f64| {
+        let [x, y, z] = parabola(t)[1];
+        length(add(add(scale(a, x), scale(middle, y)), scale(b, z)))
+    };
+    GAUSS.iter().map(|&[t, weight]| weight * speed(t)).sum()
+}
+
 /// The points of a quadrilateral with the middles of its sides and its centre, relative to its first corner
 fn points([a, b, c, d]: [Vector; 4], [ab, bc, cd, da]: [Vector; 4], centre: Vector) -> [[Vector; 3]; 3] {
     [[a, ab, b], [da, centre, bc], [d, cd, c]].map(|row| row.map(|at| sub(at, a)))
 }
 
 /// The centre that a quadrilateral with eight nodes has
-fn centre(corners: [Vector; 4], middles: [Vector; 4]) -> Vector {
+pub(crate) fn centre(corners: [Vector; 4], middles: [Vector; 4]) -> Vector {
     let sum = |all: [Vector; 4]| all.into_iter().fold([0.0; 3], add);
     add(scale(sum(middles), 0.5), scale(sum(corners), -0.25))
 }
@@ -57,21 +66,21 @@ impl Skin {
         let straight = [0, 1, 2, 3].map(|k| scale(add(corners[k], corners[(k + 1) % 4]), 0.5));
         let sides = of(middles);
         let guess = centre(corners, sides);
-        let truth = area(&points(corners, sides, geometry.project_to_face(quad.face, guess).point));
-        let flat = area(&points(corners, straight, centre(corners, straight)));
-        let doubt = doubt((0..4).map(|k| (corners[k], corners[(k + 1) % 4], sides[k])));
-        // Curved elements through the true middles are as sure as the extrapolation, as for triangles.
-        let has = match nodes.map(of) {
-            None => flat,
-            Some(own) if own == sides => truth,
-            Some(own) => area(&points(corners, own, centre(corners, own))),
-        };
-        Missing { area: truth - has, area_doubt: doubt * (truth - flat).abs().max(1e-3 * (truth - has).abs()), ..Missing::default() }
+        let on = geometry.project_to_face(quad.face, guess);
+        let truth = area(&points(corners, sides, on.point));
+        let middle = centre(corners, straight);
+        let flat = area(&points(corners, straight, middle));
+        // Where the surface inside isn't what the sides promise, as beside the tip of a cone
+        let bulge = distance(guess, middle);
+        let part = if bulge > 0.0 { on.distance / bulge } else { 0.0 };
+        let doubt = part * (2.0 + part) + doubt((0..4).map(|k| (corners[k], corners[(k + 1) % 4], sides[k])));
+        // Eight nodes on a ball put the centre below it.
+        let has = nodes.map(of).map_or(flat, |own| area(&points(corners, own, centre(corners, own))));
+        Missing { area: truth - has, area_doubt: doubt * (truth - flat).abs(), ..Missing::default() }
     }
 
-    /// The lengths of edges with beams, and how much those of the mesh should differ from them. `is_curved` says whether the beams go
-    /// through the middles.
-    pub fn lengths(&self, geometry: &dyn Geometry, middles: &Middles, is_curved: bool, edges: &[Id<Edge>]) -> Result<Vec<Measure>, Fault> {
+    /// The lengths of edges with beams, and how much those of the mesh should differ from them. `nodes` are the middles of curved beams.
+    pub fn lengths(&self, geometry: &dyn Geometry, middles: &Middles, nodes: Option<&Middles>, edges: &[Id<Edge>]) -> Result<Vec<Measure>, Fault> {
         let mut sums = vec![[0.0; 2]; geometry.topology().edges.len()];
         for segment in &self.segments {
             let [a, b] = segment.nodes.map(|node| self.position(node));
@@ -79,7 +88,8 @@ impl Skin {
             // Halving a chord leaves a quarter of what was missing.
             let missing = 4.0 / 3.0 * (distance(a, middle) + distance(middle, b) - distance(a, b));
             let sum = &mut sums[segment.edge.index()];
-            sum[0] += if is_curved { 0.0 } else { missing };
+            let own = nodes.map(|nodes| nodes.get(segment.nodes[0], segment.nodes[1]));
+            sum[0] += own.map_or(missing, |own| if own == middle { 0.0 } else { arc(a, middle, b) - arc(a, own, b) });
             sum[1] += doubt([(a, b, middle)].into_iter()) * missing;
         }
         Ok(edges.iter().map(|&edge| {

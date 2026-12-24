@@ -11,7 +11,7 @@ use crate::walls::Sample;
 const PER_SQUARE: f64 = 2.31;
 
 /// About how many triangles all sheets take, and beams all wires. The skin is the rough one.
-pub fn estimate(geometry: &dyn Geometry, samples: &[Sample], skin: &Skin, sizes: &dyn Sizes) -> f64 {
+pub fn estimate(geometry: &dyn Geometry, samples: &[Sample], skin: &Skin, sizes: &dyn Sizes) -> [f64; 2] {
     let topology = geometry.topology();
     let mut is_sheet = vec![false; topology.faces.len()];
     let mut is_wire = vec![false; topology.edges.len()];
@@ -27,5 +27,5 @@ pub fn estimate(geometry: &dyn Geometry, samples: &[Sample], skin: &Skin, sizes:
         let [a, b] = segment.nodes.map(|node| skin.position(node));
         distance(a, b) / sizes.at(between(a, b, 0.5))
     }).sum();
-    triangles + beams
+    [triangles, beams]
 }

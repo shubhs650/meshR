@@ -23,7 +23,7 @@ fn checked(name: &str, volume: &Volume, geometry: &dyn Geometry) -> meshcheck::A
     match meshcheck::check(io::native(&mesh).as_bytes()) {
         Ok(accepted) => {
             // Every triangle of the skin is a facet, and there are no others.
-            assert_eq!(accepted.facets, volume.skin.triangles.len());
+            assert_eq!(accepted.solid.as_ref().map(|solid| solid.facets), Some(volume.skin.triangles.len()));
             accepted
         }
         Err(found) => panic!("{}: {} found, first {}", name, found.count, found.first[0]),

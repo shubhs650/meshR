@@ -241,15 +241,46 @@ fn blade() -> SheetSample {
         let (edge, _) = maker.arc(Y, Z, [0.0; 3], tip);
         (edge, false)
     }];
+    let arc = loops[2];
     maker.face("blade", plane([0.0; 3], Z), vec![loops]);
     maker.body("blade", BodyKind::Sheet, &[]);
-    maker.finish("blade", vec![shell(0.01)], Vec::new(), Some(1.0 - c - (turn - s) / 2.0), 0.0, [3, 0, 0, 1])
+    maker.wire("back", &[arc]);
+    maker.mark();
+    maker.finish("blade", vec![shell(0.01)], vec![(arc, pipe(0.01, Z))], Some(1.0 - c - (turn - s) / 2.0), turn, [3, 0, 0, 1])
+}
+
+/// Flat rings, and a tube whose rims start on both sides of where its angle does. The tube and the wide ring map well, and a narrow hole
+/// needs fewer segments than the rim around it.
+fn rings() -> SheetSample {
+    let mut maker = Maker::default();
+    let at = |z: f64| [0.0, 0.0, z];
+    let ways = [0.1f64, -0.1].map(|turn| [turn.cos(), turn.sin(), 0.0]);
+    let low = maker.circle_from(at(0.0), Z, ways[0], 1.0);
+    let high = maker.circle_from(at(1.0), Z, ways[1], 1.0);
+    let [wide, narrow] = [0.7, 0.2].map(|radius| maker.circle(at(if radius > 0.5 { 0.0 } else { 1.0 }), Z, radius));
+    maker.tube("cuff", at(0.0), Z, 1.0, [low, high], Vec::new());
+    maker.face("wide", plane(at(0.0), scale(Z, -1.0)), vec![reversed(&[low]), vec![wide]]);
+    maker.face("narrow", plane(at(1.0), Z), vec![vec![high], reversed(&[narrow])]);
+    maker.body("rings", BodyKind::Sheet, &[]);
+    let area = TAU + PI * (1.0 - 0.49) + PI * (1.0 - 0.04);
+    maker.finish("rings", vec![shell(0.01); 3], Vec::new(), Some(area), 0.0, [2, 0, 0, 1])
+}
+
+/// Two plates side by side below a long one, so that one of its sides has two edges
+fn panels() -> SheetSample {
+    let mut maker = Maker::default();
+    let at = |x: f64, y: f64| [x, y, 0.0];
+    maker.flat("left", &[at(0.0, 0.0), at(0.35, 0.0), at(0.35, 0.5), at(0.0, 0.5)], Vec::new());
+    maker.flat("right", &[at(0.35, 0.0), at(1.0, 0.0), at(1.0, 0.5), at(0.35, 0.5)], Vec::new());
+    maker.flat("above", &[at(0.0, 0.5), at(0.35, 0.5), at(1.0, 0.5), at(1.0, 1.0), at(0.0, 1.0)], Vec::new());
+    maker.body("panels", BodyKind::Sheet, &[]);
+    maker.finish("panels", vec![shell(0.01); 3], Vec::new(), Some(1.0), 0.0, [7, 0, 0, 1])
 }
 
 pub fn sheets() -> Vec<SheetSample> {
     vec![
         stiffened(), crossed(), nozzle(false), nozzle(true), skirt(), whole_ball(), hat(), chest(), sail(), table(), mast(),
         slice("plane stress", Section::PlaneStress { thickness: 0.1 }), slice("plane strain", Section::PlaneStrain { thickness: 1.0 }),
-        slice("axisymmetric", Section::Axisymmetric), blade(),
+        slice("axisymmetric", Section::Axisymmetric), blade(), rings(), panels(),
     ]
 }

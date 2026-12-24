@@ -25,11 +25,22 @@ pub enum Order {
     Second,
 }
 
+/// What to cover the faces of sheets with
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cells {
+    Triangles,
+    /// Quadrilaterals, and triangles where none fit
+    MostlyQuads,
+    /// Quadrilaterals alone
+    Quads,
+}
+
 /// What to make
 #[derive(Clone, Debug)]
 pub struct Request {
     pub wishes: Wishes,
     pub order: Order,
+    pub cells: Cells,
     /// Entities of the geometry under a name, which the mesh passes on
     pub groups: Vec<Group>,
     /// The most elements that the mesh may have
@@ -58,7 +69,7 @@ impl Request {
 
     pub fn with(wishes: Wishes) -> Request {
         Request {
-            wishes, order: Order::First, groups: Vec::new(), limit: Options::default().limit, give: GIVE,
+            wishes, order: Order::First, cells: Cells::MostlyQuads, groups: Vec::new(), limit: Options::default().limit, give: GIVE,
             materials: vec![String::from(MATERIAL)], bodies: Vec::new(), faces: Vec::new(), edges: Vec::new(),
         }
     }
