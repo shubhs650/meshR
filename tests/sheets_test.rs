@@ -340,7 +340,7 @@ fn main() {
     let mut draft = table.model.draft();
     draft.bodies[0].kind = BodyKind::Solid;
     let mixed = SheetSample { model: draft.finish().unwrap().model, faces: Vec::new(), edges: Vec::new(), ..sheets().pop().unwrap() };
-    refused("a solid beside wires", &mixed, &whole, NOT_SUPPORTED);
+    refused("a solid whose face has a thickness", &mixed, &whole, fault::BAD_REQUEST);
     println!(
         "sheets: ok, {} models, {} elements, {:.2} to {:.2} of the estimate, up to {:.0}% triangles among quadrilaterals", samples.len(), elements, worst[0],
         worst[1], 100.0 * most

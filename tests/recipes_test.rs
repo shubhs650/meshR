@@ -247,7 +247,7 @@ fn try_part(what: &str, model: Model, size: f64, is_told: bool, tally: &mut Tall
     let pieces = work.model().topology().bodies.len();
     if is_told {
         println!("{}\n  {} pieces after {:.1} s: {:?}", what, pieces, search, cuts);
-        for way in pipeline::ways(work.model(), size) {
+        for way in pipeline::ways(work.model(), &Request { filling: Filling::Hexes, ..Request::new(size) }) {
             let strain = pipeline::strain(work.model(), way.body, size).unwrap_or(f64::NAN);
             println!("  {}, strain {:.2}", way.what.unwrap_or_else(|fault| fault.to_string()), strain);
         }

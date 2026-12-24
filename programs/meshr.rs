@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use checked::Trouble;
 use fault::Fault;
-use geom_api::Geometry;
+use geom_api::{BodyKind, Geometry};
 use geom_api::vector::distance;
 use job::{Job, Kind, Kinds, Prepared};
 use pipeline::{Cells, Filling, Makeup};
@@ -125,24 +125,29 @@ fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Stop> {
 fn plan(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
     job::check_joined(prepared)?;
     let request = job::request(job, prepared)?;
-    if request.filling != Filling::Tets {
-        for way in pipeline::ways(prepared.model(), request.wishes.size) {
-            println!("body {}: {}", way.body.number(), way.what.unwrap_or_else(|fault| format!("can't be swept: {}", fault)));
-        }
+    for way in pipeline::ways(prepared.model(), &request) {
+        println!("body {}: {}", way.body.number(), way.what.unwrap_or_else(|fault| format!("can't be swept: {}", fault)));
     }
     let plan = pipeline::plan(prepared.model(), &request)?;
-    let solids = match request.filling {
-        Filling::Tets => "tetrahedra",
-        Filling::Hexes => "hexahedra",
-        Filling::HexesAndWedges => "hexahedra, and wedges where they don't fit",
-    };
+    let mut fillings: Vec<&str> = Vec::new();
+    for body in prepared.model().topology().bodies.ids().filter(|&body| prepared.model().topology().bodies[body].kind == BodyKind::Solid) {
+        let name = match request.filling_of(body) {
+            Filling::Tets => "tetrahedra",
+            Filling::Hexes => "hexahedra",
+            Filling::HexesAndWedges => "hexahedra, and wedges where they don't fit",
+        };
+        if !fillings.contains(&name) {
+            fillings.push(name);
+        }
+    }
+    let solids = fillings.join("; ");
     let thin = match request.cells {
         Cells::Triangles => "triangles on faces and lines on wires",
         Cells::MostlyQuads => "quadrilaterals on faces, triangles where none fit, and lines on wires",
         Cells::Quads => "quadrilaterals on faces and lines on wires",
     };
     let shapes = match plan.makeup {
-        Makeup::Solids => String::from(solids),
+        Makeup::Solids => solids,
         Makeup::Thin => String::from(thin),
         Makeup::Both => format!("{}; {}", solids, thin),
     };

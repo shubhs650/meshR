@@ -90,6 +90,8 @@ pub struct Job {
     pub order: Order,
     pub cells: Cells,
     pub filling: Filling,
+    /// What single solids are filled with, each with its line
+    pub fillings: Vec<(u32, Filling, Selection)>,
     /// Whether there is a shape for solids, for sheets and for wires. Without `elements` there is one for each.
     pub shaped: [bool; 3],
     pub limit: usize,
@@ -251,11 +253,14 @@ impl Line<'_> {
         is_next
     }
 
-    /// The shapes of elements, up to the line's end
+    /// The shapes of elements, up to a selection of bodies or the line's end
     fn shapes(&mut self) -> Result<(Order, Cells, Filling, [bool; 3]), Fault> {
         let mut found: [Option<(&str, Order)>; 4] = [None; 4];
         let mut is_alone = false;
         while self.at < self.words.len() || found == [None; 4] {
+            if found != [None; 4] && (self.words[self.at] == "bodies" || self.words[self.at] == "body") {
+                break;
+            }
             let word = String::from(self.word("a shape")?);
             if word == "only" && found[1].is_some_and(|shape| shape.0.starts_with("quad")) && self.at == self.words.len() {
                 is_alone = true;
@@ -369,11 +374,13 @@ impl Line<'_> {
 pub fn read(text: &str) -> Result<Job, Fault> {
     let mut job = Job {
         geometry: String::new(), unit: None, steps: Vec::new(), size: None, smallest: None, growth: None, turn: None, through: None, across: None,
-        sizes: Vec::new(), sections: Vec::new(), material: None, materials: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads, filling: Filling::Tets,
+        sizes: Vec::new(), sections: Vec::new(), material: None, materials: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads, filling: Filling::Tets, fillings: Vec::new(),
         shaped: [true; 3], limit: LIMIT, outputs: Vec::new(),
     };
     // Settings that may come once, with their lines
     let mut seen: Vec<(String, u32)> = Vec::new();
+    // Whether there are middle nodes, by each line that says so
+    let mut orders: Vec<(Order, u32)> = Vec::new();
     let mut is_started = false;
     for (number, line) in text.lines().enumerate() {
         let number = number as u32 + 1;
@@ -391,8 +398,9 @@ pub fn read(text: &str) -> Result<Job, Fault> {
         }
         let word = String::from(line.word("a statement")?);
         let is_setting = match word.as_str() {
-            "geometry" | "unit" | "smallest" | "growth" | "turn" | "through" | "across" | "elements" | "limit" => true,
+            "geometry" | "unit" | "smallest" | "growth" | "turn" | "through" | "across" | "limit" => true,
             "size" | "material" => words.len() == 2,
+            "elements" => !words.iter().any(|word| word == "bodies" || word == "body"),
             _ => false,
         };
         if is_setting {
@@ -433,7 +441,20 @@ pub fn read(text: &str) -> Result<Job, Fault> {
             "through" => job.through = Some(line.number("a number of elements")?),
             "across" => job.across = Some(line.number("a number of elements")?),
             "elements" => {
-                (job.order, job.cells, job.filling, job.shaped) = line.shapes()?;
+                let (order, cells, filling, shaped) = line.shapes()?;
+                match orders.iter().find(|other| other.0 != order) {
+                    Some(other) => return Err(line.wrong(format!("all elements of a model have nodes in the middle of their sides, or none has, and line {} says the other", other.1))),
+                    None => orders.push((order, number)),
+                }
+                job.order = order;
+                if is_setting {
+                    (job.cells, job.filling, job.shaped) = (cells, filling, shaped);
+                } else if shaped != [true, false, false] {
+                    return Err(line.wrong(String::from("only shapes for solids can be for some bodies alone: `tet4`, `tet10`, `hex8`, `hex20`, and wedges beside hexahedra")));
+                } else {
+                    let selection = line.selection()?;
+                    job.fillings.push((number, filling, selection));
+                }
             }
             "shell" | "plane-stress" | "plane-strain" | "axisymmetric" | "beam" | "truss" => {
                 let section = line.section(&word)?;

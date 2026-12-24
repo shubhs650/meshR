@@ -71,15 +71,14 @@ fn families(geometry: &dyn Geometry, request: &Request) -> Result<(Vec<Family>, 
     let mut wedges: Option<bool> = None;
     let mut families = Vec::new();
     for body in bodies.ids() {
-        let own = request.fillings.iter().rev().find(|own| own.0 == body).map(|own| own.1);
         if bodies[body].kind != BodyKind::Solid {
-            if own.is_some() {
+            if request.fillings.iter().any(|own| own.0 == body) {
                 return Err(Fault::new(BAD_REQUEST, Subject::Body(body.number()), String::from("it isn't a solid, so nothing can fill it")));
             }
             families.push(Family::Thin);
             continue;
         }
-        let filling = own.unwrap_or(request.filling);
+        let filling = request.filling_of(body);
         if filling == Filling::Tets {
             families.push(Family::Tets);
             continue;
@@ -154,8 +153,10 @@ pub(crate) fn sized<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result
     Ok(Sized { groups, has_wedges, sizes, coarse, estimate, thinnest })
 }
 
-/// What was meshed at one go
-pub(crate) struct Piece {
+/// What was meshed at one go each time, from which the mesh can be made again
+pub struct Pieces(Vec<Piece>);
+
+struct Piece {
     bodies: Vec<Id<Body>>,
     /// None if it is all of the whole mesh
     mesh: Option<Mesh>,
@@ -197,7 +198,7 @@ pub(crate) fn mesh(geometry: &dyn Geometry, request: &Request) -> Result<Made, F
             return Err(Fault::new(TOO_MANY, Subject::Request, detail));
         }
     }
-    let mut made = Made { mesh: whole, estimate: sized.estimate, thinnest: sized.thinnest, curved: None, furthest: None, steps: Vec::new(), pieces };
+    let mut made = Made { mesh: whole, estimate: sized.estimate, thinnest: sized.thinnest, curved: None, furthest: None, steps: Vec::new(), pieces: Pieces(pieces) };
     made.finish(geometry, request)?;
     clock.done("elements");
     made.steps = clock.steps;
@@ -225,7 +226,7 @@ fn one_piece(sized: &Sized, family: Family, view: &View, sweeps: &[Sweep], whole
             piece.same = std::mem::take(&mut taken.nodes);
             let (mesh, curved) = solids::elements(view, &volume, request, &[])?;
             (piece.volume, piece.curved) = (Some(volume), curved);
-            mesh
+            if taken.quads.is_empty() { mesh } else { mesh_mixed::pyramids(&mesh, &taken.quads)? }
         }
         Family::Thin => {
             let (mesh, curved) = sheets::cover(view, &sizes, whole.frame.clone(), &on_view(request, view), clock)?;
@@ -243,7 +244,7 @@ impl Made {
     fn finish(&mut self, geometry: &dyn Geometry, request: &Request) -> Result<(), Fault> {
         request.give_to(geometry, &mut self.mesh);
         self.curved = None;
-        for piece in &self.pieces {
+        for piece in &self.pieces.0 {
             let Some(own) = &piece.curved else { continue };
             let all = self.curved.get_or_insert_with(|| Outcome { evenness: f64::INFINITY, ..Outcome::default() });
             all.moves += own.moves;
@@ -258,9 +259,9 @@ impl Made {
     /// Makes the elements again, with the middle nodes of some sides closer to the straight ones. `asked` has each side as often as it
     /// is to give way. Only tetrahedra need that.
     pub fn straighten(&mut self, geometry: &dyn Geometry, request: &Request, asked: &[[u32; 2]]) -> Result<(), Fault> {
-        let is_one = self.pieces.len() == 1;
+        let is_one = self.pieces.0.len() == 1;
         let mut whole = Mesh::new(self.mesh.frame.clone());
-        for piece in &mut self.pieces {
+        for piece in &mut self.pieces.0 {
             let view = View::new(geometry, &piece.bodies);
             if let Some(volume) = &piece.volume {
                 let own: BTreeMap<u32, u32> = piece.numbers.iter().enumerate().map(|(own, &node)| (node, own as u32)).collect();

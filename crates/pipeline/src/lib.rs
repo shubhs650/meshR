@@ -19,10 +19,9 @@ use mesh_core::{Entity, Frame, Group, MATERIAL, Mesh, Section};
 use mesh_tet::{Options, TOO_MANY};
 use survey::{Survey, Thinnest, Wishes};
 
-use crate::pieces::Piece;
-
 pub use bricks::{Way, strain, ways};
 pub use mesh_mixed::Tied;
+pub use pieces::Pieces;
 pub use sheets::{BEHIND_AXIS, NO_SECTION, OFF_PLANE, WRONG_SECTION};
 pub use solids::FACE_NOT_KEPT;
 
@@ -97,6 +96,11 @@ impl Request {
         }
     }
 
+    /// What a solid is filled with
+    pub fn filling_of(&self, body: Id<Body>) -> Filling {
+        self.fillings.iter().rev().find(|own| own.0 == body).map_or(self.filling, |own| own.1)
+    }
+
     /// Passes groups, ties and the materials of solids on to a mesh, and how many parts there have to be.
     fn give_to(&self, geometry: &dyn Geometry, mesh: &mut Mesh) {
         mesh.groups = self.groups.clone();
@@ -121,8 +125,7 @@ pub struct Made {
     pub furthest: Option<Furthest>,
     /// Each step's name and time in seconds
     pub steps: Vec<(&'static str, f64)>,
-    /// What was meshed at one go each time
-    pieces: Vec<Piece>,
+    pub pieces: Pieces,
 }
 
 /// What a model consists of

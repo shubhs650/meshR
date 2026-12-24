@@ -8,7 +8,7 @@ use mesh_hex::{Options, Sweep};
 use mesh_tet::TOO_MANY;
 use size_field::Sizes;
 
-use crate::{Order, Request};
+use crate::{Filling, Order, Request};
 
 /// What a plan says of one body
 pub struct Way {
@@ -17,11 +17,12 @@ pub struct Way {
     pub what: Result<String, Fault>,
 }
 
-/// How each solid would be swept into elements of about some size, or what is in the way
-pub fn ways(geometry: &dyn Geometry, size: f64) -> Vec<Way> {
+/// How each solid that is to have hexahedra would be swept, or what is in the way
+pub fn ways(geometry: &dyn Geometry, request: &Request) -> Vec<Way> {
     let all = geometry.topology();
-    all.bodies.ids().filter(|&body| all.bodies[body].kind == BodyKind::Solid).map(|body| {
-        let what = mesh_hex::sweep(geometry, body, size).map(|sweep| {
+    let is_hexes = |body: Id<Body>| request.filling_of(body) != Filling::Tets;
+    all.bodies.ids().filter(|&body| all.bodies[body].kind == BodyKind::Solid && is_hexes(body)).map(|body| {
+        let what = mesh_hex::sweep(geometry, body, request.wishes.size).map(|sweep| {
             let [from, to] = sweep.caps[0];
             let more = if sweep.caps.len() > 1 { format!(" and {} more", sweep.caps.len() - 1) } else { String::new() };
             format!(

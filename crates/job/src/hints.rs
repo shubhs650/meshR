@@ -48,14 +48,14 @@ fn idealised(job: &Job, prepared: &Prepared, is_shells: bool) -> Option<f64> {
     // What names entities of the solids says nothing about their sheets.
     let job = Job {
         steps: Vec::new(), sizes: Vec::new(), sections: Vec::new(), materials: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads,
-        shaped: [true; 3], ..job.clone()
+        fillings: Vec::new(), shaped: [true; 3], ..job.clone()
     };
     Some(plan(then.model(), &request(&job, &then).ok()?).ok()?.estimate)
 }
 
 /// What would work instead, if hexahedra were refused: cuts that let the pieces be swept, and tetrahedra. Each was planned before it is named.
 pub fn offers(job: &Job, geometry: &[u8]) -> Vec<String> {
-    if job.filling == Filling::Tets {
+    if job.filling == Filling::Tets && job.fillings.iter().all(|own| own.1 == Filling::Tets) {
         return Vec::new();
     }
     let planned = |job: &Job| {
@@ -74,7 +74,7 @@ pub fn offers(job: &Job, geometry: &[u8]) -> Vec<String> {
     }
     // Uncut, since tetrahedra don't need it
     let steps = job.steps.iter().filter(|step| !is_cut(step)).cloned().collect();
-    if let Some((_, estimate)) = planned(&Job { steps, filling: Filling::Tets, ..job.clone() }) {
+    if let Some((_, estimate)) = planned(&Job { steps, filling: Filling::Tets, fillings: Vec::new(), ..job.clone() }) {
         let shape = if job.order == Order::First { "tet4" } else { "tet10" };
         offers.push(format!("`elements {}` would fill it with about {:.0} tetrahedra", shape, estimate));
     }
