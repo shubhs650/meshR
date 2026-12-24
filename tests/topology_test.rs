@@ -6,10 +6,10 @@ use std::f64::consts::PI;
 
 use fault::{Fault, Subject};
 use geom_api::{BodyKind, Geometry};
-use geom_api::vector::{Vector, distance};
+use geom_api::vector::{Vector, cross, distance};
 use geom_model::Draft;
-use geom_shape::{Basic, Kind, Place, Surface};
-use model_samples::{Maker, Side, Z, check, counts, fits, is_close, plane, reversed, scaled, state, volume, work};
+use geom_shape::{Basic, Curve, Kind, Place, Surface, Turned};
+use model_samples::{Maker, Side, X, Z, check, counts, fits, is_close, plane, reversed, scaled, state, volume, work};
 use prep::Work;
 use virtual_topo::{Deviation, NOT_JOINABLE, merge_edges, merge_faces, plan_edge_merge, plan_face_merge, split_edge, split_face, split_ring};
 
@@ -308,11 +308,45 @@ fn cut_balls() {
     }
 }
 
+/// Loops through a pole have a step there that takes no way, on both sides and in both directions. A whole ball has two poles, and half of
+/// one that turns around an axis has one.
+fn poles() {
+    let quarter = std::f64::consts::FRAC_PI_2;
+    for kind in ["ball", "to the pole", "from the pole"] {
+        for (turn, wide) in [(0.0f64, 0.5f64), (1.0, 2.0), (2.5, 3.5), (4.0, 6.0), (5.5, 3.5), (5.5, 6.0)] {
+            for is_above in [true, false] {
+                let name = format!("a sector from {} over {}, {}, above: {}", turn, wide, kind, is_above);
+                let pole = if is_above { Z } else { scaled(Z, -1.0) };
+                let (surface, is_outward) = if kind == "ball" { (model_samples::ball([0.0; 3], Z, 1.0), true) } else {
+                    let is_to = kind == "to the pole";
+                    let (from, to) = if is_to { (X, pole) } else { (pole, X) };
+                    let curve = Curve::Ellipse { place: model_samples::place([0.0; 3], cross(from, to), from), radii: [1.0; 2] };
+                    (Surface::Turned(Box::new(Turned::new(Place::at([0.0; 3]), curve, [0.0, quarter], false))), is_to == is_above)
+                };
+                let ends = [turn, turn + wide].map(|u| [u.cos(), u.sin(), 0.0]);
+                let mut maker = Maker::default();
+                let equator = maker.arc([0.0; 3], Z, ends[0], ends[1]);
+                let sides = ends.map(|end| maker.arc([0.0; 3], cross(end, pole), end, pole));
+                let ring = vec![equator, sides[1], (sides[0].0, !sides[0].1)];
+                maker.face("sector", surface, vec![if is_above == is_outward { ring } else { reversed(&ring) }]);
+                maker.body("sector", BodyKind::Sheet, &[]);
+                let work = work(maker);
+                let face = work.model().topology().faces.ids().next().unwrap();
+                is_close(&name, work.model().area(face).value, wide);
+                let shape = work.model().shape(face);
+                assert_eq!(shape.trace.turns(shape.surface.range()), Some(vec![[0, 0]]), "{}: it doesn't go around the pole", name);
+                fits(&name, work.model());
+            }
+        }
+    }
+}
+
 fn main() {
     edges();
     merges();
     cuts();
     bands();
     cut_balls();
+    poles();
     println!("topology: ok");
 }

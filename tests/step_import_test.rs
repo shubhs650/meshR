@@ -1,4 +1,4 @@
-//! crates: arena fault geom_api geom_shape step_file geom_model geom_source step_samples
+//! crates: arena fault geom_api geom_shape step_file geom_model geom_source step_samples virtual_topo prep model_samples
 //! build: release
 //! Small STEP files written here, in all the ways in which a file may say the same: solids whose volumes, areas and edges are known,
 //! and files with one flaw, each of which has its reason. A seed may be given.
@@ -113,6 +113,7 @@ fn is_close(what: &str, value: f64, truth: f64) {
 /// The numbers of faces, edges and vertices, and that each face is left of its edges, with its normal out of the solid
 fn check(what: &str, import: &Import, counts: [usize; 3]) {
     let model = &import.model;
+    model_samples::fits(what, model);
     let topology = model.topology();
     assert_eq!([topology.faces.len(), topology.edges.len(), topology.vertices.len()], counts, "{}: faces, edges and vertices", what);
     assert!(topology.faults().is_empty(), "{}: {:?}", what, topology.faults());
@@ -321,9 +322,11 @@ fn prism(step: &mut Step, lean: [f64; 2]) -> (Vec<Entity>, f64) {
     area += 0.3 * (1.0 + 0.4) / 2.0;
 
     // Each curve at some height, and whether it runs counterclockwise
-    let mut curves: Vec<[(Entity, bool); 2]> = Vec::new();
+    // The last one is what a side is swept from, which may be far below it.
+    let deep = if step.coin() { 0.0 } else { -5.0 };
+    let mut curves: Vec<[(Entity, bool); 3]> = Vec::new();
     for k in 0..count {
-        curves.push([0.0, height].map(|z| {
+        curves.push([0.0, height, deep].map(|z| {
             let at = |x: f64, y: f64| over([x, y], z);
             let points = |step: &mut Step, points: &[[f64; 2]]| {
                 let points: Vec<Entity> = points.iter().map(|&[x, y]| step.point(at(x, y))).collect();
@@ -411,7 +414,7 @@ fn prism(step: &mut Step, lean: [f64; 2]) -> (Vec<Entity>, f64) {
     let mut rims = Vec::new();
     for k in 0..count {
         let next = (k + 1) % count;
-        let [below, above] = curves[k];
+        let [below, above, _] = curves[k];
         let below = step.edge([low[k], low[next]], below.0, below.1);
         let above = step.edge([high[k], high[next]], above.0, above.1);
         rims.push((below, above, step.line([low[k], high[k]], [feet[k], heads[k]])));
@@ -422,7 +425,7 @@ fn prism(step: &mut Step, lean: [f64; 2]) -> (Vec<Entity>, f64) {
     let mut faces = vec![step.flat(&[floor], [0.0; 3], opposite(Z), X), step.flat(&[lid], [0.0, 0.0, height], Z, X)];
     for k in 0..count {
         let ring = step.ring(&[(rims[k].0, true), (rims[(k + 1) % count].2, true), (rims[k].1, false), (rims[k].2, false)]);
-        let (curve, is_along) = curves[k][0];
+        let (curve, is_along) = curves[k][2];
         // Turned around once more by a sweep down
         let is_up = !step.coin();
         let up = over([0.0; 2], 1.0);
@@ -598,6 +601,17 @@ fn pieces(seed: u64) {
         let (volume, truth) = (import.model.volume(Id::new(0)), 1.4 / 3.0 * PI);
         assert!((volume.value - truth).abs() < volume.error && volume.error > 0.1 * away && volume.error < 50.0 * away, "{:?}", volume);
     }
+
+    // All curves end beside the tip, so they don't end where the vertex goes.
+    let mut step = Step::new(seed, true);
+    step.uncertainty = 1e-5;
+    let axes = step.axes([0.0; 3], Z, X);
+    let surface = step.add(format!("CONICAL_SURFACE('',#{},0.5,{:?})", axes, 0.5f64.atan()));
+    let faces = piece(&mut step, surface, true, 0.7, [[1.0, 0.0, 1.0], [2e-6, 0.0, -1.0]], [0.0; 2]);
+    let import = read("curves beside a tip", step, faces);
+    model_samples::fits("curves beside a tip", &import.model);
+    let mut gaps = import.model.topology().edges.ids().map(|edge| import.model.gap_of_edge(edge));
+    assert!(gaps.any(|gap| (gap / 2e-6 - 1.0).abs() < 0.5), "the vertex went to the tip, and the curves didn't");
 
     let name = format!("an eighth of a ball with seed {}", seed);
     let mut step = Step::new(seed, true);
