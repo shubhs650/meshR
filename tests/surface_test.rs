@@ -143,6 +143,8 @@ struct Sheet {
     topology: Topology,
     periods: [Option<f64>; 2],
     polygons: Vec<Vec<[f64; 2]>>,
+    /// Of the torus, whose tube has the radius 1
+    major: f64,
 }
 
 const HEIGHT: f64 = 10.0;
@@ -158,7 +160,7 @@ impl Sheet {
         let face = topology.faces.push(Face { name: String::new(), loops, points: Vec::new() });
         let shell = topology.shells.push(Shell { faces: vec![FaceUse { face, is_outward: true }] });
         topology.bodies.push(Body { name: String::new(), kind: BodyKind::Sheet, shells: vec![shell], edges: Vec::new() });
-        Sheet { topology, periods, polygons }
+        Sheet { topology, periods, polygons, major: 3.0 }
     }
 
     /// The edges are meshed with the polygons' corners.
@@ -194,7 +196,7 @@ impl Sheet {
             _ => {
                 // u goes around the tube here, and v around the axis, both by angle.
                 let ((s, c), (t, d)) = (u.sin_cos(), v.sin_cos());
-                let away = 3.0 + c;
+                let away = self.major + c;
                 SurfacePoint {
                     point: [away * d, -away * t, s], du: [-s * d, s * t, c], dv: [-away * t, -away * d, 0.0],
                     duu: zero, duv: zero, dvv: zero, normal: [c * d, -c * t, s],
@@ -206,7 +208,7 @@ impl Sheet {
 
 impl Geometry for Sheet {
     fn topology(&self) -> &Topology { &self.topology }
-    fn bounds(&self) -> [Vector; 2] { [[-HEIGHT; 3], [HEIGHT; 3]] }
+    fn bounds(&self) -> [Vector; 2] { [-1.0, 1.0].map(|sign| [sign * HEIGHT.max(self.major + 1.0); 3]) }
     fn face_range(&self, _: Id<Face>) -> [Range; 2] {
         self.periods.map(|period| match period {
             Some(period) => Range { low: 0.0, high: period, period: Some(period) },
@@ -218,7 +220,7 @@ impl Geometry for Sheet {
         let uv = match self.periods {
             [None, None] => [x, y],
             [Some(period), None] => [y.atan2(x).rem_euclid(TAU) * period / TAU, z],
-            _ => [z.atan2((x * x + y * y).sqrt() - 3.0).rem_euclid(TAU), (-y).atan2(x).rem_euclid(TAU)],
+            _ => [z.atan2((x * x + y * y).sqrt() - self.major).rem_euclid(TAU), (-y).atan2(x).rem_euclid(TAU)],
         };
         let point = self.at(uv).point;
         OnSurface { uv, point, distance: length(sub(point, [x, y, z])) }
@@ -353,6 +355,34 @@ impl Sizes for Broken {
     }
 }
 
+/// Fillets of a quarter turn, all around a wide ring, with sizes of 30 degrees of it. No side may cut across.
+fn fillets() -> usize {
+    const MAJOR: f64 = 18.0;
+    let mut count = 0;
+    for quarter in 0..12 {
+        let from = quarter as f64 * TAU / 12.0 + 0.01;
+        let size = TAU / 12.0;
+        let rim = |u: f64| {
+            let around = (TAU * (MAJOR + u.cos()) / size).round() as usize;
+            (0..around).map(|k| [u, TAU * k as f64 / around as f64]).collect::<Vec<_>>()
+        };
+        let sheet = Sheet { major: MAJOR, ..Sheet::new([Some(TAU), Some(TAU)], vec![rim(from + TAU / 4.0), reversed(rim(from))]) };
+        let mut skin = sheet.skin();
+        mesh_faces(&sheet, &Uniform(size), &mut skin).unwrap_or_else(|fault| panic!("the fillet from {}: {}", from, fault));
+        check("a fillet", &sheet, &skin);
+        let face = sheet.topology.faces.ids().next().unwrap();
+        let normal = |node: u32| sheet.at(sheet.project_to_face(face, skin.position(node)).uv).normal;
+        for [a, b, c] in skin.triangles.iter().map(|triangle| triangle.nodes) {
+            for (a, b) in [(a, b), (b, c), (c, a)] {
+                let turn = dot(normal(a), normal(b)).clamp(-1.0, 1.0).acos().to_degrees();
+                assert!(turn < 50.0, "the fillet from {}: a side turns by {} degrees", from, turn);
+            }
+        }
+        count += 1;
+    }
+    count
+}
+
 fn refusals() -> usize {
     let square = |low: f64, high: f64| vec![[low, low], [high, low], [high, high], [low, high]];
     let plane = |polygons| Sheet::new([None, None], polygons);
@@ -393,9 +423,9 @@ fn main() {
         counts[k] = count;
         triangles += more;
     }
-    let refused = refusals();
+    let (fillets, refused) = (fillets(), refusals());
     println!(
-        "mesh_surface: ok, {} skins of 12 shapes with {} triangles, {} random sheets, {} refusals",
-        counts[..4].iter().sum::<usize>(), triangles, counts[4] + counts[5], refused
+        "mesh_surface: ok, {} skins of 12 shapes with {} triangles, {} random sheets, {} fillets, {} refusals",
+        counts[..4].iter().sum::<usize>(), triangles, counts[4] + counts[5], fillets, refused
     );
 }

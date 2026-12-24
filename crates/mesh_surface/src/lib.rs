@@ -62,8 +62,7 @@ fn mesh_all(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, has_qua
 fn mesh_face(
     geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>],
 ) -> Result<(), Fault> {
-    let mut patch = start::first_triangles(geometry, sizes, skin, face, by_edge)?;
-    patch.refine(geometry, sizes)?;
+    let mut patch = refined(geometry, sizes, skin, face, by_edge, |patch| patch.refine(geometry, sizes))?;
     patch.improve(geometry, sizes)?;
     let mut numbers = vec![u32::MAX; patch.nodes.len()];
     for cell in 0..patch.cells.len() as u32 {
@@ -75,12 +74,28 @@ fn mesh_face(
     Ok(())
 }
 
+/// Triangles of the wanted sizes on a face. If some are left that cut across a bend, it starts again from triangles that don't.
+fn refined(
+    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>], refine: impl Fn(&mut patch::Patch) -> Result<(), Fault>,
+) -> Result<patch::Patch, Fault> {
+    let from = |is_strict: bool| {
+        let mut patch = start::first_triangles(geometry, sizes, skin, face, by_edge, is_strict)?;
+        refine(&mut patch).map(|()| patch)
+    };
+    let first = from(false)?;
+    let count = first.shortcuts();
+    if count == 0 {
+        return Ok(first);
+    }
+    // The first one is no worse than its shortcuts if the other way leads nowhere.
+    Ok(from(true).ok().filter(|patch| patch.shortcuts() < count).unwrap_or(first))
+}
+
 /// Covers one face with quadrilaterals, and with triangles only where none fit. `by_edge` has the segments of each edge along its parameter.
 pub fn mesh_with_quads(
     geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>],
 ) -> Result<(), Fault> {
-    let mut patch = start::first_triangles(geometry, sizes, skin, face, by_edge)?;
-    patch.refine_in_rows(geometry, sizes)?;
+    let mut patch = refined(geometry, sizes, skin, face, by_edge, |patch| patch.refine_in_rows(geometry, sizes))?;
     let numbers: Vec<Option<u32>> = patch.nodes.iter().map(|node| node.number).collect();
     let cells = patch.pairs(&mapped::goes_on(geometry, skin, face, &numbers));
     patch.even_out(geometry, &cells);

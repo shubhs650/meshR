@@ -17,6 +17,12 @@ use crate::{Cells, Clock, Order, Request};
 
 /// Nobody said how thick a face is, or what section a beam has.
 pub const NO_SECTION: Reason = Reason("no-section");
+/// Elements in space, in a plane and around an axis can't be in one mesh.
+pub const WRONG_SECTION: Reason = Reason("wrong-section");
+/// A face for 2D elements isn't in the one plane that they all lie in.
+pub const OFF_PLANE: Reason = Reason("off-plane");
+/// A face that turns around the axis goes to its other side.
+pub const BEHIND_AXIS: Reason = Reason("behind-axis");
 
 /// How many elements a mesh of mostly quadrilaterals has for one of triangles with the same sizes
 const PER_TRIANGLE: f64 = 0.5;
@@ -93,6 +99,7 @@ pub(crate) fn cover(geometry: &View, sizes: &dyn Sizes, frame: Frame, request: &
         Order::Second => Some(high_order::thin_middles(&skin, &truth, request.give)?),
     };
     let (mesh, given) = elements(geometry, &skin, &truth, own.as_ref().map(|own| (&own.0, &own.1[..])), &faces, &edges, request)?;
+    check_plane(&mesh)?;
     Ok((mesh, own.map(|(_, _, evenness)| Outcome { moves: 0, given, evenness })))
 }
 
@@ -102,6 +109,19 @@ fn tags<'a>(geometry: &dyn Geometry, request: &'a Request) -> Result<(Vec<Tags<'
     let mut faces: Vec<Option<Tags>> = vec![None; topology.faces.len()];
     let mut edges: Vec<Option<Tags>> = vec![None; topology.edges.len()];
     let missing = |subject: Subject, name: &str, what: &str| Fault::new(NO_SECTION, subject, format!("{} has no {}", name, what));
+    // Where elements with a section live. All have to live in the same place.
+    let world = |section: &Section| match section {
+        Section::Axisymmetric => "around an axis",
+        Section::PlaneStress { .. } | Section::PlaneStrain { .. } => "in a plane",
+        _ => "in space",
+    };
+    let mut worlds: Option<&str> = None;
+    let mut live = |subject: Subject, name: &str, section: &Section| {
+        let own = world(section);
+        let first = *worlds.get_or_insert(own);
+        let detail = || format!("elements {} and others {} can't be in one mesh, and {} has the latter", first, own, name);
+        if first == own { Ok(()) } else { Err(Fault::new(WRONG_SECTION, subject, detail())) }
+    };
     for body in topology.bodies.ids() {
         if topology.bodies[body].kind == BodyKind::Solid {
             let detail = String::from("only sheets and wires can be meshed with shells and beams, and this body is a solid");
@@ -112,6 +132,7 @@ fn tags<'a>(geometry: &dyn Geometry, request: &'a Request) -> Result<(Vec<Tags<'
             let is_flat = |section: &Section| !matches!(section, Section::Solid | Section::Beam { .. } | Section::Truss { .. });
             let own = request.faces.iter().rev().find(|own| own.0 == side.face && is_flat(&own.1));
             let Some((_, section, material)) = own else { return Err(missing(subject, name, "thickness")) };
+            live(subject.clone(), name, section)?;
             // 2D elements turn as seen from above, whatever the body says.
             let is_along = if matches!(section, Section::Shell { .. }) {
                 side.is_outward
@@ -129,6 +150,7 @@ fn tags<'a>(geometry: &dyn Geometry, request: &'a Request) -> Result<(Vec<Tags<'
             let is_beam = |section: &Section| matches!(section, Section::Beam { .. } | Section::Truss { .. });
             let own = request.edges.iter().rev().find(|own| own.0 == edge && is_beam(&own.1));
             let Some((_, section, material)) = own else { return Err(missing(subject, name, "section of a beam")) };
+            live(subject.clone(), name, section)?;
             let tags = Tags { body: body.number(), is_along: true, section, material: *material };
             if edges[edge.index()].replace(tags).is_some() {
                 return Err(Fault::new(NOT_SUPPORTED, subject, format!("{} belongs to two wires", name)));
@@ -140,6 +162,39 @@ fn tags<'a>(geometry: &dyn Geometry, request: &'a Request) -> Result<(Vec<Tags<'
         faces[face.index()].ok_or_else(|| Fault::new(INTERNAL, Subject::Face(face.number()), detail()))
     };
     Ok((topology.faces.ids().map(own).collect::<Result<Vec<Tags>, Fault>>()?, edges))
+}
+
+/// Whether the faces for 2D elements lie where those can be. The checker would notice it too, but the drawing or the job is wrong then, not the mesh.
+fn check_plane(mesh: &Mesh) -> Result<(), Fault> {
+    let mut height = None;
+    let mut off: Option<(f64, Fault)> = None;
+    for block in mesh.blocks() {
+        for element in 0..block.len() {
+            let region = &mesh.regions[block.region(element) as usize];
+            let section = &mesh.sections[region.section as usize];
+            let Entity::Face(face) = region.entity else { continue };
+            if matches!(section, Section::Shell { .. }) {
+                continue;
+            }
+            for &node in block.nodes(element) {
+                let at = mesh.position(node);
+                let height = *height.get_or_insert(mesh.nodes()[node as usize].z());
+                let by = (mesh.nodes()[node as usize].z() - height).unsigned_abs() as f64 * mesh.frame.step();
+                let (by, reason, detail) = if by > 0.0 {
+                    (by, OFF_PLANE, "2D elements lie in one plane with the same z, and this face goes")
+                } else if *section == Section::Axisymmetric && at[0] < -mesh.frame.step() {
+                    (-at[0], BEHIND_AXIS, "x is the radius of a face that turns around the axis of y, and this face goes")
+                } else {
+                    continue;
+                };
+                if off.as_ref().is_none_or(|worst| by > worst.0) {
+                    let detail = format!("{} {:.3e} {}", detail, by, if reason == OFF_PLANE { "out of it" } else { "to the other side" });
+                    off = Some((by, Fault::new(reason, Subject::Face(face), detail).at(at)));
+                }
+            }
+        }
+    }
+    off.map_or(Ok(()), |(_, fault)| Err(fault))
 }
 
 /// The nodes of an element with the middles of its sides, if it has any

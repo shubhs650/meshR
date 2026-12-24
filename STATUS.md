@@ -39,23 +39,25 @@ phase 3 that expected `elements hex8` to be `not-supported`. That case now asks 
 
 ## The synthetic corpus
 
-`python3 tests/corpus/run.py` meshes 437 STEP files of our own by 1,175 jobs, and most files again turned, moved and shuffled. Each result is judged by
-what is known of the shape, from the Abaqus file and without the engine or meshcheck. Of 3,260 results, 3,236 are right (99.3%; 97.9% before this phase) and 24 aren't, with no
-crash and no run above 300 s. It takes 25 min on four processors.
+`python3 tests/corpus/run.py` meshes 438 STEP files of our own by 1,176 jobs, and most files again turned, moved and shuffled. Each result is judged by
+what is known of the shape, from the Abaqus file and without the engine or meshcheck. All 3,261 results are right, 3,034 meshes and 227 refusals, with no
+crash and no run above 300 s. It takes 26 min on four processors.
 
-`tests/corpus/open.json` has the five causes that are left, with their jobs:
+It found 14 bugs since it was made, and all are fixed, so `tests/corpus/open.json` is empty. The last five:
 
-| Bug | What happens |
+| What was wrong | What happens now |
 |---|---|
-| `ring-as-shell` | walls all around a ring aren't built as shells, and are refused as that |
-| `middle-nodes-off` | middle nodes at the inner knuckle of a flat head stay 2.2 mm off the surface, as the log says |
-| `tets-for-quads` | `elements quad8` for a solid gives tetrahedra without a word |
-| `job-fault-as-bug` | an axisymmetric face behind the axis ends with exit code 3, which stands for a bug here |
-| `held-by-a-point` | a solid that hangs together at one point is meshed, and one along an edge is refused |
+| Walls all around a ring weren't built as shells | they are |
+| Middle nodes at the inner knuckle of a flat head stayed 2.2 mm off the surface, because triangles went from one rim to the other | a face with such triangles is meshed again without them |
+| `elements quad8` for a solid gave tetrahedra without a word | `bad-request`, with the shapes that would do. The same goes for sheets and wires |
+| An axisymmetric face behind the axis ended with exit code 3, which stands for a bug here | `behind-axis` with exit code 1, and `off-plane` and `wrong-section` likewise |
+| A solid that hangs together at one point, or along an edge that both parts share, was meshed | `not-supported` with the place |
 
 Bends whose round faces are narrower than the wall is thick are `not-supported` before `remove-fillets`.
 
 `python3 tests/corpus/planted.py`: 42 planted faults, 0 missed.
+
+`tools/rt gate 61`, with these fixes: passed whole, from the proofs to `tools/rt outside`.
 
 ## What works
 
@@ -72,7 +74,7 @@ Bends whose round faces are narrower than the wall is thick are `not-supported` 
 | Job file and `meshr inspect`, `prepare`, `plan`, `mesh`, `check` | done. `convert` is `not-supported` |
 | Sizes from curvature, walls, gaps and wishes for single entities, with growth, and an estimate of the elements | done; 0.40 to 1.64 of the real count, over 48 meshes |
 | Graded edges, triangles on trimmed faces, tetrahedra, optimisation | done |
-| C3D10 with middle nodes on the true surface | done. In 42 of 210 files some stay beside it, and the report says how many and how far |
+| C3D10 with middle nodes on the true surface | done. In 37 of 210 files some stay beside it, and the report says how many and how far |
 | Checker | tetrahedra, hexahedra, wedges, shells, 2D elements and beams of both orders, joints, bodies that share faces, CAD edges and vertices, and whether an Abaqus file holds the same mesh |
 | Hexahedra and wedges of both orders: swept, mapped and revolved bodies, layers through walls, one count of segments over the whole model | done, for bodies that are or can be cut into stacks of layers |
 | Cuts by planes, cylinders and existing faces, and automatic cuts for shells, heads, nozzles, pads, skirts and flanges | done, with the ranges in [recipes.md](docs/algorithms/recipes.md) |

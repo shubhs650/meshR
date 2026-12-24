@@ -7,13 +7,13 @@ use fault::{BAD_REQUEST, Fault, NOT_SUPPORTED, Subject};
 use geom_api::{Body, BodyKind, CurvePoint, Edge, Face, Geometry, SurfacePoint, View};
 use geom_api::vector::Vector;
 use high_order::{Given, Outcome};
-use mesh_core::{Entity, Mesh};
+use mesh_core::{Entity, Mesh, Section};
 use mesh_hex::Sweep;
 use mesh_tet::{TOO_MANY, Volume};
 use size_field::Sizes;
 use survey::{Survey, Thinnest, Wishes};
 
-use crate::{Clock, Filling, Made, Request, SURELY, bricks, check_sections, closeness, frame, look, sheets, solids, too_many};
+use crate::{Clock, Filling, Made, Request, SURELY, WRONG_SECTION, bricks, check_sections, closeness, frame, look, sheets, solids, too_many};
 
 /// What a group of bodies is meshed with, in the order in which that is done
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +115,12 @@ pub(crate) fn sized<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result
         }
         groups.push(group);
     }
+    let has_solids = families.iter().any(|family| *family != Family::Thin);
+    let is_flat = |section: &Section| !matches!(section, Section::Solid | Section::Shell { .. });
+    if let Some(own) = request.faces.iter().find(|own| has_solids && is_flat(&own.1)) {
+        let detail = String::from("solids are in space, and this face has a section for 2D elements");
+        return Err(Fault::new(WRONG_SECTION, Subject::Face(own.0.number()), detail));
+    }
     let swept: Vec<Id<Body>> = geometry.topology().bodies.ids().filter(|body| families[body.index()] == Family::Hexes).collect();
     let (mut faces, mut edges) = (Vec::new(), Vec::new());
     for group in groups.iter().filter(|group| group.family == Family::Hexes) {
@@ -124,7 +130,7 @@ pub(crate) fn sized<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result
     }
     let look_with = |wishes: Wishes| look(geometry, &Request { wishes, ..request.clone() });
     let has_thin = families.contains(&Family::Thin);
-    let is_all_thin = has_thin && families.iter().all(|family| *family == Family::Thin);
+    let is_all_thin = !has_solids;
     let coarse = if has_thin { sheets::coarse_wishes(request)? } else { None };
     let layered = |wishes: Wishes| Wishes { layered: (faces.clone(), edges.clone()), swept: swept.clone(), ..wishes };
     let (sizes, coarse) = match coarse {

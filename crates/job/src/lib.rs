@@ -15,7 +15,7 @@ pub use select::{Kind, NOTHING_SELECTED, NOT_CLEAR, Rule, Selection, place_of, s
 use assembly::Side;
 use checked::{Checked, Trouble, mesh_checked};
 use fault::{BAD_REQUEST, Fault, Subject};
-use geom_api::{BodyKind, Geometry};
+use geom_api::{BodyKind, Geometry, located};
 use geom_api::vector::distance;
 use geom_model::Model;
 use geom_shape::{Basic, Place, Surface};
@@ -208,6 +208,7 @@ pub fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Fault> {
 /// What the mesh should be like, by the job's sizes for the model as it is now
 pub fn request(job: &Job, prepared: &Prepared) -> Result<Request, Fault> {
     let model = prepared.model();
+    check_shapes(job, model)?;
     let length = |length: Length| in_model(length, model);
     let Some(size) = job.size else {
         return Err(Fault::new(BAD_REQUEST, Subject::Request, String::from("the job has no `size` for the elements")));
@@ -243,6 +244,20 @@ pub fn request(job: &Job, prepared: &Prepared) -> Result<Request, Fault> {
     request.ties = prepared.work.ties().iter().map(|tie| Tied { sides: tie.sides.each_ref().map(numbers), tolerance: tie.tolerance }).collect();
     give_sections(job, prepared, &mut request)?;
     Ok(request)
+}
+
+/// Whether `elements` has a shape for every body. Another one in its place would be a surprise.
+fn check_shapes(job: &Job, model: &Model) -> Result<(), Fault> {
+    let bodies = &model.topology().bodies;
+    let shapes = |kind: BodyKind| match kind {
+        BodyKind::Solid => (0, "a solid", "`tet4`, `tet10`, `hex8` or `hex20`"),
+        BodyKind::Sheet => (1, "a sheet", "`tri3`, `tri6`, `quad4` or `quad8`"),
+        BodyKind::Wire => (2, "a wire", "`line2` or `line3`"),
+    };
+    let Some(body) = bodies.ids().find(|&body| !job.shaped[shapes(bodies[body].kind).0]) else { return Ok(()) };
+    let (_, what, shapes) = shapes(bodies[body].kind);
+    let detail = format!("{} is {}, and `elements` has no shape for it. Those are {}", bodies[body].name, what, shapes);
+    Err(located(model, Fault::new(BAD_REQUEST, Subject::Body(body.number()), detail)))
 }
 
 /// What a line of the job selects of the model as it is after all steps

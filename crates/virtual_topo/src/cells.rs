@@ -206,7 +206,8 @@ pub fn cells(draft: &Draft, surface: &Surface, lines: &[usize], reason: Reason, 
         turns.iter_mut().for_each(|turns| *turns = [turns[1], 0]);
         ranges = [ranges[1], Range { low: -ranges[0].high, high: -ranges[0].low, period: ranges[0].period }];
     }
-    if let Some(period) = ranges[1].period {
+    // Without a line, the whole ring is one part and needs no cut.
+    if let Some(period) = ranges[1].period.filter(|_| !rings.is_empty()) {
         if turns.iter().any(|turns| turns[1] != 0) {
             return Err(Fault::new(NOT_SUPPORTED, Subject::Request, String::from("lines around a ring in both ways")));
         }

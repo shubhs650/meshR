@@ -1,16 +1,1 @@
-[
- {"bug": "ring-as-shell", "about": "`idealise shells` isn't built for a wall all around a ring, and says so.", "jobs": [
-  ["ring_tube_thin", "size 1/15; idealise shells; elements quad8", "drawn", "turned", "shuffled"],
-  ["ring_tube_thin", "size 1/15; idealise shells; elements quad4", "drawn", "turned", "shuffled"],
-  ["ring_tube_thin", "size 1/15; idealise shells; elements tri6", "drawn", "turned", "shuffled"],
-  ["ring_tube_thin", "size 1/15; idealise shells; elements tri3", "drawn", "turned", "shuffled"],
-  ["ring_tube_thin", "size 1/15; idealise shells; elements quad8 only", "drawn", "turned", "shuffled"]]},
- {"bug": "middle-nodes-off", "about": "At the inner knuckle of a flat head, 170 middle nodes stay up to 2.2 mm off the surface of a wall of 10 mm, so the volume is 0.24% too large. The log says so, but with `turn 20` none has to.", "jobs": [
-  ["head_flat", "size 1/12; elements tet10", "drawn", "turned", "shuffled"]]},
- {"bug": "tets-for-quads", "about": "`elements quad8` for a solid gives tetrahedra of second order without a word. The rule is that nothing is replaced in silence.", "jobs": [
-  ["bracket", "size 5; elements quad8", "drawn", "turned", "shuffled"]]},
- {"bug": "job-fault-as-bug", "about": "An axisymmetric face behind the axis is noticed by the checker alone. So meshr exits with 3, which stands for a bug in meshR, though the job or the drawing is wrong.", "jobs": [
-  ["behind_axis", "size 1/12; axisymmetric faces all; elements quad8", "drawn", "shuffled"]]},
- {"bug": "held-by-a-point", "about": "A solid that hangs together at one point only is meshed. Along an edge the same is refused. A solver finds a hinge there.", "jobs": [
-  ["cones_tip_to_tip", "size 1/10; elements tet4", "drawn"]]}
-]
+[]

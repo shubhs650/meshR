@@ -47,7 +47,8 @@ fn idealised(job: &Job, prepared: &Prepared, is_shells: bool) -> Option<f64> {
     };
     // What names entities of the solids says nothing about their sheets.
     let job = Job {
-        steps: Vec::new(), sizes: Vec::new(), sections: Vec::new(), materials: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads, ..job.clone()
+        steps: Vec::new(), sizes: Vec::new(), sections: Vec::new(), materials: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads,
+        shaped: [true; 3], ..job.clone()
     };
     Some(plan(then.model(), &request(&job, &then).ok()?).ok()?.estimate)
 }

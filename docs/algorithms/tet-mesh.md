@@ -61,6 +61,11 @@ through a wall of 1%. Splits come where triangles are long and thin against the 
 
 ## Refusals
 
+A solid may hang together at one point or along one edge alone, as two cones do that meet with their tips. Its mesh would pass the checker, since it has the right
+shape, but both parts could turn there, and a solver finds no answer. So before anything is meshed, with tetrahedra or hexahedra, `pipeline` joins the faces of
+each shell over all edges that have two of them. If faces that aren't joined share a vertex or an edge, that is where the parts hang together, and the solid is
+`not-supported` there. A shell that also hangs together elsewhere is fine, as is a cavity in a shell of its own.
+
 | Reason | When |
 |---|---|
 | `open-skin` | an edge of the skin has only one triangle. This is looked for first |

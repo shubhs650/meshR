@@ -33,8 +33,14 @@ quadrilaterals, and that of `1 / h` along all beams.
 |---|---|
 | `no-section` | a face or beam without a section, or one for another kind of element |
 | `not-supported` | solids and shells in one model, or a face that several bodies use |
+| `wrong-section` | some faces are in space, in a plane or around an axis, and others aren't |
+| `off-plane` | a face for 2D elements isn't flat, isn't square to z, or has another z than the first one |
+| `behind-axis` | a face that turns around the axis goes to its other side, where x is below 0 |
 | `curved-element-folds` | a second-order element that stays folded with straight sides, which means that its corners turn too far |
 | those of the edge and surface meshers | loops that cross, sizes that aren't positive |
+
+The checker knows the last three as well, under the same names. But what it refuses counts as a fault of meshR, and here the job or the drawing has it. So the
+nodes are looked at before the mesh is written, and the worst one gives the place.
 
 ## Limits
 

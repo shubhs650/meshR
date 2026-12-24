@@ -8,6 +8,6 @@ mod ties;
 
 pub use groups::groups;
 pub use near::Near;
-pub use parts::parts;
+pub use parts::{Sets, parts};
 pub use taken::Taken;
 pub use ties::{Tied, middles, tie};

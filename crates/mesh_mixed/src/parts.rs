@@ -7,14 +7,14 @@ use geom_api::{BodyKind, Edge, Face, Geometry};
 use mesh_core::Entity;
 
 /// Sets that grow together. Each is known by its first member.
-pub(crate) struct Sets(Vec<u32>);
+pub struct Sets(Vec<u32>);
 
 impl Sets {
-    pub(crate) fn new(count: usize) -> Sets {
+    pub fn new(count: usize) -> Sets {
         Sets((0..count as u32).collect())
     }
 
-    pub(crate) fn first(&mut self, mut one: usize) -> usize {
+    pub fn first(&mut self, mut one: usize) -> usize {
         while self.0[one] as usize != one {
             self.0[one] = self.0[self.0[one] as usize];
             one = self.0[one] as usize;
@@ -22,7 +22,7 @@ impl Sets {
         one
     }
 
-    pub(crate) fn join(&mut self, one: usize, other: usize) {
+    pub fn join(&mut self, one: usize, other: usize) {
         let (one, other) = (self.first(one), self.first(other));
         self.0[one.max(other)] = one.min(other) as u32;
     }

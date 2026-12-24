@@ -69,7 +69,7 @@ something else to the inside. Lines with the same ends and middle are one.
 On each leaf, the lines bound cells. At each vertex, the lines around it are sorted by direction, so that each side of each line knows the next one with the
 cell on its left. That gives closed walks. Walks that bound the same cell are found by going down in v, from the middle of each step that has the cell below it,
 to the first line. A cell belongs to the sheet if most points in it have a side of the leaf in front of them and one behind them, and to nothing if
-neither is there, as in a hole. Those two sides are its wall, and give thickness and offset.
+neither is there, as in a hole. Those two sides are its wall, and give thickness and offset. A whole ball or a whole ring of tube has no line, and is one cell.
 
 Lines are drawn in u and v in straight steps. Those of a large circle are further away from it than a thin wall is thick, and could cross those of the circle
 beside it. So steps are halved until their distance from the edge is a tenth of that to any other edge. Next to an edge, the side of the true curve decides

@@ -29,6 +29,10 @@ triangle that looks more than 50 degrees away from the surface at a corner is sp
 is none. Triangles with sides more than 3 times as long as wanted have to look along within 12 degrees, because step 2 finds
 its way from one to the next, and that works only if they hardly bend. From then on, parameters aren't needed.
 
+**Shortcuts.** A triangle from one rim of a fillet to the other looks away by 45 degrees, which is allowed here. Step 2 may then find no room for a
+node in it, since each new triangle with a side from rim to rim would look away by more than 60. So if step 2 leaves an inner side that turns by
+more than 60 degrees and is longer than wanted, the face starts again, and such sides are split here too. The result with fewer of them is taken.
+
 **Other maps.** Parameters can be far from the surface's own shape, and then long segments leave no triangle that looks along it. If that happens, the
 face is laid flat in other ways, one after another, and the first that works is taken:
 

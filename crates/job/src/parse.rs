@@ -90,6 +90,8 @@ pub struct Job {
     pub order: Order,
     pub cells: Cells,
     pub filling: Filling,
+    /// Whether there is a shape for solids, for sheets and for wires. Without `elements` there is one for each.
+    pub shaped: [bool; 3],
     pub limit: usize,
     pub outputs: Vec<(String, Kinds)>,
 }
@@ -250,7 +252,7 @@ impl Line<'_> {
     }
 
     /// The shapes of elements, up to the line's end
-    fn shapes(&mut self) -> Result<(Order, Cells, Filling), Fault> {
+    fn shapes(&mut self) -> Result<(Order, Cells, Filling, [bool; 3]), Fault> {
         let mut found: [Option<(&str, Order)>; 4] = [None; 4];
         let mut is_alone = false;
         while self.at < self.words.len() || found == [None; 4] {
@@ -283,7 +285,7 @@ impl Line<'_> {
             (true, None) => Filling::Hexes,
             (true, Some(_)) => Filling::HexesAndWedges,
         };
-        Ok((order, cells, filling))
+        Ok((order, cells, filling, [0, 1, 2].map(|family| found[family].is_some())))
     }
 
     /// A selection of bodies, if the line goes on
@@ -367,8 +369,8 @@ impl Line<'_> {
 pub fn read(text: &str) -> Result<Job, Fault> {
     let mut job = Job {
         geometry: String::new(), unit: None, steps: Vec::new(), size: None, smallest: None, growth: None, turn: None, through: None, across: None,
-        sizes: Vec::new(), sections: Vec::new(), material: None, materials: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads, filling: Filling::Tets, limit: LIMIT,
-        outputs: Vec::new(),
+        sizes: Vec::new(), sections: Vec::new(), material: None, materials: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads, filling: Filling::Tets,
+        shaped: [true; 3], limit: LIMIT, outputs: Vec::new(),
     };
     // Settings that may come once, with their lines
     let mut seen: Vec<(String, u32)> = Vec::new();
@@ -431,7 +433,7 @@ pub fn read(text: &str) -> Result<Job, Fault> {
             "through" => job.through = Some(line.number("a number of elements")?),
             "across" => job.across = Some(line.number("a number of elements")?),
             "elements" => {
-                (job.order, job.cells, job.filling) = line.shapes()?;
+                (job.order, job.cells, job.filling, job.shaped) = line.shapes()?;
             }
             "shell" | "plane-stress" | "plane-strain" | "axisymmetric" | "beam" | "truss" => {
                 let section = line.section(&word)?;

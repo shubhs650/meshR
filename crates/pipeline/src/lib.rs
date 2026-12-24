@@ -3,6 +3,7 @@
 //! What comes out still has to pass `meshcheck`, which reads the written file and knows nothing of all this.
 
 mod bricks;
+mod hinge;
 mod pieces;
 mod sheets;
 mod solids;
@@ -20,9 +21,10 @@ use survey::{Survey, Thinnest, Wishes};
 
 use crate::pieces::Piece;
 
-pub use mesh_mixed::Tied;
 pub use bricks::{Way, strain, ways};
-pub use sheets::NO_SECTION;
+pub use mesh_mixed::Tied;
+pub use sheets::{BEHIND_AXIS, NO_SECTION, OFF_PLANE, WRONG_SECTION};
+pub use solids::FACE_NOT_KEPT;
 
 /// Straight edges, or a node in the middle of each on the true curve or surface
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,6 +221,7 @@ fn look<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result<Survey<'a>,
     if let Some(fault) = geometry.topology().faults().into_iter().next() {
         return Err(fault);
     }
+    hinge::check_hinges(geometry)?;
     check_sections(geometry, request)?;
     let count = request.materials.len();
     let numbers = request.bodies.iter().map(|one| one.1).chain(request.faces.iter().map(|one| one.2)).chain(request.edges.iter().map(|one| one.2));
