@@ -1,0 +1,244 @@
+"""Pressure vessel parts with exact volumes, and parts that a CAD kernel combined, with its own word for their volume and area"""
+
+import math
+import pathlib
+import random
+import re
+import subprocess
+import sys
+import tempfile
+
+from case import Case, add, family, solid, tets
+from pierced import Tool, hole, nozzle, through_plane, through_sphere
+from shapes import turned
+from step import Z
+from volumes import Body, volume
+
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[2] / "outside"))
+from vessel_parts import Part  # noqa: E402
+
+TAU = 2 * math.pi
+
+
+def torispherical(outside, wall, straight):
+    """A crown as wide as the diameter and a knuckle of a tenth, as in DIN 28011"""
+    crown, knuckle = outside, outside / 10
+    x = outside / 2 - knuckle
+    up = math.sqrt((crown - knuckle) ** 2 - x ** 2)
+    way = (x / (crown - knuckle), up / (crown - knuckle))
+    at = lambda radius: (radius * way[0], -up + radius * way[1])
+    # Outside from the straight part to the top, and back inside
+    return [(outside / 2 - wall, -straight), (outside / 2, -straight), (outside / 2, 0), ("arc", (x, 0), 1), at(crown), ("arc", (0, -up), 1), (0, crown - up),
+            (0, crown - wall - up), ("arc", (0, -up), -1), at(crown - wall), ("arc", (x, 0), -1), (outside / 2 - wall, 0)]
+
+
+def vessels():
+    family("vessels")
+    for wall, size in ((20, "1/12"), (4, "1/12"), (1, "1/20")):
+        r = 200
+        solid(f"head_ellipsoidal_{r // wall}", f"a 2:1 head with a radius of {r // wall} walls", turned([
+            [(r, -30), (r + wall, -30), (r + wall, 0), ("ellipse", (0, 0), (r + wall, r / 2 + wall), 0.0, 1), (0, r / 2 + wall), (0, r / 2), ("ellipse", (0, 0), (r, r / 2), 0.0, -1), (r, 0)]]),
+            sizes=(size,), hex="blocks")
+    solid("head_torispherical", "a crown and a knuckle", turned([torispherical(400, 8, 30)]), sizes=("1/12",), hex="blocks")
+    solid("head_flat", "a flat end with a knuckle", turned([[(190, -40), (200, -40), (200, 0), ("arc", (180, 0), 1), (180, 20), (0, 20), (0, 10), (180, 10), ("arc", (180, 0), -1), (190, 0)]]),
+          sizes=("1/12",), hex="blocks")
+    half = lambda r, long: [(0, -r), ("arc", (0, 0), 1), (r, 0), (r, long), ("arc", (0, long), 1), (0, long + r)]
+    solid("vessel_closed", "a cylinder with half spheres and the cavity between them", turned([half(110, 300), half(100, 300)]), sizes=("1/15",), hex="blocks")
+    small, large = 100.0, 200.0
+    lean = math.radians(30)
+    solid("cone_knuckles", "a cone between two cylinders, with sharp corners", turned([
+        [(large, 0), (large + 10, 0), (large + 10, 100), (small + 10, 100 + 100 / math.tan(lean)), (small + 10, 400), (small, 400), (small, 100 + 100 / math.tan(lean)), (large, 100)]]),
+        sizes=("1/15",), hex="turned")
+    left, right = [], []
+    for k in range(6):
+        for own, r in ((left, 100.0), (right, 102.0)):
+            own += [(r, 20.0 * k), (r + 15, 20.0 * k + 6), (r + 15, 20.0 * k + 12), (r, 20.0 * k + 18)]
+    solid("bellows", "six waves in a thin wall", turned([right + left[::-1]]), sizes=("1/20",), hex="turned")
+
+    def flange(name, about, outer, bore, thick, hub, count, circle_at, bolt, sizes=("1/12",)):
+        profile = [(bore, 0), (outer, 0), (outer, thick), *(((hub[0], thick), (hub[1], hub[2])) if hub else ()), (bore, hub[2] if hub else thick)]
+        if not bore:
+            profile = [(0, 0), (outer, 0), (outer, thick), (0, thick)]
+        shape = turned([profile], 0)
+        low = next(k for k, face in enumerate(shape.faces) if face.surface[0] == "plane" and face.surface[2][2] < 0)
+        high = next(k for k, face in enumerate(shape.faces) if face.surface[0] == "plane" and face.surface[1][2] == thick)
+        for k in range(count):
+            angle = TAU * (k + 0.5) / count
+            hole(shape, Tool((circle_at * math.cos(angle), circle_at * math.sin(angle), 0.0), Z), bolt, (low, through_plane((0, 0, 0), Z)), (high, through_plane((0, 0, thick), Z)))
+        solid(name, about, shape, sizes=sizes, hex="blocks" if hub else "swept")
+    flange("flange_blind_8", "a plate with 8 bolt holes", 110, 0, 18, None, 8, 90, 9)
+    flange("flange_ring_4", "a loose ring with 4 holes", 82, 45, 16, None, 4, 65, 9)
+    flange("flange_neck_8", "a hub that gets thinner towards the pipe", 110, 50, 20, (70, 56, 60), 8, 90, 9)
+    flange("flange_neck_24", "24 holes with narrow bridges between them", 300, 200, 40, (225, 208, 110), 24, 270, 15, sizes=("1/15",))
+    ball = lambda r: [(0, -r), ("arc", (0, 0), 1), (0, r)]
+    shape = turned([ball(150), ball(147)], 0)
+    for way, bore, wall in (((0, 0, 1), 40, 4), ((0, 0.2, -1), 25, 3), ((1, 0, 0), 15, 3)):
+        nozzle(shape, Tool((0, 0, 0), way), bore + wall, 190, (0, through_sphere((0, 0, 0), 150)), bore, (1, through_sphere((0, 0, 0), 147)), 48)
+    solid("ball_vessel", "a spherical vessel with a wall of a fiftieth and three nozzles", shape, sizes=("1/15",), hex="blocks")
+
+
+def ask(name, part, folder):
+    """The STEP file that the kernel writes, and what it says of the shape: volume, area, and the pieces and Euler's number of its surface by a mesh"""
+    path = pathlib.Path(folder) / name
+    script = [*part.lines, "all[]=Volume{:};", "faces[]=Surface{:};", "m=0;", "a=0;", "For k In {0:#all[]-1}", "m+=Mass Volume{all[k]};", "EndFor",
+              "For k In {0:#faces[]-1}", "a+=Mass Surface{faces[k]};", "EndFor", 'Printf("found %g %.16g %.16g", #all[], m, a);', f'Save "{path}.step";',
+              "Mesh.MeshSizeFromCurvature=16;", "Mesh.MshFileVersion=2.2;", "Mesh 2;", f'Save "{path}.msh";', "Exit;"]
+    path.with_suffix(".geo").write_text("\n".join(script))
+    done = subprocess.run(["gmsh", "-", f"{path}.geo", "-v", "3"], capture_output=True, text=True, cwd=folder)
+    if "Error" in done.stdout + done.stderr:
+        print(name, [line for line in (done.stdout + done.stderr).splitlines() if "Error" in line][:1])
+    words = next((line.split()[-3:] for line in done.stdout.splitlines() if "found " in line), None)
+    if not words:
+        return None
+    bodies, volume, area = int(words[0]), float(words[1]), float(words[2])
+    lines = path.with_suffix(".msh").read_text().split("$Elements\n")[1].splitlines()[1:]
+    corners = [tuple(map(int, line.split()[-3:])) for line in lines if line.split()[1:2] == ["2"]]
+    sides = {tuple(sorted(side)) for a, b, c in corners for side in ((a, b), (b, c), (c, a))}
+    parent = {}
+
+    def root(k):
+        while parent.setdefault(k, k) != k:
+            parent[k] = parent[parent[k]]
+            k = parent[k]
+        return k
+    for a, b in sides:
+        parent[root(a)] = root(b)
+    nodes = {k for corner in corners for k in corner}
+    truth = {"volume": volume, "area": area, "bodies": bodies, "pieces": len({root(k) for k in nodes}), "euler": len(nodes) - len(sides) + len(corners), "curved": True}
+    if 2 * len(sides) != 3 * len(corners):
+        # The kernel couldn't mesh every face, so it knows nothing of the whole surface.
+        print(f"{name}: its surface isn't closed in Gmsh's mesh")
+        truth["pieces"] = truth["euler"] = None
+    text = path.with_suffix(".step").read_text()
+    text = re.sub(r"FILE_NAME\(.*?\);", f"FILE_NAME('{name}','',(''),(''),'tests/corpus/make.py with the CAD kernel of Gmsh','','');", text, flags=re.S)
+    return text, truth
+
+
+# Taken from the committed files if the kernel isn't there
+KEPT = {}
+
+
+def kernel(name, about, part, volume=None, sizes=("1/12",), hex=None, close=3e-6):
+    """A part that the kernel combined. `volume` is what a formula says, and else the kernel's own value counts, which is good to `close`."""
+    if name in KEPT:
+        text, truth = KEPT[name]
+    elif KEPT:
+        return  # One that the kernel couldn't make
+    else:
+        with tempfile.TemporaryDirectory() as folder:
+            found = ask(name, part, folder)
+        is_off = found and volume is not None and abs(found[1]["volume"] - volume) > 1e-5 * volume
+        if is_off:
+            print(f"{name}: Gmsh finds {found[1]['volume']}, and it is {volume}")
+            found[1]["area"] = None
+        if not found or is_off and abs(found[1]["volume"] - volume) > 1e-3 * volume:
+            # Its file would describe something else, so nobody could say what is right.
+            print(f"{name} is left out: Gmsh finds {found and found[1]['volume']}, and it is {volume}")
+            return
+        text, truth = found
+        if volume is not None:
+            truth["volume"] = volume
+        truth["close"] = close
+    add(Case(name, about, text, truth, tets(sizes), hex=hex))
+
+
+def joined(name, about, added, removed=(), **more):
+    """Everything in `added` as one body without everything in `removed`, with its volume by `volumes`"""
+    part = Part()
+
+    def number(body):
+        kind = {"box": "Box", "ball": "Sphere", "cylinder": "Cylinder", "cone": "Cone"}[body.kind]
+        values = [x for size in body.sizes for x in (size if isinstance(size, (tuple, list)) else [size])]
+        made = part.solid(f"{kind}({{}})={{{{{','.join(map(repr, values))}}}}};")
+        if body.about:
+            axis, angle, about = body.about
+            part.lines.append(f"Rotate{{{{{','.join(map(repr, axis))}}},{{{','.join(map(repr, about))}}},{angle!r}}}{{Volume{{{made}}};}}")
+        return made
+    first, *others = map(number, added)
+    result = f"Volume{{{first}}}"
+    for kind, own in (("BooleanUnion", others), ("BooleanDifference", list(map(number, removed)))):
+        if own:
+            part.lines.append(f"r{part.number()}()={kind}{{{result};Delete;}}{{Volume{{{','.join(map(str, own))}}};Delete;}};")
+            result = f"Volume{{r{part.last}()}}"
+    kernel(name, about, part, volume=None if name in KEPT else volume(added, removed), **more)
+
+
+def combined():
+    family("combined")
+    box, ball, cylinder, cone = (lambda *sizes, kind=kind: Body(kind, *sizes) for kind in ("box", "ball", "cylinder", "cone"))
+
+    def tee(name, about, others, **more):
+        """Pipes of one size that meet"""
+        both = [[cylinder((0, 0, -120), (0, 0, 240), r), *(cylinder((0, 0, 0), way, r) for way in others)] for r in (50, 44)]
+        joined(name, about, *both, **more)
+    tee("tee_equal", "two pipes of the same width: their edges cross where they are tangent", [(120, 0, 0)], hex="blocks")
+    tee("cross_equal", "the same with a branch on both sides", [(120, 0, 0), (-120, 0, 0)], hex="blocks")
+    tee("wye_equal", "a branch of the same width at 45 degrees", [(130, 0, 130)], hex="blocks")
+    shell, hollow = cylinder((0, 0, 0), (0, 0, 200), 100), cylinder((0, 0, 0), (0, 0, 200), 92)
+    joined("lifting_lug", "a plate with a hole on a shell", [shell, box((95, -6, 70), (55, 12, 60))], [hollow, cylinder((130, -20, 100), (0, 40, 0), 12)])
+    joined("shell_on_saddle", "a shell on a plate that reaches around it", [cylinder((0, 0, 0), (0, 0, 300), 100), box((-160, -80, 130), (160, 160, 12)), box((-172, -90, 110), (12, 180, 52))],
+           [cylinder((0, 0, 0), (0, 0, 300), 92)])
+    branches = lambda r: [cylinder((0, 0, 50 + 75 * k), (100, 0, 0), r) for k in range(5)]
+    joined("manifold", "a header with five branches", [cylinder((0, 0, 0), (0, 0, 400), 40), *branches(20)], [cylinder((0, 0, 0), (0, 0, 400), 34), *branches(16)])
+    joined("three_bores", "three equal bores that cross in the middle of a cube", [box((-20, -20, -20), (40, 40, 40))],
+           [cylinder(start, way, 12) for start, way in (((-20, 0, 0), (40, 0, 0)), ((0, -20, 0), (0, 40, 0)), ((0, 0, -20), (0, 0, 40)))])
+    joined("snowman", "three balls that run into each other", [ball((0, 0, 0), 20), ball((0, 0, 30), 14), ball((0, 0, 50), 9)])
+    joined("edge_drilled", "holes along two edges of a cube", [box((0, 0, 0), (40, 40, 40))], [cylinder((0, 0, 0), (0, 0, 40), 10), cylinder((40, 40, -5), (0, 0, 30), 10)], hex="blocks")
+    for sunk, name in ((1.0, "10"), (0.01, "1000")):
+        angle = math.degrees(math.acos(1 - sunk / 10))
+        joined(f"rod_on_plate_{name}", f"a rod that is sunk into a plate by {sunk}, so that they meet at {angle:.1f} degrees",
+               [box((-40, -30, -10), (80, 60, 10)), cylinder((-30, 0, 10 - sunk), (60, 0, 0), 10)])
+    chance = random.Random(5)
+    joined("cheese", "a cube without twenty balls at random places", [box((0, 0, 0), (50, 50, 50))],
+           [ball(tuple(round(chance.uniform(0, 50), 2) for _ in range(3)), round(chance.uniform(3, 9), 2)) for _ in range(20)])
+    for seed in range(1, 13):
+        chance = random.Random(100 + seed)
+        near = lambda reach: tuple(round(chance.uniform(-reach, reach), 2) for _ in range(3))
+        size = lambda low, high: round(chance.uniform(low, high), 2)
+
+        def one():
+            kind, at = chance.choice(["box", "box", "cylinder", "cylinder", "ball", "cone"]), near(18)
+            if kind == "ball":
+                return ball(at, size(6, 14))
+            made = box(at, tuple(size(8, 30) for _ in range(3))) if kind == "box" else cylinder(at, near(30), size(4, 10)) if kind == "cylinder" else \
+                cone(at, near(25), size(6, 12), size(1, 5))
+            return made.turned(near(1), size(0, 3), at)
+        joined(f"random_{seed:02}", "a cube with three random bodies added and three taken away", [box((-20, -20, -20), (40, 40, 40)), *(one() for _ in range(3))], [one() for _ in range(3)])
+
+    part = Part()
+    # Not over the seams of the cylinders, where the kernel fails
+    out = lambda reach: (reach * math.cos(0.5), reach * math.sin(0.5), 0.0)
+    start = (*out(60)[:2], 150.0)
+    shell = part.cylinder((0, 0, 0), (0, 0, 300), 105)
+    plate = part.common(part.cylinder((0, 0, 0), (0, 0, 300), 115), part.cylinder(start, out(100), 65))
+    whole = part.join(shell, plate, part.cylinder(start, out(110), 38))
+    part.cut(whole, part.cylinder((0, 0, 0), (0, 0, 300), 95), part.cylinder(start, out(110), 30))
+    kernel("nozzle_with_pad", "a plate around the foot of a nozzle", part, close=1e-4)
+    part = Part()
+    r, wall = 200, 10
+    outside = part.turned([(0, 0), (r + wall, 0), ("ellipse", (0, 0), (r + wall, 0)), (0, r / 2 + wall)])
+    necks = [part.cylinder((0, 0, 0), (0, 0, 180), 40), part.cylinder((120, 0, 0), (0, 0, 150), 25)]
+    inside = part.turned([(0, 0), (r, 0), ("ellipse", (0, 0), (r, 0)), (0, r / 2)])
+    bores = [part.cylinder((0, 0, 0), (0, 0, 180), 34), part.cylinder((120, 0, 0), (0, 0, 150), 20)]
+    part.cut(part.join(outside, *necks), inside, *bores)
+    kernel("head_two_nozzles", "an ellipsoidal head with a nozzle in its middle and one near its rim", part, close=1e-4)
+    part = Part()
+    part.common(part.ball((0, 0, 0), 30), part.ball((40, 0, 0), 30))
+    kernel("lens_of_balls", "what two balls have in common, with a sharp edge", part, volume=math.pi * (4 * 30 + 40) * (2 * 30 - 40) ** 2 / 12)
+    part = Part()
+    block = part.box((0, 0, 0), (40, 30, 20))
+    part.lines.append(f"e[]=Unique(Abs(Boundary{{Surface{{Abs(Boundary{{Volume{{{block}}};}})}};}}));Fillet{{{block}}}{{e[]}}{{5}}")
+    kernel("fillets_of_kernel", "a box whose edges the kernel rounded", part, volume=30 * 20 * 10 + 10 * (600 + 200 + 300) + math.pi * 25 * 60 + 4 / 3 * math.pi * 125)
+    part = Part()
+    angle = part.join(part.box((0, 0, 0), (60, 40, 8)), part.box((0, 0, 0), (8, 40, 50)))
+    angle = part.cut(angle, part.cylinder((40, 12, -1), (0, 0, 20), 4), part.cylinder((40, 28, -1), (0, 0, 20), 4), part.cylinder((-1, 20, 35), (20, 0, 0), 8))
+    part.lines.append(f"f[]=Curve In BoundingBox{{7.9,-0.1,7.9,8.1,40.1,8.1}};Fillet{{{angle}}}{{f[]}}{{6}}")
+    kernel("bracket_fillet", "an angle with holes and a fillet", part, volume=40 * (480 + 336 + 36 - 9 * math.pi) - math.pi * (2 * 16 + 64) * 8)
+    part = Part()
+    part.join(part.solid("Torus({})={{0,0,0,40,8}};"), part.cylinder((-40, 0, 0), (80, 0, 0), 5))
+    kernel("ring_and_rod", "a bar across a torus", part, close=1e-4)
+
+
+def all_vessels():
+    vessels()
+    combined()

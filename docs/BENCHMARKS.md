@@ -122,3 +122,12 @@ compared with.
 - [ ] A cylinder of hexahedra with a nozzle zone of tetrahedra, joined by pyramids, and by ties in second order
 - [ ] A shell that goes on into a solid nozzle, and a beam that ends in a solid block, under tension and bending
 - [ ] The vessel on its frame, tied, with its weight as the sum of the reactions
+
+## 10. The synthetic corpus
+
+`tests/corpus` holds 432 STEP files of our own with 1,139 jobs: shapes whose volume, area and connections are known by calculation, features to
+remove, ways to write a file, and broken files. Unlike the sets above it is committed. `python3 tests/corpus/run.py` judges each result by what is known of
+the shape, and each file also turned, moved and with its entities in another order. `tests/corpus/README.md` has the families and what a mesh is judged by.
+
+It is for finding what fails, so it isn't part of `tools/rt gate`. `tests/corpus/open.json` lists the failures that are known, by the bug behind each. For phases
+4 and 5, 147 of its solids say how hexahedra could fill them, and `run.py --hex` asks for that.

@@ -25,6 +25,7 @@ python3 tests/outside/mesh_files.py --held-out   mesh each file in both orders, 
 python3 tests/outside/try_files.py               every step of preparation on each file, 1 min
 python3 tests/outside/thin_files.py --held-out   vessels as shells and frames as beams, 2 min
 python3 tests/outside/solve_files.py --held-out  the same in CalculiX, against calculations by hand, 2 min
+python3 tests/corpus/run.py                      our own synthetic shapes, which need no fetching, 30 min; --only NAME... takes some of them
 ```
 
 There is no CI for Rattle. Run the gate locally, put its result in the pull request, and merge it yourself.
@@ -38,7 +39,7 @@ There is no CI for Rattle. Run the gate locally, put its result in the pull requ
 - What isn't built returns `not-supported`. No silent fallback.
 - No axiom, `unproved` or weaker contract without an entry in `docs/PROOF-STATUS.md`.
 - No `unsafe`, no C, C++ or Rust in the engine. Other programs only in tests.
-- Never commit benchmark files or downloaded models. Scripts fetch them, and they are used locally.
+- Never commit benchmark files or downloaded models. Scripts fetch them, and they are used locally. Only `tests/corpus` is committed: we made it.
 - Every topological decision goes through `exact`. Floating point only suggests where points go.
 - `meshcheck` and `tet_rules` use `exact` and nothing else of ours.
 - For each algorithm: a page in `docs/algorithms`, then tests, then code. Simplest correct version first, and speed only
