@@ -5,7 +5,7 @@ use std::f64::consts::TAU;
 use arena::Id;
 use fault::{Fault, INTERNAL, NOT_SUPPORTED, Reason, Subject};
 use geom_api::vector::{cross, distance, dot, length, sub, unit};
-use geom_api::{Face, Geometry, Range, SurfacePoint, is_tip};
+use geom_api::{Face, Geometry, Range, is_tip};
 use size_field::Sizes;
 use skin::{Skin, Spot};
 
@@ -212,25 +212,16 @@ pub(crate) fn first_triangles(
     let is_around = ranges[0].period.is_some_and(|period| (period - TAU).abs() < 1e-9) && ranges[1].period.is_none();
     let polars = [(ranges[1].low, 1.0), (ranges[1].high, -1.0)].map(|(v, inwards)| {
         let on = (is_around && v.is_finite()).then(|| geometry.on_face(face, [ranges[0].low, v]))?;
-        (length(on.du) <= 1e-9 * length(on.dv)).then_some((on, Polar { v, inwards, low: ranges[0].low }))
+        (length(on.du) <= 1e-9 * length(on.dv)).then_some(Polar { v, inwards, low: ranges[0].low })
     });
     let from = |polar: Polar| laid(geometry, sizes, skin, face, by_edge, View::Polar(polar)).ok();
-    // Rows of parameters end in a node at the pole. Next to an edge, it would only be in the way.
-    let edges = || geometry.topology().faces[face].loops.iter().flat_map(|ring| &ring.edges).flat_map(|step| by_edge[step.edge.index()].iter().flatten());
-    let is_close = |on: &SurfacePoint| {
-        let size = sizes.on_face(face, on);
-        edges().any(|&node| distance(skin.position(node), on.point) < size)
-    };
-    if let Some(patch) = polars.iter().flatten().filter(|(on, _)| is_close(on)).find_map(|&(_, polar)| from(polar)) {
-        return Ok(patch);
-    }
     let first = laid(geometry, sizes, skin, face, by_edge, View::Parameters);
     if !matches!(&first, Err(fault) if fault.reason == TOO_LONG) {
         return first;
     }
     // Beside a pole, a short segment leads through many values of u, and is far from straight in the parameters.
     let last = || laid(geometry, sizes, skin, face, by_edge, View::Mercator(Mercator::new(geometry, face)?)).ok();
-    polars.iter().flatten().find_map(|&(_, polar)| from(polar)).or_else(last).map_or(first, Ok)
+    polars.into_iter().flatten().find_map(from).or_else(last).map_or(first, Ok)
 }
 
 fn laid(

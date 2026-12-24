@@ -78,6 +78,11 @@ fn cases() -> Vec<Case> {
     add("a tube across", &tube, plane([0.0, 0.0, 0.5], Z), all, &[0.25 * whole, 0.75 * whole]);
     add("a tube along its axis", &tube, plane([0.0; 3], [0.6, 0.8, 0.0]), all, &[0.5 * whole, 0.5 * whole]);
     add("a tube at an angle", &tube, plane([0.0, 0.0, 1.0], [0.3, 0.1, 1.0]), all, &[0.5 * whole, 0.5 * whole]);
+    // Lines that are all but upright on the tube. Where they are is as uncertain as they are wide, once a turn is added.
+    for (name, tilt) in [("a tube along its axis, but for 1e-8", 1e-8), ("a tube along its axis, but for 1e-7", 1e-7), ("a tube along its axis, but for 1e-6", 1e-6), ("a tube along its axis, but for 1e-5", 1e-5)] {
+        add(name, &tube, plane([0.0, 0.0, 1.0], [-0.6, -0.8, tilt]), all, &[0.5 * whole, 0.5 * whole]);
+        add(name, &tube, plane([0.0, 0.0, 1.0], [0.8, -0.6, tilt]), all, &[0.5 * whole, 0.5 * whole]);
+    }
     add("a tube within its wall", &tube, cylinder([0.0; 3], Z, 0.95), all, &[ring(0.9, 0.95, 2.0), ring(0.95, 1.0, 2.0)]);
     let thin = solid("tube", &|maker| maker.hoop("tube", &[[0.999, 0.0], [1.0, 0.0], [1.0, 2.0], [0.999, 2.0]]));
     let whole = ring(0.999, 1.0, 2.0);

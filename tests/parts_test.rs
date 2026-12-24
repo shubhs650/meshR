@@ -136,6 +136,11 @@ fn main() {
     let (pieces, _, accepted) = done("turned/ball", drilled).unwrap_or_else(|trouble| panic!("a drilled ball: {}", trouble));
     let worst = accepted.solid.expect("it has solids").quality.scaled_jacobian.value;
     assert!(pieces == 4 && accepted.elements < 1300 && worst > 0.12, "a drilled ball: {} pieces, {} elements, worst {}", pieces, accepted.elements, worst);
+    // Layers far thinner than the arch of a ring's edge is high: sides a layer away from it have to bend as it does.
+    let layered = "size 1/1\nthrough 200\nturn 60\nelements hex20";
+    let (_, _, accepted) = done("turned/bearing_ring", layered).unwrap_or_else(|trouble| panic!("a ring of thin layers: {}", trouble));
+    let least = accepted.solid.expect("it has solids").quality.evenness.expect("they bend").value;
+    assert!(accepted.elements == 14000 && least > 0.7, "a ring of thin layers: {} elements, least determinant {}", accepted.elements, least);
     // A ridge within a face has a name of its own, however meshing ends there.
     let ridge = done("freeform/roof_in_one_face", "size 1/10\nelements tet4").err().expect("no triangle can lie on it");
     assert!(matches!(&ridge, Trouble::Fault(fault) if fault.reason.0 == "creased-surface" && fault.detail.contains("70 degrees")), "{}", ridge);
