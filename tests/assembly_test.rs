@@ -1,0 +1,321 @@
+//! crates: arena fault geom_api geom_shape geom_model virtual_topo prep partition assembly model_samples
+//! build: release
+//! Solids that touch: finds the common faces, shares or ties them, and refuses what can't be joined.
+
+use std::collections::BTreeSet;
+
+use assembly::{BODIES_OVERLAP, NOTHING_TOUCHES, STILL_JOINED, Side, TOUCHING_BODIES, TOUCH_UNCLEAR, check_joined, contacts, share, tie, tolerance_of};
+use fault::{Fault, Subject};
+use geom_api::Geometry;
+use geom_api::vector::{Vector, distance};
+use geom_model::Model;
+use geom_shape::Place;
+use model_samples::{X, Y, Z, bar, boxed, changed, counts, fits, holed, is_close, state, together, touching, volume, whole_ball};
+use prep::Work;
+
+fn all_bodies(work: &Work) -> Vec<usize> {
+    (0..work.model().topology().bodies.len()).collect()
+}
+
+fn shared(work: &mut Work) -> Result<(), Fault> {
+    let (bodies, tolerance) = (all_bodies(work), tolerance_of(work.model()));
+    share(work, &bodies, tolerance)
+}
+
+fn side(bodies: &[usize]) -> Side {
+    Side { bodies: bodies.to_vec(), faces: Vec::new() }
+}
+
+/// The area of all faces with a body on each side
+fn common_area(model: &Model) -> f64 {
+    let draft = model.draft();
+    let all = &model.topology().faces;
+    all.ids().filter(|face| draft.sides(face.index()).len() == 2).map(|face| model.area(face).value).sum()
+}
+
+/// Each body's volume, in any order
+fn volumes(model: &Model) -> Vec<f64> {
+    let mut all: Vec<f64> = model.topology().bodies.ids().map(|body| model.volume(body).value).collect();
+    all.sort_by(f64::total_cmp);
+    all
+}
+
+/// The entities of each body
+fn entities(model: &Model, body: usize) -> [BTreeSet<usize>; 3] {
+    let draft = model.draft();
+    let faces: BTreeSet<usize> = draft.bodies[body].shells.iter().flatten().map(|side| side.0).collect();
+    let edges: BTreeSet<usize> = faces.iter().flat_map(|&face| draft.faces[face].loops.iter().flatten()).map(|step| step.0).collect();
+    let mut vertices: BTreeSet<usize> = edges.iter().flat_map(|&edge| draft.edges[edge].ends).collect();
+    vertices.extend(faces.iter().flat_map(|&face| draft.faces[face].inner.iter().copied()));
+    [faces, edges, vertices]
+}
+
+fn is_near(what: &str, a: f64, b: f64, room: f64) {
+    assert!((a - b).abs() <= room * b.abs(), "{}: {} and not {}", what, a, b);
+}
+
+/// All samples as they are, and moved, turned, in another size and with everything in another order
+fn simple_shapes() -> usize {
+    let mut count = 0;
+    for sample in touching() {
+        for round in 0..4u64 {
+            let place = Place::along([3.0 * round as f64, -1.0, 0.5], [0.1 * round as f64, 0.2, 1.0], X).expect("a place");
+            let size = [1.0, 1.0, 250.0, 0.01][round as usize];
+            let model = if round == 0 { sample.model.clone() } else { changed(&sample.model, &place, size, 7 * round) };
+            let what = format!("{}, round {}", sample.name, round);
+            let mut work = Work::new(model.clone(), Vec::new());
+            let found = contacts(&model.draft(), tolerance_of(&model), &|_, _| true).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+            assert_eq!(found.len(), sample.contacts, "{}: {:?}", what, found);
+            assert_eq!(check_joined(&work).map_err(|fault| fault.reason), Err(TOUCHING_BODIES), "{}", what);
+            let before = state(&work);
+            let old = volumes(&model);
+
+            shared(&mut work).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+            fits(&what, work.model());
+            assert_eq!(counts(work.model()), sample.counts, "{}: faces, edges and vertices", what);
+            assert!(work.model().topology().faults().is_empty(), "{}", what);
+            is_near(&what, common_area(work.model()), sample.area * size * size, 1e-9);
+            for (a, b) in volumes(work.model()).into_iter().zip(&old) {
+                is_near(&what, a, *b, 1e-9);
+            }
+            assert!(check_joined(&work).is_ok(), "{}: {:?}", what, check_joined(&work));
+            assert_eq!(shared(&mut work).map_err(|fault| fault.reason), Err(NOTHING_TOUCHES), "{}: a second time", what);
+            assert!(work.undo() && state(&work) == before, "{}: a step back", what);
+            count += 1;
+        }
+    }
+    count
+}
+
+/// Two bodies tied, from separate faces and from shared ones. Both ways give the same model.
+fn ties() -> usize {
+    let mut count = 0;
+    for sample in touching() {
+        let bodies = sample.model.topology().bodies.len();
+        if bodies != 2 {
+            continue;
+        }
+        let mut work = Work::new(sample.model.clone(), Vec::new());
+        let tolerance = tolerance_of(work.model());
+        tie(&mut work, [&side(&[1]), &side(&[0])], tolerance).unwrap_or_else(|fault| panic!("{}: {}", sample.name, fault));
+        let look = |work: &Work, what: &str| {
+            let model = work.model();
+            fits(what, model);
+            is_close(what, volume(model), volume(&sample.model));
+            let own = [0, 1].map(|body| entities(model, body));
+            assert!((0..3).all(|k| own[0][k].is_disjoint(&own[1][k])), "{}: both have something in common", what);
+            assert!(work.ties().len() == 1 && work.ties()[0].tolerance == tolerance, "{}: {:?}", what, work.ties());
+            let sides = &work.ties()[0].sides;
+            assert!(sides[0].iter().all(|face| own[1][0].contains(face)) && sides[1].iter().all(|face| own[0][0].contains(face)), "{}: {:?}", what, sides);
+            for side in sides {
+                let area: f64 = side.iter().map(|&face| model.area(arena::Id::new(face)).value).sum();
+                is_near(what, area, sample.area, 1e-9);
+            }
+            assert!(check_joined(work).is_ok(), "{}: {:?}", what, check_joined(work));
+        };
+        look(&work, sample.name);
+        let tied = counts(work.model());
+        // The shared parts count twice now, with their outlines.
+        assert!(tied.iter().zip(sample.counts).all(|(a, b)| *a >= b) && tied[0] > sample.counts[0], "{}: {:?}", sample.name, tied);
+        assert!(work.undo(), "{}", sample.name);
+        shared(&mut work).unwrap_or_else(|fault| panic!("{}: {}", sample.name, fault));
+        tie(&mut work, [&side(&[1]), &side(&[0])], tolerance).unwrap_or_else(|fault| panic!("{}, once shared: {}", sample.name, fault));
+        look(&work, &format!("{}, once shared", sample.name));
+        assert_eq!(counts(work.model()), tied, "{}: both ways", sample.name);
+        count += 2;
+    }
+    count
+}
+
+/// Names for faces that are divided, shared or copied
+fn groups() {
+    let model = together(&[boxed("base", &[[[0.0; 3], [2.0, 2.0, 1.0]]]), boxed("pad", &[[[0.0, 0.5, 1.0], [1.0, 1.5, 1.25]]])]);
+    let flat = |model: &Model, body: usize, height: f64, is_low: bool| -> u32 {
+        let own = entities(model, body)[0].clone();
+        let found = own.into_iter().find(|&face| {
+            let [low, high] = model.shape(arena::Id::new(face)).bounds;
+            low[2] == high[2] && low[2] == height && is_low == (body == 1)
+        });
+        found.expect("a flat face") as u32
+    };
+    let start = || {
+        let mut work = Work::new(model.clone(), Vec::new());
+        work.add_to_group("top", &[Subject::Face(flat(&model, 0, 1.0, false))]).expect("a face");
+        work.add_to_group("foot", &[Subject::Face(flat(&model, 1, 1.0, true))]).expect("a face");
+        let along = |body: usize| {
+            let on = |edge: &usize| {
+                let range = model.edge_range(arena::Id::new(*edge));
+                let [a, b] = [range.low, range.high].map(|t| model.on_edge(arena::Id::new(*edge), t).point);
+                [a, b].iter().all(|at| at[0].abs() < 1e-9 && (at[2] - 1.0).abs() < 1e-9)
+            };
+            Subject::Edge(entities(&model, body)[1].iter().copied().find(|edge| on(edge)).expect("an edge") as u32)
+        };
+        work.add_to_group("long edge", &[along(0)]).expect("an edge");
+        work.add_to_group("short edge", &[along(1)]).expect("an edge");
+        work.add_to_group("bodies", &[Subject::Body(0), Subject::Body(1)]).expect("bodies");
+        work
+    };
+    let sizes = |work: &Work| work.groups().iter().map(|group| {
+        group.members.iter().map(|member| match *member {
+            Subject::Face(face) => work.model().area(arena::Id::new(face as usize)).value,
+            Subject::Edge(edge) => work.model().length(arena::Id::new(edge as usize)).value,
+            _ => 1.0,
+        }).sum::<f64>()
+    }).collect::<Vec<f64>>();
+    let look = |what: &str, work: &Work| {
+        for (size, truth) in sizes(work).into_iter().zip([4.0, 1.0, 2.0, 1.0, 2.0]) {
+            is_near(what, size, truth, 1e-12);
+        }
+    };
+    let mut work = start();
+    look("before", &work);
+    shared(&mut work).expect("they touch");
+    look("shared", &work);
+    let top: BTreeSet<Subject2> = work.groups()[0].members.iter().map(number).collect();
+    let foot: BTreeSet<Subject2> = work.groups()[1].members.iter().map(number).collect();
+    assert!(foot.len() == 1 && foot.is_subset(&top), "the common face is in both groups");
+    let mut work = start();
+    let tolerance = tolerance_of(work.model());
+    tie(&mut work, [&side(&[1]), &side(&[0])], tolerance).expect("they touch");
+    look("tied", &work);
+    let own = [0, 1].map(|body| entities(work.model(), body));
+    for (group, body, kind) in [(0, 0, 0), (1, 1, 0), (2, 0, 1), (3, 1, 1)] {
+        assert!(work.groups()[group].members.iter().all(|member| own[body][kind].contains(&(number(member) as usize))), "group {} is of its own body", group);
+    }
+    // A later step finds the tie's faces again.
+    let faces: Vec<usize> = own[0][0].iter().copied().collect();
+    let cut = geom_shape::Surface::Basic(geom_shape::Basic { place: Place::along([0.5, 0.0, 0.0], X, Y).expect("a place"), kind: geom_shape::Kind::Plane });
+    partition::cut_through(&mut work, &[0, 1], &cut, "cut").expect("it goes through both");
+    assert!(faces.len() < work.model().topology().faces.len());
+    let model = work.model();
+    for side in &work.ties()[0].sides {
+        assert_eq!(side.len(), 2);
+        is_near("a tie that was cut", side.iter().map(|&face| model.area(arena::Id::new(face)).value).sum(), 1.0, 1e-12);
+    }
+}
+
+type Subject2 = u32;
+
+fn number(member: &Subject) -> u32 {
+    match *member {
+        Subject::Body(number) | Subject::Face(number) | Subject::Edge(number) | Subject::Vertex(number) => number,
+        _ => u32::MAX,
+    }
+}
+
+/// Bodies that don't quite touch
+fn gaps() {
+    for gap in [1e-4, -1e-4] {
+        let model = together(&[boxed("base", &[[[0.0; 3], [2.0, 2.0, 1.0]]]), bar("pad", [1.0, 1.0, 1.0 + gap], 0.5, 0.5), boxed("side", &[[[2.0 + gap, 0.0, 0.0], [3.0, 2.0 - gap, 1.0 + gap]]])]);
+        let mut work = Work::new(model, Vec::new());
+        // Bodies that overlap by more than the tolerance have a strip in common in the planes of their other sides.
+        let reason = if gap > 0.0 { NOTHING_TOUCHES } else { BODIES_OVERLAP };
+        assert_eq!(shared(&mut work).map_err(|fault| fault.reason), Err(reason), "a gap of {}", gap);
+        assert_eq!(check_joined(&work).map_err(|fault| fault.reason), if gap > 0.0 { Ok(()) } else { Err(reason) }, "a gap of {}", gap);
+        share(&mut work, &[0, 1, 2], 1e-3).unwrap_or_else(|fault| panic!("a gap of {}: {}", gap, fault));
+        assert_eq!(counts(work.model()), [6 + 1 + 3 + 6 - 2, 12 + 2 + 12 - 4, 8 + 8 - 4], "a gap of {}", gap);
+        let far = work.changes()[0].deviation.distance;
+        assert!(far >= 0.99e-4 && far < 2e-4, "{} for a gap of {}", far, gap);
+        // Only what is asked for
+        assert!(work.undo());
+        share(&mut work, &[0, 2], 1e-3).unwrap_or_else(|fault| panic!("a gap of {}: {}", gap, fault));
+        assert_eq!(counts(work.model())[0], 6 + 3 + 6 - 1);
+    }
+}
+
+fn refusals() -> usize {
+    let cube = |at: Vector, size: Vector| boxed("cube", &[[at, [at[0] + size[0], at[1] + size[1], at[2] + size[2]]]]);
+    let unit = cube([0.0; 3], [1.0; 3]);
+    let cases = [
+        ("blocks apart", vec![unit.clone(), cube([0.0, 0.0, 1.1], [1.0; 3])], NOTHING_TOUCHES),
+        ("blocks with an edge in common", vec![unit.clone(), cube([1.0, 0.0, 1.0], [1.0; 3])], NOTHING_TOUCHES),
+        ("blocks with a corner in common", vec![unit.clone(), cube([1.0; 3], [1.0; 3])], NOTHING_TOUCHES),
+        ("blocks beside each other in one plane", vec![unit.clone(), cube([1.5, 0.0, 0.0], [1.0; 3])], NOTHING_TOUCHES),
+        ("faces that look at each other from one plane", vec![unit.clone(), cube([2.0, 0.0, 1.0], [1.0; 3])], NOTHING_TOUCHES),
+        ("a pipe that lies on a plate", vec![cube([-1.0, -1.0, -0.2], [2.0, 2.0, 0.2]), changed(&bar("bar", [0.0; 3], 0.3, 1.0), &Place::along([0.0, 0.0, 0.3], X, Y).expect("a place"), 1.0, 3)], NOTHING_TOUCHES),
+        ("a ball on a plate", vec![cube([-1.0, -1.0, -0.2], [2.0, 2.0, 0.2]), whole_ball("ball", [0.0, 0.0, 0.3], 0.3)], NOTHING_TOUCHES),
+        ("a pin with room", vec![holed("plate", [2.0, 2.0, 0.5], [1.0, 1.0], 0.4), bar("pin", [1.0, 1.0, 0.0], 0.399, 0.5)], NOTHING_TOUCHES),
+        ("the same block twice", vec![unit.clone(), unit.clone()], BODIES_OVERLAP),
+        ("a block within another one, flush with its top", vec![cube([0.0; 3], [2.0, 2.0, 1.0]), cube([0.5, 0.5, 0.5], [0.5; 3])], BODIES_OVERLAP),
+        ("the same ball twice", vec![whole_ball("a", [0.0; 3], 1.0), whole_ball("b", [0.0; 3], 1.0)], BODIES_OVERLAP),
+        ("a third block on the face of two", vec![unit.clone(), cube([0.0, 0.0, 1.0], [1.0; 3]), cube([0.2, 0.2, 1.0], [0.5, 0.5, 2.0])], BODIES_OVERLAP),
+        ("edges a little further apart than the tolerance", vec![unit.clone(), cube([3e-6 * 1.7, 0.1, 1.0], [0.5; 3])], TOUCH_UNCLEAR),
+    ];
+    let count = cases.len();
+    for (what, models, reason) in cases {
+        for seed in 0..3 {
+            let model = together(&models);
+            let model = if seed == 0 { model } else { changed(&model, &Place::along([0.3, 0.2, 5.0], [0.3, -0.2, 0.7], Z).expect("a place"), 1.0, seed) };
+            let mut work = Work::new(model, Vec::new());
+            let before = state(&work);
+            let answer = shared(&mut work);
+            assert_eq!(answer.as_ref().map_err(|fault| fault.reason), Err(reason), "{}: {:?}", what, answer);
+            assert!(reason == NOTHING_TOUCHES || answer.as_ref().is_err_and(|fault| fault.place.is_some()), "{}: no place", what);
+            assert!(state(&work) == before, "{}: something changed", what);
+        }
+    }
+    // Bodies that hang together through a third one
+    let three = together(&[cube([0.0; 3], [2.0, 1.0, 1.0]), cube([0.0, 0.0, 1.0], [1.0; 3]), cube([1.0, 0.0, 1.0], [1.0; 3])]);
+    let mut work = Work::new(three, Vec::new());
+    let tolerance = tolerance_of(work.model());
+    tie(&mut work, [&side(&[1]), &side(&[2])], tolerance).expect("two that touch");
+    let fault = share(&mut work, &[0, 1, 2], tolerance).expect_err("the slab would join them");
+    assert_eq!(fault.reason, STILL_JOINED);
+    assert!(work.undo());
+    share(&mut work, &[0, 1], tolerance).expect("two that touch");
+    share(&mut work, &[0, 2], tolerance).expect("two that touch");
+    let fault = tie(&mut work, [&side(&[1]), &side(&[2])], tolerance).expect_err("they hang together");
+    assert_eq!(fault.reason, STILL_JOINED);
+    // Two halves on a slab, with one tie to the slab for both
+    assert!(work.undo() && work.undo());
+    share(&mut work, &[1, 2], tolerance).expect("two that touch");
+    tie(&mut work, [&side(&[1, 2]), &side(&[0])], tolerance).expect("they touch the slab");
+    assert!(work.ties().len() == 1 && work.ties()[0].sides.iter().all(|side| side.len() == 2), "{:?}", work.ties());
+    check_joined(&work).expect("all are joined");
+    count + 1
+}
+
+/// The pieces of a cut are apart after a tie, and one again once they share.
+fn round_trip() -> usize {
+    let mut count = 0;
+    for sample in model_samples::sweeps() {
+        let Some(body) = sample.model.topology().bodies.ids().next() else { continue };
+        let [low, high] = sample.model.bounds();
+        for (k, way) in [X, Y, [0.36, 0.48, 0.8]].into_iter().enumerate() {
+            let at = [0, 1, 2].map(|k| low[k] + 0.437 * (high[k] - low[k]));
+            let plane = model_samples::plane(at, way);
+            let mut work = Work::new(sample.model.clone(), Vec::new());
+            if partition::cut_through(&mut work, &[body.index()], &plane, "cut").is_err() {
+                continue;
+            }
+            let what = format!("{}, cut {}", sample.name, k);
+            let cut = counts(work.model());
+            let area = common_area(work.model());
+            // Pieces that lie beside each other, and none that hangs together with another one through a third
+            let bodies = work.model().topology().bodies.len();
+            if bodies != 2 {
+                continue;
+            }
+            let tolerance = tolerance_of(work.model());
+            tie(&mut work, [&side(&[0]), &side(&[1])], tolerance).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+            let mut again = Work::new(work.model().clone(), Vec::new());
+            assert_eq!(check_joined(&again).map_err(|fault| fault.reason), Err(TOUCHING_BODIES), "{}", what);
+            shared(&mut again).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+            assert_eq!(counts(again.model()), cut, "{}: faces, edges and vertices", what);
+            is_near(&what, common_area(again.model()), area, 1e-6);
+            count += 1;
+        }
+    }
+    count
+}
+
+fn main() {
+    let shapes = simple_shapes();
+    let tied = ties();
+    groups();
+    gaps();
+    let refused = refusals();
+    let cut = round_trip();
+    let _ = distance;
+    println!("assembly: ok, {} models with shared faces, {} with ties, {} pairs that were cut and joined again, {} kinds refused", shapes, tied, cut, refused);
+}
