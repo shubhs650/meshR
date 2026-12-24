@@ -123,6 +123,7 @@ fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Stop> {
 }
 
 fn plan(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
+    job::check_joined(prepared)?;
     let request = job::request(job, prepared)?;
     if request.filling != Filling::Tets {
         for way in pipeline::ways(prepared.model(), request.wishes.size) {
@@ -130,15 +131,20 @@ fn plan(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
         }
     }
     let plan = pipeline::plan(prepared.model(), &request)?;
-    let shapes = match (plan.makeup, request.cells) {
-        (Makeup::Solids, _) => match request.filling {
-            Filling::Tets => "tetrahedra",
-            Filling::Hexes => "hexahedra",
-            Filling::HexesAndWedges => "hexahedra, and wedges where they don't fit",
-        },
-        (Makeup::Thin, Cells::Triangles) => "triangles on faces and lines on wires",
-        (Makeup::Thin, Cells::MostlyQuads) => "quadrilaterals on faces, triangles where none fit, and lines on wires",
-        (Makeup::Thin, Cells::Quads) => "quadrilaterals on faces and lines on wires",
+    let solids = match request.filling {
+        Filling::Tets => "tetrahedra",
+        Filling::Hexes => "hexahedra",
+        Filling::HexesAndWedges => "hexahedra, and wedges where they don't fit",
+    };
+    let thin = match request.cells {
+        Cells::Triangles => "triangles on faces and lines on wires",
+        Cells::MostlyQuads => "quadrilaterals on faces, triangles where none fit, and lines on wires",
+        Cells::Quads => "quadrilaterals on faces and lines on wires",
+    };
+    let shapes = match plan.makeup {
+        Makeup::Solids => String::from(solids),
+        Makeup::Thin => String::from(thin),
+        Makeup::Both => format!("{}; {}", solids, thin),
     };
     let order = if job.order == pipeline::Order::First { "first" } else { "second" };
     println!("size {:.6} {}, elements of {} order: {}", request.wishes.size, prepared.unit, order, shapes);

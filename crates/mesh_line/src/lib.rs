@@ -17,7 +17,7 @@ const MOST: usize = 10_000_000;
 const FINE: f64 = 6.0;
 
 /// Adds a node for each vertex and nodes along each edge, evenly in terms of the wanted size. An edge has at least one
-/// segment, and a closed one three, so that no two segments have the same ends.
+/// segment, and a closed one three, so that no two segments have the same ends. Vertices and edges that the skin has already stay as they are.
 pub fn mesh_edges(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin) -> Result<(), Fault> {
     let each: Vec<usize> = (0..geometry.topology().edges.len()).collect();
     mesh_edges_alike(geometry, sizes, skin, &each)
@@ -31,11 +31,22 @@ pub fn mesh_edges_alike(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut S
     for (course, &class) in courses.iter().zip(classes) {
         counts[class] = counts[class].max(course.count);
     }
+    let mut known = vec![None; topology.vertices.len()];
+    for (node, spot) in skin.spots.iter().enumerate() {
+        if let Spot::Vertex(vertex) = spot {
+            known[vertex.index()] = Some(node as u32);
+        }
+    }
+    let mut is_done = vec![false; topology.edges.len()];
+    skin.segments.iter().for_each(|segment| is_done[segment.edge.index()] = true);
     let mut vertices = Vec::new();
     for id in topology.vertices.ids() {
-        vertices.push(skin.add_node(topology.vertices[id].point, Spot::Vertex(id))?);
+        vertices.push(match known[id.index()] {
+            Some(node) => node,
+            None => skin.add_node(topology.vertices[id].point, Spot::Vertex(id))?,
+        });
     }
-    for id in topology.edges.ids() {
+    for id in topology.edges.ids().filter(|id| !is_done[id.index()]) {
         let parameters = courses[id.index()].cut(counts[classes[id.index()]]);
         let ends = topology.edges[id].ends.map(|ends| ends.map(|vertex| vertices[vertex.index()]));
         let mut nodes = Vec::new();

@@ -1,13 +1,14 @@
 //! Hexahedra and wedges in solids
 
 use arena::Id;
-use fault::{Fault, NOT_SUPPORTED, Subject};
-use geom_api::{Body, BodyKind, Geometry, located};
+use fault::{Fault, Subject};
+use geom_api::{Body, BodyKind, Geometry, View, located};
+use mesh_core::{Frame, Mesh};
 use mesh_hex::{Options, Sweep};
 use mesh_tet::TOO_MANY;
-use survey::{Survey, Wishes};
+use size_field::Sizes;
 
-use crate::{Clock, Filling, Made, Order, Request, SURELY, closeness, frame, look, too_many};
+use crate::{Order, Request};
 
 /// What a plan says of one body
 pub struct Way {
@@ -36,44 +37,16 @@ pub fn strain(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<f64,
     mesh_hex::sweep(geometry, body, size).map(|sweep| sweep.strain).map_err(|fault| located(geometry, fault))
 }
 
-fn options(request: &Request) -> Options {
-    Options {
-        through: request.wishes.through.ceil().max(1.0) as usize, has_wedges: request.filling == Filling::HexesAndWedges,
-        is_second_order: request.order == Order::Second,
-    }
+pub(crate) fn options(request: &Request, has_wedges: bool) -> Options {
+    Options { through: request.wishes.through.ceil().max(1.0) as usize, has_wedges, is_second_order: request.order == Order::Second }
 }
 
-/// The sweeps, the sizes and about how many elements there will be
-pub(crate) fn sized<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result<(Vec<Sweep>, Survey<'a>, f64), Fault> {
-    let bodies = &geometry.topology().bodies;
-    if let Some(body) = bodies.ids().find(|&body| bodies[body].kind != BodyKind::Solid) {
-        let detail = String::from("only solids can be meshed with hexahedra, and this body is a sheet or a wire");
-        return Err(Fault::new(NOT_SUPPORTED, Subject::Body(body.number()), detail));
-    }
-    let sweeps = mesh_hex::sweeps(geometry, request.wishes.size)?;
-    // Layers have their own number, so walls don't make elements smaller.
-    let wishes = Wishes { through: 0.0, layered: mesh_hex::layered(geometry, &sweeps), ..request.wishes.clone() };
-    let sizes = look(geometry, &Request { wishes, limit: usize::MAX, ..request.clone() })?;
-    let estimate = mesh_hex::estimate(geometry, &sizes, &sweeps, options(request), &sizes.on_faces)?;
-    if estimate > SURELY * request.limit as f64 {
-        return Err(too_many(estimate, None, request.limit));
-    }
-    Ok((sweeps, sizes, estimate))
-}
-
-/// Sweeps every body of the model. The same model and request give the same mesh.
-pub fn mesh_bricks(geometry: &dyn Geometry, request: &Request) -> Result<Made, Fault> {
-    let mut clock = Clock::new();
-    let (sweeps, sizes, estimate) = sized(geometry, request)?;
-    clock.done("sizes");
-    let mut mesh = mesh_hex::mesh(geometry, &sizes, frame(geometry, request.order)?, &sweeps, options(request), &sizes.on_faces)?.mesh;
+/// Hexahedra and wedges in all bodies of a view
+pub(crate) fn fill(view: &View, sizes: &dyn Sizes, frame: Frame, request: &Request, has_wedges: bool, sweeps: &[Sweep], triangles: &[f64]) -> Result<Mesh, Fault> {
+    let mesh = mesh_hex::mesh(view, sizes, frame, sweeps, options(request, has_wedges), triangles)?.mesh;
     if mesh.element_count() > request.limit {
         let detail = format!("the mesh has {} elements, and the limit is {}", mesh.element_count(), request.limit);
         return Err(Fault::new(TOO_MANY, Subject::Request, detail));
     }
-    clock.done("sweeps");
-    request.give_to(&mut mesh);
-    let furthest = fit::check(geometry, &mesh, closeness(geometry, &mesh), &[])?;
-    clock.done("elements");
-    Ok(Made { mesh, estimate, thinnest: sizes.thinnest, curved: None, furthest, filled: None, steps: clock.steps })
+    Ok(mesh)
 }

@@ -11,7 +11,7 @@ use std::f64::consts::TAU;
 use arena::Id;
 use fault::{Fault, Reason, Subject};
 use geom_api::vector::{Vector, between, cross, distance, dot, length};
-use geom_api::{CurvePoint, Edge, Face, Geometry, SurfacePoint, Vertex, is_tip};
+use geom_api::{Body, CurvePoint, Edge, Face, Geometry, SurfacePoint, Vertex, is_tip};
 use mesh_core::Frame;
 use size_field::{Field, Sizes, Source, Uniform};
 use skin::Skin;
@@ -42,13 +42,15 @@ pub struct Wishes {
     /// What gets layers whose number is known anyway: faces between two ends of a sweep, and edges that lead from one end to the other. How
     /// narrow or short they are doesn't matter.
     pub layered: (Vec<Id<Face>>, Vec<Id<Edge>>),
+    /// Solids that are swept. Their layers have a number of their own, so walls don't make elements smaller, and the estimate leaves them out.
+    pub swept: Vec<Id<Body>>,
 }
 
 impl Wishes {
     pub fn new(size: f64) -> Wishes {
         Wishes {
             size, smallest: 0.0, growth: 0.3, turn: 30.0, through: 1.0, across: 1.0,
-            faces: Vec::new(), edges: Vec::new(), vertices: Vec::new(), layered: (Vec::new(), Vec::new()),
+            faces: Vec::new(), edges: Vec::new(), vertices: Vec::new(), layered: (Vec::new(), Vec::new()), swept: Vec::new(),
         }
     }
 
@@ -85,6 +87,8 @@ pub struct Survey<'a> {
     rules: Rules<'a>,
     /// About how many elements this takes: tetrahedra for solids, triangles for sheets and beams for wires
     pub estimate: f64,
+    /// The tetrahedra among them
+    pub in_solids: f64,
     /// Those on sheets among them
     pub on_sheets: f64,
     /// About how many triangles each face takes, by its number
@@ -236,7 +240,7 @@ pub fn survey<'a>(geometry: &'a dyn Geometry, wishes: &Wishes) -> Result<Survey<
     let mut gaps = gaps::find(geometry, wishes, &rough_rules)?;
     gaps.append(&mut beside::find(geometry, &rough_rules));
     let rough_field = field(gaps.iter().map(|gap| Source { size: gap.rough, ..gap.source }).collect(), rough_size);
-    let rough = Survey { field: rough_field, rules: rough_rules, estimate: 0.0, on_sheets: 0.0, on_faces: Vec::new(), thinnest: None };
+    let rough = Survey { field: rough_field, rules: rough_rules, estimate: 0.0, in_solids: 0.0, on_sheets: 0.0, on_faces: Vec::new(), thinnest: None };
     let mut skin = Skin::new(Frame::around(low, high)?);
     mesh_line::mesh_edges(geometry, &rough, &mut skin)?;
     mesh_surface::mesh_faces(geometry, &rough, &mut skin)?;
@@ -257,9 +261,10 @@ pub fn survey<'a>(geometry: &'a dyn Geometry, wishes: &Wishes) -> Result<Survey<
     }
     let samples = walls::samples(geometry, wishes, &rules, &skin);
     let thinnest = walls::add_sources(geometry, wishes, &rules, &samples, &mut sources);
-    let mut survey = Survey { field: field(sources, wishes.size), rules, estimate: 0.0, on_sheets: 0.0, on_faces: Vec::new(), thinnest };
+    let mut survey = Survey { field: field(sources, wishes.size), rules, estimate: 0.0, in_solids: 0.0, on_sheets: 0.0, on_faces: Vec::new(), thinnest };
     let [triangles, beams] = thin::estimate(geometry, &samples, &skin, &survey);
-    survey.estimate = walls::estimate(geometry, &samples, &survey) + triangles + beams;
+    survey.in_solids = walls::estimate(geometry, wishes, &samples, &survey);
+    survey.estimate = survey.in_solids + triangles + beams;
     survey.on_sheets = triangles;
     survey.on_faces = thin::on_faces(geometry, &samples, &survey);
     Ok(survey)

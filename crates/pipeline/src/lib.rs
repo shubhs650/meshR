@@ -3,6 +3,7 @@
 //! What comes out still has to pass `meshcheck`, which reads the written file and knows nothing of all this.
 
 mod bricks;
+mod pieces;
 mod sheets;
 mod solids;
 
@@ -13,13 +14,15 @@ use arena::Id;
 use fault::{BAD_REQUEST, Fault, NOT_SUPPORTED, Subject};
 use fit::Furthest;
 use geom_api::{Body, BodyKind, Edge, Face, Geometry, located};
-use mesh_core::{Frame, Group, MATERIAL, Mesh, Section};
+use mesh_core::{Entity, Frame, Group, MATERIAL, Mesh, Section};
 use mesh_tet::{Options, TOO_MANY};
 use survey::{Survey, Thinnest, Wishes};
 
-pub use bricks::{Way, mesh_bricks, strain, ways};
-pub use sheets::{NO_SECTION, mesh_sheets};
-pub use solids::{Filled, mesh_solids};
+use crate::pieces::Piece;
+
+pub use mesh_mixed::Tied;
+pub use bricks::{Way, strain, ways};
+pub use sheets::NO_SECTION;
 
 /// Straight edges, or a node in the middle of each on the true curve or surface
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,8 +58,12 @@ pub struct Request {
     pub order: Order,
     pub cells: Cells,
     pub filling: Filling,
+    /// Solids that are filled with something else
+    pub fillings: Vec<(Id<Body>, Filling)>,
     /// Entities of the geometry under a name, which the mesh passes on
     pub groups: Vec<Group>,
+    /// Faces of solids that are held together without being one
+    pub ties: Vec<Tied>,
     /// The most elements that the mesh may have
     pub limit: usize,
     /// How far the middle node of a side may leave the true surface where a curved element would fold, as a part of the side's length
@@ -83,18 +90,20 @@ impl Request {
 
     pub fn with(wishes: Wishes) -> Request {
         Request {
-            wishes, order: Order::First, cells: Cells::MostlyQuads, filling: Filling::Tets, groups: Vec::new(), limit: Options::default().limit, give: GIVE,
+            wishes, order: Order::First, cells: Cells::MostlyQuads, filling: Filling::Tets, fillings: Vec::new(), groups: Vec::new(), ties: Vec::new(), limit: Options::default().limit, give: GIVE,
             materials: vec![String::from(MATERIAL)], bodies: Vec::new(), faces: Vec::new(), edges: Vec::new(),
         }
     }
 
-    /// Passes groups and the materials of solids on to a mesh.
-    fn give_to(&self, mesh: &mut Mesh) {
+    /// Passes groups, ties and the materials of solids on to a mesh, and how many parts there have to be.
+    fn give_to(&self, geometry: &dyn Geometry, mesh: &mut Mesh) {
         mesh.groups = self.groups.clone();
-        mesh.materials = self.materials.clone();
         for &(body, material) in &self.bodies {
-            mesh.regions.iter_mut().filter(|region| region.body == body.number()).for_each(|region| region.material = material);
+            mesh.regions.iter_mut().filter(|region| region.entity == Entity::Body(body.number())).for_each(|region| region.material = material);
         }
+        mesh_mixed::tie(mesh, &self.ties);
+        let joined: Vec<[Entity; 2]> = self.ties.iter().map(|tie| tie.sides.each_ref().map(|side| Entity::Face(side[0]))).collect();
+        mesh.parts = Some(mesh_mixed::parts(geometry, &joined));
     }
 }
 
@@ -108,10 +117,10 @@ pub struct Made {
     pub curved: Option<high_order::Outcome>,
     /// The surface node that is furthest from its CAD face
     pub furthest: Option<Furthest>,
-    /// What there is besides, for solids
-    pub filled: Option<Filled>,
     /// Each step's name and time in seconds
     pub steps: Vec<(&'static str, f64)>,
+    /// What was meshed at one go each time
+    pieces: Vec<Piece>,
 }
 
 /// What a model consists of
@@ -120,19 +129,17 @@ pub enum Makeup {
     Solids,
     /// Sheets and wires
     Thin,
+    Both,
 }
 
-/// Whether a model is meshed with solid elements or with shells and beams. Both together are for a later phase.
-pub fn makeup(geometry: &dyn Geometry) -> Result<Makeup, Fault> {
-    let bodies = &geometry.topology().bodies;
-    let is_solid = |body: &Id<Body>| bodies[*body].kind == BodyKind::Solid;
-    match (bodies.ids().find(is_solid), bodies.ids().find(|body| !is_solid(body))) {
-        (Some(_), Some(body)) => {
-            let detail = String::from("solids can't be meshed together with sheets or wires, and this body isn't a solid");
-            Err(Fault::new(NOT_SUPPORTED, Subject::Body(body.number()), detail))
-        }
-        (None, Some(_)) => Ok(Makeup::Thin),
-        _ => Ok(Makeup::Solids),
+pub fn makeup(geometry: &dyn Geometry) -> Makeup {
+    let bodies = geometry.topology().bodies.items();
+    let has_solids = bodies.iter().any(|body| body.kind == BodyKind::Solid);
+    let has_thin = bodies.iter().any(|body| body.kind != BodyKind::Solid);
+    match (has_solids, has_thin) {
+        (true, true) => Makeup::Both,
+        (false, true) => Makeup::Thin,
+        _ => Makeup::Solids,
     }
 }
 
@@ -162,34 +169,23 @@ pub struct Plan {
 
 /// Finds out what `mesh` would do, as far as that is known without doing it.
 pub fn plan(geometry: &dyn Geometry, request: &Request) -> Result<Plan, Fault> {
-    planned(geometry, request).map_err(|fault| located(geometry, fault))
+    let sized = pieces::sized(geometry, request).map_err(|fault| located(geometry, fault))?;
+    Ok(Plan { makeup: makeup(geometry), estimate: sized.estimate, thinnest: sized.thinnest })
 }
 
-fn planned(geometry: &dyn Geometry, request: &Request) -> Result<Plan, Fault> {
-    let makeup = makeup(geometry)?;
-    let (sizes, estimate) = match makeup {
-        Makeup::Thin => sheets::sized(geometry, request)?,
-        Makeup::Solids if request.filling != Filling::Tets => {
-            let (_, sizes, estimate) = bricks::sized(geometry, request)?;
-            (sizes, estimate)
-        }
-        Makeup::Solids => {
-            let sizes = look(geometry, request)?;
-            let estimate = sizes.estimate;
-            (sizes, estimate)
-        }
-    };
-    Ok(Plan { makeup, estimate, thinnest: sizes.thinnest })
-}
-
-/// Meshes solids with tetrahedra or hexahedra, or sheets and wires with shells and beams. The same model and request give the same mesh.
+/// Meshes solids with tetrahedra or hexahedra, and sheets and wires with shells and beams. The same model and request give the same mesh.
 pub fn mesh(geometry: &dyn Geometry, request: &Request) -> Result<Made, Fault> {
-    let made = makeup(geometry).and_then(|makeup| match makeup {
-        Makeup::Thin => mesh_sheets(geometry, request),
-        Makeup::Solids if request.filling != Filling::Tets => mesh_bricks(geometry, request),
-        Makeup::Solids => mesh_solids(geometry, request),
-    });
-    made.map_err(|fault| located(geometry, fault))
+    pieces::mesh(geometry, request).map_err(|fault| located(geometry, fault))
+}
+
+/// Meshes every body of the model with tetrahedra.
+pub fn mesh_solids(geometry: &dyn Geometry, request: &Request) -> Result<Made, Fault> {
+    let bodies = &geometry.topology().bodies;
+    if let Some(body) = bodies.ids().find(|&body| bodies[body].kind != BodyKind::Solid) {
+        let detail = String::from("only solids can be meshed with tetrahedra, and this body is a sheet or a wire");
+        return Err(Fault::new(NOT_SUPPORTED, Subject::Body(body.number()), detail));
+    }
+    pieces::mesh(geometry, &Request { filling: Filling::Tets, fillings: Vec::new(), ..request.clone() })
 }
 
 /// An estimate is right within this factor, so only one that is further above the limit is refused before meshing.
@@ -229,11 +225,7 @@ fn look<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result<Survey<'a>,
     if let Some(number) = numbers.into_iter().find(|&number| number as usize >= count) {
         return Err(Fault::new(BAD_REQUEST, Subject::Request, format!("there is no material {}, only {}", number, count)));
     }
-    let sizes = survey::survey(geometry, &request.wishes)?;
-    if sizes.estimate > SURELY * request.limit as f64 {
-        return Err(too_many(sizes.estimate, sizes.thinnest, request.limit));
-    }
-    Ok(sizes)
+    survey::survey(geometry, &request.wishes)
 }
 
 fn frame(geometry: &dyn Geometry, order: Order) -> Result<Frame, Fault> {

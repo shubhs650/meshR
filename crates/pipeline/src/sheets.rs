@@ -4,16 +4,16 @@ use std::collections::BTreeMap;
 
 use arena::Id;
 use fault::{Fault, INTERNAL, NOT_SUPPORTED, Reason, Subject};
-use fit::Furthest;
 use geom_api::vector::{add, between, cross, distance, dot, scale, sub};
-use geom_api::{BodyKind, Edge, Face, Geometry};
+use geom_api::{BodyKind, Edge, Face, Geometry, View};
 use high_order::{Given, Outcome};
-use mesh_core::{Corner, Entity, Joint, Mesh, Region, Section, Segment, Shape};
+use mesh_core::{Corner, Entity, Frame, Joint, Mesh, Region, Section, Segment, Shape};
 use mesh_tet::TOO_MANY;
+use size_field::Sizes;
 use skin::{Middles, Skin, Spot};
 use survey::{BAD_WISH, Survey, Wishes};
 
-use crate::{Cells, Clock, Made, Order, Request, closeness, frame, look};
+use crate::{Cells, Clock, Order, Request};
 
 /// Nobody said how thick a face is, or what section a beam has.
 pub const NO_SECTION: Reason = Reason("no-section");
@@ -52,32 +52,31 @@ struct Tags<'a> {
     material: u32,
 }
 
-/// The sizes, with twice of them if all sides are cut in two later, and how many elements to expect
-pub(crate) fn sized<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result<(Survey<'a>, f64), Fault> {
-    let is_halved = request.cells == Cells::Quads;
-    let sizes = if is_halved { look(geometry, &Request { wishes: coarse(&request.wishes)?, ..request.clone() })? } else { look(geometry, request)? };
-    let beams = sizes.estimate - sizes.on_sheets;
-    let estimate = match request.cells {
+/// Whether sheets need sizes of their own, twice as large, because all sides are cut in two later
+pub(crate) fn coarse_wishes(request: &Request) -> Result<Option<Wishes>, Fault> {
+    if request.cells == Cells::Quads { Ok(Some(coarse(&request.wishes)?)) } else { Ok(None) }
+}
+
+/// About how many elements there will be on sheets and wires
+pub(crate) fn estimate(sizes: &Survey, cells: Cells) -> f64 {
+    let beams = sizes.estimate - sizes.on_sheets - sizes.in_solids;
+    match cells {
         Cells::Triangles => beams + sizes.on_sheets,
         Cells::MostlyQuads => beams + PER_TRIANGLE * sizes.on_sheets,
         Cells::Quads => 2.0 * beams + 4.0 * PER_TRIANGLE * sizes.on_sheets,
-    };
-    Ok((sizes, estimate))
+    }
 }
 
-/// Meshes every sheet of the model with shells, and every wire with beams. The same model and request give the same mesh.
-pub fn mesh_sheets(geometry: &dyn Geometry, request: &Request) -> Result<Made, Fault> {
+/// Covers every sheet of a view with shells, and every wire with beams. `request` has the sections of the view's own faces and edges.
+pub(crate) fn cover(geometry: &View, sizes: &dyn Sizes, frame: Frame, request: &Request, clock: &mut Clock) -> Result<(Mesh, Option<Outcome>), Fault> {
     let (faces, edges) = tags(geometry, request)?;
-    let mut clock = Clock::new();
-    let (sizes, estimate) = sized(geometry, request)?;
-    clock.done("sizes");
-    let mut skin = Skin::new(frame(geometry, request.order)?);
+    let mut skin = Skin::new(frame);
     if request.cells == Cells::Triangles {
-        mesh_line::mesh_edges(geometry, &sizes, &mut skin)?;
-        mesh_surface::mesh_faces(geometry, &sizes, &mut skin)?;
+        mesh_line::mesh_edges(geometry, sizes, &mut skin)?;
+        mesh_surface::mesh_faces(geometry, sizes, &mut skin)?;
     } else {
-        mesh_line::mesh_edges_alike(geometry, &sizes, &mut skin, &mesh_surface::alike(geometry))?;
-        mesh_surface::mesh_faces_with_quads(geometry, &sizes, &mut skin)?;
+        mesh_line::mesh_edges_alike(geometry, sizes, &mut skin, &mesh_surface::alike(geometry))?;
+        mesh_surface::mesh_faces_with_quads(geometry, sizes, &mut skin)?;
     }
     if request.cells == Cells::Quads {
         skin = skin.halved(geometry)?;
@@ -94,11 +93,7 @@ pub fn mesh_sheets(geometry: &dyn Geometry, request: &Request) -> Result<Made, F
         Order::Second => Some(high_order::thin_middles(&skin, &truth, request.give)?),
     };
     let (mesh, given) = elements(geometry, &skin, &truth, own.as_ref().map(|own| (&own.0, &own.1[..])), &faces, &edges, request)?;
-    let curved = own.map(|(_, _, evenness)| Outcome { moves: 0, given, evenness });
-    let given: Vec<(u32, f64)> = curved.iter().flat_map(|outcome| &outcome.given).map(|given| (given.node, given.distance)).collect();
-    let furthest: Option<Furthest> = fit::check(geometry, &mesh, closeness(geometry, &mesh), &given)?;
-    clock.done("elements");
-    Ok(Made { mesh, estimate, thinnest: None, curved, furthest, filled: None, steps: clock.steps })
+    Ok((mesh, own.map(|(_, _, evenness)| Outcome { moves: 0, given, evenness })))
 }
 
 /// What each face and each edge gets, or None for edges without beams
@@ -183,7 +178,6 @@ fn elements(
     let topology = geometry.topology();
     let mut mesh = Mesh::new(skin.frame.clone());
     mesh.materials = request.materials.clone();
-    mesh.groups = request.groups.clone();
     skin.nodes.iter().for_each(|&node| {
         mesh.add_node(node);
     });

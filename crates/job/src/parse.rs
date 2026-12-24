@@ -43,6 +43,10 @@ pub enum Step {
     CutAlong(Selection),
     /// Cuts at inner corners until everything can be swept
     CutCorners { selection: Option<Selection> },
+    /// One face for two wherever solids touch, up to a tolerance
+    Share { within: Option<f64>, selection: Option<Selection> },
+    /// Holds two sides together that touch, each of them bodies or faces
+    Tie { within: Option<f64>, sides: [Selection; 2] },
 }
 
 /// What cuts all through a solid
@@ -188,6 +192,13 @@ impl Line<'_> {
 
     /// The rest of the line
     fn selection(&mut self) -> Result<Selection, Fault> {
+        let selection = self.one_of_several()?;
+        self.end()?;
+        Ok(selection)
+    }
+
+    /// A selection that may have `to` after it
+    fn one_of_several(&mut self) -> Result<Selection, Fault> {
         let word = String::from(self.word("a selection")?);
         let kinds = [
             ("bodies", "body", Kind::Body), ("faces", "face", Kind::Face), ("edges", "edge", Kind::Edge), ("vertices", "vertex", Kind::Vertex),
@@ -228,7 +239,6 @@ impl Line<'_> {
                 Rule::Numbers(self.numbers()?)
             }
         };
-        self.end()?;
         Ok(Selection { kind, rule })
     }
 
@@ -332,18 +342,24 @@ impl Line<'_> {
         })
     }
 
-    /// Numbers and ranges of them, up to the line's end
+    /// Numbers and ranges of them, up to the line's end or `to`
     fn numbers(&mut self) -> Result<Vec<[u32; 2]>, Fault> {
         let mut all = Vec::new();
-        for word in &self.words[self.at..] {
+        let words = &self.words[self.at..];
+        for word in words.iter().take_while(|word| *word != "to") {
             let (from, to) = word.split_once('-').unwrap_or((word, word));
             match (from.parse::<u32>(), to.parse::<u32>()) {
                 (Ok(from), Ok(to)) if from <= to => all.push([from, to]),
                 _ => return Err(self.wrong(format!("`{}` is no selection, no number and no range of them", word))),
             }
         }
-        self.at = self.words.len();
+        self.at += all.len();
         Ok(all)
+    }
+
+    /// How far apart things may be that touch, if the line says so
+    fn within(&mut self) -> Result<Option<f64>, Fault> {
+        if self.has("within") { Ok(Some(self.positive("a tolerance")?)) } else { Ok(None) }
     }
 }
 
@@ -477,6 +493,19 @@ pub fn read(text: &str) -> Result<Job, Fault> {
                         return Err(line.wrong(detail));
                     }
                 });
+            }
+            "share" => step = Some(Step::Share { within: line.within()?, selection: line.bodies("share")? }),
+            "tie" => {
+                let within = line.within()?;
+                let first = line.one_of_several()?;
+                if !line.has("to") {
+                    return Err(line.wrong(String::from("between the two sides of a tie there has to be `to`")));
+                }
+                let sides = [first, line.selection()?];
+                if sides.iter().any(|side| !matches!(side.kind, Kind::Body | Kind::Face)) {
+                    return Err(line.wrong(String::from("`tie` needs bodies or faces on both sides")));
+                }
+                step = Some(Step::Tie { within, sides });
             }
             "limit" => {
                 let limit = line.number("a number of elements")?;

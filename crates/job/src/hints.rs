@@ -13,24 +13,27 @@ const THIN: f64 = 0.05;
 
 /// Advice on a plan, a sentence each. It names only what was tried: steps that work for all solids, with the elements that they would leave.
 pub fn hints(job: &Job, prepared: &Prepared, planned: &Plan) -> Vec<String> {
-    match planned.makeup {
-        Makeup::Solids => {
-            let [low, high] = prepared.model().bounds();
-            let is_thin = planned.thinnest.as_ref().is_some_and(|wall| wall.thickness < THIN * distance(low, high));
-            let steps = [("shells", "by the middles of their walls"), ("beams", "along the middles of members")];
-            let tried = steps.into_iter().filter_map(|(step, how)| {
-                let estimate = idealised(job, prepared, step == "shells")?;
-                Some(format!("with `idealise {}`, all solids would have about {:.0} second-order elements {}", step, estimate, how))
-            });
-            if is_thin { tried.collect() } else { Vec::new() }
-        }
-        Makeup::Thin => {
-            let is_stiff = job.order == Order::First && job.cells == Cells::Triangles;
-            let has_shells = request(job, prepared).is_ok_and(|request| request.faces.iter().any(|face| matches!(face.1, Section::Shell { .. })));
-            let detail = "shells of three nodes are far too stiff in bending in CalculiX: `quad8` gives better results with fewer elements";
-            if is_stiff && has_shells { vec![String::from(detail)] } else { Vec::new() }
+    let mut hints = Vec::new();
+    if planned.makeup != Makeup::Thin {
+        let [low, high] = prepared.model().bounds();
+        let is_thin = planned.thinnest.as_ref().is_some_and(|wall| wall.thickness < THIN * distance(low, high));
+        let steps = [("shells", "by the middles of their walls"), ("beams", "along the middles of members")];
+        let tried = steps.into_iter().filter_map(|(step, how)| {
+            let estimate = idealised(job, prepared, step == "shells")?;
+            Some(format!("with `idealise {}`, all solids would have about {:.0} second-order elements {}", step, estimate, how))
+        });
+        if is_thin {
+            hints.extend(tried);
         }
     }
+    if planned.makeup != Makeup::Solids {
+        let is_stiff = job.order == Order::First && job.cells == Cells::Triangles;
+        let has_shells = request(job, prepared).is_ok_and(|request| request.faces.iter().any(|face| matches!(face.1, Section::Shell { .. })));
+        if is_stiff && has_shells {
+            hints.push(String::from("shells of three nodes are far too stiff in bending in CalculiX: `quad8` gives better results with fewer elements"));
+        }
+    }
+    hints
 }
 
 /// About how many elements there would be if all solids became sheets or wires, or none if they can't

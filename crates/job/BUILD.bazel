@@ -5,6 +5,7 @@ rattle_library(
     name = "job",
     deps = [
         "//crates/arena",
+        "//crates/assembly",
         "//crates/checked",
         "//crates/fault",
         "//crates/geom_api",

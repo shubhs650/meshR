@@ -12,6 +12,7 @@ pub use list::{describe, sections, summary, words};
 pub use parse::{BAD_JOB, Cutter, Job, Kinds, Length, Step, read};
 pub use select::{Kind, NOTHING_SELECTED, NOT_CLEAR, Rule, Selection, place_of, select};
 
+use assembly::Side;
 use checked::{Checked, Trouble, mesh_checked};
 use fault::{BAD_REQUEST, Fault, Subject};
 use geom_api::{BodyKind, Geometry};
@@ -19,7 +20,7 @@ use geom_api::vector::distance;
 use geom_model::Model;
 use geom_shape::{Basic, Place, Surface};
 use mesh_core::{Entity, Group};
-use pipeline::Request;
+use pipeline::{Request, Tied};
 use prep::Work;
 use section::Section;
 use survey::Wishes;
@@ -175,6 +176,20 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
             partition::decompose(work, &bodies, &|model, body| pipeline::strain(model, body, size))?;
             Vec::new()
         }
+        Step::Share { within, selection } => {
+            let bodies = solids(work, selection.as_ref())?;
+            assembly::share(work, &bodies, within.unwrap_or_else(|| assembly::tolerance_of(work.model())))?;
+            Vec::new()
+        }
+        Step::Tie { within, sides } => {
+            let side = |selection: &Selection| -> Result<Side, Fault> {
+                let found = select(work.model(), work.groups(), selection)?.into_iter().map(|number| number as usize).collect();
+                Ok(if selection.kind == Kind::Body { Side { bodies: found, faces: Vec::new() } } else { Side { bodies: Vec::new(), faces: found } })
+            };
+            let [one, other] = [side(&sides[0])?, side(&sides[1])?];
+            assembly::tie(work, [&one, &other], within.unwrap_or_else(|| assembly::tolerance_of(work.model())))?;
+            Vec::new()
+        }
     };
     let changes: Vec<String> = work.changes()[before..].iter().map(|change| change.to_string()).collect();
     Ok((if changes.is_empty() { String::from("nothing to do") } else { changes.join("; ") }, left))
@@ -224,6 +239,8 @@ pub fn request(job: &Job, prepared: &Prepared) -> Result<Request, Fault> {
     };
     let groups = prepared.work.groups().iter().map(|group| Group { name: group.name.clone(), members: group.members.iter().filter_map(entity).collect() });
     let mut request = Request { order: job.order, cells: job.cells, filling: job.filling, limit: job.limit, groups: groups.collect(), ..Request::with(wishes) };
+    let numbers = |side: &Vec<usize>| side.iter().map(|&face| face as u32).collect::<Vec<u32>>();
+    request.ties = prepared.work.ties().iter().map(|tie| Tied { sides: tie.sides.each_ref().map(numbers), tolerance: tie.tolerance }).collect();
     give_sections(job, prepared, &mut request)?;
     Ok(request)
 }
@@ -299,8 +316,14 @@ fn set<T: PartialEq>(sizes: &mut Vec<(T, f64)>, entity: T, size: f64) {
     }
 }
 
+/// Refuses a model in which solids touch and nothing says whether they are joined.
+pub fn check_joined(prepared: &Prepared) -> Result<(), Fault> {
+    assembly::check_joined(&prepared.work)
+}
+
 /// Meshes the prepared model. Only what the checker accepts comes back.
 pub fn mesh(job: &Job, prepared: &Prepared) -> Result<Checked, Trouble> {
+    check_joined(prepared).map_err(Trouble::Fault)?;
     let request = request(job, prepared).map_err(Trouble::Fault)?;
     mesh_checked(prepared.model(), &request).map_err(|trouble| explained(prepared.model(), trouble))
 }

@@ -1,5 +1,7 @@
 //! Nodes, elements and their tags.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use exact::Point;
 use section::Section;
 
@@ -251,12 +253,21 @@ impl Mesh {
     /// Adds all of another mesh with the same frame. `named` gives its entities the numbers that they get here. A group with a name that is here
     /// already goes on.
     pub fn append(&mut self, other: &Mesh, named: &dyn Fn(Entity) -> Entity) {
+        self.append_onto(other, named, &BTreeMap::new());
+    }
+
+    /// The same for a mesh that has some nodes in common with this one: `same` gives the nodes here that stand for some of its own. A facet that both have
+    /// is there once, with a body on each side. So are segments, and what the geometry says of them. The numbers are those that its nodes get here.
+    pub fn append_onto(&mut self, other: &Mesh, named: &dyn Fn(Entity) -> Entity, same: &BTreeMap<u32, u32>) -> Vec<u32> {
         assert!(self.frame == other.frame, "both meshes need the same frame");
         let number = |entity: Entity| match named(entity) {
             Entity::Body(id) | Entity::Face(id) | Entity::Edge(id) | Entity::Vertex(id) | Entity::Back(id) => id,
         };
-        let start = self.nodes.len() as u32;
-        other.nodes.iter().for_each(|&point| { self.add_node(point); });
+        let new: Vec<u32> = other.nodes.iter().enumerate().map(|(node, &point)| match same.get(&(node as u32)) {
+            Some(&here) => here,
+            None => self.add_node(point),
+        }).collect();
+        let node_of = |node: u32| new[node as usize];
         let materials: Vec<u32> = other.materials.iter().map(|name| {
             let place = self.materials.iter().position(|known| known == name).unwrap_or(self.materials.len());
             if place == self.materials.len() {
@@ -271,32 +282,68 @@ impl Mesh {
         })).collect();
         for block in &other.blocks {
             for element in 0..block.len() {
-                let nodes: Vec<u32> = block.nodes(element).iter().map(|node| node + start).collect();
+                let nodes: Vec<u32> = block.nodes(element).iter().map(|&node| node_of(node)).collect();
                 self.add_element(block.shape, &nodes, regions[block.region(element) as usize]);
             }
         }
+
+        let is_common = |nodes: &[u32]| nodes.iter().all(|node| same.contains_key(node));
+        let sorted = |corners: &[u32]| {
+            let mut corners = corners.to_vec();
+            corners.sort_unstable();
+            corners
+        };
+        let mut facets: BTreeMap<(u32, Vec<u32>), usize> = BTreeMap::new();
+        let (mut segments, mut corners): (BTreeSet<(u32, [u32; 2])>, BTreeSet<u32>) = (BTreeSet::new(), BTreeSet::new());
+        if !same.is_empty() {
+            facets.extend(self.facets.iter().enumerate().map(|(place, facet)| ((facet.face, sorted(facet.corners())), place)));
+            segments.extend(self.segments.iter().map(|segment| (segment.edge, segment.nodes)));
+            corners.extend(self.corners.iter().map(|corner| corner.vertex));
+        }
         let body = |body: Option<u32>| body.map(|body| number(Entity::Body(body)));
-        self.facets.extend(other.facets.iter().map(|facet| Facet {
-            corners: facet.corners.map(|node| if node == NONE { NONE } else { node + start }),
-            face: number(Entity::Face(facet.face)), front: body(facet.front), back: body(facet.back),
-        }));
-        self.segments.extend(other.segments.iter().map(|segment| Segment { edge: number(Entity::Edge(segment.edge)), nodes: segment.nodes.map(|node| node + start) }));
-        self.corners.extend(other.corners.iter().map(|corner| Corner { vertex: number(Entity::Vertex(corner.vertex)), node: corner.node + start }));
+        for facet in &other.facets {
+            let own = Facet {
+                corners: facet.corners.map(|node| if node == NONE { NONE } else { node_of(node) }),
+                face: number(Entity::Face(facet.face)), front: body(facet.front), back: body(facet.back),
+            };
+            let known = if is_common(facet.corners()) { facets.get(&(own.face, sorted(own.corners()))) } else { None };
+            match known {
+                Some(&place) => {
+                    let known = &mut self.facets[place];
+                    known.front = known.front.or(own.front);
+                    known.back = known.back.or(own.back);
+                }
+                None => self.facets.push(own),
+            }
+        }
+        for segment in &other.segments {
+            let own = Segment { edge: number(Entity::Edge(segment.edge)), nodes: segment.nodes.map(node_of) };
+            if !segments.contains(&(own.edge, own.nodes)) {
+                self.segments.push(own);
+            }
+        }
+        for corner in &other.corners {
+            let own = Corner { vertex: number(Entity::Vertex(corner.vertex)), node: node_of(corner.node) };
+            if !corners.contains(&own.vertex) {
+                self.corners.push(own);
+            }
+        }
         let faces = |faces: &[u32]| faces.iter().map(|&face| number(Entity::Face(face))).collect::<Vec<u32>>();
         self.joints.extend(other.joints.iter().map(|joint| Joint {
             edge: number(Entity::Edge(joint.edge)), sides: joint.sides.iter().map(|&(face, is_along)| (number(Entity::Face(face)), is_along)).collect(),
         }));
         self.ties.extend(other.ties.iter().map(|tie| Tie { first: faces(&tie.first), second: faces(&tie.second), tolerance: tie.tolerance }));
         self.links.extend(other.links.iter().map(|link| Link {
-            hold: link.hold, node: link.node + start,
+            hold: link.hold, node: node_of(link.node),
             reach: match &link.reach {
-                Reach::Nodes(nodes) => Reach::Nodes(nodes.iter().map(|node| node + start).collect()),
+                Reach::Nodes(nodes) => Reach::Nodes(nodes.iter().map(|&node| node_of(node)).collect()),
                 Reach::Faces(all) => Reach::Faces(faces(all)),
             },
         }));
-        self.springs.extend(other.springs.iter().map(|spring| Spring { node: spring.node + start, other: spring.other.map(|node| node + start), stiffness: spring.stiffness }));
-        self.masses.extend(other.masses.iter().map(|point| PointMass { node: point.node + start, mass: point.mass }));
-        self.measures.extend(other.measures.iter().map(|measure| Measure { entity: named(measure.entity), ..*measure }));
+        self.springs.extend(other.springs.iter().map(|spring| Spring { node: node_of(spring.node), other: spring.other.map(node_of), stiffness: spring.stiffness }));
+        self.masses.extend(other.masses.iter().map(|point| PointMass { node: node_of(point.node), mass: point.mass }));
+        let measured: BTreeSet<Entity> = if same.is_empty() { BTreeSet::new() } else { self.measures.iter().map(|measure| measure.entity).collect() };
+        self.measures.extend(other.measures.iter().map(|measure| Measure { entity: named(measure.entity), ..*measure }).filter(|measure| !measured.contains(&measure.entity)));
         for group in &other.groups {
             let members: Vec<Entity> = group.members.iter().map(|&member| named(member)).collect();
             match self.groups.iter_mut().find(|known| known.name == group.name) {
@@ -304,6 +351,7 @@ impl Mesh {
                 None => self.groups.push(Group { name: group.name.clone(), members }),
             }
         }
+        new
     }
 
     pub fn blocks(&self) -> &[Block] {
