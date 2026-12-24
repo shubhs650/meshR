@@ -45,7 +45,7 @@ A link has one node that holds others. The holding node belongs to a shell, a be
 - Shells and beams touch no solid, but for elements at a joint, and those only in the first quarter of their length (`solid-pierced`). A node is at a joint if it holds something, or if
   a node on the same free side of a shell element does: where a shell's elements are smaller than the solid's, some have nothing left to hold. Everything thin is outside of the solids
   (`inside-solid`).
-- A node in no element is allowed only if it holds others.
+- A node in no element is allowed only if it holds others or is at the end of a spring. One with nothing but a mass would fly away.
 
 ## Parts
 

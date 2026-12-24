@@ -14,7 +14,7 @@ use geom_model::Model;
 use geom_shape::Place;
 use mesh_core::{Entity, Mesh, Reach, Section};
 use model_samples::{Standing, X, boxed, flat, line, moved, standing, together, tube_beam, wall};
-use pipeline::{Cells, Filling, Linked, Order, Request};
+use pipeline::{Cells, Filling, LINK_TOO_COARSE, Linked, Order, Request};
 
 /// The sections of all faces and edges, by the names of their bodies
 fn sections(model: &Model, named: &[(&'static str, Section)]) -> [Vec<Option<Section>>; 2] {
@@ -130,7 +130,62 @@ fn mesh() -> (usize, usize) {
     (count, held)
 }
 
+/// What rests on something only in part, or not at all, and what can't be held
+fn others() {
+    let block = boxed("block", &[[[0.0; 3], [2.0, 2.0, 1.0]]]);
+    let plate = |[from, to]: [f64; 2], z: f64| flat("plate", &[[from, 1.0, z], [to, 1.0, z], [to, 1.0, z + 0.8], [from, 1.0, z + 0.8]]);
+    let own = [("plate", wall(0.08))];
+    let on = |low: [f64; 2], z: f64, within: Option<f64>| found(&together(&[block.clone(), plate(low, z)]), &own, within);
+
+    // One end of the plate is outside of the block.
+    for range in [[1.0, 3.0], [-0.5, 1.0], [-0.5, 2.5]] {
+        let fault = on(range, 1.0, None).unwrap_err();
+        assert!(fault.reason == TOUCH_UNCLEAR && matches!(fault.subject, Subject::Edge(_)), "{:?}: {}", range, fault);
+        let at = fault.place.expect("a place");
+        assert!(at[2] == 1.0 && !(0.0..=2.0).contains(&at[0]), "{:?}: the place is {:?}", range, at);
+    }
+    // Above the block, and closed by the job
+    assert_eq!(on([0.4, 1.5], 1.02, None), Ok(Vec::new()));
+    assert_eq!(on([0.4, 1.5], 1.02, Some(0.01)), Ok(Vec::new()));
+    let near = on([0.4, 1.5], 1.02, Some(0.05)).unwrap();
+    assert!(near.len() == 1 && (near[0].away - 0.02).abs() < 1e-9, "{:?}", near);
+    // Beside the block, in the same plane as its top
+    assert_eq!(on([3.0, 4.0], 1.0, None), Ok(Vec::new()));
+
+    // What isn't asked for isn't found.
+    let model = together(&[block.clone(), plate([0.4, 1.5], 1.0)]);
+    let [faces, edges] = sections(&model, &own);
+    let known = Sections { of_face: &|face| faces[face].clone(), of_edge: &|edge| edges[edge].clone() };
+    let some = |is_end: &dyn Fn(usize, &Subject) -> bool, is_floor: &dyn Fn(usize, usize) -> bool| ends(&model.draft(), &known, tolerance_of(&model), None, is_end, is_floor).unwrap();
+    let all = some(&|_, _| true, &|_, _| true);
+    let floor = all[0].faces[0];
+    assert_eq!(all.len(), 1);
+    assert_eq!(some(&|body, _| body == 1, &|body, face| body == 0 && face == floor), all);
+    assert!(some(&|body, _| body == 0, &|_, _| true).is_empty() && some(&|_, _| true, &|_, face| face != floor).is_empty() && some(&|_, end| *end != all[0].end, &|_, _| true).is_empty());
+
+    // Three thin legs on one large element: nodes are left for one of them. That can't happen where the sizes at links are kept, so the ends are said to be flush.
+    let floor = flat("floor", &[[0.0; 3], [2.0, 0.0, 0.0], [2.0, 2.0, 0.0], [0.0, 2.0, 0.0]]);
+    let leg = |name: &str, x: f64| line(name, &[[x, 0.9, -0.05], [x, 0.9, -1.0]]);
+    let legs = [("floor", wall(0.1)), ("a", tube_beam(0.02, X)), ("b", tube_beam(0.02, X)), ("c", tube_beam(0.02, X))];
+    let model = together(&[floor, leg("a", 0.9), leg("b", 1.0), leg("c", 1.1)]);
+    let [faces, edges] = sections(&model, &legs);
+    let links = |is_flush: bool| found(&model, &legs, None).unwrap().iter().map(|end| Linked { is_flush, ..linked(end) }).collect();
+    let faces: Vec<_> = faces.into_iter().enumerate().filter_map(|(number, section)| Some((Id::new(number), section?, 0))).collect();
+    let edges: Vec<_> = edges.into_iter().enumerate().filter_map(|(number, section)| Some((Id::new(number), section?, 0))).collect();
+    let request = |is_flush: bool| Request { faces: faces.clone(), edges: edges.clone(), links: links(is_flush), cells: Cells::Quads, ..Request::new(2.0) };
+    assert_eq!(accepted("three legs", &model, &request(false)).made.mesh.links.len(), 3);
+    match mesh_checked(&model, &request(true)) {
+        Err(Trouble::Fault(fault)) => {
+            assert!(fault.reason == LINK_TOO_COARSE && matches!(fault.subject, Subject::Vertex(_)), "{}", fault);
+            assert!(fault.place.is_some_and(|at| (at[1] - 0.9).abs() < 1e-6 && (at[2] + 0.05).abs() < 1e-6), "{}", fault);
+        }
+        Err(Trouble::Refused(found)) => panic!("found by the checker: {}", found.first[0]),
+        Ok(checked) => panic!("three legs on {} elements were accepted", checked.made.mesh.element_count()),
+    }
+}
+
 fn main() {
+    others();
     let ends = find();
     let (meshes, held) = mesh();
     println!("links: ok, {} ends, {} meshes in which {} nodes are held", ends, meshes, held);

@@ -106,6 +106,12 @@ pub fn name_of(model: &Model, kind: Kind, number: u32) -> &str {
     }
 }
 
+/// Whether a file gives this name. The second thing of a name and all later ones have a number behind it here.
+fn has_name(own: &str, name: &str) -> bool {
+    let is_number = |rest: &str| rest.strip_prefix(':').is_some_and(|number| !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit()));
+    own == name || own.strip_prefix(name).is_some_and(is_number)
+}
+
 fn faces_of(model: &Model, number: u32) -> Vec<u32> {
     let all = model.topology();
     all.bodies[body(number)].shells.iter().flat_map(|&shell| &all.shells[shell].faces).map(|side| side.face.number()).collect()
@@ -179,7 +185,7 @@ pub fn select(model: &Model, groups: &[Group], selection: &Selection) -> Result<
             }
             (0..count).filter(|number| ranges.iter().any(|[from, to]| from <= number && number <= to)).collect()
         }
-        Rule::Named(name) => (0..count).filter(|&number| name_of(model, kind, number) == name).collect(),
+        Rule::Named(name) => (0..count).filter(|&number| has_name(name_of(model, kind, number), name)).collect(),
         Rule::At(point) => {
             let mut near: Vec<(f64, u32)> = (0..count).map(|number| (away(model, kind, number, *point), number)).collect();
             near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));

@@ -73,11 +73,12 @@ impl Held {
     }
 }
 
-/// Each node belongs to an element or holds others, and no two are in one place unless something joins them there.
+/// Each node belongs to an element, holds others or is at the end of a spring, and no two are in one place unless something joins them there.
 pub(crate) fn check_nodes(file: &File, held: &Held) -> Result<(), Refusals> {
     let mut found = Refusals::new();
     let mut is_used = faces::used(file);
     file.links.iter().for_each(|link| is_used[link.node as usize] = true);
+    file.springs.iter().flat_map(|spring| [Some(spring.node), spring.other]).flatten().for_each(|node| is_used[node as usize] = true);
     for (node, _) in is_used.iter().enumerate().filter(|(_, is_used)| !**is_used) {
         found.add("unused-node", Some(file.place(node as u32)), || format!("node {} is in no element", node));
     }

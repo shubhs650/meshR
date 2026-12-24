@@ -69,12 +69,12 @@ pub fn give_joints(job: &Job, prepared: &Prepared, request: &mut Request) -> Res
     }
 
     request.points = job.points.iter().map(|(_, name, at)| Point { name: name.clone(), at: *at, holds: None, mass: 0.0 }).collect();
-    let mut is_used = vec![false; job.points.len()];
+    let mut is_held = vec![false; job.points.len()];
     for (line, name, role) in &job.roles {
         let wrong = |detail: String| Fault::new(BAD_REQUEST, Subject::Line(*line), detail);
         let find = |name: &String| job.points.iter().position(|point| point.1 == *name).ok_or_else(|| wrong(format!("there is no `point` with the name `{}`", name)));
         let point = find(name)?;
-        is_used[point] = true;
+        is_held[point] = is_held[point] || !matches!(role, Role::Mass(_));
         match role {
             Role::Couple(hold, selection) => {
                 if request.points[point].holds.is_some() {
@@ -88,13 +88,13 @@ pub fn give_joints(job: &Job, prepared: &Prepared, request: &mut Request) -> Res
                 if other == Some(point) {
                     return Err(wrong(format!("a spring from `{}` to itself does nothing", name)));
                 }
-                other.into_iter().for_each(|other| is_used[other] = true);
+                other.into_iter().for_each(|other| is_held[other] = true);
                 request.springs.push(Sprung { point, other, stiffness: *stiffness });
             }
         }
     }
-    match (0..is_used.len()).find(|&point| !is_used[point]) {
-        Some(point) => Err(Fault::new(BAD_REQUEST, Subject::Line(job.points[point].0), format!("nothing is said about the point `{}`: a `couple`, `mass` or `spring`", job.points[point].1))),
+    match (0..is_held.len()).find(|&point| !is_held[point]) {
+        Some(point) => Err(Fault::new(BAD_REQUEST, Subject::Line(job.points[point].0), format!("nothing holds the point `{}`: it needs a `couple` or a `spring`", job.points[point].1))),
         None => Ok(()),
     }
 }

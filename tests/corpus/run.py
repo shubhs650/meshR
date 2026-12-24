@@ -117,9 +117,11 @@ class Judge:
         words = [line.split() for line in job]
         # Where `smallest` stops the sizes, a side may turn by up to 60 degrees.
         turn = 60.0 if any(line[0] == "smallest" for line in words) else next((float(line[1]) for line in words if line[0] == "turn"), 30.0)
-        self.elements = next(line[1:] for line in words if line[0] == "elements")
+        self.shapes = [line[1:] for line in words if line[0] == "elements"]
+        self.elements = self.shapes[0]
         self.is_shell = any(line[0] in ("shell", "idealise") for line in words)
         self.is_cut = truth.get("bodies") == 1 and any(line[0] == "cut" for line in words)
+        self.is_shared, self.is_linked = (any(line[0] == word for line in words) for word in ("share", "link"))
         second = any(self.elements[0] == shape for shape in ("tet10", "hex20", "wedge15", "tri6", "quad8", "line3"))
         # Chords that turn by t lose t^2 / 6 of what is inside an arc, and parabolas t^4 / 480. A ball loses that in two ways, and some sides turn by
         # more than was asked for, since three of them make a triangle.
@@ -164,12 +166,13 @@ class Judge:
             # The pieces of the only body share nodes, and together they are that body.
             bodies = [set().union(*bodies)]
         connected = closed_pieces = euler = 0
-        area, sides_of_faces = 0.0, 0
+        area, sides_of_faces, outside = 0.0, 0, []
         for names in bodies:
             own = [(kind, nodes[:, :len({n for side in sf.SIDES[kind] for n in side})]) for kind, nodes, name in cells if name in names]
             full = [(kind, nodes) for kind, nodes, name in cells if name in names]
             if not full:
-                self.faults.append("a body has no elements")
+                if not self.is_linked:
+                    self.faults.append("a body has no elements")
                 continue
             connected += sf.pieces(len(mesh.points), *(nodes for _, nodes in own))[0]
             sides, faults = sf.surface(own)
@@ -181,7 +184,9 @@ class Judge:
             closed_pieces, euler = closed_pieces + number, euler + one
             area += sum(float(sf.areas(mesh.points, nodes).sum()) for nodes in sf.outer(full))
             sides_of_faces += sum(map(len, sides))
-        self.same("the number of bodies", len(bodies), truth["bodies"])
+            outside += sides
+        if not self.is_linked:
+            self.same("the number of bodies", len(bodies), truth["bodies"])
         self.same("the number of parts that hang together", connected, truth["bodies"])
         for name, found in (("pieces", closed_pieces), ("euler", euler)):
             if name in truth:
@@ -189,8 +194,11 @@ class Judge:
         if "area" in truth:
             self.compare("the area", area, truth["area"], max(self.allowed(truth["curved"]), truth.get("close", 0)))
         named = sum(len(rows) for name, rows in mesh.surfaces.items() if re.fullmatch(r"S_FACE_\d+", name))
-        if not self.is_cut:
-            self.same("the number of sides in the surfaces of the faces", named, sides_of_faces)
+        if self.is_shared:
+            # A side between two bodies is outside of both and named once.
+            self.same("the number of sides in the surfaces of the faces", named, len({tuple(sorted(row)) for sides in outside for row in sides.tolist()}))
+        elif not self.is_cut:
+            self.same("the number of sides in the surfaces of the faces", named, sides_of_faces + sum(len(nodes) for shape, _, _, nodes in mesh.elements if shape in sf.FLAT))
         elif named < sides_of_faces:
             # Those of the cuts come on top.
             self.faults.append(f"the surfaces of the faces have {named} sides, and there are {sides_of_faces} outside")
@@ -224,7 +232,7 @@ class Judge:
             found = sorted({round(value, 6) for value in thickness.values()})
             if len(found) != len(truth["walls"]) or any(abs(a - b) > 1e-4 * b for a, b in zip(found, truth["walls"])):
                 self.faults.append(f"the walls are {found} thick in place of {truth['walls']}")
-            self.compare("the volume of the walls", sum(areas[name] * thickness[name] for name in areas), self.truth["volume"], 0.15 + self.allowed(truth["curved"]))
+            self.compare("the volume of the walls", sum(areas[name] * thickness[name] for name in areas), truth.get("filled", self.truth["volume"]), 0.15 + self.allowed(truth["curved"]))
         if "parts" in truth:
             self.same("the number of parts that hang together", sf.pieces(len(points), *(nodes for _, nodes, _ in sheets))[0], truth["parts"])
         steps = np.concatenate([np.stack([corners[:, k], corners[:, (k + 1) % corners.shape[1]]], 1) for _, _, corners in sheets for k in range(corners.shape[1])])
@@ -261,9 +269,32 @@ class Judge:
             self.compare(f"the length of {form}", lengths[form], known, 1e-6 if not truth.get("curved") else self.bent)
         self.same("the number of parts that hang together", sf.pieces(len(mesh.points), *nodes_of)[0], truth["parts"])
 
+    def together(self, truth):
+        """How many parts there are if ties and links count, and how many of those there are"""
+        mesh = self.mesh
+        nodes = [nodes for *_, nodes in mesh.elements]
+        ties = [np.concatenate([sf.owners(mesh, name) for name in tie]) for tie in mesh.ties]
+        links = [np.append(node, sf.held(mesh, name)) for node, name in mesh.links]
+        self.same("the number of bodies that are joined", sf.pieces(len(mesh.points), *nodes, *(row[None, :] for row in ties + links))[0], truth["joined"])
+        if "ties" in truth:
+            self.same("the number of ties", len(ties), truth["ties"])
+        if "links" in truth:
+            self.same("the number of links", len(links), truth["links"])
+        size = float(np.linalg.norm(np.ptp(mesh.points, axis=0)))
+        for row in links:
+            far = float(np.linalg.norm(mesh.points[row[1:]] - mesh.points[row[0]], axis=1).max())
+            if far > size / 8:
+                self.faults.append(f"a node is held by one that is {far:.3g} away")
+
     def all(self):
         kinds = {shape for shape, *_ in self.mesh.elements}
         family = {"tet": sf.TETS, "hex": sf.SOLIDS, "tri": sf.FLAT, "qua": sf.FLAT, "lin": sf.LINES}[self.elements[0][:3]]
+        if self.is_linked:
+            family = {**sf.SOLIDS, **sf.FLAT, **sf.LINES}
+        elif "joined" in self.truth:
+            family = sf.SOLIDS
+            forms = {sf.SOLIDS[shape][0] for shape in kinds & family.keys()}
+            self.same("the kinds of elements", sorted({"swept" if form in ("hex", "wedge") else "tet" for form in forms - {"pyramid"}}), sorted({"tet" if line[0] in ("tet4", "tet10") else "swept" for line in self.shapes}))
         if not kinds or not kinds <= family.keys():
             self.faults.append(f"it is made of {', '.join(sorted(kinds)) or 'nothing'}")
             return
@@ -276,7 +307,18 @@ class Judge:
         self.same("the number of nodes that an element uses", len(used), len(self.mesh.points))
         if "materials" in self.truth:
             self.same("the materials", sorted(self.mesh.materials), self.truth["materials"])
-        if family in (sf.TETS, sf.SOLIDS):
+        if "joined" in self.truth:
+            self.together(self.truth)
+        if self.is_linked:
+            if self.truth["bodies"]:
+                self.solids()
+            own = re.search(rf"^volume of the geometry ({NUMBER})", self.log, re.M)
+            self.compare("the volume of the geometry", float(own[1]), self.truth["whole"], 1e-6)
+            if "shells" in self.truth:
+                self.flat({"curved": False, **self.truth["shells"]})
+            if "beams" in self.truth:
+                self.beams(self.truth["beams"])
+        elif family in (sf.TETS, sf.SOLIDS) or self.is_shared or "ties" in self.truth:
             self.solids()
             own = re.search(rf"^volume of the geometry ({NUMBER})", self.log, re.M)
             self.compare("the volume of the geometry", float(own[1]), self.truth["volume"], max(1e-6, self.truth.get("close", 0)))

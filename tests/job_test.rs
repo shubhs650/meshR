@@ -8,9 +8,9 @@ use checked::Trouble;
 use fault::{NOT_SUPPORTED, Subject};
 use geom_api::Geometry;
 use geom_api::vector::{Vector, distance};
-use job::{BAD_JOB, Cutter, Job, Kind, Kinds, Length, NOT_CLEAR, NOTHING_SELECTED, Prepared, Rule, Selection, Step, place_of, prepare, read, select, words};
+use job::{BAD_JOB, Cutter, Job, Joint, Kind, Kinds, Length, NOT_CLEAR, NOTHING_SELECTED, Prepared, Role, Rule, Selection, Step, place_of, prepare, read, select, words};
 use io::Solver;
-use mesh_core::{Entity, Mesh, Region, Shape};
+use mesh_core::{Entity, Hold, Link, Mesh, Reach, Region, Shape};
 use pipeline::{Cells, Filling, Order};
 use section::{Profile, Section};
 use step_samples::{Step as Sample, plate};
@@ -79,7 +79,7 @@ fn good_files() {
         assert!(fault.reason == BAD_JOB && !fault.detail.contains("is no statement"), "{}: {}", word, fault);
         statements += 1;
     }
-    assert_eq!(statements, 40);
+    assert_eq!(statements, 47);
 
     let all = job(
         "# nothing\n\n  \"unit\"   in # inches\nsmallest 1/400\nsize 1/20 # of the diagonal\ngrowth 0.5\nturn 20\nthrough 0\nacross 2.5\nelements tet4\n\
@@ -121,6 +121,20 @@ fn good_files() {
     assert_eq!((joined.order, joined.filling, joined.shaped), (Order::First, Filling::Tets, [true, true, false]));
     let in_group = Selection { kind: Kind::Body, rule: Rule::Group(String::from("A")) };
     assert_eq!(joined.fillings, [(7, Filling::HexesAndWedges, some(Kind::Body, 1, 1)), (9, Filling::Hexes, in_group)]);
+    let held = job(
+        "link\nlink within 0.5 bodies 1-2 to faces 3\nlink edges 4 to body 0\npoint P 1 2 3\npoint Q 0 0 9\ncouple rigid P to faces 5\ncouple distributing Q to face 6\nmass 2.5 P\n\
+         spring 1 0 2 P\nspring 3 3 3 P to Q\n",
+    );
+    let joint = |within: Option<f64>, sides: Option<[Selection; 2]>| Joint { within, sides };
+    assert_eq!(held.joints, [
+        (3, joint(None, None)), (4, joint(Some(0.5), Some([some(Kind::Body, 1, 2), some(Kind::Face, 3, 3)]))), (5, joint(None, Some([some(Kind::Edge, 4, 4), some(Kind::Body, 0, 0)]))),
+    ]);
+    let [p, q] = ["P", "Q"].map(String::from);
+    assert_eq!(held.points, [(6, p.clone(), [1.0, 2.0, 3.0]), (7, q.clone(), [0.0, 0.0, 9.0])]);
+    assert_eq!(held.roles, [
+        (8, p.clone(), Role::Couple(Hold::Rigid, some(Kind::Face, 5, 5))), (9, q.clone(), Role::Couple(Hold::Distributing, some(Kind::Face, 6, 6))), (10, p.clone(), Role::Mass(2.5)),
+        (11, p.clone(), Role::Spring([1.0, 0.0, 2.0], None)), (12, p, Role::Spring([3.0; 3], Some(q))),
+    ]);
     let cuts = job(
         "cut plane 1 2 3 0 0 2\ncut plane 0 0 0 1 0 0 bodies 1-2\ncut cylinder 1 2 3 0 1 0 4\ncut cylinder 0 0 0 0 0 1 5 body 7\ncut along faces 3\n\
          cut corners\ncut corners bodies 4\n",
@@ -249,6 +263,12 @@ fn bad_files() -> usize {
         ("tie edges 0 to faces 1", "bad-job"), ("tie faces 0 to vertices 1", "bad-job"), ("tie bodies 0 to bodies 1 2 x", "bad-job"),
         ("elements hex8 bodies", "bad-job"), ("elements quad4 bodies 1", "bad-job"), ("elements hex8 quad4 bodies 1", "bad-job"),
         ("elements tet4\nelements hex20 bodies 1", "bad-job"), ("elements hex8 bodies 1\nelements tet10", "bad-job"), ("elements hex8 faces 1", "bad-job"),
+        ("link within", "bad-job"), ("link within 0", "bad-job"), ("link bodies 1", "bad-job"), ("link bodies 1 bodies 2", "bad-job"),
+        ("link faces 1 to bodies 2", "bad-job"), ("link edges 1 to edges 2", "bad-job"), ("link vertices 1 to vertices 2", "bad-job"), ("link 1", "bad-job"),
+        ("point", "bad-job"), ("point 1st 0 0 0", "bad-name"), ("point A 0 0", "bad-job"), ("point A 0 0 0 0", "bad-job"), ("point A 0 0 0\npoint a 1 1 1", "bad-name"),
+        ("couple", "bad-job"), ("couple A to faces 1", "bad-job"), ("couple rigid A faces 1", "bad-job"), ("couple rigid A to bodies 1", "bad-job"), ("couple stiff A to faces 1", "bad-job"),
+        ("mass A", "bad-job"), ("mass 0 A", "bad-job"), ("mass 5", "bad-job"), ("mass 5 A to B", "bad-job"),
+        ("spring 1 1 A", "bad-job"), ("spring 0 0 0 A", "bad-job"), ("spring 1 -1 0 A", "bad-job"), ("spring 1 1 1", "bad-job"), ("spring 1 1 1 A B", "bad-job"), ("spring 1 1 1 A to", "bad-job"),
         ("material A vertices 1", "bad-job"), ("material A\nmaterial B", "bad-job"), ("material A faces", "bad-job"),
     ];
     let count = cases.len() + lines.len() + 1;
@@ -260,6 +280,8 @@ fn bad_files() -> usize {
         let subject = if line == 0 { Subject::Request } else { Subject::Line(line) };
         assert!(fault.reason.0 == reason && fault.subject == subject, "{}{}", text, fault);
     }
+    let two = read(&format!("{}group Load faces 1\npoint load 0 0 0", start)).unwrap_err();
+    assert!(two.reason.0 == "bad-name" && two.subject == Subject::Line(4), "{}", two);
     let two = read(&format!("{}group Load faces 1\ngroup load faces 2\ngroup Load faces 3", start)).unwrap_err();
     assert_eq!(two.reason.0, "bad-name");
     count
@@ -762,6 +784,98 @@ fn joints() -> usize {
     elements
 }
 
+/// Shells, beams and points that hold something. The files are cases of the corpus, which says how large everything is.
+fn links() -> usize {
+    let text = |file: &str| std::fs::read(&format!("tests/corpus/parts/joined/{}.step", file)).expect("the tests run in the repository");
+    let meshed = |file: &str, lines: &str| {
+        let job = job(&format!("size 1/12\n{}", lines));
+        prepare(&job, &text(file)).map_err(Trouble::Fault).and_then(|ready| job::mesh(&job, &ready).map(|made| (made, job::joints(&job, &ready).expect("the job is done"))))
+    };
+    let accepted = |file: &str, lines: &str| meshed(file, lines).unwrap_or_else(|trouble| panic!("{}, {}: {}", file, lines, trouble));
+    let mut refuse = |file: &str, lines: &str, reason: &str, line: Option<u32>| {
+        match meshed(file, lines) {
+            Err(Trouble::Fault(fault)) => {
+                assert!(fault.reason.0 == reason, "{}, {}: {}", file, lines, fault);
+                assert!(line.is_none_or(|line| fault.subject == Subject::Line(line)), "{}, {}: {}", file, lines, fault);
+            }
+            Err(trouble) => panic!("{}, {}: {}", file, lines, trouble),
+            Ok(_) => panic!("{}, {} was meshed", file, lines),
+        }
+    };
+    let nodes = |link: &Link| match &link.reach { Reach::Nodes(nodes) => nodes.clone(), Reach::Faces(_) => Vec::new() };
+    let mut elements = 0;
+
+    // Two posts of 3 by 5 on the top of a block, at x = -13.5 and 13.5, y = -7.5
+    let beams = "idealise beams bodies named thin";
+    for ending in ["link", "link within 0.01", "link bodies named thin to bodies named foot", "link vertices all to faces on plane 0 0 0 0 0 1"] {
+        let (made, said) = accepted("two_posts", &format!("{}\n{}", beams, ending));
+        assert_eq!(said, ["line 5: links 0 edges of shells and 2 ends of beams to 1 faces, up to 0.000e0 mm away"], "{}", ending);
+        let mesh = &made.made.mesh;
+        assert_eq!((mesh.links.len(), mesh.parts, made.accepted.parts), (2, Some(1), 1), "{}", ending);
+        for link in &mesh.links {
+            let foot = mesh.position(link.node);
+            assert!(foot[2].abs() < 1e-6 && (foot[1] + 7.5).abs() < 1e-6 && (foot[0].abs() - 13.5).abs() < 1e-6, "{}: a post stands at {:?}", ending, foot);
+            let own: Vec<Vector> = nodes(link).into_iter().map(|node| mesh.position(node)).collect();
+            assert!(own.len() > 3 && own.iter().all(|at| at[2].abs() < 1e-6 && distance(*at, foot) < 5.0), "{}: it holds {:?}", ending, own);
+        }
+        elements += mesh.element_count();
+    }
+    // Only one of both is named, so the other one is left.
+    refuse("two_posts", &format!("{}\nlink vertices at -13.5 -7.5 0 to bodies named foot", beams), "touching-bodies", None);
+    refuse("two_posts", &format!("{}\nlink vertices at -13.5 -7.5 40 to bodies named foot", beams), "nothing-touches", Some(5));
+    refuse("two_posts", &format!("{}\nlink bodies named thin to faces on plane 0 0 -20 0 0 1", beams), "nothing-touches", Some(5));
+    refuse("two_posts", &format!("{}\nlink bodies named none to bodies named foot", beams), "nothing-selected", None);
+
+    // A tube on a ring, whose edges have a size of their own
+    let (made, _) = accepted("can_on_ring", "idealise shells bodies named thin\nlink edges on plane 0 0 8 0 0 1 to bodies named foot");
+    let mesh = &made.made.mesh;
+    assert!(mesh.links.len() > 90 && made.accepted.parts == 1, "{} links for an edge of 188 with elements of 2", mesh.links.len());
+    elements += mesh.element_count();
+    // Under the wall the elements are small also where the job asks for large ones.
+    elements += accepted("can_on_ring", "idealise shells bodies named thin\nsize 20 faces all\nlink").0.made.mesh.element_count();
+
+    // A block that is held at its top by a point, with a mass and springs
+    let top = "faces on plane 0 0 25 0 0 1";
+    let lines = format!("share\npoint TOP 20 15 40\npoint SIDE 60 15 40\ncouple rigid TOP to {}\nmass 2 TOP\nmass 3 TOP\nspring 1 2 3 TOP\nspring 4 0 0 SIDE to TOP\nspring 0 0 5 SIDE\nmass 1 SIDE", top);
+    for hold in [Hold::Rigid, Hold::Distributing] {
+        let lines = if hold == Hold::Rigid { lines.clone() } else { lines.replace("rigid", "distributing") };
+        let (made, _) = accepted("stack", &lines);
+        let mesh = &made.made.mesh;
+        let node_of = |name: &str| {
+            let group = mesh.groups.iter().find(|group| group.name == name).expect("a point is a group");
+            let [Entity::Vertex(vertex)] = group.members[..] else { panic!("{} is {:?}", name, group.members) };
+            mesh.corners.iter().find(|corner| corner.vertex == vertex).expect("the point has a node").node
+        };
+        let (one, other) = (node_of("TOP"), node_of("SIDE"));
+        assert!(distance(mesh.position(one), [20.0, 15.0, 40.0]) < 1e-6 && distance(mesh.position(other), [60.0, 15.0, 40.0]) < 1e-6);
+        assert!(mesh.links.len() == 1 && mesh.links[0].hold == hold && mesh.links[0].node == one && matches!(&mesh.links[0].reach, Reach::Faces(faces) if faces.len() == 1), "{:?}", mesh.links);
+        assert_eq!(mesh.masses.iter().map(|mass| (mass.node, mass.mass)).collect::<Vec<(u32, f64)>>(), [(one, 5.0), (other, 1.0)]);
+        assert_eq!(mesh.springs.iter().map(|spring| (spring.node, spring.other, spring.stiffness)).collect::<Vec<_>>(), [
+            (one, None, [1.0, 2.0, 3.0]), (other, Some(one), [4.0, 0.0, 0.0]), (other, None, [0.0, 0.0, 5.0]),
+        ]);
+        for solver in [Solver::Abaqus, Solver::CalculiX] {
+            match made.abaqus(solver) {
+                Ok(_) => assert!(solver == Solver::Abaqus || hold == Hold::Rigid, "CalculiX would ignore the mass"),
+                Err(Trouble::Fault(fault)) => assert!(solver == Solver::CalculiX && hold == Hold::Distributing && fault.reason == NOT_SUPPORTED, "{}", fault),
+                Err(trouble) => panic!("{}", trouble),
+            }
+        }
+        elements += mesh.element_count();
+    }
+    // A point with nothing but a mass would fly away.
+    refuse("stack", "share\npoint TOP 20 15 40\nmass 1 TOP", "bad-request", Some(5));
+    // Two blocks that nothing but springs between their points joins
+    let far = "point A 20 15 40\npoint B 20 15 60\npoint C 20 15 70\ncouple rigid A to faces on plane 0 0 25 0 0 1\ncouple rigid C to faces on plane 0 0 0 0 0 1\nspring 1 1 1 A to B\nspring 1 1 1 B to C";
+    let (made, _) = accepted("stack", &format!("share\n{}", far));
+    assert!(made.made.mesh.parts == Some(1) && made.made.mesh.springs.len() == 2, "all hangs together");
+    refuse("stack", "share\npoint TOP 20 15 40", "bad-request", Some(5));
+    refuse("stack", "share\npoint TOP 20 15 40\nmass 1 TIP", "bad-request", Some(6));
+    refuse("stack", "share\npoint TOP 20 15 40\nspring 1 1 1 TOP to TOP", "bad-request", Some(6));
+    refuse("stack", "share\npoint TOP 20 15 40\nspring 1 1 1 TOP to TIP", "bad-request", Some(6));
+    refuse("stack", &format!("share\npoint TOP 20 15 40\ncouple rigid TOP to {}\ncouple rigid TOP to faces on plane 0 0 0 0 0 1", top), "bad-request", Some(7));
+    elements
+}
+
 fn main() {
     assert_eq!(NOT_SUPPORTED.0, "not-supported");
     good_files();
@@ -769,6 +883,6 @@ fn main() {
     let found = selections();
     steps();
     open_solids();
-    let elements = meshes() + thin_meshes() + cuts() + joints();
+    let elements = meshes() + thin_meshes() + cuts() + joints() + links();
     println!("job: ok, {} wrong files refused, {} entities found by their places, {} elements", bad, found, elements);
 }

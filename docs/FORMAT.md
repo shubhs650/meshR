@@ -157,7 +157,20 @@ counts. A body in a selection means its faces or edges.
 | `share [within T] [SELECTION]` | solids that touch get common faces where they do, so that their elements share nodes there. Faces count as touching if they are up to T apart, or as far as the file is exact. Without a selection it means all solids |
 | `tie [within T] SELECTION to SELECTION` | solids that touch, or some of their faces, keep nodes of their own, and the outputs say that those of one side follow the other. Beside a tie, stresses are wrong by up to a half, and `share` is better where they matter |
 
-Solids that touch in any other way are refused, so that no gap or free face goes unnoticed. If they are meant to be apart, the geometry has to say so.
+**Joints** hold shells, beams and points to what is beside them in the model after all steps. The nodes on one side then follow a node of the other one.
+
+| Statement | Meaning |
+|---|---|
+| `link [within T]` | each free edge of a shell and each free end of a beam that rests on faces of another body holds what it stands on, as a stiff plate would. An end rests on a solid if it is on it as far as the file is exact, and on a shell if it is up to half of the wall away, or up to T in both cases |
+| `link [within T] SELECTION to SELECTION` | the same for ends of these bodies, or for these edges and vertices, on these bodies or faces |
+| `point NAME X Y Z` | a node in no element, which needs a `couple` or a `spring`. It is a group of its name |
+| `couple rigid NAME to SELECTION` | the point holds these faces so that they can't change their shape |
+| `couple distributing NAME to SELECTION` | the point's loads spread over these faces, which stay free to change their shape. For CalculiX such a point can't have a mass or springs |
+| `mass M NAME` | a mass at a point, in the unit of the solver's input |
+| `spring KX KY KZ NAME [to NAME]` | a spring from a point to the ground or to another point, with its stiffness along the three axes |
+
+Bodies that touch in a face and aren't shared, tied or linked are refused as `touching-bodies`, so that no gap or free face goes unnoticed. If they are meant to be apart, the geometry has to
+say so.
 
 After `idealise` no step but another `idealise` can follow, since changes would lose what it found.
 
@@ -170,7 +183,7 @@ starts with a letter and has up to 50 letters, digits, `_` and `-`. Capitals mak
 |---|---|
 | `all` | all of them |
 | `3 5 8-12` | by number, as `inspect` and `prepare` list them. Steps change the numbers, and groups keep up with them. So name groups first |
-| `named TEXT` | those with this name in the STEP file |
+| `named TEXT` | those with this name in the STEP file. If several have it, `inspect` lists them as `TEXT`, `TEXT:2` and so on, and each of these picks one |
 | `at X Y Z` | the nearest one. It is refused if that is further away than a thousandth of the model's diagonal, or if another one is less than twice as far |
 | `in box X Y Z X Y Z` | those that are wholly between two corners |
 | `on plane X Y Z NX NY NZ` | those that lie on the plane through a point with this normal |

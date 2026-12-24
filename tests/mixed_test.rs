@@ -141,8 +141,8 @@ fn grouping() {
     let list = |groups: Vec<(usize, Vec<Id<Body>>)>| groups.into_iter().map(|(kind, bodies)| (kind, bodies.iter().map(|body| body.index()).collect())).collect::<Vec<(usize, Vec<usize>)>>();
     assert_eq!(list(groups(&row, &[1, 1, 1, 1], &[])), [(1, vec![0, 1, 2, 3])]);
     assert_eq!(list(groups(&row, &[2, 0, 2, 1], &[])), [(0, vec![1]), (1, vec![3]), (2, vec![0, 2])]);
-    assert_eq!(parts(&row, &[]), 4);
-    assert_eq!(parts(&shared(&row), &[]), 2);
+    assert_eq!(parts(&row, 0, &[]), 4);
+    assert_eq!(parts(&shared(&row), 0, &[]), 2);
 
     // The middle one is tied to both of the others, which may be together.
     let mut work = Work::new(row.clone(), Vec::new());
@@ -154,8 +154,14 @@ fn grouping() {
     assert_eq!(list(groups(work.model(), &[1; 4], &ties)), [(1, vec![0, 2, 3]), (1, vec![1])]);
     assert_eq!(list(groups(work.model(), &[1, 0, 1, 1], &ties)), [(0, vec![1]), (1, vec![0, 2, 3])]);
     let joined: Vec<[Entity; 2]> = ties.iter().map(|tie| tie.sides.each_ref().map(|side| Entity::Face(side[0]))).collect();
-    assert_eq!(parts(work.model(), &joined), 2);
-    assert_eq!(parts(work.model(), &joined[1..]), 3);
+    assert_eq!(parts(work.model(), 0, &joined), 2);
+    assert_eq!(parts(work.model(), 0, &joined[1..]), 3);
+    // Two points more, one of which holds the first body
+    let count = work.model().topology().vertices.len() as u32;
+    let [one, other] = [count, count + 1].map(Entity::Vertex);
+    assert_eq!(parts(work.model(), 2, &joined), 4);
+    assert_eq!(parts(work.model(), 2, &[&joined[..], &[[one, joined[0][0]]]].concat()), 3);
+    assert_eq!(parts(work.model(), 2, &[&joined[..], &[[one, joined[0][0]], [one, other]]].concat()), 2);
 
     // The last two share a face, so they stay together, and the first one is tied to one of them.
     let (model, ties) = tied(&together(&[cube("a", 0.0), cube("b", 1.0), cube("c", 2.0)])).unwrap();

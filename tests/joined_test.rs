@@ -393,6 +393,20 @@ fn good_links() -> usize {
         let joined = check("a node above a block", &loaded(hold), 1);
         assert!((joined.longest - (1.2f64 * 1.2 + 1.0 + 1.0).sqrt()).abs() < 1e-6 && joined.masses == 1 && joined.springs == 1);
     }
+    // Each side of the wall still has two rows, with those of its neighbours.
+    let wall = held(Some(Shape::Quad4), None, false, 0.0);
+    let kept = |is_kept: &dyn Fn(&Mesh, u32, Vector) -> bool| {
+        let mut mesh = wall.clone();
+        for link in &mut mesh.links {
+            let Reach::Nodes(all) = &link.reach else { panic!("a wall holds nodes") };
+            link.reach = Reach::Nodes(all.iter().copied().filter(|&node| is_kept(&wall, link.node, wall.position(node))).collect());
+        }
+        mesh.links.retain(|link| !matches!(&link.reach, Reach::Nodes(all) if all.is_empty()));
+        mesh
+    };
+    let alternating = kept(&|mesh, holder, at| if mesh.position(holder)[1].abs() < 0.1 { at[2] > 0.09 } else { at[2] < 0.0 });
+    check("a wall whose nodes hold rows on different sides", &alternating, 3);
+    check("a wall whose middle node holds nothing", &kept(&|mesh, holder, _| mesh.position(holder)[1].abs() > 0.1), 2);
     // A beam that starts on a plate, between its nodes
     let post = post(0.0);
     check("a beam on a plate", &post, 1);
@@ -438,6 +452,18 @@ fn broken_links() -> usize {
         set(mesh, 0, all);
     });
     add("a link to one node", "loose-link", &wall, &|mesh| { let one = nodes(mesh, 0)[..1].to_vec(); set(mesh, 0, one); });
+    // Rows at 0.1 above the middle of the wall, along its edge
+    add("a wall on one row of nodes", "loose-link", &wall, &|mesh| {
+        for link in 0..mesh.links.len() {
+            let row = nodes(mesh, link).into_iter().filter(|&node| mesh.position(node)[2] > 0.09).collect();
+            set(mesh, link, row);
+        }
+    });
+    add("a wall of which two of three nodes hold nothing", "solid-pierced", &wall, &|mesh| {
+        // Those at one end and in the middle
+        mesh.links = mesh.links.iter().filter(|link| mesh.position(link.node)[1] > 0.1).cloned().collect();
+        assert!(mesh.links.len() == 1);
+    });
     add("a link to nothing", "loose-link", &load, &|mesh| set(mesh, 0, vec![]));
     add("a link to a node twice", "bad-link", &beam, &|mesh| { let mut all = nodes(mesh, 0); all.push(all[0]); set(mesh, 0, all); });
     add("a node that holds itself", "bad-link", &beam, &|mesh| { let mut all = nodes(mesh, 0); all.push(mesh.links[0].node); set(mesh, 0, all); });
@@ -460,7 +486,8 @@ fn broken_links() -> usize {
         all.push(mesh.links[0].node);
         mesh.links.push(Link { hold: Hold::Rigid, node, reach: Reach::Nodes(all) });
     });
-    add("a free node that holds nothing", "unused-node", &load, &|mesh| mesh.links.clear());
+    add("a free node that holds nothing", "unused-node", &load, &|mesh| { mesh.links.clear(); mesh.springs.clear(); });
+    add("a free node with nothing but a spring to the ground", "wrong-parts", &load, &|mesh| mesh.links.clear());
     add("a held node in no element", "unused-node", &load, &|mesh| {
         let point = mesh.frame.snap([0.0, 0.0, 2.5]).unwrap();
         let node = mesh.add_node(point);

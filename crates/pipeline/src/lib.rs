@@ -96,8 +96,8 @@ impl Request {
 
     pub fn with(wishes: Wishes) -> Request {
         Request {
-            wishes, order: Order::First, cells: Cells::MostlyQuads, filling: Filling::Tets, fillings: Vec::new(), groups: Vec::new(), ties: Vec::new(), links: Vec::new(), points: Vec::new(), springs: Vec::new(), limit: Options::default().limit, give: GIVE,
-            materials: vec![String::from(MATERIAL)], bodies: Vec::new(), faces: Vec::new(), edges: Vec::new(),
+            wishes, order: Order::First, cells: Cells::MostlyQuads, filling: Filling::Tets, fillings: Vec::new(), groups: Vec::new(), ties: Vec::new(),
+            links: Vec::new(), points: Vec::new(), springs: Vec::new(), limit: Options::default().limit, give: GIVE, materials: vec![String::from(MATERIAL)], bodies: Vec::new(), faces: Vec::new(), edges: Vec::new(),
         }
     }
 
@@ -127,12 +127,12 @@ impl Request {
 
         let mut joined: Vec<[Entity; 2]> = self.ties.iter().map(|tie| tie.sides.each_ref().map(|side| Entity::Face(side[0]))).collect();
         joined.extend(self.links.iter().flat_map(|link| link.faces.iter().map(|&face| [link.end, Entity::Face(face)])));
-        let faces_of = |point: usize| self.points[point].holds.iter().flat_map(|holds| &holds.1).map(|&face| Entity::Face(face)).collect::<Vec<Entity>>();
-        joined.extend((0..self.points.len()).map(faces_of).flat_map(|faces| faces.windows(2).map(|pair| [pair[0], pair[1]]).collect::<Vec<[Entity; 2]>>()));
-        for (spring, other) in self.springs.iter().filter_map(|spring| Some((spring, spring.other?))) {
-            joined.extend(faces_of(spring.point).first().zip(faces_of(other).first()).map(|(&one, &other)| [one, other]));
+        let place = |point: usize| Entity::Vertex((geometry.topology().vertices.len() + point) as u32);
+        for (number, point) in self.points.iter().enumerate() {
+            joined.extend(point.holds.iter().flat_map(|holds| &holds.1).map(|&face| [place(number), Entity::Face(face)]));
         }
-        mesh.parts = Some(mesh_mixed::parts(geometry, &joined));
+        joined.extend(self.springs.iter().filter_map(|spring| Some([place(spring.point), place(spring.other?)])));
+        mesh.parts = Some(mesh_mixed::parts(geometry, self.points.len(), &joined));
         Ok(())
     }
 }

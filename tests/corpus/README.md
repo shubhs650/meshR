@@ -10,7 +10,7 @@ python3 tests/corpus/run.py --as drawn               the files as they are, 15 m
 python3 tests/corpus/run.py --only vessels/ nozzle   families or cases by a part of their name
 python3 tests/corpus/run.py --keep FOLDER            also keeps file, job and log of each failure
 python3 tests/corpus/run.py --hex --as drawn         asks for hexahedra in every solid that says how they could fill it
-python3 tests/corpus/planted.py                      breaks good meshes in 42 ways, all of which the judge has to notice
+python3 tests/corpus/planted.py                      breaks good meshes in 61 ways, all of which the judge has to notice
 python3 tests/corpus/make.py --check                 whether the files are what makers/ gives
 ```
 
@@ -33,6 +33,7 @@ python3 tests/corpus/make.py --check                 whether the files are what 
 | sheets | 2D elements and shells on surfaces that belong to no solid, also a Moebius strip and one behind the axis |
 | features | holes, pockets, bosses, fillets, chamfers and split faces to remove, and boxes to sew |
 | assemblies | bodies within, beside and through each other, and instances |
+| joined | solids that touch and share faces or are tied, also hexahedra beside tetrahedra, and shells and beams that are linked to what they stand on |
 | dialects | one part written in 24 ways: units, versions, swept and turned surfaces, comments, line ends, flags, order |
 | scales | two parts from a micrometre to a kilometre, and up to 10^7 of their size away from the origin |
 | settings | one part with every statement of the job file |
@@ -53,6 +54,7 @@ fill a solid: `mapped`, `swept`, `turned`, `blocks`, in a `part` of it, or `no`.
 - the boundary is closed, and bodies, cavities and holes are as many as there should be;
 - the surfaces of all faces together are the boundary, and groups have the area of what they name;
 - walls, sections and members have the right thickness, area and length, and hang together;
+- bodies that a job joins hang together through common nodes, ties and links;
 - the log's count of elements is true and within 4 times the estimate.
 
 Quality is in the summary and isn't judged, and neither is the time below 300 s for a job.

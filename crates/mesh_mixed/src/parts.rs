@@ -29,8 +29,8 @@ impl Sets {
 }
 
 /// Counts what hangs together: solids as wholes, and faces of sheets and edges of wires by what they have in common. `joined` lists pairs of faces, edges
-/// or vertices that something else holds together.
-pub fn parts(geometry: &dyn Geometry, joined: &[[Entity; 2]]) -> u32 {
+/// or vertices that something else holds together. `points` are nodes in no element, which are vertices beyond those of the geometry.
+pub fn parts(geometry: &dyn Geometry, points: usize, joined: &[[Entity; 2]]) -> u32 {
     let all = geometry.topology();
     let starts = [0, all.faces.len(), all.faces.len() + all.edges.len()];
     let place = |entity: Entity| match entity {
@@ -43,7 +43,7 @@ pub fn parts(geometry: &dyn Geometry, joined: &[[Entity; 2]]) -> u32 {
                 .or_else(|| own.edges.first().map(|edge| starts[1] + edge.index())).unwrap_or(starts[0])
         }
     };
-    let mut sets = Sets::new(starts[2] + all.vertices.len());
+    let mut sets = Sets::new(starts[2] + all.vertices.len() + points);
     let edge_ends = |sets: &mut Sets, edge: Id<Edge>| {
         all.edges[edge].ends.iter().flatten().for_each(|vertex| sets.join(starts[1] + edge.index(), starts[2] + vertex.index()));
     };
@@ -54,7 +54,7 @@ pub fn parts(geometry: &dyn Geometry, joined: &[[Entity; 2]]) -> u32 {
         }
         all.faces[face].points.iter().for_each(|vertex| sets.join(starts[0] + face.index(), starts[2] + vertex.index()));
     };
-    let mut used: Vec<usize> = Vec::new();
+    let mut used: Vec<usize> = (0..points).map(|point| starts[2] + all.vertices.len() + point).collect();
     for body in all.bodies.items() {
         let mut first = None;
         for side in body.shells.iter().flat_map(|&shell| &all.shells[shell].faces) {

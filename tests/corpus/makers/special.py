@@ -120,18 +120,23 @@ def assemblies():
     touching = "coincident-nodes not-supported skin-crosses faces-cross duplicate-face duplicate-facet facets-not-shown-apart overlapping-elements"
 
     def later(name, about, shapes):
-        """Bodies that touch are for phase 5"""
+        """Bodies that touch in a point or along an edge can't be joined there, and a mesh of them has two parts."""
         add(Case(name, about, written(shapes, name), known(shapes, pieces=None, euler=None), [
-            either(touching, "size 1/10", f"elements {kind}", why="bodies that touch are joined in phase 5, and until then a refusal is right") for kind in ("tet4", "tet10")]))
-    later("touch_whole_face", "two boxes with a whole face in common", [a, box((20, 20, 20), (20, 0, 0))])
-    later("touch_part_of_face", "a small box on a large one", [a, box((10, 10, 10), (5, 5, 20))])
-    later("touch_shifted", "two boxes whose faces overlap in a part of each", [a, box((20, 20, 20), (20, 7, 7))])
-    later("pin_in_hole", "a pin that fills a hole", [prism([BLOCK, circle((30, 20), 8)], 10.0), prism([circle((30, 20), 8)], 10.0)])
-    later("layers", "three sheets on each other", [box((40, 40, 2), (0, 0, 2 * k)) for k in range(3)])
+            either(touching, "size 1/10", f"elements {kind}", why="there is no face in which they could be joined, so a refusal is right too") for kind in ("tet4", "tet10")]))
+
+    def unsaid(name, about, shapes):
+        """The family `joined` has more of these, with jobs that say how they are joined."""
+        add(Case(name, about, written(shapes, name), known(shapes, pieces=None, euler=None), [
+            refused("touching-bodies", "size 1/10", f"elements {kind}", why="they touch in a face, and nothing says whether they are joined") for kind in ("tet4", "tet10")]))
+    unsaid("touch_whole_face", "two boxes with a whole face in common", [a, box((20, 20, 20), (20, 0, 0))])
+    unsaid("touch_part_of_face", "a small box on a large one", [a, box((10, 10, 10), (5, 5, 20))])
+    unsaid("touch_shifted", "two boxes whose faces overlap in a part of each", [a, box((20, 20, 20), (20, 7, 7))])
+    unsaid("pin_in_hole", "a pin that fills a hole", [prism([BLOCK, circle((30, 20), 8)], 10.0), prism([circle((30, 20), 8)], 10.0)])
+    unsaid("layers", "three sheets on each other", [box((40, 40, 2), (0, 0, 2 * k)) for k in range(3)])
     later("touch_edge", "two boxes that touch along an edge", [a, box((20, 20, 20), (20, 20, 0))])
     later("touch_corner", "two boxes that touch in a point", [a, box((20, 20, 20), (20, 20, 20))])
     later("touch_ball", "a ball that touches a box in a point", [box((20, 20, 20)), moved(turned([half(10)]), by=(10, 10, 30))])
-    crossing = "skin-crosses faces-cross boundary-crosses overlapping-elements surface-crosses coincident-nodes facets-not-shown-apart"
+    crossing = "bodies-overlap skin-crosses faces-cross boundary-crosses overlapping-elements surface-crosses coincident-nodes facets-not-shown-apart"
     for name, about, shapes in (
         ("overlap", "two boxes that run into each other", [a, box((20, 20, 20), (10, 5, 5))]),
         ("overlap_balls", "two balls that run into each other", [turned([half(10)]), moved(turned([half(10)]), by=(12, 1, 0))]),
