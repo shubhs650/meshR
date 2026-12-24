@@ -258,6 +258,9 @@ fn broken_ties() -> usize {
             add("no tie", apart, &damaged(&|mesh| { mesh.ties.clear(); mesh.parts = None; }));
             add("two in one place, tied all around", "overlapping-elements", &plug(fills, is_second_order, false, 1e-3, &same));
             add("two bent ones in one place, tied all around", "overlapping-elements", &plug(fills, is_second_order, false, 0.1, &around_origin));
+            // No place in the plate is further from its faces than the tie may be off, so nothing is known of it.
+            let thin = |at: Vector| { let [x, y, z] = at; [x, y, 0.02 * z] };
+            add("a plate as thin as its tie is loose", "cover-not-shown", &plug(fills, is_second_order, true, 0.01, &thin));
             add("no tolerance", "bad-tie", &damaged(&|mesh| mesh.ties[0].tolerance = 0.0));
             add("too much tolerance", "tie-too-loose", &damaged(&|mesh| mesh.ties[0].tolerance = 0.5));
             add("a side without faces", "bad-tie", &damaged(&|mesh| mesh.ties[0].first.clear()));

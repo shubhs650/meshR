@@ -42,8 +42,9 @@ A link has one node that holds others. The holding node belongs to a shell, a be
 - The held nodes can't turn against the one that holds them: they aren't on one line, unless a shell's node holds them, since the shell's edge doesn't turn alone
   (`loose-link`).
 - **Shells and beams share no nodes with solids** (`hinge`). A solid's nodes don't turn, so the beam would swing there, and solvers don't say so.
-- Shells and beams touch no solid, but for elements that hold something, and those only in the first quarter of their length (`solid-pierced`). Everything thin is outside of
-  the solids (`inside-solid`).
+- Shells and beams touch no solid, but for elements at a joint, and those only in the first quarter of their length (`solid-pierced`). A node is at a joint if it holds something, or if
+  a node on the same free side of a shell element does: where a shell's elements are smaller than the solid's, some have nothing left to hold. Everything thin is outside of the solids
+  (`inside-solid`).
 - A node in no element is allowed only if it holds others.
 
 ## Parts

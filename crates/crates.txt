@@ -14,7 +14,7 @@ virtual_topo fault arena geom_api geom_shape geom_model
 prep section fault arena geom_api geom_shape geom_model virtual_topo
 idealise section fault arena geom_api geom_shape geom_model virtual_topo prep
 partition fault arena geom_api geom_shape geom_model virtual_topo prep
-assembly fault arena geom_api geom_shape geom_model virtual_topo prep
+assembly section fault arena geom_api geom_shape geom_model virtual_topo prep
 size_field arena geom_api
 mesh_core section exact fault
 skin arena exact fault geom_api mesh_core

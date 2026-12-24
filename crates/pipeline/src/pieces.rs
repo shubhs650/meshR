@@ -105,6 +105,9 @@ fn on_view(request: &Request, view: &View) -> Request {
 pub(crate) fn sized<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result<Sized<'a>, Fault> {
     let (families, has_wedges) = families(geometry, request)?;
     check_sections(geometry, request)?;
+    let mut request = request.clone();
+    request.wishes.places.extend(mesh_mixed::link_sizes(geometry, &request.links, &|entity| request.section_of(entity))?);
+    let request = &request;
     let kinds: Vec<usize> = families.iter().map(|family| *family as usize).collect();
     let mut groups = Vec::new();
     for (kind, bodies) in mesh_mixed::groups(geometry, &kinds, &request.ties) {
@@ -182,7 +185,7 @@ pub(crate) fn mesh(geometry: &dyn Geometry, request: &Request) -> Result<Made, F
     let mut clock = Clock::new();
     let sized = sized(geometry, request)?;
     clock.done("sizes");
-    let frame = frame(geometry, request.order)?;
+    let frame = frame(geometry, request)?;
     let mut whole = Mesh::new(frame.clone());
     let mut pieces: Vec<Piece> = Vec::new();
     for Group { family, view, sweeps } in &sized.groups {
@@ -243,7 +246,6 @@ fn one_piece(sized: &Sized, family: Family, view: &View, sweeps: &[Sweep], whole
 impl Made {
     /// Gives the whole mesh what belongs to no piece alone, and finds its nodes to be on the geometry.
     fn finish(&mut self, geometry: &dyn Geometry, request: &Request) -> Result<(), Fault> {
-        request.give_to(geometry, &mut self.mesh);
         self.curved = None;
         for piece in &self.pieces.0 {
             let Some(own) = &piece.curved else { continue };
@@ -254,7 +256,7 @@ impl Made {
         }
         let given: Vec<(u32, f64)> = self.curved.iter().flat_map(|outcome| &outcome.given).map(|given| (given.node, given.distance)).collect();
         self.furthest = fit::check(geometry, &self.mesh, closeness(geometry, &self.mesh), &given)?;
-        Ok(())
+        request.give_to(geometry, &mut self.mesh)
     }
 
     /// Makes the elements again, with the middle nodes of some sides closer to the straight ones. `asked` has each side as often as it

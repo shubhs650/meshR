@@ -1,8 +1,16 @@
-//! crates: mesh_core samples io meshcheck
+//! crates: arena assembly fault geom_api geom_model io mesh_core meshcheck model_samples pipeline prep samples
+//! build: release
 //! Writes meshes of several shapes, and parts that ties and links hold together: `write_joined FOLDER` writes FOLDER/NAME.inp for CalculiX, after
 //! the checker accepted both files. `tests/outside/solve_joined.py` adds supports and loads, and compares.
+use assembly::{Sections, ends, share, tolerance_of};
+use fault::Subject;
+use geom_api::{BodyKind, Geometry};
+use geom_model::Model;
 use io::Solver;
-use mesh_core::{Hold, Mesh, Profile, Section, Shape, Tie};
+use mesh_core::{Entity, Hold, Mesh, Profile, Section, Shape, Tie};
+use model_samples::{bar as rod, boxed, flat as sheet, line, together, wall};
+use pipeline::{Linked, Order, Request};
+use prep::Work;
 use samples::joined::{Continued, block, both, faces_where, loaded, near, stack};
 use samples::{Fill, Mixture, pipe};
 
@@ -45,6 +53,39 @@ fn bar(finer: usize, fills: [Fill; 2]) -> Mesh {
     Mixture { cells: [10, 2, 2].map(|n| n * finer), fill: &|[i, _, _]| Some((fills[i / (5 * finer)], 0)), is_second_order: false, place: &place }.draft().mesh(1.0 / SIZE)
 }
 
+/// A block from -1 to 0 in z with something on it that is 1.5 high, as solids that share nodes. Its feet have elements of the last size.
+fn whole(foot: &Model, thing: &Model, size: f64) -> Mesh {
+    let mut work = Work::new(together(&[foot.clone(), thing.clone()]), Vec::new());
+    let tolerance = tolerance_of(work.model());
+    share(&mut work, &[0, 1], tolerance).expect("they touch");
+    let model = work.model();
+    let mut request = Request { order: Order::Second, ..Request::new(0.25) };
+    let own = model.draft().bodies[1].shells.iter().flatten().map(|side| side.0).collect::<Vec<usize>>();
+    request.wishes.faces = own.into_iter().map(|face| (arena::Id::new(face), size)).collect();
+    pipeline::mesh(model, &request).expect("it can be meshed").mesh
+}
+
+/// The same with a sheet or a wire that is linked to the block, or to a sheet with a section
+fn linked(foot: &Model, floor: Option<Section>, thing: &Model, section: Section) -> Mesh {
+    let model = together(&[foot.clone(), thing.clone()]);
+    let all = model.topology();
+    let is_wire = all.bodies.items()[1].kind == BodyKind::Wire;
+    let is_own = |face: usize| model.draft().sides(face).iter().any(|side| side.0 == 1);
+    let of_face = |face: usize| if !is_own(face) { floor.clone() } else if is_wire { None } else { Some(section.clone()) };
+    let of_edge = |_: usize| is_wire.then(|| section.clone());
+    let found = ends(&model.draft(), &Sections { of_face: &of_face, of_edge: &of_edge }, tolerance_of(&model), None, &|_, _| true, &|_, _| true).expect("ends");
+    let links = found.iter().map(|end| {
+        let entity = match end.end { Subject::Edge(edge) => Entity::Edge(edge), Subject::Vertex(vertex) => Entity::Vertex(vertex), _ => panic!("this is no end") };
+        Linked { end: entity, faces: end.faces.iter().map(|&face| face as u32).collect(), away: end.away, is_flush: end.is_flush }
+    });
+    let mut request = Request { order: Order::Second, links: links.collect(), ..Request::new(0.25) };
+    if is_wire {
+        request.edges = all.bodies.items()[1].edges.iter().map(|&edge| (edge, section.clone(), 0)).collect();
+    }
+    request.faces = all.faces.ids().filter_map(|face| Some((face, of_face(face.index())?, 0))).collect();
+    pipeline::mesh(&model, &request).expect("it can be meshed").mesh
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let [_, folder] = &args[..] else { panic!("usage: write_joined FOLDER") };
@@ -85,4 +126,26 @@ fn main() {
         write(format!("pipe_beam_{}", name), &continued(None, Some((Shape::Line3, pipe([0.0, 1.0, 0.0])))));
     }
     write("node_rigid".to_string(), &loaded(Hold::Rigid));
+
+    // Things on a block, once linked and once as solids to compare with
+    let block = boxed("block", &[[[-1.0, -1.0, -1.0], [1.0, 1.0, 0.0]]]);
+    let post = line("post", &[[0.0; 3], [0.0, 0.0, 1.5]]);
+    let beam = |profile: Profile| Section::Beam { profile, direction: [1.0, 0.0, 0.0], offset: [0.0; 2] };
+    write("made_round_linked".to_string(), &linked(&block, None, &post, beam(Profile::Circle { radius: 0.15 })));
+    write("made_round_whole".to_string(), &whole(&block, &rod("post", [0.0; 3], 0.15, 1.5), 0.08));
+    write("made_square_linked".to_string(), &linked(&block, None, &post, beam(Profile::Rectangle { width: 0.3, height: 0.2 })));
+    write("made_square_whole".to_string(), &whole(&block, &boxed("post", &[[[-0.15, -0.1, 0.0], [0.15, 0.1, 1.5]]]), 0.07));
+    let plate = sheet("plate", &[[0.0, -0.5, 0.0], [0.0, 0.5, 0.0], [0.0, 0.5, 1.5], [0.0, -0.5, 1.5]]);
+    write("made_plate_linked".to_string(), &linked(&block, None, &plate, wall(0.1)));
+    write("made_plate_whole".to_string(), &whole(&block, &boxed("plate", &[[[-0.05, -0.5, 0.0], [0.05, 0.5, 1.5]]]), 0.07));
+
+    // The same on a floor that bends
+    let floor = sheet("floor", &[[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]]);
+    let slab = boxed("floor", &[[[-1.0, -1.0, -0.05], [1.0, 1.0, 0.05]]]);
+    let post = line("post", &[[0.0, 0.0, 0.05], [0.0, 0.0, 1.5]]);
+    write("made_floor_round_linked".to_string(), &linked(&floor, Some(wall(0.1)), &post, beam(Profile::Circle { radius: 0.15 })));
+    write("made_floor_round_whole".to_string(), &whole(&slab, &rod("post", [0.0, 0.0, 0.05], 0.15, 1.45), 0.08));
+    let plate = sheet("plate", &[[0.0, -0.5, 0.05], [0.0, 0.5, 0.05], [0.0, 0.5, 1.5], [0.0, -0.5, 1.5]]);
+    write("made_floor_plate_linked".to_string(), &linked(&floor, Some(wall(0.1)), &plate, wall(0.1)));
+    write("made_floor_plate_whole".to_string(), &whole(&slab, &boxed("plate", &[[[-0.05, -0.5, 0.05], [0.05, 0.5, 1.5]]]), 0.07));
 }

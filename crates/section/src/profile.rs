@@ -62,6 +62,33 @@ impl Profile {
         }
     }
 
+    /// The smallest and the largest coordinates along the axes 1 and 2 from the middle of the area
+    pub fn bounds(&self) -> [[f64; 2]; 2] {
+        let around = |x: f64, y: f64| [[-x, -y], [x, y]];
+        match self {
+            Profile::Circle { radius } | Profile::Pipe { radius, .. } => around(*radius, *radius),
+            Profile::Rectangle { width, height } | Profile::Box { width, height, .. } => around(width / 2.0, height / 2.0),
+            Profile::I { height, widths, .. } => {
+                let ([_, middle], half) = (self.middle(), widths[0].max(widths[1]) / 2.0);
+                [[-half, -middle], [half, height - middle]]
+            }
+            Profile::Path { points, walls } => {
+                let mut bounds = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
+                for (ends, wall) in points.windows(2).zip(walls) {
+                    for k in 0..2 {
+                        bounds[0][k] = bounds[0][k].min(ends[0][k].min(ends[1][k]) - wall / 2.0);
+                        bounds[1][k] = bounds[1][k].max(ends[0][k].max(ends[1][k]) + wall / 2.0);
+                    }
+                }
+                bounds
+            }
+        }
+    }
+
+    pub fn is_round(&self) -> bool {
+        matches!(self, Profile::Circle { .. } | Profile::Pipe { .. })
+    }
+
     /// The middle of the area, from the lowest point of an I's web or from the origin of the points of a path. It is [0, 0] for all others,
     /// and should be for a path.
     pub fn middle(&self) -> [f64; 2] {

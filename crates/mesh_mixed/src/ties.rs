@@ -78,10 +78,10 @@ fn side_of(mesh: &Mesh, faces: &[u32]) -> Side {
     side
 }
 
-/// Lets the side with more nodes follow the other one, and finds how far apart the two are. If nodes of that side follow others already, it is the other way
+/// Lets the side with more nodes follow the other one, and finds how far apart the two are. If nodes of that side follow something already, as those in `held` do, it is the other way
 /// around.
-pub fn tie(mesh: &mut Mesh, wanted: &[Tied]) {
-    let mut held: BTreeSet<u32> = BTreeSet::new();
+pub fn tie(mesh: &mut Mesh, wanted: &[Tied], held: &BTreeSet<u32>) {
+    let mut held = held.clone();
     for tied in wanted {
         let sides = tied.sides.each_ref().map(|faces| side_of(mesh, faces));
         let is_free = [0, 1].map(|k: usize| sides[k].nodes.is_disjoint(&held));

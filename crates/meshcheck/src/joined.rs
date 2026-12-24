@@ -11,7 +11,7 @@ use crate::bricks;
 use crate::crossing::{Triangle, meet};
 use crate::curved::EDGES;
 use crate::faces::{self, find};
-use crate::file::{File, Link, NONE};
+use crate::file::{File, Link, NONE, Section};
 use crate::refusal::Refusals;
 use crate::thin::pierces;
 use crate::tree::{Bounds, Tree};
@@ -130,6 +130,19 @@ fn span(all: &[[f64; 3]]) -> usize {
     if all.iter().any(|&at| off(at) > 1e-3 * long) { 2 } else { 1 }
 }
 
+/// The sides that only one shell or 2D element has, with its region: both corners, and the node between them or the first one again. None if the file has no links.
+fn free_sides(file: &File) -> Vec<(u32, [u32; 3])> {
+    let mut sides: BTreeMap<[u32; 2], (usize, u32, [u32; 3])> = BTreeMap::new();
+    for flat in file.flats.iter().filter(|_| !file.links.is_empty()) {
+        let corners = flat.corners();
+        for (k, &a) in corners.iter().enumerate() {
+            let b = corners[(k + 1) % corners.len()];
+            sides.entry([a.min(b), a.max(b)]).or_insert((0, flat.region, [a, b, flat.middles().get(k).copied().unwrap_or(a)])).0 += 1;
+        }
+    }
+    sides.into_values().filter(|side| side.0 == 1).map(|side| (side.1, side.2)).collect()
+}
+
 /// Links, springs and masses are on nodes that can take them, and each node is held once at most.
 pub(crate) fn check(file: &File, held: &Held, widest: f64) -> Result<Joined, Refusals> {
     let mut found = Refusals::new();
@@ -177,6 +190,32 @@ pub(crate) fn check(file: &File, held: &Held, widest: f64) -> Result<Joined, Ref
         if spanned < needed && !(takes_turns && !nodes.is_empty()) {
             let what = ["at one place", "on one line"][spanned];
             found.add("loose-link", place, || format!("the {} nodes of link {} are {}, so what it holds can turn", nodes.len(), number, what));
+        }
+    }
+    // A side of a shell turns around itself if all that its nodes hold, and those of the next sides, is on one line along it. Then a wall would stand on a hinge.
+    let sides = free_sides(file);
+    let mut at: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    sides.iter().enumerate().for_each(|(number, side)| side.1.iter().for_each(|&node| at.entry(node).or_default().push(number)));
+    for (region, nodes) in &sides {
+        let Section::Shell { thickness, .. } = file.sections[file.regions[*region as usize].section as usize] else { continue };
+        if !nodes.iter().any(|node| holding.contains_key(node)) {
+            continue;
+        }
+        let around = nodes.iter().flat_map(|node| &at[node]).flat_map(|&side| &sides[side].1);
+        let links: Vec<usize> = around.filter_map(|node| holding.get(node).copied()).collect::<BTreeSet<usize>>().into_iter().collect();
+        let own: Vec<u32> = links.iter().flat_map(|&link| held.links[link].iter().copied()).collect();
+        if own.iter().any(|&node| is_shell[node as usize]) || !links.iter().all(|&link| file.links[link].is_rigid) {
+            continue;
+        }
+        let [a, b] = [file.place(nodes[0]), file.place(nodes[1])];
+        let (first, way) = (file.place(own[0]), less(b, a));
+        let long = size(way);
+        let off = |at: [f64; 3]| {
+            let to = less(at, first);
+            size([way[1] * to[2] - way[2] * to[1], way[2] * to[0] - way[0] * to[2], way[0] * to[1] - way[1] * to[0]]) / long
+        };
+        if own.iter().all(|&node| off(file.place(node)) < thickness / 4.0) {
+            found.add("loose-link", Some(a), || format!("what the nodes {:?} of a shell's side hold is on one line along it, so the wall can turn there", nodes));
         }
     }
     for (number, spring) in file.springs.iter().enumerate() {
@@ -240,26 +279,31 @@ pub(crate) fn parts(file: &File, held: &Held) -> Result<usize, Refusals> {
     Ok(count)
 }
 
-/// Where the thin elements at links are once they start a quarter of their length away from the node that holds something. Nothing else moves.
+/// Where the thin elements at links are once they start a quarter of their length away from the joint. Nothing else moves. Nodes are at a joint if they hold something, or
+/// if they are on a free side of a shell element with another node that does: along an edge, the nodes between them have nothing left to hold if the solid's are further apart.
 pub(crate) struct Drawn {
-    is_holding: Vec<bool>,
+    is_joined: Vec<bool>,
 }
 
 impl Drawn {
     pub fn of(file: &File) -> Drawn {
         let mut is_holding = vec![false; file.nodes.len()];
         file.links.iter().for_each(|link| is_holding[link.node as usize] = true);
-        Drawn { is_holding }
+        let mut is_joined = is_holding.clone();
+        for (_, nodes) in free_sides(file).into_iter().filter(|side| side.1.iter().any(|&node| is_holding[node as usize])) {
+            nodes.iter().for_each(|&node| is_joined[node as usize] = true);
+        }
+        Drawn { is_joined }
     }
 
-    pub fn is_holding(&self, node: u32) -> bool {
-        self.is_holding[node as usize]
+    pub fn is_joined(&self, node: u32) -> bool {
+        self.is_joined[node as usize]
     }
 
     /// The places of nodes of an element whose corners are `corners`, and names for them, which are new ones for those that moved
     pub fn places<const K: usize>(&self, file: &File, corners: &[u32], nodes: [u32; K], who: u32) -> ([u32; K], [Point; K]) {
         let at = |node: u32| file.nodes[node as usize];
-        let stay: Vec<u32> = corners.iter().copied().filter(|&node| !self.is_holding(node)).collect();
+        let stay: Vec<u32> = corners.iter().copied().filter(|&node| !self.is_joined(node)).collect();
         let to = if stay.is_empty() { corners } else { &stay[..] };
         let sum = to.iter().fold([0i64; 3], |sum, &node| [sum[0] + at(node).x(), sum[1] + at(node).y(), sum[2] + at(node).z()]);
         let count = to.len() as i64;
@@ -271,7 +315,7 @@ impl Drawn {
         let names = [0; K].map(|_: u32| 0);
         let mut made = (names, nodes.map(at));
         for k in 0..K {
-            let is_moved = self.is_holding(nodes[k]);
+            let is_moved = self.is_joined(nodes[k]);
             made.0[k] = if is_moved { NONE - (8 * who + k as u32) } else { nodes[k] };
             if is_moved {
                 made.1[k] = moved(nodes[k]);
@@ -328,7 +372,7 @@ pub(crate) fn check_between(file: &File) -> Result<(), Refusals> {
     let tree = Tree::new(&walls.iter().map(|wall| Bounds::of(&wall.points)).collect::<Vec<_>>());
     // An element, its corners, and a triangle or a line of it
     let mut look = |number: u32, corners: &[u32], nodes: &[u32]| {
-        let has_link = corners.iter().any(|&node| drawn.is_holding(node));
+        let has_link = corners.iter().any(|&node| drawn.is_joined(node));
         let mut near = Vec::new();
         tree.touching(&Bounds::of(&nodes.iter().map(|&node| file.nodes[node as usize]).collect::<Vec<_>>()), |wall| near.push(wall as usize));
         for wall in near.into_iter().map(|wall| &walls[wall]) {
@@ -365,7 +409,7 @@ pub(crate) fn check_between(file: &File) -> Result<(), Refusals> {
     let around = Around::new(around);
     let mut leader: Vec<u32> = (0..file.nodes.len() as u32).collect();
     let elements: Vec<(u32, &[u32])> = file.flats.iter().map(|flat| (flat.number, flat.corners())).chain(file.lines.iter().map(|line| (line.number, &line.ends[..]))).collect();
-    let free = |corners: &[u32]| corners.iter().copied().filter(|&node| !drawn.is_holding(node)).collect::<Vec<u32>>();
+    let free = |corners: &[u32]| corners.iter().copied().filter(|&node| !drawn.is_joined(node)).collect::<Vec<u32>>();
     for (_, corners) in &elements {
         for pair in free(corners).windows(2) {
             let (one, other) = (find(&mut leader, pair[0]), find(&mut leader, pair[1]));

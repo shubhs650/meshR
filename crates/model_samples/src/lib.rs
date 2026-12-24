@@ -3,6 +3,7 @@
 mod changed;
 mod frames;
 mod sheets;
+mod standing;
 mod sweeps;
 mod thin;
 mod touching;
@@ -11,6 +12,7 @@ mod vessels;
 pub use changed::changed;
 pub use frames::{Bar, Expected, FrameSample, Shape, frames, hollow, i_beam, other_solids, pipe, rectangle, round, strip};
 pub use sheets::{SheetSample, sheets};
+pub use standing::{Standing, can, flat, line, moved, standing, tube_beam, wall};
 pub use sweeps::{Bend, SweepSample, head, head_solid, no_sweeps, sweeps};
 pub use thin::{ThinSample, thick_solids, thin_solids};
 pub use touching::{Touching, alone, bar, boxed, halved_bar, hollowed, holed, together, touching, whole_ball};

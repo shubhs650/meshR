@@ -207,10 +207,37 @@ def node_above(folder, name):
     return 0, f"{name}: block and spring hold {force[2] + spring:.4f} of 125"
 
 
+def made(folder, name):
+    """A post or plate on a block or on a floor that is held around, linked by the engine, against the same as solids that share nodes: how a section two thirds of the way up moves"""
+    if name.endswith("_whole"):
+        return 0, f"{name}: solved with its linked one"
+    found, top, at = {}, 1.5, 1.0
+    is_held = (lambda place: max(abs(place[0]), abs(place[1])) == 1) if "floor" in name else (lambda place: place[2] == -1)
+    for kind in ("linked", "whole"):
+        own = name.replace("linked", kind)
+        nodes, _ = read(folder, own)
+        # A shell's nodes turn too.
+        ways = range(1, 7) if "floor" in own and kind == "linked" else range(1, 4)
+        supports = [(node, k, 0.0) for node, place in nodes.items() if is_held(place) for k in ways]
+        tip = [node for node, place in nodes.items() if abs(place[2] - top) < 1e-9]
+        near = [node for node, place in nodes.items() if abs(place[2] - at) < 0.15]
+        for direction in (1, 2, 3) if "plate" not in name else (1,):
+            load = "*CLOAD\n" + "".join(f"{node}, {direction}, {1 / len(tip):.8g}\n" for node in tip)
+            moved, _, force = solve(folder, own, f"load_{direction}", supports, load)
+            assert abs(force[direction - 1] + 1) < 1e-4, f"{own}: the block holds {force}"
+            # A line through all nodes near that height
+            heights, values = [nodes[node][2] - at for node in near], [moved[node][direction - 1] for node in near]
+            sums = len(near), sum(heights), sum(z * z for z in heights), sum(values), sum(z * u for z, u in zip(heights, values))
+            found[kind, direction] = (sums[3] * sums[2] - sums[1] * sums[4]) / (sums[0] * sums[2] - sums[1] ** 2)
+    parts = [found["linked", direction] / of for (kind, direction), of in found.items() if kind == "whole"]
+    assert all(abs(part - 1) < 0.05 for part in parts), f"{name}: moves by {parts} of what the solids do"
+    return 0, f"{name}: moves by {', '.join(f'{part:.4f}' for part in parts)} of what the solids do"
+
+
 def main():
     folder = sys.argv[1]
     names = sorted(name[:-4] for name in os.listdir(folder) if name.endswith(".inp") and not name.endswith("_job.inp"))
-    kinds = [("patch_", patch), ("bar_", bar), ("stack_", stacked), ("pipe_beam", joined), ("pipe_", pressed), ("beam_", joined), ("shell_", joined), ("node_", node_above)]
+    kinds = [("patch_", patch), ("bar_", bar), ("stack_", stacked), ("pipe_beam", joined), ("pipe_", pressed), ("beam_", joined), ("shell_", joined), ("node_", node_above), ("made_", made)]
     work = [(next(run for start, run in kinds if name.startswith(start)), name) for name in names]
     failed, off = 0, {}
     with ThreadPoolExecutor(os.cpu_count()) as pool:

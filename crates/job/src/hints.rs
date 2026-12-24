@@ -6,7 +6,7 @@ use idealise::Limits;
 use pipeline::{Cells, Filling, Makeup, Order, Plan, plan};
 use section::Section;
 
-use crate::{Job, Prepared, Step, prepare, request, solids};
+use crate::{Job, Prepared, Step, prepare, ready, request, solids};
 
 /// A wall thinner than this part of the model's diagonal makes one think of shells or beams.
 const THIN: f64 = 0.05;
@@ -60,7 +60,7 @@ pub fn offers(job: &Job, geometry: &[u8]) -> Vec<String> {
     }
     let planned = |job: &Job| {
         let prepared = prepare(job, geometry).ok()?;
-        let plan = plan(prepared.model(), &request(job, &prepared).ok()?).ok()?;
+        let plan = plan(prepared.model(), &ready(job, &prepared).ok()?).ok()?;
         Some((prepared.model().topology().bodies.len(), plan.estimate))
     };
     let mut offers = Vec::new();

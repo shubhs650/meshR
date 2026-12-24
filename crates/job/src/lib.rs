@@ -3,13 +3,15 @@
 //! Nothing here opens a file. `programs/meshr.rs` does that, and passes on the text.
 
 mod hints;
+mod joints;
 mod list;
 mod parse;
 mod select;
 
 pub use hints::{hints, offers};
+pub use joints::joints;
 pub use list::{describe, sections, summary, words};
-pub use parse::{BAD_JOB, Cutter, Job, Kinds, Length, Step, read};
+pub use parse::{BAD_JOB, Cutter, Job, Joint, Kinds, Length, Role, Step, read};
 pub use select::{Kind, NOTHING_SELECTED, NOT_CLEAR, Rule, Selection, place_of, select};
 
 use arena::Id;
@@ -247,6 +249,15 @@ pub fn request(job: &Job, prepared: &Prepared) -> Result<Request, Fault> {
     let numbers = |side: &Vec<usize>| side.iter().map(|&face| face as u32).collect::<Vec<u32>>();
     request.ties = prepared.work.ties().iter().map(|tie| Tied { sides: tie.sides.each_ref().map(numbers), tolerance: tie.tolerance }).collect();
     give_sections(job, prepared, &mut request)?;
+    joints::give_joints(job, prepared, &mut request)?;
+    Ok(request)
+}
+
+/// The same, once nothing touches of which one doesn't know whether it is joined
+pub fn ready(job: &Job, prepared: &Prepared) -> Result<Request, Fault> {
+    assembly::check_joined(&prepared.work)?;
+    let request = request(job, prepared)?;
+    joints::check_ends(prepared, &request)?;
     Ok(request)
 }
 
@@ -336,15 +347,9 @@ fn set<T: PartialEq>(sizes: &mut Vec<(T, f64)>, entity: T, size: f64) {
     }
 }
 
-/// Refuses a model in which solids touch and nothing says whether they are joined.
-pub fn check_joined(prepared: &Prepared) -> Result<(), Fault> {
-    assembly::check_joined(&prepared.work)
-}
-
 /// Meshes the prepared model. Only what the checker accepts comes back.
 pub fn mesh(job: &Job, prepared: &Prepared) -> Result<Checked, Trouble> {
-    check_joined(prepared).map_err(Trouble::Fault)?;
-    let request = request(job, prepared).map_err(Trouble::Fault)?;
+    let request = ready(job, prepared).map_err(Trouble::Fault)?;
     mesh_checked(prepared.model(), &request).map_err(|trouble| explained(prepared.model(), trouble))
 }
 

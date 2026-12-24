@@ -401,7 +401,7 @@ fn check_crossing(file: &File) -> Result<(), Refusals> {
         file.flats.iter().for_each(|flat| { corners.insert(flat.number, flat.corners().to_vec()); });
         file.lines.iter().for_each(|line| { corners.insert(line.number, line.ends.to_vec()); });
     }
-    let holds = |owner: u32| corners.get(&owner).is_some_and(|corners| corners.iter().any(|&node| drawn.is_holding(node)));
+    let holds = |owner: u32| corners.get(&owner).is_some_and(|corners| corners.iter().any(|&node| drawn.is_joined(node)));
     let mut triangles: Vec<(u32, Triangle)> = Vec::new();
     for flat in &file.flats {
         for nodes in bend::pieces(flat) {

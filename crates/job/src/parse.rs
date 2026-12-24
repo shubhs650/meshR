@@ -3,6 +3,7 @@
 use fault::{Fault, NOT_SUPPORTED, Reason, Subject};
 use geom_api::vector::{Vector, length};
 use io::Solver;
+use mesh_core::Hold;
 use pipeline::{Cells, Filling, Order};
 use section::{Profile, Section};
 
@@ -56,6 +57,25 @@ pub enum Cutter {
     Cylinder { point: Vector, axis: Vector, radius: f64 },
 }
 
+/// Ends of shells and beams that hold what they rest on
+#[derive(Clone, Debug, PartialEq)]
+pub struct Joint {
+    /// How far from it they may be
+    pub within: Option<f64>,
+    /// Bodies, edges or vertices, and bodies or faces that they rest on. Without them it means all ends.
+    pub sides: Option<[Selection; 2]>,
+}
+
+/// What a point with a name does
+#[derive(Clone, Debug, PartialEq)]
+pub enum Role {
+    /// It holds faces.
+    Couple(Hold, Selection),
+    Mass(f64),
+    /// To another point, or to the ground
+    Spring([f64; 3], Option<String>),
+}
+
 /// A file to write
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kinds {
@@ -87,6 +107,11 @@ pub struct Job {
     pub material: Option<String>,
     /// Materials of bodies, faces and edges, each with its line
     pub materials: Vec<(u32, String, Selection)>,
+    /// Each with its line, as all that follow
+    pub joints: Vec<(u32, Joint)>,
+    pub points: Vec<(u32, String, Vector)>,
+    /// What each of them does, by its name
+    pub roles: Vec<(u32, String, Role)>,
     pub order: Order,
     pub cells: Cells,
     pub filling: Filling,
@@ -246,6 +271,22 @@ impl Line<'_> {
         Ok(Selection { kind, rule })
     }
 
+    /// The rest of the line, with `to` in it
+    fn two_sides(&mut self, statement: &str) -> Result<[Selection; 2], Fault> {
+        let first = self.one_of_several()?;
+        if !self.has("to") {
+            return Err(self.wrong(format!("between the two sides of a `{}` there has to be `to`", statement)));
+        }
+        Ok([first, self.selection()?])
+    }
+
+    /// A name that all solvers take
+    fn name(&mut self) -> Result<String, Fault> {
+        let name = String::from(self.word("a name")?);
+        io::check_name(&name).map_err(|fault| Fault { subject: Subject::Line(self.number), ..fault })?;
+        Ok(name)
+    }
+
     /// Whether the next word is this one, which is then taken
     fn has(&mut self, word: &str) -> bool {
         let is_next = self.words.get(self.at).is_some_and(|next| next == word);
@@ -374,7 +415,7 @@ impl Line<'_> {
 pub fn read(text: &str) -> Result<Job, Fault> {
     let mut job = Job {
         geometry: String::new(), unit: None, steps: Vec::new(), size: None, smallest: None, growth: None, turn: None, through: None, across: None,
-        sizes: Vec::new(), sections: Vec::new(), material: None, materials: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads, filling: Filling::Tets, fillings: Vec::new(),
+        sizes: Vec::new(), sections: Vec::new(), material: None, materials: Vec::new(), joints: Vec::new(), points: Vec::new(), roles: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads, filling: Filling::Tets, fillings: Vec::new(),
         shaped: [true; 3], limit: LIMIT, outputs: Vec::new(),
     };
     // Settings that may come once, with their lines
@@ -466,8 +507,7 @@ pub fn read(text: &str) -> Result<Job, Fault> {
                 job.sections.push((number, section, selection));
             }
             "material" => {
-                let name = String::from(line.word("a name")?);
-                io::check_name(&name).map_err(|fault| Fault { subject: Subject::Line(number), ..fault })?;
+                let name = line.name()?;
                 if is_setting {
                     job.material = Some(name);
                 } else {
@@ -520,15 +560,60 @@ pub fn read(text: &str) -> Result<Job, Fault> {
             "share" => step = Some(Step::Share { within: line.within()?, selection: line.bodies("share")? }),
             "tie" => {
                 let within = line.within()?;
-                let first = line.one_of_several()?;
-                if !line.has("to") {
-                    return Err(line.wrong(String::from("between the two sides of a tie there has to be `to`")));
-                }
-                let sides = [first, line.selection()?];
+                let sides = line.two_sides("tie")?;
                 if sides.iter().any(|side| !matches!(side.kind, Kind::Body | Kind::Face)) {
                     return Err(line.wrong(String::from("`tie` needs bodies or faces on both sides")));
                 }
                 step = Some(Step::Tie { within, sides });
+            }
+            "link" => {
+                let within = line.within()?;
+                let sides = if line.at < line.words.len() {
+                    let sides = line.two_sides("link")?;
+                    if !matches!(sides[1].kind, Kind::Body | Kind::Face) || sides[0].kind == Kind::Face {
+                        return Err(line.wrong(String::from("`link` needs bodies, edges or vertices, and after `to` bodies or faces")));
+                    }
+                    Some(sides)
+                } else {
+                    None
+                };
+                job.joints.push((number, Joint { within, sides }));
+            }
+            "point" => {
+                let name = line.name()?;
+                job.points.push((number, name, line.vector("a place")?));
+            }
+            "couple" => {
+                let hold = match line.word("`rigid` or `distributing`")? {
+                    "rigid" => Hold::Rigid,
+                    "distributing" => Hold::Distributing,
+                    other => {
+                        let detail = format!("`{}` is where `rigid` or `distributing` should be", other);
+                        return Err(line.wrong(detail));
+                    }
+                };
+                let name = line.name()?;
+                if !line.has("to") {
+                    return Err(line.wrong(String::from("between the point and what it holds there has to be `to`")));
+                }
+                let selection = line.selection()?;
+                if selection.kind != Kind::Face {
+                    return Err(line.wrong(String::from("a point can hold faces and nothing else")));
+                }
+                job.roles.push((number, name, Role::Couple(hold, selection)));
+            }
+            "mass" => {
+                let mass = line.positive("a mass")?;
+                job.roles.push((number, line.name()?, Role::Mass(mass)));
+            }
+            "spring" => {
+                let stiffness = line.vector("a stiffness")?;
+                if stiffness.iter().any(|&one| one < 0.0) || stiffness == [0.0; 3] {
+                    return Err(line.wrong(String::from("a stiffness is below 0, or all are 0")));
+                }
+                let name = line.name()?;
+                let other = if line.has("to") { Some(line.name()?) } else { None };
+                job.roles.push((number, name, Role::Spring(stiffness, other)));
             }
             "limit" => {
                 let limit = line.number("a number of elements")?;
@@ -560,8 +645,7 @@ pub fn read(text: &str) -> Result<Job, Fault> {
                 job.outputs.push((path, kind));
             }
             "group" => {
-                let name = String::from(line.word("a name")?);
-                io::check_name(&name).map_err(|fault| Fault { subject: Subject::Line(number), ..fault })?;
+                let name = line.name()?;
                 step = Some(Step::Group { name, selection: line.selection()? });
             }
             "sew" => step = Some(Step::Sew(line.positive("a tolerance")?)),
@@ -599,7 +683,13 @@ pub fn read(text: &str) -> Result<Job, Fault> {
         return missing("there is no line with `geometry`");
     }
     // A solver takes two names that differ in capitals only for one.
-    let names: Vec<&String> = job.steps.iter().filter_map(|(_, step)| if let Step::Group { name, .. } = step { Some(name) } else { None }).collect();
+    let mut names: Vec<&String> = job.steps.iter().filter_map(|(_, step)| if let Step::Group { name, .. } = step { Some(name) } else { None }).collect();
+    for (line, name, _) in &job.points {
+        if names.iter().any(|other| other.eq_ignore_ascii_case(name)) {
+            return Err(Fault::new(io::BAD_NAME, Subject::Line(*line), format!("another point or group has the name `{}`", name)));
+        }
+        names.push(name);
+    }
     for (k, name) in names.iter().enumerate() {
         if let Some(other) = names[..k].iter().find(|other| **other != *name && other.eq_ignore_ascii_case(name)) {
             let detail = format!("the groups `{}` and `{}` have the same name for a solver", other, name);

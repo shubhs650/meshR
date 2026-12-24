@@ -39,6 +39,8 @@ pub struct Wishes {
     pub faces: Vec<(Id<Face>, f64)>,
     pub edges: Vec<(Id<Edge>, f64)>,
     pub vertices: Vec<(Id<Vertex>, f64)>,
+    /// Places with sizes of their own, from which the size grows
+    pub places: Vec<(Vector, f64)>,
     /// What gets layers whose number is known anyway: faces between two ends of a sweep, and edges that lead from one end to the other. How
     /// narrow or short they are doesn't matter.
     pub layered: (Vec<Id<Face>>, Vec<Id<Edge>>),
@@ -50,7 +52,7 @@ impl Wishes {
     pub fn new(size: f64) -> Wishes {
         Wishes {
             size, smallest: 0.0, growth: 0.3, turn: 30.0, through: 1.0, across: 1.0,
-            faces: Vec::new(), edges: Vec::new(), vertices: Vec::new(), layered: (Vec::new(), Vec::new()), swept: Vec::new(),
+            faces: Vec::new(), edges: Vec::new(), vertices: Vec::new(), places: Vec::new(), layered: (Vec::new(), Vec::new()), swept: Vec::new(),
         }
     }
 
@@ -65,7 +67,7 @@ impl Wishes {
             ("through", self.through, self.through >= 0.0 && self.through.is_finite()),
             ("across", self.across, self.across >= 0.0 && self.across.is_finite()),
         ];
-        let own = own.chain(self.vertices.iter().map(|own| own.1)).map(|size| ("the size of an entity", size, is_size(size)));
+        let own = own.chain(self.vertices.iter().map(|own| own.1)).chain(self.places.iter().map(|own| own.1)).map(|size| ("the size of an entity", size, is_size(size)));
         match bad.into_iter().chain(own).find(|(_, _, is_good)| !is_good) {
             Some((name, value, _)) => Err(Fault::new(BAD_WISH, Subject::Request, format!("{} is {}", name, value))),
             None => Ok(()),
@@ -246,7 +248,7 @@ pub fn survey<'a>(geometry: &'a dyn Geometry, wishes: &Wishes) -> Result<Survey<
     mesh_surface::mesh_faces(geometry, &rough, &mut skin)?;
 
     let vertices = wishes.vertices.iter().map(|&(vertex, size)| (topology.vertices[vertex].point, size));
-    let mut sources: Vec<Source> = vertices.map(|(point, size)| Source { point, radius: 0.0, size }).collect();
+    let mut sources: Vec<Source> = vertices.chain(wishes.places.iter().copied()).map(|(point, size)| Source { point, radius: 0.0, size }).collect();
     sources.extend(gaps.iter().filter(|gap| rules.edges[gap.edge.index()].is_none() && !gap.is_layered).map(|gap| gap.source));
     for segment in &skin.segments {
         let [a, b] = segment.nodes.map(|node| skin.position(node));

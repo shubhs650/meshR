@@ -1,6 +1,7 @@
 //! Finds solids that touch, and lets them share faces or ties them. `docs/algorithms/touching.md` has the method.
 
 mod contact;
+mod ends;
 mod meet;
 mod overlay;
 mod steps;
@@ -8,6 +9,7 @@ mod steps;
 use fault::Reason;
 
 pub use contact::{Contact, contacts};
+pub use ends::{End, Sections, ends};
 pub use steps::{Side, check_joined, share, tie, tolerance_of};
 
 /// None of the solids touch in a face.

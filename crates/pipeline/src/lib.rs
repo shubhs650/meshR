@@ -20,7 +20,7 @@ use mesh_tet::{Options, TOO_MANY};
 use survey::{Survey, Thinnest, Wishes};
 
 pub use bricks::{Way, strain, ways};
-pub use mesh_mixed::Tied;
+pub use mesh_mixed::{LINK_TOO_COARSE, Linked, Point, Sprung, Tied};
 pub use pieces::Pieces;
 pub use sheets::{BEHIND_AXIS, NO_SECTION, OFF_PLANE, WRONG_SECTION};
 pub use solids::FACE_NOT_KEPT;
@@ -65,6 +65,11 @@ pub struct Request {
     pub groups: Vec<Group>,
     /// Faces of solids that are held together without being one
     pub ties: Vec<Tied>,
+    /// Edges of sheets and ends of wires that hold what they stand on
+    pub links: Vec<Linked>,
+    /// Nodes in no element, by their names
+    pub points: Vec<Point>,
+    pub springs: Vec<Sprung>,
     /// The most elements that the mesh may have
     pub limit: usize,
     /// How far the middle node of a side may leave the true surface where a curved element would fold, as a part of the side's length
@@ -91,7 +96,7 @@ impl Request {
 
     pub fn with(wishes: Wishes) -> Request {
         Request {
-            wishes, order: Order::First, cells: Cells::MostlyQuads, filling: Filling::Tets, fillings: Vec::new(), groups: Vec::new(), ties: Vec::new(), limit: Options::default().limit, give: GIVE,
+            wishes, order: Order::First, cells: Cells::MostlyQuads, filling: Filling::Tets, fillings: Vec::new(), groups: Vec::new(), ties: Vec::new(), links: Vec::new(), points: Vec::new(), springs: Vec::new(), limit: Options::default().limit, give: GIVE,
             materials: vec![String::from(MATERIAL)], bodies: Vec::new(), faces: Vec::new(), edges: Vec::new(),
         }
     }
@@ -101,15 +106,34 @@ impl Request {
         self.fillings.iter().rev().find(|own| own.0 == body).map_or(self.filling, |own| own.1)
     }
 
-    /// Passes groups, ties and the materials of solids on to a mesh, and how many parts there have to be.
-    fn give_to(&self, geometry: &dyn Geometry, mesh: &mut Mesh) {
+    /// What a face of a sheet or an edge of a wire stands for
+    fn section_of(&self, entity: Entity) -> Option<Section> {
+        match entity {
+            Entity::Face(face) => self.faces.iter().find(|own| own.0.number() == face).map(|own| own.1.clone()),
+            Entity::Edge(edge) => self.edges.iter().find(|own| own.0.number() == edge).map(|own| own.1.clone()),
+            _ => None,
+        }
+    }
+
+    /// Passes groups, ties, links, points and the materials of solids on to a mesh, and how many parts there have to be.
+    fn give_to(&self, geometry: &dyn Geometry, mesh: &mut Mesh) -> Result<(), Fault> {
         mesh.groups = self.groups.clone();
         for &(body, material) in &self.bodies {
             mesh.regions.iter_mut().filter(|region| region.entity == Entity::Body(body.number())).for_each(|region| region.material = material);
         }
-        mesh_mixed::tie(mesh, &self.ties);
-        let joined: Vec<[Entity; 2]> = self.ties.iter().map(|tie| tie.sides.each_ref().map(|side| Entity::Face(side[0]))).collect();
+        let mut held = mesh_mixed::link(mesh, geometry, &self.links, &|entity| self.section_of(entity))?;
+        held.extend(mesh_mixed::points(mesh, geometry, &self.points, &self.springs)?);
+        mesh_mixed::tie(mesh, &self.ties, &held);
+
+        let mut joined: Vec<[Entity; 2]> = self.ties.iter().map(|tie| tie.sides.each_ref().map(|side| Entity::Face(side[0]))).collect();
+        joined.extend(self.links.iter().flat_map(|link| link.faces.iter().map(|&face| [link.end, Entity::Face(face)])));
+        let faces_of = |point: usize| self.points[point].holds.iter().flat_map(|holds| &holds.1).map(|&face| Entity::Face(face)).collect::<Vec<Entity>>();
+        joined.extend((0..self.points.len()).map(faces_of).flat_map(|faces| faces.windows(2).map(|pair| [pair[0], pair[1]]).collect::<Vec<[Entity; 2]>>()));
+        for (spring, other) in self.springs.iter().filter_map(|spring| Some((spring, spring.other?))) {
+            joined.extend(faces_of(spring.point).first().zip(faces_of(other).first()).map(|(&one, &other)| [one, other]));
+        }
         mesh.parts = Some(mesh_mixed::parts(geometry, &joined));
+        Ok(())
     }
 }
 
@@ -234,9 +258,12 @@ fn look<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result<Survey<'a>,
     survey::survey(geometry, &request.wishes)
 }
 
-fn frame(geometry: &dyn Geometry, order: Order) -> Result<Frame, Fault> {
-    let [low, high] = geometry.bounds();
-    match order {
+/// With room for the points of the request
+fn frame(geometry: &dyn Geometry, request: &Request) -> Result<Frame, Fault> {
+    let [low, high] = request.points.iter().fold(geometry.bounds(), |[low, high], point| {
+        [[0, 1, 2].map(|k| low[k].min(point.at[k])), [0, 1, 2].map(|k| high[k].max(point.at[k]))]
+    });
+    match request.order {
         Order::First => Frame::around(low, high),
         Order::Second => Frame::for_curves(low, high),
     }

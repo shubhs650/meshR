@@ -76,6 +76,7 @@ fn kinds(words: &[String]) -> Result<Vec<Kind>, Stop> {
 fn introduce(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
     println!("{}", job::summary(prepared));
     job::sections(job, prepared)?.iter().for_each(|section| println!("{}", section));
+    job::joints(job, prepared)?.iter().for_each(|joint| println!("{}", joint));
     Ok(())
 }
 
@@ -123,8 +124,7 @@ fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Stop> {
 }
 
 fn plan(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
-    job::check_joined(prepared)?;
-    let request = job::request(job, prepared)?;
+    let request = job::ready(job, prepared)?;
     for way in pipeline::ways(prepared.model(), &request) {
         println!("body {}: {}", way.body.number(), way.what.unwrap_or_else(|fault| format!("can't be swept: {}", fault)));
     }
@@ -222,6 +222,7 @@ fn run(words: &[String]) -> Result<(), Stop> {
             let size = if job.size.is_some() { job::request(&job, &prepared)?.wishes.size } else { usual_size(&prepared) };
             show(&prepared, &kinds, size);
             job::sections(&job, &prepared)?.iter().for_each(|section| println!("{}", section));
+            job::joints(&job, &prepared)?.iter().for_each(|joint| println!("{}", joint));
         }
         ("plan", [path]) => {
             let (job, geometry) = read_job(path)?;
