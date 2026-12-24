@@ -2,11 +2,10 @@
 
 use std::f64::consts::TAU;
 
-use geom_api::vector::{Vector, cross, dot, length, sub};
+use geom_api::vector::{Vector, add, cross, dot, length, scale, sub};
 use geom_api::{Extent, Range};
 use geom_shape::{Basic, Kind, Path, Surface};
 
-use crate::model::EdgeShape;
 use crate::trace::{Stretch, Trace, speed, unwrapped};
 
 /// Places and weights of the rule with eight points, for a stretch from -1 to 1. Both are for one half.
@@ -213,9 +212,21 @@ impl Column<'_> {
     }
 }
 
+/// The share of the volume of a strip between a surface and an edge beside it, for each unit of the edge's parameter: `S · n / 3`, where both
+/// ends of the strip move. With it the faces beside an edge meet there, and the volume doesn't depend on the centre.
+fn strip(on: Vector, on_moves: Vector, edge: Vector, edge_moves: Vector, centre: Vector) -> f64 {
+    let away = sub(edge, on);
+    // Simpson's rule is exact for this, a polynomial of second degree across the strip.
+    [(0.0, 1.0), (0.5, 4.0), (1.0, 1.0)].iter().map(|&(part, weight)| {
+        let at = add(on, scale(away, part));
+        let moves = add(on_moves, scale(sub(edge_moves, on_moves), part));
+        weight * dot(sub(at, centre), cross(away, moves)) / 18.0
+    }).sum()
+}
+
 /// Integrates over what the loops of a face enclose. `size` is about how large the face is, and `times` is what a former call found.
-pub(crate) fn enclosed(
-    surface: &Surface, face_range: [Range; 2], trace: &Trace, edges: &[EdgeShape], density: Density, size: f64,
+pub(crate) fn enclosed<'a>(
+    surface: &Surface, face_range: [Range; 2], trace: &Trace, path_of: &dyn Fn(usize) -> &'a Path, density: Density, size: f64,
     times: Option<f64>,
 ) -> Result<Enclosed, Trouble> {
     let ranges = surface.range();
@@ -267,8 +278,9 @@ pub(crate) fn enclosed(
     for stretch in trace.loops.iter().flatten() {
         let samples = &stretch.samples;
         let near = |t: f64| near(stretch, t);
-        let path = stretch.edge.map(|edge| &edges[edge].path);
+        let path = stretch.edge.map(path_of);
         let mut f = |t: f64| {
+            let mut beside_it = 0.0;
             let rate_and_place = match &path {
                 Some(path) => {
                     let on = path.at(t);
@@ -279,7 +291,14 @@ pub(crate) fn enclosed(
                     }
                     let at = near.uv;
                     let uv = [0, 1].map(|k| unwrapped(at[k], beside[k], ranges[k]));
-                    (speed(&surface.at(at), on.first), uv)
+                    let place = surface.at(at);
+                    let rates = speed(&place, on.first, sub(on.point, place.point));
+                    if let Density::Volume(centre) = density {
+                        let moves = add(scale(place.du, rates[0]), scale(place.dv, rates[1]));
+                        let share = strip(place.point, moves, on.point, on.first, centre);
+                        beside_it = if share.is_finite() { share } else { 0.0 };
+                    }
+                    (rates, uv)
                 }
                 None => ([0, 1].map(|k| samples[1].1[k] - samples[0].1[k]), near(t)),
             };
@@ -287,12 +306,12 @@ pub(crate) fn enclosed(
             if let Some(tip) = from_tip {
                 let area = (uv[0] * rates[1] - uv[1] * rates[0]) / 2.0;
                 let share = dot(tip, surface.at(uv).normal) / 3.0;
-                return if area.is_finite() { [area, area * share] } else { [0.0; 2] };
+                return if area.is_finite() { [area, area * share + beside_it] } else { [0.0; 2] };
             }
             let rate = rates[1 - along];
             let part = column.up_to(uv[1 - along], uv[along]);
             let rate = if rate.is_finite() { rate } else { 0.0 };
-            [sign * rate * part[0], sign * rate * part[1]]
+            [sign * rate * part[0], sign * rate * part[1] + beside_it]
         };
         let mut cuts = match &path {
             Some(path) => path.breaks(),

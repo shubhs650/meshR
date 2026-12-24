@@ -153,7 +153,7 @@ impl Geometry for Model {
                     return Where::Boundary;
                 }
                 let view = enclosed(
-                    &shape.surface, shape.range, &shape.trace, &self.edges, Density::View(point), shape.size, Some(shape.times),
+                    &shape.surface, shape.range, &shape.trace, &|edge| &self.edges[edge].path, Density::View(point), shape.size, Some(shape.times),
                 );
                 if let Ok(view) = view {
                     hidden += if face_use.is_outward { view.sums[0].value } else { -view.sums[0].value };

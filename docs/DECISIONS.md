@@ -56,3 +56,17 @@ Newest last. Each says what was chosen, why, and what would make us think again.
     silent loss. `give = 0` brings the strict rule back.
 27. **The checker's refusals lead the engine.** `checked` writes the file, lets `meshcheck` read it, and mends the places that it names. The
     checker still knows nothing of the engine, and its last word stands.
+28. **Preparation changes a `geom_model`, not any `Geometry`.** The trait stays small and only answers questions. A backend that wants to be
+    repaired gives a `geom_model::Draft`.
+29. **Every step is a copy.** Undo keeps the models before each step instead of inverse operations, which are one more place for mistakes.
+    Models are small beside meshes.
+30. **Groups hold a step back.** A step that would lose a member of a group, or let a load act on more than it did, is refused for that
+    entity, and the others go on.
+31. **A hole is as large as what is behind it.** A nozzle's bore leads into the vessel, and filling "holes up to 400 mm" mustn't fill that
+    with steel. So the mean width counts, and not only the mouth.
+32. **A sliver goes only if the volume hardly changes**, since the surfaces stay where they are.
+33. **Volumes count the strips between surfaces and edges.** With them the faces of a loose model close, and its volume no longer depends on
+    where it is seen from. The error stated with a volume still contains all gaps.
+34. **The vessel parts come from Gmsh's CAD kernel**, by a script that writes STEP files outside of the repository. A second kernel's files
+    test the reader as well. Volumes by formulas judge, where Gmsh reads its own files wrongly.
+35. **Four of the first 20 vessel parts were held back** and first looked at in the gate, to see whether the engine was tuned to the rest.

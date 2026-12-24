@@ -13,8 +13,10 @@ actual graph.
 | 1 | `geom_api` | The only way to reach geometry: topology, evaluation, projection, classification | built |
 | 1 | `geom_analytic` | Backend for simple shapes | built |
 | 1 | `geom_shape` | Curves and surfaces with derivatives and nearest points | built |
-| 1 | `step_file`, `geom_source` | The text of a STEP file, and the backend that makes bodies of it | built |
-| 2 | `prep`, `virtual_topo`, `idealise`, `assembly` | Pre-processing | phases 2, 3, 5 |
+| 1 | `geom_model` | Backend for real parts: models that can be edited as drafts, measured by integrals along their loops | built |
+| 1 | `step_file`, `geom_source` | The text of a STEP file, and the reader that makes a `geom_model` of it | built |
+| 2 | `virtual_topo`, `prep` | Merge and split faces and edges; diagnosis, repair, removal of features, and groups, in steps that can be undone | built |
+| 2 | `idealise`, `assembly` | Pre-processing | phases 3, 5 |
 | 3 | `size_field`, `survey` | The size at any point; and which sizes a model needs, from its curvature, walls and gaps | built, without directions |
 | 4 | `mesh_core`, `skin` | Mixed mesh, adjacency, tags, node order; and the triangles that surface meshing hands to volume meshing | built |
 | 5 | `mesh_line`, `mesh_surface`, `mesh_tet` | Generators of edges, triangles and tetrahedra | built |
@@ -26,7 +28,7 @@ actual graph.
 | 8 | `io`, `cli` | Writers, reports, command line | `io` writes the native, Abaqus and VTK formats |
 | apart | `meshcheck`, with its proved part `tet_rules` | Reads the written files and judges them | tetrahedra of both orders |
 | 8 | `checked` | Mesh, write, check, and mend what the checker names. The only crate that uses both sides | tetrahedra |
-| tests | `samples`, `step_samples` | Meshes from a bent lattice, and drafts that a test can damage; and a writer of STEP files | built |
+| tests | `samples`, `step_samples`, `model_samples` | Meshes from a bent lattice, and drafts that a test can damage; a writer of STEP files; and models built face by face, with or without gaps | built |
 
 Three rules keep the layers honest:
 
@@ -69,6 +71,10 @@ Every topological decision goes through `exact`. Floating point suggests where p
 which side has material, so a cavity is a shell like any other and nothing is ever flood-filled. Loops keep the face on
 their left. There are no seams: a cylinder's side is a face with two loops, and a sphere one without any. Backends handle
 periods inside `on_face` and `project_to_face`, so no mesher can leave a mark along a seam.
+
+Preparation works on `geom_model` and not through the trait, since it changes surfaces and curves and doesn't only ask them. A `Model` never
+changes. `draft()` gives a copy in which everything may, and `finish()` measures and checks what changed and makes a model of it
+(`docs/algorithms/virtual-topology.md`). The reader of STEP files fills a draft as well, so that an import and a repair pass the same checks.
 
 ## The mesh
 

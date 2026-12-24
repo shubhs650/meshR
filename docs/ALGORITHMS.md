@@ -10,7 +10,9 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Holes and nozzles in simple shapes | [analytic-cuts.md](algorithms/analytic-cuts.md) | `crates/geom_analytic/src/{cuts,curve}.rs` | our own formulas; Trefethen and Weideman 2014 |
 | The text of STEP files | [step-file.md](algorithms/step-file.md) | `crates/step_file` | ISO 10303-21 |
 | Curves, surfaces and their nearest points | [shapes.md](algorithms/shapes.md) | `crates/geom_shape` | de Boor 1972; Ma and Hewitt 2003; ISO 10303-42 |
-| Bodies from STEP entities, their volumes and areas | [step-import.md](algorithms/step-import.md) | `crates/geom_source` | ISO 10303-41 to -43; Gunderman, Weiss and Evans 2021 |
+| Bodies from STEP entities, their volumes and areas | [step-import.md](algorithms/step-import.md) | `crates/{geom_source,geom_model}` | ISO 10303-41 to -43; Gunderman, Weiss and Evans 2021 |
+| Merging and splitting faces and edges | [virtual-topology.md](algorithms/virtual-topology.md) | `crates/{geom_model,virtual_topo}` | Sheffer, Bercovier, Blacker and Clements 2000 |
+| Diagnosis, repair and removal of features | [preparation.md](algorithms/preparation.md) | `crates/prep` | our own; Zhu and Menq 2002 |
 | Check of tetrahedral meshes | [tet-check.md](algorithms/tet-check.md) | `crates/meshcheck`, `crates/tet_rules` | our own argument |
 | Sizes that a model needs | [sizes.md](algorithms/sizes.md) | `crates/{survey,size_field,mesh_line}` | see the note |
 | Triangles on trimmed faces | [surface-mesh.md](algorithms/surface-mesh.md) | `crates/mesh_surface` | see the note |

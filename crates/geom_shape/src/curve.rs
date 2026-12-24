@@ -253,7 +253,7 @@ impl Seen {
 /// A stretch of a curve, with the samples from which the search for a nearest point starts
 #[derive(Clone, Debug)]
 pub struct Path {
-    pub curve: Curve,
+    curve: Curve,
     range: Range,
     seen: Seen,
     /// As seen
@@ -360,6 +360,10 @@ impl Path {
 
     fn seen_at(&self, t: f64) -> CurvePoint {
         self.seen.curve_point(self.at(t))
+    }
+
+    pub fn curve(&self) -> &Curve {
+        &self.curve
     }
 
     pub fn range(&self) -> Range {

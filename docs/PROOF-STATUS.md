@@ -6,8 +6,8 @@
 |---|---|---|
 | `exact` | functionally proved | Each test returns the sign of the integer expression in `specs/Tests.antt`, for all points on the grid, always ends, and never overflows. The filter never changes an answer. With distinct ranks, `in_sphere_moved` isn't 0 unless a, b, c, d are flat. |
 | `tet_rules` | functionally proved | `all_positive` says yes exactly if every element has four nodes in the list and positive volume. If `fit_together` says yes, no two element faces are the same oriented triangle, each one has its reverse in another element or is an outer facet, and each outer facet is listed once and has an element behind it and none in front (`specs/Mesh.antt`). |
-| `fault`, `arena`, `step_file`, `geom_api`, `geom_shape`, `geom_analytic`, `geom_source`, `size_field`, `mesh_core`, `skin`, `mesh_line`, `mesh_surface`, `survey`, `mesh_tet`, `optimise`, `high_order`, `fit`, `pipeline`, `io`, `meshcheck`, `checked` | memory-safe | No access out of bounds, no use of freed memory. Nothing about results. |
-| `samples`, `step_samples`, programs and tests | unproved | Only tests use them. |
+| `fault`, `arena`, `step_file`, `geom_api`, `geom_shape`, `geom_analytic`, `geom_model`, `geom_source`, `virtual_topo`, `prep`, `size_field`, `mesh_core`, `skin`, `mesh_line`, `mesh_surface`, `survey`, `mesh_tet`, `optimise`, `high_order`, `fit`, `pipeline`, `io`, `meshcheck`, `checked` | memory-safe | No access out of bounds, no use of freed memory. Nothing about results. |
+| `samples`, `step_samples`, `model_samples`, programs and tests | unproved | Only tests use them. |
 
 A label says what `tools/rt prove` establishes about the source. `tools/rt build` compiles the same source without checking
 the proofs, and trusts that they were checked.

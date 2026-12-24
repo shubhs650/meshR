@@ -1,6 +1,7 @@
 # From STEP entities to a model
 
-Code: `crates/geom_source`. It takes the entities of `step_file` and builds a model that answers as `geom_api` asks.
+Code: `crates/geom_source` takes the entities of `step_file` and fills a draft. `crates/geom_model` measures and checks that, and makes the
+model that answers as `geom_api` asks. Repairs use the same way (`virtual-topology.md`).
 
 1. **Units.** Each representation has a context with units of length and angle. Lengths come out in the unit of the first solid's
    context. Other contexts are converted to it, and the report names it.
@@ -38,7 +39,13 @@ torus, loops that run around the tube need u and v in each other's place.
 - **Unrolled cones** need no inner integral. All normals change at once at the tip, which no rule likes. But along each line of the cone
   `S · n` is the same as at the tip, so the triangle between the tip and a piece of a loop has a share that is its area times that.
 - **Loops with gaps.** Where the ends of two edges don't quite meet in u and v, a straight step joins them. Otherwise the area would
-  depend on where the surface has its origin.
+  depend on where the surface has its origin. Such steps may go back a little, and there the face seems to be on the wrong side. So
+  whether a point is within the face is asked on the way to three places that are chosen by length along the loops, which these steps don't
+  have.
+- **Edges beside their surface.** The volume includes the strip between an edge and its nearest points on the surface. The strips of both
+  faces end at the edge, so the faces close there. Without them, a gap of g would change the volume by its area times the distance from
+  the centre. The nearest point moves along the surface as the edge does, corrected for the surface's curvature. At vertices, holes of
+  about g² stay open.
 
 The error says how much the last halving changed, plus the strips between edges and surfaces that don't meet exactly in the file, and
 those between edges and their vertices.

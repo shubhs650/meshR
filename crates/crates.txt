@@ -9,6 +9,8 @@ geom_shape geom_api
 geom_analytic fault arena geom_api geom_shape
 geom_model fault arena geom_api geom_shape
 geom_source fault arena geom_api geom_shape geom_model step_file
+virtual_topo fault arena geom_api geom_shape geom_model
+prep fault arena geom_api geom_shape geom_model virtual_topo
 size_field arena geom_api
 mesh_core exact fault
 skin arena exact fault geom_api mesh_core
@@ -30,3 +32,4 @@ checked fault geom_api pipeline io meshcheck
 # Not part of the engine: only tests use it.
 samples arena geom_api geom_analytic mesh_core skin io
 step_samples geom_api geom_shape
+model_samples fault arena geom_api geom_shape geom_model virtual_topo prep

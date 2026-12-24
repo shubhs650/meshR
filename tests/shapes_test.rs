@@ -182,7 +182,7 @@ fn is_near(what: &str, a: Vector, b: Vector, tolerance: f64) {
 fn derivatives(random: &mut Random) {
     let h = 1e-5;
     for (name, path) in curves(random) {
-        let (range, breaks) = (path.range(), path.curve.breaks([path.range().low, path.range().high]));
+        let (range, breaks) = (path.range(), path.curve().breaks([path.range().low, path.range().high]));
         for _ in 0..50 {
             let t = random.within([range.low, range.high]);
             if breaks.iter().any(|&b| (b - t).abs() < 2.0 * h) {
@@ -365,10 +365,10 @@ fn twins(random: &mut Random) {
     // Moved curves
     for (name, path) in curves(random) {
         let to = random.place();
-        let moved = path.curve.moved(&to, 25.4);
+        let moved = path.curve().moved(&to, 25.4);
         for _ in 0..20 {
             let t = random.within([path.range().low, path.range().high]);
-            is_near(name, moved.at(t).point, to.point(scale(path.curve.at(t).point, 25.4)), 1e-11);
+            is_near(name, moved.at(t).point, to.point(scale(path.curve().at(t).point, 25.4)), 1e-11);
         }
     }
 

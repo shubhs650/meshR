@@ -1,0 +1,356 @@
+//! crates: arena fault geom_api geom_shape geom_model virtual_topo prep model_samples
+//! build: release
+//! Models that are broken in one way each: what the diagnosis says of them, and what a repair makes of them.
+
+use std::f64::consts::PI;
+
+use fault::{Fault, Reason, Subject};
+use geom_api::{BodyKind, Geometry};
+use geom_api::vector::{Vector, distance};
+use geom_model::{Stretch, Trace};
+use geom_shape::Surface;
+use model_samples::{Maker, Side, Step, X, Y, Z, ball, check, counts, cylinder, is_close, plane, reversed, scaled, state, volume, work};
+use prep::{Limits, Work, diagnose};
+use virtual_topo::{Deviation, merge_edges, merge_faces, split_edge, split_face, split_ring};
+
+const LIMITS: Limits = Limits { edge: 0.01, width: 0.01, gap: 1e-6 };
+
+/// The reasons of all findings, with how often each comes
+fn reasons(work: &Work) -> Vec<(&'static str, usize)> {
+    let mut all: Vec<(&'static str, usize)> = Vec::new();
+    for finding in diagnose(work.model(), 0.1, work.open(), LIMITS) {
+        assert!(finding.fault.place.is_some() || !work.open().is_empty(), "it says where: {}", finding.fault);
+        let name = finding.fault.reason.0;
+        match all.iter_mut().find(|known| known.0 == name) {
+            Some(known) => known.1 += 1,
+            None => all.push((name, 1)),
+        }
+    }
+    all.sort();
+    all
+}
+
+fn vertex_at(work: &Work, at: Vector) -> usize {
+    let all = &work.model().topology().vertices;
+    all.ids().find(|&vertex| distance(all[vertex].point, at) < 1e-6).expect("there is a vertex").index()
+}
+
+fn face_named(work: &Work, name: &str) -> usize {
+    let all = &work.model().topology().faces;
+    all.ids().find(|&face| all[face].name == name).unwrap_or_else(|| panic!("there is a face {}", name)).index()
+}
+
+/// Asserts that a step is refused with a reason and changes nothing.
+fn is_refused(what: &str, work: &mut Work, reason: Reason, step: &mut dyn FnMut(&mut Work) -> Option<Fault>) {
+    let before = (state(work), work.changes().len());
+    let fault = step(work).unwrap_or_else(|| panic!("{}: it was done", what));
+    assert!(fault.reason == reason && fault.place.is_some(), "{}: {}", what, fault);
+    assert_eq!((state(work), work.changes().len()), before, "{}: nothing has changed", what);
+}
+
+fn single(maker: Maker, name: &str, inwards: &[usize]) -> Work {
+    let mut maker = maker;
+    maker.body(name, BodyKind::Solid, inwards);
+    work(maker)
+}
+
+/// Faces that hang together nowhere, with edges and vertices off by up to a gap
+fn sewing() {
+    for (seed, gap) in [(1, 0.0), (2, 1e-7), (3, 1e-5), (4, 1e-3), (5, 1e-3), (6, 1e-3)] {
+        // With no gap at all, the faces still have their own edges.
+        let mut block = Maker::with_gaps(if gap == 0.0 { 1e-15 } else { gap }, seed);
+        block.block([3.0, 2.0, 1.0], [Vec::new(), Vec::new()]);
+        let mut round = Maker::with_gaps(gap.max(1e-15), seed);
+        let outline = [
+            Side::Straight([0.0, 0.0, 0.0]), Side::Straight([2.0, 0.0, 0.0]), Side::Around([2.0, 1.0, 0.0], [1.0, 1.0, 0.0], true),
+            Side::Straight([1.0, 2.0, 0.0]), Side::Straight([0.0, 2.0, 0.0]),
+        ];
+        round.prism(&outline, 1.5);
+        let mut shaft = Maker::with_gaps(gap.max(1e-15), seed);
+        shaft.turned(&[(1.0, 0.0), (1.0, 1.0), (0.5, 1.0), (0.4, 2.0)]);
+        let cone = PI / 3.0 * (0.25 + 0.2 + 0.16);
+        for (name, maker, truth, area, expected) in [
+            ("a block", block, 6.0, 22.0, [6, 12, 8]), ("a round corner", round, 1.5 * (3.0 + PI / 4.0), 20.0, [7, 15, 10]),
+            ("a shaft", shaft, PI + cone, 20.0, [5, 4, 0]),
+        ] {
+            let mut maker = maker;
+            maker.draft.tolerance = 2.0 * gap;
+            for kind in [BodyKind::Solid, BodyKind::Sheet] {
+                let what = format!("{} with gaps of {:.0e}, as {:?}", name, gap, kind);
+                let mut own = maker.clone();
+                own.body(name, kind, &[]);
+                let mut work = work(own);
+                assert_eq!(work.open().is_empty(), kind == BodyKind::Sheet, "{}: before", what);
+                let before = state(&work);
+                if gap > 0.0 {
+                    let least = gap / 1000.0;
+                    if kind == BodyKind::Solid {
+                        is_refused(&what, &mut work, prep::NOT_SEWN, &mut |work| work.sew(least).err());
+                    }
+                }
+                let moved = work.sew(2.0 * gap + 1e-12).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+                assert!(moved.distance <= 2.0 * gap + 1e-12 && moved.distance >= 0.2 * gap, "{}: {:?}", what, moved);
+                assert_eq!(counts(work.model()), expected, "{}", what);
+                let model = work.model();
+                assert!(work.open().is_empty() && model.topology().faults().is_empty(), "{}: {:?}", what, work.open());
+                let body = model.topology().bodies.ids().next().unwrap();
+                assert!(model.topology().bodies[body].kind == BodyKind::Solid, "{}", what);
+                let off = (volume(model) - truth).abs();
+                assert!(off <= gap * area + 1e-9, "{}: the volume is off by {:.2e}", what, off);
+                // Seen from elsewhere it is the same, but for the holes at vertices.
+                let mut draft = model.draft();
+                draft.centre = Some([10.0, -20.0, 30.0]);
+                draft.faces.iter_mut().for_each(|face| face.known = None);
+                let elsewhere = volume(&draft.finish().unwrap().model);
+                let holes = 60.0 * counts(model)[2] as f64 * gap * gap;
+                assert!((volume(model) - elsewhere).abs() <= holes + 1e-10, "{}: from elsewhere it is {} and not {}", what, elsewhere, volume(model));
+                assert!(work.undo() && state(&work) == before, "{}: after a step back", what);
+            }
+        }
+    }
+}
+
+/// Faces that turn the wrong way, an edge that meets two, rings that start at different places, and a face that isn't there
+fn sewing_more() {
+    let size = [3.0, 2.0, 1.0];
+    for inwards in [vec![1], vec![0, 3, 4], vec![1, 2, 3, 4, 5], vec![0, 1, 2, 3, 4, 5]] {
+        let mut maker = Maker::default();
+        maker.block(size, [Vec::new(), Vec::new()]);
+        maker.body("turned", BodyKind::Solid, &inwards);
+        let all = inwards.len() == 6;
+        let mut work = work(maker);
+        assert_eq!(work.open().is_empty(), all, "{:?} look inwards", inwards);
+        if all {
+            assert_eq!(reasons(&work), [("inside-out", 1)]);
+        }
+        let before = state(&work);
+        work.sew(0.0).unwrap();
+        check(&format!("{:?} look inwards", inwards), &mut work, 6.0, [6, 12, 8], before);
+    }
+
+    // The side at y = 0 is two faces, and those below and above have one edge along both.
+    let mut maker = Maker::default();
+    let corners = [[0.0, 0.0], [3.0, 0.0], [3.0, 2.0], [0.0, 2.0]];
+    maker.flat("below", &[3, 2, 1, 0].map(|k| [corners[k][0], corners[k][1], 0.0]), Vec::new());
+    maker.flat("above", &corners.map(|[x, y]| [x, y, 1.0]), Vec::new());
+    for (a, b) in [([0.0, 0.0], [1.0, 0.0]), ([1.0, 0.0], [3.0, 0.0]), (corners[1], corners[2]), (corners[2], corners[3]), (corners[3], corners[0])] {
+        maker.flat("side", &[[a[0], a[1], 0.0], [b[0], b[1], 0.0], [b[0], b[1], 1.0], [a[0], a[1], 1.0]], Vec::new());
+    }
+    let mut parted = single(maker.clone(), "parted", &[]);
+    let before = state(&parted);
+    assert!(!parted.open().is_empty());
+    assert!(reasons(&parted).len() >= 1);
+    parted.sew(1e-9).unwrap();
+    check("an edge along two faces", &mut parted, 6.0, [7, 15, 10], before);
+    let mut sheet = maker.clone();
+    sheet.draft.faces.pop();
+    sheet.body("a box without a side", BodyKind::Sheet, &[]);
+    let mut sheet = work(sheet);
+    sheet.sew(1e-9).unwrap();
+    assert_eq!(counts(sheet.model()), [6, 15, 10], "a box without a side");
+    let body = sheet.model().topology().bodies.ids().next().unwrap();
+    assert!(sheet.model().topology().bodies[body].kind == BodyKind::Sheet, "a box without a side stays a sheet");
+    maker.draft.faces.pop();
+    let mut hole = single(maker, "a solid without a side", &[]);
+    is_refused("a solid without a side", &mut hole, prep::NOT_SEWN, &mut |work| work.sew(0.1).err());
+
+    // Two rings that start on different sides
+    let mut maker = Maker::default();
+    let low = maker.circle([0.0; 3], Z, 1.0);
+    maker.face("below", plane([0.0; 3], scaled(Z, -1.0)), vec![reversed(&[low])]);
+    let (one, other) = (maker.circle_from([0.0; 3], Z, Y, 1.0), maker.circle_from([0.0, 0.0, 1.0], Z, Y, 1.0));
+    maker.face("around", cylinder([0.0; 3], Z, 1.0), vec![vec![one], reversed(&[other])]);
+    let back = maker.circle([0.0, 0.0, 1.0], scaled(Z, -1.0), 1.0);
+    maker.face("above", plane([0.0, 0.0, 1.0], Z), vec![reversed(&[back])]);
+    let mut rings = single(maker, "rings", &[]);
+    let before = state(&rings);
+    rings.sew(1e-9).unwrap();
+    check("rings that start at different places", &mut rings, PI, [3, 2, 0], before);
+}
+
+/// A prism over a square of side 2, one of whose corners is cut by very little
+fn small_things() {
+    let side = 0.004;
+    let mut maker = Maker::default();
+    maker.prism(&[[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 2.0 - side, 0.0], [2.0 - side, 2.0, 0.0], [0.0, 2.0, 0.0]].map(Side::Straight), 1.0);
+    let mut work = single(maker, "with a sliver", &[]);
+    assert_eq!(reasons(&work), [("short-edge", 2), ("sliver-face", 1)]);
+    let before = state(&work);
+    assert!(work.remove_slivers(0.001).is_empty() && work.changes().is_empty(), "it is wider than that");
+    let failed = work.remove_slivers(0.01);
+    assert!(failed.is_empty() && work.changes().len() == 1, "{:?}", failed);
+    let last = &work.changes()[0];
+    assert!(last.deviation.distance > 0.001 && last.deviation.distance < 0.01, "{}", last);
+    assert!(last.removed.iter().any(|gone| gone.subject == Subject::Face(4)), "{:?}", last.removed);
+    assert!(reasons(&work).iter().all(|found| found.0 == "gap"), "{:?}", reasons(&work));
+    assert_eq!(counts(work.model()), [6, 12, 8], "without the sliver");
+    assert!((volume(work.model()) - 4.0).abs() < 2.0 * side, "without the sliver: {}", volume(work.model()));
+    assert!(work.undo() && state(&work) == before);
+
+    // A step in an edge between two flat faces that goes nowhere
+    let mut maker = Maker::default();
+    maker.prism(&[[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 2.0, 0.0], [0.0, 2.0, 0.0]].map(Side::Straight), 1.0);
+    let mut work = single(maker, "with a short edge", &[]);
+    let edge = work.model().topology().edges.ids().next().unwrap().index();
+    work.apply("cut", &mut |draft| split_edge(draft, edge, 0.002, None).map(|_| Deviation::default())).unwrap();
+    assert_eq!(counts(work.model()), [6, 13, 9]);
+    assert_eq!(reasons(&work), [("short-edge", 1)]);
+    let before = state(&work);
+    let mut merged = work.clone();
+    let failed = work.remove_short_edges(0.01);
+    assert!(failed.is_empty(), "{:?}", failed);
+    assert_eq!(counts(work.model()), [6, 12, 8]);
+    assert!((volume(work.model()) - 4.0).abs() < 0.005 && (work.changes()[1].deviation.distance - 0.004).abs() < 1e-9, "{}", work.changes()[1]);
+    assert!(work.undo() && state(&work) == before);
+    let failed = merged.merge_smooth_edges(1.0);
+    assert!(failed.is_empty(), "{:?}", failed);
+    check("a cut edge that is one again", &mut merged, 4.0, [6, 12, 8], before);
+}
+
+/// Cuts and merges of faces and edges, which leave the shape as it is
+fn virtual_edges() {
+    let mut maker = Maker::default();
+    maker.block([3.0, 2.0, 1.0], [Vec::new(), Vec::new()]);
+    let mut work = single(maker, "a block", &[]);
+    let whole = state(&work);
+    let above = face_named(&work, "above");
+    let [a, b, c] = [[0.0, 0.0, 1.0], [3.0, 2.0, 1.0], [3.0, 0.0, 1.0]].map(|at| vertex_at(&work, at));
+    work.add_to_group("load", &[Subject::Face(above as u32)]).unwrap();
+    work.apply("cut above", &mut |draft| split_face(draft, above, a, b, 0).map(|_| Deviation::default())).unwrap();
+    let cut = state(&work);
+    assert_eq!(cut.1, [7, 13, 8]);
+    is_close("cut above", cut.0, 6.0);
+    assert_eq!(work.groups()[0].members.len(), 2, "both parts carry the load");
+    is_refused("a cut along an edge", &mut work, virtual_topo::NOT_JOINABLE, &mut |work| {
+        work.apply("cut", &mut |draft| split_face(draft, above, a, c, 0).map(|_| Deviation::default())).err()
+    });
+    // One of two parts can't lose the load, nor a face beside them get it.
+    let side = face_named(&work, "side 0");
+    is_refused("faces with an edge", &mut work, virtual_topo::NOT_JOINABLE, &mut |work| {
+        work.apply("merge", &mut |draft| merge_faces(draft, above, side, 1e-6).map(|done| done.1)).err()
+    });
+    let failed = work.merge_same_faces(1e-9);
+    assert!(failed.is_empty(), "{:?}", failed);
+    assert_eq!(work.groups()[0].members.len(), 1, "one face carries the load again");
+    assert_eq!(work.changes()[1].joined.len(), 1, "{:?}", work.changes()[1].joined);
+    check("one face above again", &mut work, 6.0, whole.1, cut);
+    is_refused("a corner", &mut work, virtual_topo::NOT_JOINABLE, &mut |work| {
+        work.apply("merge", &mut |draft| merge_edges(draft, a, 5.0).map(|_| Deviation::default())).err()
+    });
+
+    // A cylinder of two halves
+    let mut maker = Maker::default();
+    maker.prism(&[Side::Around([1.0, 0.0, 0.0], [0.0; 3], true), Side::Around([-1.0, 0.0, 0.0], [0.0; 3], true)], 2.0);
+    let mut work = single(maker, "halves", &[]);
+    let halves = state(&work);
+    assert_eq!(halves.1, [4, 6, 4]);
+    let failed = work.merge_same_faces(1e-9);
+    assert!(failed.is_empty(), "{:?}", failed);
+    assert_eq!(counts(work.model()), [3, 4, 4], "one face around");
+    let failed = work.merge_smooth_edges(1.0);
+    assert!(failed.is_empty(), "{:?}", failed);
+    let round = state(&work);
+    assert_eq!(round.1, [3, 2, 0], "whole rings");
+    is_close("a cylinder of halves", round.0, 2.0 * PI);
+
+    // And back: a cut along it needs a vertex on each ring, and the second cut parts the face.
+    let around = work.model().topology().faces.ids().find(|&face| matches!(&work.model().shape(face).surface, Surface::Basic(basic) if matches!(basic.kind, geom_shape::Kind::Cylinder { .. }))).unwrap().index();
+    work.apply("halve", &mut |draft| {
+        let rings: Vec<usize> = draft.faces[around].loops.iter().map(|ring| ring[0].0).collect();
+        let mut ends = Vec::new();
+        for &ring in &rings {
+            for x in [X, scaled(X, -1.0)] {
+                let z = draft.edges[ring].path.at(0.0).point[2];
+                let on = draft.edges[ring].path.project([x[0], 0.0, z]);
+                if x[0] > 0.0 {
+                    ends.push(split_ring(draft, ring, on.t, None)?);
+                } else {
+                    let t = (draft.edges[ring].path.range().low + draft.edges[ring].path.range().high) / 2.0;
+                    ends.push(split_edge(draft, ring, t, None)?.1);
+                }
+            }
+        }
+        let (_, none) = split_face(draft, around, ends[0], ends[2], 0)?;
+        assert!(none.is_none(), "one cut opens the ring");
+        let (_, new) = split_face(draft, around, ends[1], ends[3], 0)?;
+        assert!(new.is_some(), "the second one parts it");
+        Ok(Deviation::default())
+    }).unwrap();
+    let last = &work.changes()[work.changes().len() - 1];
+    assert!(last.added.len() >= 4, "{:?}", last.added);
+    check("two halves again", &mut work, 2.0 * PI, halves.1, round);
+}
+
+/// Findings that no other case has
+fn findings() {
+    let mut maker = Maker::default();
+    maker.block([3.0, 2.0, 1.0], [Vec::new(), Vec::new()]);
+    let good = single(maker.clone(), "good", &[]);
+    assert_eq!(reasons(&good), []);
+    let found = diagnose(good.model(), 1e-4, good.open(), LIMITS);
+    assert!(found.len() == 1 && found[0].fault.reason.0 == "odd-size" && (found[0].measure / (1e-4 * 14f64.sqrt()) - 1.0).abs() < 0.05, "{:?}", found);
+    assert_eq!(diagnose(good.model(), 1000.0, good.open(), LIMITS).len(), 1, "kilometres");
+
+    // The same block again, as another body, has all of it twice.
+    maker.body("one", BodyKind::Solid, &[]);
+    let mut twin = Maker::default();
+    twin.block([3.0, 2.0, 1.0], [Vec::new(), Vec::new()]);
+    let [faces, edges, vertices] = [maker.draft.faces.len(), maker.draft.edges.len(), maker.draft.vertices.len()];
+    let twin = twin.draft.clone();
+    maker.draft.vertices.extend(twin.vertices.iter().cloned());
+    for edge in &twin.edges {
+        let mut edge = edge.clone();
+        edge.ends = edge.ends.map(|end| end + vertices);
+        maker.draft.edges.push(edge);
+    }
+    for face in &twin.faces {
+        let mut face = face.clone();
+        face.loops.iter_mut().flatten().for_each(|step| step.0 += edges);
+        maker.draft.faces.push(face);
+    }
+    assert_eq!(maker.draft.faces.len(), 2 * faces);
+    maker.body("other", BodyKind::Solid, &[]);
+    assert_eq!(reasons(&work(maker)), [("duplicate-edge", 12), ("duplicate-face", 6), ("duplicate-vertex", 8)]);
+
+    // A round cave between two rings, which comes out through two sides
+    let mut maker = Maker::default();
+    let centre = [2.0, 0.6, 0.5];
+    let rings = [0.0, 1.0].map(|z| maker.circle([centre[0], centre[1], z], Z, 0.5));
+    maker.block([4.0, 1.2, 1.0], [vec![vec![rings[0]]], vec![reversed(&rings[1..])]]);
+    let cave = maker.face("cave", ball(centre, Z, 0.5f64.sqrt()), vec![vec![rings[0]], reversed(&rings[1..])]);
+    let work = single(maker, "a cave", &[cave]);
+    assert_eq!(reasons(&work), [("faces-cross", 2)]);
+}
+
+/// Whether a place is within a loop whose edges go a little too far, so that it goes back at each corner
+fn within() {
+    let corners = [[0.0, 0.0], [3.0, 0.0], [1.0, 2.0]];
+    let mut ring = Vec::new();
+    for k in 0..3 {
+        let [a, b] = [corners[k], corners[(k + 1) % 3]];
+        let beyond = |t: f64| [0, 1].map(|k| a[k] + t * (b[k] - a[k]));
+        let next = corners[(k + 2) % 3];
+        let start = [0, 1].map(|k| b[k] - 1e-9 * (next[k] - b[k]));
+        ring.push(Stretch { edge: Some(k), samples: vec![(0.0, beyond(-1e-9)), (1.0, beyond(1.0 + 1e-9))] });
+        ring.push(Stretch { edge: None, samples: vec![(0.0, beyond(1.0 + 1e-9)), (1.0, start)] });
+    }
+    let trace = Trace { loops: vec![ring], ..Trace::default() };
+    let surface = plane([0.0; 3], Z);
+    for i in 0..15 {
+        for j in 0..15 {
+            let (x, y) = (-1.03 + 0.35 * i as f64, -1.07 + 0.3 * j as f64);
+            let is_within = y > 0.0 && y < 2.0 * x && x + y < 3.0;
+            assert_eq!(trace.contains(&surface, [x, y]), is_within, "({}, {})", x, y);
+        }
+    }
+}
+
+fn main() {
+    within();
+    sewing();
+    sewing_more();
+    small_things();
+    virtual_edges();
+    findings();
+    println!("repair: ok");
+}

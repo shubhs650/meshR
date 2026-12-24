@@ -160,9 +160,18 @@ impl Trace {
         if steps.is_empty() {
             return true;
         }
+        // Loops may go back a little at the ends of edges, and there the face seems to be on the other side. So the places are chosen by the
+        // length of the way to them.
+        let long = |[a, b]: &[[f64; 2]; 2]| (b[0] - a[0]).abs() + (b[1] - a[1]).abs();
+        let whole: f64 = steps.iter().map(long).sum();
         let mut votes = 0;
-        for k in 0..3 {
-            let [a, b] = steps[(2 * k + 1) * steps.len() / 6];
+        for (k, part_of_whole) in [0.137, 0.459, 0.781].into_iter().enumerate() {
+            let mut left = part_of_whole * whole;
+            let place = steps.iter().position(|step| {
+                left -= long(step);
+                left <= 0.0
+            });
+            let [a, b] = steps[place.unwrap_or(0)];
             let part = 0.5 + 0.1 * k as f64;
             let goal = [0, 1].map(|k| unwrapped(a[k] + part * (b[k] - a[k]), uv[k], ranges[k]));
             let way = [goal[0] - uv[0], goal[1] - uv[1]];
@@ -192,9 +201,10 @@ impl Trace {
     }
 }
 
-/// How u and v change along a curve that moves by `first` at a point of a surface
-pub(crate) fn speed(at: &SurfacePoint, first: Vector) -> [f64; 2] {
-    let (e, f, g) = (dot(at.du, at.du), dot(at.du, at.dv), dot(at.dv, at.dv));
+/// How u and v of the nearest point of a surface change along a curve that moves by `first` and is `away` from that point: the way there
+/// stays square to the surface.
+pub(crate) fn speed(at: &SurfacePoint, first: Vector, away: Vector) -> [f64; 2] {
+    let (e, f, g) = (dot(at.du, at.du) - dot(away, at.duu), dot(at.du, at.dv) - dot(away, at.duv), dot(at.dv, at.dv) - dot(away, at.dvv));
     let (p, q) = (dot(first, at.du), dot(first, at.dv));
     let size = e * g - f * f;
     [(g * p - f * q) / size, (e * q - f * p) / size]
