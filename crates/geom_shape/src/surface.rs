@@ -55,6 +55,16 @@ pub struct Free {
     lines: [Vec<f64>; 2],
     /// The points there, those of the first u first
     samples: Vec<Sample>,
+    blocks: Vec<Block>,
+}
+
+/// Samples that are beside each other, with the numbers of their lines
+#[derive(Clone, Debug)]
+struct Block {
+    lines: [std::ops::Range<usize>; 2],
+    /// One of them, and how far from it the part of the surface goes that they stand for
+    centre: Vector,
+    radius: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -232,7 +242,8 @@ impl Free {
                 samples.push(Sample { point, sides: [scale(du, step(0, i)), scale(dv, step(1, j))] });
             }
         }
-        Free { spline, range, lines, samples }
+        let blocks = blocks([lines[0].len(), lines[1].len()], &samples);
+        Free { spline, range, lines, samples, blocks }
     }
 
     fn wrapped(&self, uv: [f64; 2]) -> [f64; 2] {
@@ -272,22 +283,49 @@ impl Free {
 
     fn project(&self, point: Vector) -> OnSurface {
         let (rows, row) = (self.lines[0].len(), self.lines[1].len());
+        // The nearest point isn't further away than any sample, and that leaves out most blocks.
+        let to_blocks: Vec<f64> = self.blocks.iter().map(|block| distance(block.centre, point)).collect();
+        let nearest = (0..self.blocks.len()).min_by(|&a, &b| to_blocks[a].total_cmp(&to_blocks[b])).unwrap_or(0);
+        let limit = self.blocks[nearest].places(row).map(|place| distance(self.samples[place].point, point)).fold(f64::INFINITY, f64::min);
         // How near the tangent plane comes within the sample's part of the surface. The sample that is nearest itself can be
         // on the wrong side of a bend if the lines of the parameters aren't at right angles.
-        let away: Vec<[f64; 2]> = self.samples.iter().map(|sample| sample.reach(point)).collect();
+        let mut away: Vec<[[f64; 2]; BLOCK * BLOCK]> = Vec::new();
+        let mut near: Vec<Option<usize>> = Vec::with_capacity(self.blocks.len());
+        for (block, to) in self.blocks.iter().zip(to_blocks) {
+            let is_near = to - block.radius <= limit;
+            near.push(is_near.then_some(away.len()));
+            if is_near {
+                let mut found = [[f64::INFINITY; 2]; BLOCK * BLOCK];
+                for place in block.places(row) {
+                    found[place / row % BLOCK * BLOCK + place % row % BLOCK] = self.samples[place].reach(point);
+                }
+                away.push(found);
+            }
+        }
+        let across = row.div_ceil(BLOCK);
+        let away_from = |i: usize, j: usize| match near[i / BLOCK * across + j / BLOCK] {
+            Some(k) => away[k][i % BLOCK * BLOCK + j % BLOCK],
+            None => [f64::INFINITY; 2],
+        };
         let mut starts: Vec<(f64, usize)> = Vec::new();
-        for i in 0..rows {
-            for j in 0..row {
-                let [here, there] = away[i * row + j];
+        for (block, _) in self.blocks.iter().zip(&near).filter(|(_, near)| near.is_some()) {
+            for place in block.places(row) {
+                let (i, j) = (place / row, place % row);
+                let [here, there] = away_from(i, j);
                 if starts.len() == STARTS && here >= starts[STARTS - 1].0 {
                     continue;
                 }
-                let around = (i.max(1) - 1..=(i + 1).min(rows - 1)).flat_map(|i| (j.max(1) - 1..=(j + 1).min(row - 1)).map(move |j| i * row + j));
-                let around: Vec<usize> = around.collect();
-                if around.iter().all(|&other| away[other][0] >= here) || around.iter().all(|&other| away[other][1] >= there) {
+                let mut is_nearest = [true; 2];
+                for i in i.max(1) - 1..(i + 2).min(rows) {
+                    for j in j.max(1) - 1..(j + 2).min(row) {
+                        let other = away_from(i, j);
+                        is_nearest = [is_nearest[0] && other[0] >= here, is_nearest[1] && other[1] >= there];
+                    }
+                }
+                if is_nearest[0] || is_nearest[1] {
                     starts.truncate(STARTS - 1);
-                    let place = starts.partition_point(|start| start.0 <= here);
-                    starts.insert(place, (here, i * row + j));
+                    let rank = starts.partition_point(|start| (start.0, start.1) < (here, place));
+                    starts.insert(rank, (here, place));
                 }
             }
         }
@@ -360,6 +398,44 @@ impl Free {
             }
         }
         OnSurface { uv, point: at[0], distance: length(gap) }
+    }
+}
+
+/// How many lines of each parameter a block has
+const BLOCK: usize = 4;
+
+fn blocks([rows, row]: [usize; 2], samples: &[Sample]) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    for first in (0..rows).step_by(BLOCK) {
+        for second in (0..row).step_by(BLOCK) {
+            let lines = [first..(first + BLOCK).min(rows), second..(second + BLOCK).min(row)];
+            let centre = samples[(lines[0].start + lines[0].end) / 2 * row + (lines[1].start + lines[1].end) / 2].point;
+            let mut block = Block { lines, centre, radius: 0.0 };
+            let mut radius: f64 = 0.0;
+            for place in block.places(row) {
+                let (i, j) = (place / row, place % row);
+                let sample = &samples[place];
+                // A sample stands for no more than what is between those around it.
+                let mut part = 0.6 * (length(sample.sides[0]) + length(sample.sides[1]));
+                for i in i.max(1) - 1..(i + 2).min(rows) {
+                    for other in &samples[i * row + j.max(1) - 1..i * row + (j + 2).min(row)] {
+                        part = part.max(distance(sample.point, other.point));
+                    }
+                }
+                radius = radius.max(distance(sample.point, centre) + part);
+            }
+            block.radius = radius;
+            blocks.push(block);
+        }
+    }
+    blocks
+}
+
+impl Block {
+    /// The numbers of its samples, if there are `row` along v
+    fn places(&self, row: usize) -> impl Iterator<Item = usize> {
+        let [first, second] = self.lines.clone();
+        first.flat_map(move |i| second.clone().map(move |j| i * row + j))
     }
 }
 

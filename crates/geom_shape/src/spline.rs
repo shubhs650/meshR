@@ -16,7 +16,15 @@ struct Knots {
 /// The basis functions that aren't zero at a parameter, with two derivatives, and the first one's place
 struct Basis {
     first: usize,
-    values: [Vec<f64>; 3],
+    count: usize,
+    /// The functions, then their first derivatives, and then the second ones
+    values: Vec<f64>,
+}
+
+impl Basis {
+    fn rows(&self) -> [&[f64]; 3] {
+        [0, 1, 2].map(|d| &self.values[d * self.count..(d + 1) * self.count])
+    }
 }
 
 impl Knots {
@@ -48,34 +56,46 @@ impl Knots {
         while knots[span] == knots[span + 1] {
             span -= 1;
         }
-        let first = span - p;
-        // Row d has the d + 1 functions of degree d, which start at span - d.
-        let mut row = vec![1.0];
-        let (mut before, mut before_that) = (Vec::new(), Vec::new());
+        // This is where most of the time goes, so all rows share one place in memory.
+        let count = p + 1;
+        let mut values = vec![0.0; 3 * count];
+        let (row, others) = values.split_at_mut(count);
+        let (slopes, bends) = others.split_at_mut(count);
+        // The d + 1 functions of degree d start at span - d.
+        row[0] = 1.0;
         for d in 1..=p {
-            let mut next = vec![0.0; d + 1];
-            for (k, value) in row.iter().enumerate() {
+            if d == p {
+                slopes.copy_from_slice(row);
+            } else if d + 1 == p {
+                bends.copy_from_slice(row);
+            }
+            let mut carried = 0.0;
+            for k in 0..d {
                 // The function k of degree d - 1 lives from `low` on, and its share goes to two of degree d.
                 let (low, high) = (knots[span + 1 + k - d], knots[span + 1 + k]);
                 let part = (t - low) / (high - low);
-                next[k + 1] += part * value;
-                next[k] += (1.0 - part) * value;
+                let value = row[k];
+                row[k] = carried + (1.0 - part) * value;
+                carried = part * value;
             }
-            before_that = std::mem::replace(&mut before, std::mem::replace(&mut row, next));
+            row[d] = carried;
         }
-        // The derivatives of the functions of degree d, from those of degree d - 1 or their derivatives
-        let slopes = |lower: &[f64], d: usize| {
-            let mut slopes = vec![0.0; d + 1];
-            for (k, value) in lower.iter().enumerate() {
-                let part = d as f64 * value / (knots[span + 1 + k] - knots[span + 1 + k - d]);
-                slopes[k + 1] += part;
-                slopes[k] -= part;
+        // Makes derivatives of the functions of degree d, from those of degree d - 1 or their derivatives.
+        let derive = |values: &mut [f64], d: usize| {
+            let mut carried = 0.0;
+            for k in 0..d {
+                let part = d as f64 * values[k] / (knots[span + 1 + k] - knots[span + 1 + k - d]);
+                values[k] = carried - part;
+                carried = part;
             }
-            slopes
+            values[d] = carried;
         };
-        let first_slopes = slopes(&before, p);
-        let second = if p >= 2 { slopes(&slopes(&before_that, p - 1), p) } else { vec![0.0; p + 1] };
-        Basis { first, values: [row, first_slopes, second] }
+        derive(slopes, p);
+        if p >= 2 {
+            derive(bends, p - 1);
+            derive(bends, p);
+        }
+        Basis { first: span - p, count, values }
     }
 }
 
@@ -134,9 +154,9 @@ impl SplineCurve {
     /// The point and two derivatives, for a parameter within the range
     pub fn at(&self, t: f64) -> [Vector; 3] {
         let basis = self.knots.basis(t);
-        let sums = [0, 1, 2].map(|d| {
+        let sums = basis.rows().map(|row| {
             let mut sum = [0.0; 4];
-            for (value, point) in basis.values[d].iter().zip(&self.points[basis.first..]) {
+            for (value, point) in row.iter().zip(&self.points[basis.first..]) {
                 for k in 0..4 {
                     sum[k] += value * point[k];
                 }
@@ -204,11 +224,12 @@ impl SplineSurface {
         let [u, v] = [self.knots[0].basis(uv[0]), self.knots[1].basis(uv[1])];
         // Along v first, for each line of u that counts
         let mut sums = [[0.0; 4]; 6];
-        for i in 0..u.values[0].len() {
+        let (along_u, along_v) = (u.rows(), v.rows());
+        for i in 0..u.count {
             let line = &self.points[(u.first + i) * self.row + v.first..];
             let mut along = [[0.0; 4]; 3];
-            for j in 0..v.values[0].len() {
-                for (sum, values) in along.iter_mut().zip(&v.values) {
+            for j in 0..v.count {
+                for (sum, values) in along.iter_mut().zip(along_v) {
                     for k in 0..4 {
                         sum[k] += values[j] * line[j][k];
                     }
@@ -216,7 +237,7 @@ impl SplineSurface {
             }
             for (sum, [du, dv]) in sums.iter_mut().zip([[0, 0], [1, 0], [0, 1], [2, 0], [1, 1], [0, 2]]) {
                 for k in 0..4 {
-                    sum[k] += u.values[du][i] * along[dv][k];
+                    sum[k] += along_u[du][i] * along[dv][k];
                 }
             }
         }

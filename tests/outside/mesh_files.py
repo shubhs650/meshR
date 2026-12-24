@@ -22,6 +22,7 @@ import math
 import os
 import pathlib
 import re
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -157,7 +158,7 @@ def main():
     # The largest files first, so that no long run is left at the end
     todo = [file for file in files(options.held_out) if options.only in str(file)]
     todo.sort(key=lambda file: -file.stat().st_size)
-    lines, failed, alone, table = [], 0, 0, collections.Counter()
+    lines, failed, alone, table, meshes = [], 0, 0, collections.Counter(), collections.defaultdict(list)
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         true = volumes(todo, pool)
         jobs = {pool.submit(run, file, order): (file, order) for order in orders for file in todo}
@@ -170,7 +171,11 @@ def main():
             else:
                 good = outcome == "meshed"
                 if good:
-                    line = f"{re.search(r'^elements (\d+)', text, re.M)[1]} elements"
+                    count = int(re.search(r"^elements (\d+)", text, re.M)[1])
+                    angle = float(re.search(r"^smallest dihedral angle (\S+)", text, re.M)[1])
+                    moved = re.search(r"^(\d+) middle nodes are up to (\S+) mm off the surface", text, re.M)
+                    line = f"{count} elements, angles from {angle}" + (f", {moved[1]} middle nodes up to {moved[2]} mm off" if moved else "")
+                    meshes[file.relative_to(DATA).parts[0], order].append((count, angle, seconds, moved is not None))
                     found, (volume, part) = float(re.search(r"^volume of the geometry (\S+) mm", text, re.M)[1]), true[file]
                     alone += volume is None
                     if volume is not None and not abs(found - volume) <= part * volume:
@@ -183,6 +188,11 @@ def main():
                 print(lines[-1][:400], flush=True)
     for (group, order, kind), count in sorted(table.items()):
         print(f"{SETS[group]}, order {order}: {count} {kind}")
+        if kind == "meshed":
+            counts, angles, times, moved = zip(*meshes[group, order])
+            print(f"  {min(counts)} to {max(counts)} elements, smallest angles from {min(angles):.1f} and usually {statistics.median(angles):.1f} degrees, "
+                  f"{statistics.median(times):.1f} s usually and {max(times):.1f} s at most" +
+                  (f", {sum(moved)} with middle nodes off the surface" if order == 2 else ""))
     if options.report:
         pathlib.Path(options.report).write_text("\n".join(sorted(lines)) + "\n")
     print(f"{len(lines)} runs, {failed} failed, and {alone} meshes whose volume nobody else knows")
