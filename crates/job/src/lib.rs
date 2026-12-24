@@ -7,7 +7,7 @@ mod list;
 mod parse;
 mod select;
 
-pub use hints::hints;
+pub use hints::{hints, offers};
 pub use list::{describe, sections, summary, words};
 pub use parse::{BAD_JOB, Cutter, Job, Kinds, Length, Step, read};
 pub use select::{Kind, NOTHING_SELECTED, NOT_CLEAR, Rule, Selection, place_of, select};

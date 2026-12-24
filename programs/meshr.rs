@@ -152,6 +152,17 @@ fn plan(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
     Ok(())
 }
 
+/// Does something with a job, and if hexahedra are refused, says what would work.
+fn offering(job: &Job, geometry: &[u8], what: impl FnOnce() -> Result<(), Stop>) -> Result<(), Stop> {
+    let done = what();
+    if let Err(Stop::Trouble(_)) = &done {
+        for offer in job::offers(job, geometry) {
+            println!("hint: {}", offer);
+        }
+    }
+    done
+}
+
 fn mesh(path: &str, job: &Job, prepared: &Prepared) -> Result<(), Stop> {
     let checked = job::mesh(job, prepared).map_err(Stop::Trouble)?;
     let made = &checked.made;
@@ -203,15 +214,19 @@ fn run(words: &[String]) -> Result<(), Stop> {
         }
         ("plan", [path]) => {
             let (job, geometry) = read_job(path)?;
-            let prepared = prepare(&job, &geometry)?;
-            introduce(&job, &prepared)?;
-            plan(&job, &prepared)?;
+            offering(&job, &geometry, || {
+                let prepared = prepare(&job, &geometry)?;
+                introduce(&job, &prepared)?;
+                plan(&job, &prepared)
+            })?;
         }
         ("mesh", [path]) => {
             let (job, geometry) = read_job(path)?;
-            let prepared = prepare(&job, &geometry)?;
-            introduce(&job, &prepared)?;
-            mesh(path, &job, &prepared)?;
+            offering(&job, &geometry, || {
+                let prepared = prepare(&job, &geometry)?;
+                introduce(&job, &prepared)?;
+                mesh(path, &job, &prepared)
+            })?;
         }
         ("check", [path, input @ ..]) if input.len() < 2 => {
             let text = read(path)?;

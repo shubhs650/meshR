@@ -1,12 +1,12 @@
-//! What a plan says beyond its numbers: whether other elements would do better
+//! What a plan says beyond its numbers: whether other elements would do better, and what would work where hexahedra don't
 
 use geom_api::Geometry;
 use geom_api::vector::distance;
 use idealise::Limits;
-use pipeline::{Cells, Makeup, Order, Plan, plan};
+use pipeline::{Cells, Filling, Makeup, Order, Plan, plan};
 use section::Section;
 
-use crate::{Job, Prepared, request, solids};
+use crate::{Job, Prepared, Step, prepare, request, solids};
 
 /// A wall thinner than this part of the model's diagonal makes one think of shells or beams.
 const THIN: f64 = 0.05;
@@ -47,4 +47,32 @@ fn idealised(job: &Job, prepared: &Prepared, is_shells: bool) -> Option<f64> {
         steps: Vec::new(), sizes: Vec::new(), sections: Vec::new(), materials: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads, ..job.clone()
     };
     Some(plan(then.model(), &request(&job, &then).ok()?).ok()?.estimate)
+}
+
+/// What would work instead, if hexahedra were refused: cuts that let the pieces be swept, and tetrahedra. Each was planned before it is named.
+pub fn offers(job: &Job, geometry: &[u8]) -> Vec<String> {
+    if job.filling == Filling::Tets {
+        return Vec::new();
+    }
+    let planned = |job: &Job| {
+        let prepared = prepare(job, geometry).ok()?;
+        let plan = plan(prepared.model(), &request(job, &prepared).ok()?).ok()?;
+        Some((prepared.model().topology().bodies.len(), plan.estimate))
+    };
+    let mut offers = Vec::new();
+    let is_cut = |step: &(u32, Step)| matches!(step.1, Step::CutCorners { .. });
+    if !job.steps.iter().any(is_cut) {
+        let last = job.steps.last().map_or(1, |step| step.0) + 1;
+        let steps = job.steps.iter().cloned().chain([(last, Step::CutCorners { selection: None })]).collect();
+        if let Some((pieces, estimate)) = planned(&Job { steps, ..job.clone() }) {
+            offers.push(format!("with `cut corners` as the last step there would be {} pieces that can be swept, with about {:.0} elements", pieces, estimate));
+        }
+    }
+    // Uncut, since tetrahedra don't need it
+    let steps = job.steps.iter().filter(|step| !is_cut(step)).cloned().collect();
+    if let Some((_, estimate)) = planned(&Job { steps, filling: Filling::Tets, ..job.clone() }) {
+        let shape = if job.order == Order::First { "tet4" } else { "tet10" };
+        offers.push(format!("`elements {}` would fill it with about {:.0} tetrahedra", shape, estimate));
+    }
+    offers
 }

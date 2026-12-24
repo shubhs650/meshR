@@ -1,4 +1,4 @@
-//! crates: section arena fault geom_api geom_model prep idealise pipeline io mesh_core survey meshcheck checked job step_samples
+//! crates: section arena fault geom_api geom_model prep idealise partition pipeline io mesh_core survey meshcheck checked job step_samples
 //! build: release
 //! Job files: what they say, what they select, and that the mesh is the one that was asked for. The example in `docs/FORMAT.md` is read as well.
 
@@ -8,7 +8,7 @@ use checked::Trouble;
 use fault::{NOT_SUPPORTED, Subject};
 use geom_api::Geometry;
 use geom_api::vector::{Vector, distance};
-use job::{BAD_JOB, Job, Kind, Kinds, Length, NOT_CLEAR, NOTHING_SELECTED, Prepared, Rule, Selection, Step, place_of, prepare, read, select, words};
+use job::{BAD_JOB, Cutter, Job, Kind, Kinds, Length, NOT_CLEAR, NOTHING_SELECTED, Prepared, Rule, Selection, Step, place_of, prepare, read, select, words};
 use io::Solver;
 use mesh_core::{Entity, Mesh, Region, Shape};
 use pipeline::{Cells, Filling, Order};
@@ -79,7 +79,7 @@ fn good_files() {
         assert!(fault.reason == BAD_JOB && !fault.detail.contains("is no statement"), "{}: {}", word, fault);
         statements += 1;
     }
-    assert_eq!(statements, 33);
+    assert_eq!(statements, 37);
 
     let all = job(
         "# nothing\n\n  \"unit\"   in # inches\nsmallest 1/400\nsize 1/20 # of the diagonal\ngrowth 0.5\nturn 20\nthrough 0\nacross 2.5\nelements tet4\n\
@@ -107,6 +107,19 @@ fn good_files() {
         Step::RemoveStrips(faces(Rule::Numbers(vec![[1, 1], [3, 5]]))),
     ]);
     thin_statements();
+    let cuts = job(
+        "cut plane 1 2 3 0 0 2\ncut plane 0 0 0 1 0 0 bodies 1-2\ncut cylinder 1 2 3 0 1 0 4\ncut cylinder 0 0 0 0 0 1 5 body 7\ncut along faces 3\n\
+         cut corners\ncut corners bodies 4\n",
+    );
+    let bodies = |from: u32, to: u32| Some(Selection { kind: Kind::Body, rule: Rule::Numbers(vec![[from, to]]) });
+    let plane = |point: Vector, normal: Vector, selection| Step::Cut { by: Cutter::Plane { point, normal }, selection };
+    let cylinder = |point: Vector, axis: Vector, radius: f64, selection| Step::Cut { by: Cutter::Cylinder { point, axis, radius }, selection };
+    let steps: Vec<Step> = cuts.steps.into_iter().map(|step| step.1).collect();
+    assert_eq!(steps, [
+        plane([1.0, 2.0, 3.0], [0.0, 0.0, 2.0], None), plane([0.0; 3], [1.0, 0.0, 0.0], bodies(1, 2)),
+        cylinder([1.0, 2.0, 3.0], [0.0, 1.0, 0.0], 4.0, None), cylinder([0.0; 3], [0.0, 0.0, 1.0], 5.0, bodies(7, 7)),
+        Step::CutAlong(faces(Rule::Numbers(vec![[3, 3]]))), Step::CutCorners { selection: None }, Step::CutCorners { selection: bodies(4, 4) },
+    ]);
 }
 
 /// What makes shells and beams, each as it is read
@@ -209,6 +222,9 @@ fn bad_files() -> usize {
         ("beam circle 1 along 0 0 1 offset 1 edges 1", "bad-job"), ("beam pipe 1 1.5 along 0 0 1 edges 1", "bad-job"),
         ("beam box 1 2 0.5 along 0 0 1 edges 1", "bad-job"), ("beam i 1 1 1 0.5 0.5 0.1 along 0 0 1 edges 1", "bad-job"),
         ("beam i 5 1 1 0.5 0.5 1.1 along 0 0 1 edges 1", "bad-job"), ("material", "bad-job"), ("material 1st", "bad-name"),
+        ("cut", "bad-job"), ("cut cone 0 0 0 0 0 1 1", "bad-job"), ("cut plane 0 0 0", "bad-job"), ("cut plane 0 0 0 0 0 0", "bad-job"),
+        ("cut plane 0 0 0 0 0 1 faces 1", "bad-job"), ("cut cylinder 0 0 0 0 0 1", "bad-job"), ("cut cylinder 0 0 0 0 0 1 0", "bad-job"),
+        ("cut along", "bad-job"), ("cut along edges 1", "bad-job"), ("cut corners faces 1", "bad-job"), ("cut corners 1", "bad-job"),
         ("material A vertices 1", "bad-job"), ("material A\nmaterial B", "bad-job"), ("material A faces", "bad-job"),
     ];
     let count = cases.len() + lines.len() + 1;
@@ -618,6 +634,50 @@ fn meshes() -> usize {
     elements
 }
 
+/// Cuts by each statement: the pieces keep the volume and the groups, share their new faces, and are swept. Then what is offered where they can't be.
+fn cuts() -> usize {
+    let mut elements = 0;
+    let full = 40.0 * 30.0 * 10.0 - PI * 34.0 * 10.0;
+    // The last but one does nothing, since a plate with holes can be swept as it is.
+    let cases = [
+        ("cut plane 20 0 0 1 0 0", 2), ("cut plane 0 0 5 0 0 1 bodies 0", 2), ("cut cylinder 28 15 0 0 0 1 8", 2), ("cut corners", 1),
+        ("cut plane 20 0 0 1 0 0\ncut plane 0 0 5 0 0 1", 4),
+    ];
+    for (lines, pieces) in cases {
+        for shape in ["hex8", "hex20", "hex8 wedge6"] {
+            let text = format!("group FOOT faces named below\n{}\nsize 4\nelements {}", lines, shape);
+            let ready = prepared(&text);
+            let bodies = &ready.model().topology().bodies;
+            let volume: f64 = bodies.ids().map(|body| ready.model().volume(body).value).sum();
+            is_close(lines, volume, full);
+            assert_eq!(bodies.len(), pieces, "{}", lines);
+            let foot: f64 = ready.work.groups()[0].members.iter().map(|member| {
+                let Subject::Face(face) = member else { panic!("a group of faces has {}", member) };
+                ready.model().area(arena::Id::new(*face as usize)).value
+            }).sum();
+            is_close("the group's area", foot, full / 10.0);
+            let checked = job::mesh(&job(&text), &ready).unwrap_or_else(|trouble| panic!("{}: {}", lines, trouble));
+            assert!(checked.accepted.solid.unwrap().pieces == 1, "{}: the pieces hang together by their nodes", lines);
+            elements += checked.made.mesh.element_count();
+        }
+    }
+    let fault = |lines: &str| prepare(&job(lines), &sample(0).1).err().unwrap_or_else(|| panic!("{} was done", lines));
+    let nothing = fault("cut plane 50 0 0 1 0 0");
+    assert!(nothing.reason == partition::NOTHING_TO_CUT && nothing.detail.starts_with("line 3 of the job: "), "{}", nothing);
+
+    // The pieces of a tee can be swept, and those of half a ball can't.
+    let offered = |file: &str, lines: &str| {
+        let text = std::fs::read(&format!("tests/corpus/parts/{}.step", file)).expect("the tests run in the repository");
+        job::offers(&job(lines), &text)
+    };
+    let tee = offered("combined/tee_equal", "size 1/12\nelements hex20");
+    assert!(tee.len() == 2 && tee[0].contains("`cut corners`") && tee[0].contains("3 pieces") && tee[1].contains("`elements tet10`"), "{:?}", tee);
+    let half = offered("turned/ball_half", "size 1/10\ncut corners\nelements hex8");
+    assert!(half.len() == 1 && half[0].contains("`elements tet4`"), "{:?}", half);
+    assert!(offered("turned/ball_half", "size 1/10").is_empty(), "nothing is offered for tetrahedra");
+    elements
+}
+
 fn main() {
     assert_eq!(NOT_SUPPORTED.0, "not-supported");
     good_files();
@@ -625,6 +685,6 @@ fn main() {
     let found = selections();
     steps();
     open_solids();
-    let elements = meshes() + thin_meshes();
+    let elements = meshes() + thin_meshes() + cuts();
     println!("job: ok, {} wrong files refused, {} entities found by their places, {} elements", bad, found, elements);
 }

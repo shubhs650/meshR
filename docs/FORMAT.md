@@ -102,7 +102,7 @@ output vessel.vtk
 | `turn DEGREES` | how far a surface may turn along an edge, up to 60 | 30 |
 | `through N` | elements through a wall, or 0 to leave walls alone | 1 |
 | `across N` | elements across a gap between two loops of a face, or 0 | 1 |
-| `elements SHAPE...` | up to one shape for each kind of body, all with middle nodes or all without: `tet4` or `tet10` for solids, `tri3`, `tri6`, `quad4` or `quad8` for sheets, `line2` or `line3` for wires. Quadrilaterals leave some triangles where none fit; `quad8 only` refuses instead. The other shapes are `not-supported` until their phase | `tet10 quad8 line3` |
+| `elements SHAPE...` | up to one shape for each kind of body, all with middle nodes or all without: `tet4`, `tet10`, `hex8` or `hex20` for solids, `tri3`, `tri6`, `quad4` or `quad8` for sheets, `line2` or `line3` for wires. Quadrilaterals leave some triangles where none fit; `quad8 only` refuses instead. Hexahedra fill only solids that can be swept, and all others are refused with a reason. `wedge6` or `wedge15` beside them allows wedges where a net of the ends has triangles. `pyramid5` is `not-supported` until its phase | `tet10 quad8 line3` |
 | `material NAME` | the name of the material of all that no other line names one for | `MATERIAL` |
 | `limit N` | the most elements | 5000000 |
 | `output PATH [SOLVER]` | a file to write, as often as there are files. The ending says what: `.inp`, `.vtk` or `.mesh`, the native one. For `.inp`, SOLVER is `abaqus` or `calculix`, which differ in some shells and beams | nothing is written, and for Abaqus |
@@ -135,6 +135,10 @@ counts. A body in a selection means its faces or edges.
 | `remove-chamfers WIDTH` | |
 | `remove-feature SELECTION` | the holes or bosses to which these faces belong, however large |
 | `remove-strips SELECTION` | these fillets or chamfers, all in one |
+| `cut plane X Y Z  NX NY NZ [SELECTION]` | divide solids along the plane through a point with a normal, so that the pieces share the new faces. Without a selection it means all solids that the plane goes through |
+| `cut cylinder X Y Z  AX AY AZ  R [SELECTION]` | the same along a cylinder around an axis |
+| `cut along SELECTION` | the same along the surfaces of these faces, which go on into their solids from the faces' own edges |
+| `cut corners [SELECTION]` | find such cuts for each solid until all pieces can be swept with elements of the job's `size`, or refuse |
 | `idealise shells [taper T] [SELECTION]` | make sheets of thin solids, with thickness and offset. Walls may be thinner at one end by a part T of their thickness, or 0.1. Without a selection it means all solids |
 | `idealise beams [SELECTION]` | make wires of straight members, with profile, direction and offset, that share a point where they meet. All members of a frame have to come in one such step |
 
