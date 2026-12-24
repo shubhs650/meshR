@@ -208,7 +208,7 @@ fn grid(model: &Model, face: Id<Face>, count: usize) -> Vec<([f64; 2], Vector)> 
 
 /// A place where the normal turns by more than 90 degrees at once. Between two samples whose normals differ much, the half with the larger turn is cut
 /// again and again: on a surface that bends, the turn goes away, and at a crease it stays.
-fn crease(model: &Model, face: Id<Face>) -> Option<Vector> {
+pub fn crease(model: &Model, face: Id<Face>) -> Option<Vector> {
     let shape = model.shape(face);
     if let Surface::Basic(_) | Surface::Fan(_) = shape.surface {
         return None;

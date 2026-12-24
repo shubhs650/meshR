@@ -52,9 +52,9 @@ fn features() {
     check("without the boss", &mut work, whole - PI * 0.096, [9, 16, 8], before);
     assert!(work.remove_features(Kind::Boss, 0.7).is_empty() && work.changes().is_empty(), "nothing is that small");
     let floor = work.model().topology().faces.ids().find(|&face| work.model().topology().faces[face].name == "floor").unwrap();
-    work.remove_feature_of(floor.index()).unwrap();
+    work.remove_features_of(&[floor.index()]).unwrap();
     check("without the hole of a floor", &mut work, whole + PI * 0.045, [9, 16, 8], before);
-    let fault = work.remove_feature_of(0).unwrap_err();
+    let fault = work.remove_features_of(&[0]).unwrap_err();
     assert_eq!(fault.reason, prep::NOT_REMOVABLE, "{}", fault);
 
     // Groups come along, and hold what they need.
@@ -101,7 +101,7 @@ fn large_and_small() {
     let before = state(&work);
     assert!(work.remove_features(Kind::Hole, 0.3).is_empty());
     check("a closed cave", &mut work, 8.0 - PI / 6.0, [7, 12, 8], before);
-    work.remove_feature_of(neck).unwrap();
+    work.remove_features_of(&[neck]).unwrap();
     check("a cave without its neck", &mut work, 8.0 - PI / 6.0, [7, 12, 8], before);
 
     let mut maker = Maker::default();

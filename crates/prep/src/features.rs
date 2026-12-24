@@ -212,34 +212,50 @@ impl Work {
         failed.into_iter().map(|((ring, _), fault)| (ring, fault)).collect()
     }
 
-    /// Takes away the hole or boss to which a face belongs.
-    pub fn remove_feature_of(&mut self, face: usize) -> Result<Deviation, Fault> {
-        let what = format!("remove what {} belongs to", self.model().topology().faces[arena::Id::new(face)].name);
+    /// Takes away the holes and bosses to which some faces belong, all or none of them.
+    pub fn remove_features_of(&mut self, faces: &[usize]) -> Result<Deviation, Fault> {
+        let all = &self.model().topology().faces;
+        let names: Vec<&str> = faces.iter().take(3).map(|&face| all[arena::Id::new(face)].name.as_str()).collect();
+        let what = format!("remove what {}{} belongs to", names.join(", "), if faces.len() > 3 { " and others" } else { "" });
         let change = self.apply(&what, &mut |draft| {
-            // Its own loops, and those of all that is around it
-            let mut seen = vec![face];
-            let mut place = 0;
-            while place < seen.len() && seen.len() < MOST {
-                for edge in draft.faces[seen[place]].loops.iter().flatten().map(|step| step.0).collect::<Vec<usize>>() {
-                    for other in draft.faces_at(edge) {
-                        let ring = draft.faces[other].loops.iter().position(|ring| ring.iter().any(|step| step.0 == edge));
-                        let start = ring.map(|ring| (other, ring)).filter(|&ring| is_inner(draft, ring));
-                        if let Some((feature, _)) = start.and_then(|start| behind(draft, start)).filter(|(feature, _)| feature.faces.contains(&face)) {
-                            remove(draft, &feature);
-                            return Ok(Deviation::default());
-                        }
-                        if !seen.contains(&other) {
-                            seen.push(other);
-                        }
-                    }
+            let mut gone: Vec<usize> = Vec::new();
+            for &face in faces {
+                if gone.contains(&face) {
+                    continue;
                 }
-                place += 1;
+                let Some(feature) = feature_of(draft, face) else {
+                    let detail = format!("{}: no inner loops of other faces go around it", draft.faces[face].name);
+                    return Err(Fault::new(NOT_REMOVABLE, Subject::Face(face as u32), detail).at(beside(draft, face)));
+                };
+                remove(draft, &feature);
+                gone.extend_from_slice(&feature.faces);
             }
-            let detail = format!("{}: no inner loops of other faces go around it", draft.faces[face].name);
-            Err(Fault::new(NOT_REMOVABLE, Subject::Face(face as u32), detail).at(beside(draft, face)))
+            Ok(Deviation::default())
         })?;
         Ok(change.deviation)
     }
+}
+
+/// The hole or boss to which a face belongs: its own loops may go around that, or those of all that is around it
+fn feature_of(draft: &Draft, face: usize) -> Option<Feature> {
+    let mut seen = vec![face];
+    let mut place = 0;
+    while place < seen.len() && seen.len() < MOST {
+        for edge in draft.faces[seen[place]].loops.iter().flatten().map(|step| step.0).collect::<Vec<usize>>() {
+            for other in draft.faces_at(edge) {
+                let ring = draft.faces[other].loops.iter().position(|ring| ring.iter().any(|step| step.0 == edge));
+                let start = ring.map(|ring| (other, ring)).filter(|&ring| is_inner(draft, ring));
+                if let Some((feature, _)) = start.and_then(|start| behind(draft, start)).filter(|(feature, _)| feature.faces.contains(&face)) {
+                    return Some(feature);
+                }
+                if !seen.contains(&other) {
+                    seen.push(other);
+                }
+            }
+        }
+        place += 1;
+    }
+    None
 }
 
 /// Takes away the faces of a hole or boss, and the loops around it.

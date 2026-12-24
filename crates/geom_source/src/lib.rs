@@ -41,18 +41,24 @@ const UNCERTAINTY: f64 = 1e-6;
 
 /// Reads the text of a STEP file.
 pub fn read(text: &[u8]) -> Result<Import, Fault> {
-    let import = read_open(text)?;
+    let import = read_open(text, None)?;
     match import.open.first() {
         Some(fault) => Err(fault.clone()),
         None => Ok(import),
     }
 }
 
-/// Reads the text of a STEP file whose solids may be open. Their volumes mean nothing.
-pub fn read_open(text: &[u8]) -> Result<Import, Fault> {
+/// Reads the text of a STEP file whose solids may be open. Their volumes mean nothing. `unit` is the name of the model's unit of length and its
+/// size in metres, if that isn't to be the file's.
+pub fn read_open(text: &[u8], unit: Option<(&str, f64)>) -> Result<Import, Fault> {
     let file = File::read(text)?;
     let bodies = bodies::bodies(&file)?;
-    let first = bodies.found[0].units.clone();
+    let mut first = bodies.found[0].units.clone();
+    if let Some((name, metres)) = unit {
+        first.uncertainty = first.uncertainty.map(|given| given * first.metres / metres);
+        first.name = String::from(name);
+        first.metres = metres;
+    }
     let mut notes = Vec::new();
     if bodies.loose_sheets > 0 {
         let detail = format!("{} surfaces beside the solids aren't read", bodies.loose_sheets);

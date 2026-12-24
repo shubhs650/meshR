@@ -223,6 +223,13 @@ impl Work {
         Ok(())
     }
 
+    /// Forgets a group, so that its members may go. False if there is none of this name.
+    pub fn drop_group(&mut self, name: &str) -> bool {
+        let count = self.now.groups.len();
+        self.now.groups.retain(|group| group.name != name);
+        self.now.groups.len() < count
+    }
+
     /// Takes the last step back, with what happened to groups since then. False if there is none.
     pub fn undo(&mut self) -> bool {
         let Some(before) = self.before.pop() else { return false };

@@ -20,7 +20,7 @@ fn main() {
     let path = std::env::args().nth(1).expect("a STEP file");
     let name = path.rsplit('/').next().unwrap_or(&path);
     let text = std::fs::read(&path).expect("the file can be read");
-    let import = match geom_source::read_open(&text) {
+    let import = match geom_source::read_open(&text, None) {
         Ok(import) => import,
         Err(fault) => {
             println!("{}: refused: {}", name, fault);

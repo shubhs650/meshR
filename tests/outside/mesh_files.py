@@ -2,7 +2,8 @@
 """Meshes every STEP file of the test sets, and says what came of each. This is the gate of phase 2, on files that aren't in the repository.
 
 usage: mesh_files.py [--order 1|2|both] [--only TEXT] [--held-out] [--report FILE]. `tools/fetch-benchmarks.sh` and `vessel_parts.py` get
-the files. The sizes are 1/20 of a model's diagonal, not below 1/400 of it, with sides that turn by up to 30 degrees.
+the files. Each one gets a job that asks for an Abaqus file in millimetres, with a size of 1/20 of the model's diagonal, not below 1/400 of it,
+and sides that turn by up to 30 degrees.
 
 A file passes if the checker accepted its mesh, and the volume that the importer found is the true one, or if it was refused for the reason
 in REFUSED. The true volume is step-conformance's own for its made parts, to a part in 10^9, and that of `vessel_parts.py` for vessels, to a
@@ -109,23 +110,37 @@ def volumes(todo, pool):
     return {file: of(file) for file in todo}
 
 
+JOB = """meshr-job 1
+geometry "{}"
+unit mm
+size 1/20
+smallest 1/400
+turn 30
+elements {}
+output mesh.inp
+"""
+
+
 def run(file, order):
+    """What came of it, the line that says so, all that was printed, and the time it took"""
     start = time.time()
-    command = f'ulimit -v 11000000; exec build/mesh_step "$1" 1/20 1/400 30 {order} -'
-    try:
-        done = subprocess.run(["bash", "-c", command, "bash", str(file)], capture_output=True, text=True, timeout=120, cwd=HERE)
-    except subprocess.TimeoutExpired:
-        return "timeout", "", time.time() - start
-    line = done.stdout.strip().splitlines()[-1] if done.stdout.strip() else ""
-    seconds = time.time() - start
-    if done.returncode == 0:
-        return "meshed", line, seconds
-    if done.returncode == 1:
-        reason = re.match(r"refused .* by \w+ after [\d.]+ s: ([\w-]+)", line)
-        return "refused" if reason else "crash", line, seconds
-    if done.returncode == 3:
-        return "refused by the checker", line, seconds
-    return "crash", f"exit {done.returncode}: {line} {done.stderr[-300:]}", seconds
+    with tempfile.TemporaryDirectory() as folder:
+        job = pathlib.Path(folder) / "a.job"
+        job.write_text(JOB.format(file, "tet4" if order == 1 else "tet10"))
+        command = 'ulimit -v 11000000; exec build/meshr mesh "$1"'
+        try:
+            done = subprocess.run(["bash", "-c", command, "bash", str(job)], capture_output=True, text=True, timeout=120, cwd=HERE)
+        except subprocess.TimeoutExpired:
+            return "timeout", "", "", time.time() - start
+        has_file = job.with_name("mesh.inp").exists()
+    seconds, line = time.time() - start, done.stdout.strip().splitlines()[-1] if done.stdout.strip() else ""
+    if done.returncode == 0 and line == "meshed" and has_file:
+        return "meshed", line, done.stdout, seconds
+    if done.returncode == 1 and line.startswith("refused: ") and not has_file:
+        return "refused", line, done.stdout, seconds
+    if done.returncode == 3 and not has_file:
+        return "refused by the checker", line, done.stdout, seconds
+    return "crash", f"exit {done.returncode}: {line} {done.stderr[-300:]}", done.stdout, seconds
 
 
 def main():
@@ -135,7 +150,7 @@ def main():
     options.add_argument("--held-out", action="store_true")
     options.add_argument("--report")
     options = options.parse_args()
-    subprocess.run([HERE / "tools/rt", "build", "mesh_step"], check=True)
+    subprocess.run([HERE / "tools/rt", "build", "meshr"], check=True)
     orders = [1, 2] if options.order == "both" else [int(options.order)]
     # The largest files first, so that no long run is left at the end
     todo = [file for file in files(options.held_out) if options.only in str(file)]
@@ -146,14 +161,15 @@ def main():
         jobs = {pool.submit(run, file, order): (file, order) for order in orders for file in todo}
         for job in concurrent.futures.as_completed(jobs):
             file, order = jobs[job]
-            outcome, line, seconds = job.result()
+            outcome, line, text, seconds = job.result()
             expected = REFUSED.get(file.name)
             if expected:
-                good = outcome == "refused" and f"s: {expected[0]}" in line
+                good = outcome == "refused" and line.startswith(f"refused: {expected[0]}: ")
             else:
                 good = outcome == "meshed"
                 if good:
-                    found, (volume, part) = float(re.search(r"volume (\S+) mm3", line)[1]), true[file]
+                    line = f"{re.search(r'^elements (\d+)', text, re.M)[1]} elements"
+                    found, (volume, part) = float(re.search(r"^volume of the geometry (\S+) mm", text, re.M)[1]), true[file]
                     alone += volume is None
                     if volume is not None and not abs(found - volume) <= part * volume:
                         good, outcome = False, f"meshed with a volume that should be {volume!r}"

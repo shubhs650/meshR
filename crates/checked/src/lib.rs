@@ -38,6 +38,17 @@ impl fmt::Display for Trouble {
     }
 }
 
+impl Checked {
+    /// The mesh as an Abaqus input file, in which the checker found the same mesh
+    pub fn abaqus(&self) -> Result<String, Trouble> {
+        let input = io::abaqus(&self.made.mesh).map_err(Trouble::Fault)?;
+        match meshcheck::check_with_abaqus(self.text.as_bytes(), input.as_bytes()) {
+            Ok(_) => Ok(input),
+            Err(found) => Err(Trouble::Refused(found)),
+        }
+    }
+}
+
 /// The elements are made again this often at most.
 const ROUNDS: usize = 20;
 

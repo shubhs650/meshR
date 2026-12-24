@@ -19,6 +19,8 @@ mod quality;
 mod refusal;
 mod tree;
 
+use std::fmt;
+
 pub use crossing::{Triangle, meet};
 pub use curved::{CurvedTriangle, shown_apart};
 pub use file::{File, Kind};
@@ -39,6 +41,39 @@ pub struct Accepted {
     pub pieces: usize,
     pub measures: Vec<Compared>,
     pub quality: Quality,
+}
+
+impl fmt::Display for Accepted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "nodes {}", self.nodes)?;
+        writeln!(f, "elements {}, {} order", self.elements, if self.is_second_order { "second" } else { "first" })?;
+        writeln!(f, "facets {}", self.facets)?;
+        writeln!(f, "bodies {}", self.bodies)?;
+        writeln!(f, "boundary pieces {}", self.pieces)?;
+        for compared in &self.measures {
+            let what = if compared.kind == Kind::Body { "volume" } else { "area" };
+            let part = |of: f64| 100.0 * of / compared.of_geometry;
+            let off = part(compared.of_mesh - compared.of_geometry);
+            writeln!(
+                f, "{} {} {} {} against {}: {:+.6}% off, {:+.6}% expected, give or take {:.6}%", what, compared.kind.name(), compared.entity,
+                compared.of_mesh, compared.of_geometry, off, part(compared.difference), part(compared.allowance)
+            )?;
+        }
+        let quality = &self.quality;
+        for (name, extreme) in [
+            ("smallest dihedral angle", quality.smallest_angle),
+            ("largest dihedral angle", quality.largest_angle),
+            ("smallest radius ratio", quality.radius_ratio),
+            ("smallest scaled Jacobian", quality.scaled_jacobian),
+            ("largest aspect ratio", quality.aspect),
+        ] {
+            writeln!(f, "{} {:.4} in element {}", name, extreme.value, extreme.element)?;
+        }
+        match quality.evenness {
+            Some(extreme) => writeln!(f, "least determinant over the mean one, at least {:.4} in element {}", extreme.value, extreme.element),
+            None => Ok(()),
+        }
+    }
 }
 
 /// Checks the text of a file. What it refuses comes from the first step that found anything.

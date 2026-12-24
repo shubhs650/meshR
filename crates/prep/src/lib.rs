@@ -11,7 +11,7 @@ mod repair;
 mod sew;
 mod work;
 
-pub use diagnose::{Finding, Limits, diagnose};
+pub use diagnose::{CREASED_SURFACE, Finding, Limits, crease, diagnose};
 pub use features::Kind;
 pub use work::{Change, Group, Named, Work};
 
