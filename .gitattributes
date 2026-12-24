@@ -1,0 +1,3 @@
+# Made by tests/corpus/make.py: kept byte for byte, and folded in reviews
+tests/corpus/parts/** -text linguist-generated
+tests/corpus/cases.json -text linguist-generated
