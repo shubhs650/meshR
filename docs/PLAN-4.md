@@ -1,5 +1,7 @@
 # Plan of phase 4: hexahedra
 
+Done on 2026-12-24. `STATUS.md` has the results.
+
 ```
 solid ─ cut ─ blocks that can be swept ─ counts that fit ─ faces ─ sweeps ─ mesh_core ─ io ─ meshcheck
 ```
@@ -12,7 +14,7 @@ solid ─ cut ─ blocks that can be swept ─ counts that fit ─ faces ─ swe
 | Counts | `mesh_hex` | Opposite sides of bands have as many segments, over the whole model at once |
 | Cuts | `partition` | By planes, cylinders, and the surfaces of faces that go on into the material. Both sides share the new face |
 | Automatic cuts | `partition` | At each edge where the body has an inner corner, one or both faces go on into the material |
-| Recipes | `partition`, `job` | Shell, head, nozzle, skirt, pad, flange: cuts chosen by rule, each with a range of sizes that is tested throughout |
+| Recipes | `partition`, `job` | Shell, head, nozzle, skirt, pad, flange: no code of their own, but the automatic cuts, each with a range of sizes that is tested throughout |
 
 **One mechanism.** A cylinder wall, a head, the ring where a nozzle passes a shell, a flange with bolt holes and an elbow are all sweeps: through the wall, or
 along an axis. So there is one generator, and the recipes only say where to cut.

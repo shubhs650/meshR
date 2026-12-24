@@ -38,6 +38,8 @@ axis or leaning by 70 degrees, holes that nearly touch, and skirts so thick that
 - **Skirts that reach the crown** and a few very thick heads give folded elements with `hex8`. Only the checker notices that, so the refusal comes late, but
   it comes.
 - **Saddles, equal tees and wyes** aren't cut.
+- **A disc with a V-shaped groove around it and a hole beside its middle** is refused. If a job drills the hole itself, by `cut cylinder`, it works with
+  `cut corners` before that statement and not after it.
 
 Where a refusal comes, `meshr plan` and `meshr mesh` try what else would work, and name it as a hint: `cut corners` if the job had none, or tetrahedra,
 with the number of elements. They never change over by themselves.

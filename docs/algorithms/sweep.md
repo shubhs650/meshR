@@ -90,8 +90,9 @@ sum over all corners of `|J|^2 / det(J)^(2/3)` is made least. It is 3 for the ri
 folded at first, the determinant D is replaced by `(D + sqrt(D^2 + e^2)) / 2`, which stays above 0. The softness e shrinks by their rule from round to round, until
 all determinants are positive and nothing gets better.
 
-- **The shape that a corner should have** is square, or 60 degrees between the sides of a wedge's triangle. Its sides are as long as those across from them in the same
-  row, on average. So layers in a thin wall stay thin, and a row that is squeezed at one place gets its usual height there.
+- **The shape that a corner should have** is square. For the triangles of wedges that is as good as 60 degrees: the sum over the three
+  corners is least for equal sides either way. Its sides are as long as
+  they are now, so layers in a thin wall stay thin. (Making them as long as those across from them changed nothing in 32 random parts, and the pulley got a bit worse.)
 - **Second order:** sides bend towards their middle nodes, and it is the directions at their ends that count.
 - Each round goes downhill by the method of Broyden, Fletcher, Goldfarb and Shanno with a memory of 8 steps (Nocedal 1980), up to 40 steps.
 - If the worst corner isn't better afterwards, nothing is moved.

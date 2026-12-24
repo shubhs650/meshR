@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use fault::Fault;
-use geom_api::vector::{Vector, add, between, cross, dot, length, scale, sub};
+use geom_api::vector::{Vector, add, between, cross, distance, dot, length, scale, sub};
 use skin::{Middles, Skin, Spot};
 
 use crate::layers::{Brick, Filled};
@@ -13,8 +13,6 @@ use crate::layers::{Brick, Filled};
 const GOOD: f64 = 0.3;
 /// How many elements further
 const RINGS: usize = 4;
-/// How often lengths are evened out along each row
-const EVENER: usize = 4;
 /// How many steps are remembered for the next one
 const MEMORY: usize = 8;
 /// The most steps with one softness, and how often it is changed
@@ -24,7 +22,7 @@ const ROUNDS: usize = 40;
 const WORTH: f64 = 1e-3;
 
 /// A corner of an element: its node, the ends of the sides that leave it, of which the first two are in the same end of the sweep, and the lengths that these
-/// sides should have. The volume of the sides has the sign of `way`.
+/// sides should keep. The volume of the sides has the sign of `way`.
 struct Corner {
     node: u32,
     others: [u32; 3],
@@ -47,18 +45,10 @@ impl Corner {
         self.way * dot(cross(a, b), c) / (length(a) * length(b) * length(c)).max(f64::MIN_POSITIVE) / most
     }
 
-    /// The sides as seen from a corner of the right shape, where they are three units square to each other
-    fn seen(&self, sides: [Vector; 3]) -> [Vector; 3] {
-        let [a, b, c] = [0, 1, 2].map(|k| scale(sides[k], 1.0 / self.lengths[k]));
-        // The sides of a triangle have 60 degrees between them.
-        let b = if self.is_wedge { scale(sub(scale(b, 2.0), a), THIRD) } else { b };
-        [a, b, c]
-    }
-
-    /// How far the corner is from the right shape: the sum of the squares of its map over the volume to the power 2/3, where the volume is kept above 0 with
-    /// some softness. Its change with each side comes with it.
+    /// How far the corner is from a square one with sides of the wished lengths: the sum of the squares of its map over the volume to the power 2/3, where the
+    /// volume is kept above 0 with some softness. Its change with each side comes with it. In a triangle the three corners pull alike, and it gets equal sides.
     fn energy(&self, sides: [Vector; 3], softness: f64) -> (f64, f64, [Vector; 3]) {
-        let [a, b, c] = self.seen(sides);
+        let [a, b, c] = [0, 1, 2].map(|k| scale(sides[k], 1.0 / self.lengths[k]));
         let volume = self.way * dot(cross(a, b), c);
         let root = (softness * softness + volume * volume).sqrt();
         // The same as (volume + root) / 2, without a difference of nearly equal numbers
@@ -67,15 +57,10 @@ impl Corner {
         let shrink = kept.powf(-2.0 / 3.0);
         let by_volume = -2.0 / 3.0 * squares * shrink * self.way / root;
         let change = |own: Vector, area: Vector| add(scale(own, 2.0 * shrink), scale(area, by_volume));
-        let (by_a, by_b, by_c) = (change(a, cross(b, c)), change(b, cross(c, a)), change(c, cross(a, b)));
-        let (by_a, by_b) = if self.is_wedge { (sub(by_a, scale(by_b, THIRD)), scale(by_b, 2.0 * THIRD)) } else { (by_a, by_b) };
-        let changes = [by_a, by_b, by_c];
+        let changes = [change(a, cross(b, c)), change(b, cross(c, a)), change(c, cross(a, b))];
         (squares * shrink, volume, [0, 1, 2].map(|k| scale(changes[k], 1.0 / self.lengths[k])))
     }
 }
-
-/// 1 over the root of 3
-const THIRD: f64 = 0.577_350_269_189_625_8;
 
 /// The corners of an element, with places for their lengths
 fn corners(nodes: &[Vec<u32>; 2], bends: &HashMap<[u32; 2], Vector>) -> Vec<Corner> {
@@ -108,40 +93,6 @@ fn bends(skin: &Skin, filled: &Filled, truth: &Middles) -> HashMap<[u32; 2], Vec
         }
     }
     bends
-}
-
-/// How long the sides of elements should be: as long as those across from them on average, and those across from these. So a row that is squeezed at one place
-/// gets its usual height there. Gives the length for each side.
-fn lengths(bricks: &[[Vec<u32>; 2]], used: &[usize], points: &[Vector]) -> HashMap<[u32; 2], f64> {
-    let key = |a: u32, b: u32| [a.min(b), a.max(b)];
-    // Sides of an element that are across from each other
-    let mut rows: Vec<Vec<[u32; 2]>> = Vec::new();
-    for &brick in used {
-        let [low, high] = &bricks[brick];
-        let count = low.len();
-        rows.push((0..count).map(|k| key(low[k], high[k])).collect());
-        if count == 4 {
-            rows.extend((0..2).map(|k| [k, k + 2].iter().flat_map(|&k| [low, high].map(|ring| key(ring[k], ring[(k + 1) % 4]))).collect()));
-        } else {
-            rows.extend((0..3).map(|k| [low, high].map(|ring| key(ring[k], ring[(k + 1) % 3])).to_vec()));
-        }
-    }
-    let far = |[a, b]: [u32; 2]| length(sub(points[a as usize], points[b as usize])).max(f64::MIN_POSITIVE).ln();
-    let mut lengths: HashMap<[u32; 2], f64> = rows.iter().flatten().map(|&side| (side, far(side))).collect();
-    for _ in 0..EVENER {
-        let mut sums: HashMap<[u32; 2], (f64, f64)> = HashMap::new();
-        for row in &rows {
-            let mean = row.iter().map(|side| lengths[side]).sum::<f64>() / row.len() as f64;
-            for &side in row {
-                let sum = sums.entry(side).or_insert((0.0, 0.0));
-                *sum = (sum.0 + mean, sum.1 + 1.0);
-            }
-        }
-        for (side, (sum, count)) in sums {
-            lengths.insert(side, sum / count);
-        }
-    }
-    lengths.into_iter().map(|(side, own)| (side, own.exp())).collect()
 }
 
 /// The sum over all corners, for places of the free nodes
@@ -277,11 +228,10 @@ pub fn relax(skin: &mut Skin, filled: &mut Filled, truth: Option<&Middles>) -> R
         return Ok(());
     }
     let used: Vec<usize> = near.into_iter().collect();
-    let lengths = lengths(&bricks, &used, &points);
     let number: HashMap<u32, usize> = free.iter().enumerate().map(|(number, &node)| (node, number)).collect();
     let mut sum = Sum { corners: used.iter().flat_map(|&brick| corners(&bricks[brick], &bends)).collect(), number, fixed: HashMap::new() };
     for corner in &mut sum.corners {
-        corner.lengths = corner.others.map(|other| lengths[&[corner.node.min(other), corner.node.max(other)]]);
+        corner.lengths = corner.others.map(|other| distance(points[corner.node as usize], points[other as usize]).max(f64::MIN_POSITIVE));
         sum.fixed.insert(corner.node, points[corner.node as usize]);
     }
     let first: Vec<Vector> = free.iter().map(|&node| points[node as usize]).collect();

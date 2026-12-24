@@ -380,7 +380,7 @@ def as_hexes(case):
         return None
     sizes = dict.fromkeys(next(line for line in one["job"] if line.startswith("size ")) for one in case["runs"] if "meshed" in one["expect"])
     expect = {"meshed": True, "refused": NO_HEXES} if case["hex"] in ("part", "no") else {"meshed": True}
-    return {**case, "runs": [{"job": [size, "cut corners", f"elements {shape}"], "expect": expect} for size in list(sizes)[:1] for shape in ("hex8", "hex20")]}
+    return {**case, "runs": [{"job": [size, "cut corners", f"elements {shape}"], "expect": expect} for size in list(sizes)[:1] for shape in ("hex8", "hex20", "hex20 wedge15")]}
 
 
 def main():
