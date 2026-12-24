@@ -108,7 +108,7 @@ fn skew(view: &View, sweep: &Sweep) -> f64 {
             continue;
         }
         for place in 0..PLACES {
-            let part = (place as f64 + 0.5) / PLACES as f64;
+            let part = (place as f64 + OFF) / PLACES as f64;
             let (one, other) = (view.strand(pair.edges[0]).point(part), view.strand(pair.edges[1]).point(pair.turn.of(part)));
             let (up, down) = (sub(other, one), sub(one, other));
             most = from.iter().map(|&face| off(view, face, one, up)).chain(to.iter().map(|&face| off(view, face, other, down))).fold(most, f64::max);
@@ -118,7 +118,9 @@ fn skew(view: &View, sweep: &Sweep) -> f64 {
 }
 
 /// How many places of each edge are looked at
-const PLACES: usize = 4;
+const PLACES: usize = 8;
+/// Where the first one is, as a part of the step between two. Halfway, a nozzle's edge on a shell is as high as on average, everywhere.
+const OFF: f64 = 0.25;
 
 /// A way up along a rim: the points where its steps end, and the faces between them
 struct Rail {
@@ -188,7 +190,7 @@ impl<'b, 'a> Climb<'b, 'a> {
     }
 
     fn rails(&self) -> Vec<Rail> {
-        (0..self.low.len() * PLACES).map(|k| self.rail((k as f64 + 0.5) / PLACES as f64)).collect()
+        (0..self.low.len() * PLACES).map(|k| self.rail((k as f64 + OFF) / PLACES as f64)).collect()
     }
 }
 

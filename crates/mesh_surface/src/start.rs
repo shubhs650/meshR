@@ -31,8 +31,32 @@ const ALONG: f64 = 0.642_787_609_686_539_3;
 /// The columns of the grid in a periodic direction, so that it turns by 45 degrees at most between two
 const COLUMNS: usize = 8;
 
+/// The parameters as seen from a pole: u is the direction, and the way in v the distance. A straight line past the pole stays about straight there.
+#[derive(Clone, Copy)]
+struct Polar {
+    v: f64,
+    /// Whether v grows on the way from the pole
+    inwards: f64,
+    /// The least u
+    low: f64,
+}
+
+impl Polar {
+    fn at(&self, [u, v]: [f64; 2]) -> [f64; 2] {
+        let far = (v - self.v) * self.inwards;
+        // What is on the left stays there.
+        [far * u.cos(), -self.inwards * far * u.sin()]
+    }
+
+    fn uv(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let u = (-self.inwards * y).atan2(x);
+        [self.low + (u - self.low).rem_euclid(TAU), self.v + self.inwards * (x * x + y * y).sqrt()]
+    }
+}
+
 /// From the parameters to integers
 struct Chart {
+    polar: Option<Polar>,
     origin: [f64; 2],
     /// Steps for each unit
     scale: [f64; 2],
@@ -41,14 +65,16 @@ struct Chart {
 
 impl Chart {
     fn place(&self, uv: [f64; 2]) -> Place {
+        let own = self.polar.map_or(uv, |polar| polar.at(uv));
         [0, 1].map(|k| {
-            let at = ((uv[k] - self.origin[k]) * self.scale[k]).round() as i64;
+            let at = ((own[k] - self.origin[k]) * self.scale[k]).round() as i64;
             self.period[k].map_or(at, |period| at.rem_euclid(period))
         })
     }
 
     fn uv(&self, place: Place) -> [f64; 2] {
-        [0, 1].map(|k| self.origin[k] + place[k] as f64 / self.scale[k])
+        let own = [0, 1].map(|k| self.origin[k] + place[k] as f64 / self.scale[k]);
+        self.polar.map_or(own, |polar| polar.uv(own))
     }
 }
 
@@ -96,8 +122,26 @@ fn loops_of(geometry: &dyn Geometry, skin: &Skin, face: Id<Face>, by_edge: &[Vec
 pub(crate) fn first_triangles(
     geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>],
 ) -> Result<Patch, Fault> {
-    let subject = Subject::Face(face.number());
+    let first = laid(geometry, sizes, skin, face, by_edge, None);
     let ranges = geometry.face_range(face);
+    let is_around = ranges[0].period.is_some_and(|period| (period - TAU).abs() < 1e-9) && ranges[1].period.is_none();
+    if !is_around || !matches!(&first, Err(fault) if fault.reason == TOO_LONG) {
+        return first;
+    }
+    // Beside a pole, a short segment leads through many values of u, and is far from straight in the parameters.
+    let from = |v: f64, inwards: f64| {
+        let is_pole = v.is_finite() && length(geometry.on_face(face, [ranges[0].low, v]).du) <= 1e-9 * length(geometry.on_face(face, [ranges[0].low, v]).dv);
+        let polar = Polar { v, inwards, low: ranges[0].low };
+        is_pole.then(|| laid(geometry, sizes, skin, face, by_edge, Some(polar)).ok()).flatten()
+    };
+    from(ranges[1].low, 1.0).or_else(|| from(ranges[1].high, -1.0)).map_or(first, Ok)
+}
+
+fn laid(
+    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>], polar: Option<Polar>,
+) -> Result<Patch, Fault> {
+    let subject = Subject::Face(face.number());
+    let mut ranges = geometry.face_range(face);
     let mut loops = loops_of(geometry, skin, face, by_edge);
 
     // Vertices within the face, of which one may be a pole
@@ -120,14 +164,19 @@ pub(crate) fn first_triangles(
     if !(stretch[0] > 0.0 && stretch[1] > 0.0 && stretch[0].is_finite() && stretch[1].is_finite()) {
         return Err(Fault::new(NOT_SUPPORTED, subject, String::from("its parameters don't span a surface")));
     }
-    let ends = ends_of_v(geometry, face, ranges, stretch[0], &loops, skin)?;
+    let ends = if polar.is_some() { None } else { ends_of_v(geometry, face, ranges, stretch[0], &loops, skin)? };
+    if polar.is_some() {
+        stretch[0] = stretch[1];
+        ranges = [Range { low: f64::NEG_INFINITY, high: f64::INFINITY, period: None }; 2];
+    }
 
     // The box of the grid
     let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-    for uv in &loops.uv {
+    for &uv in &loops.uv {
+        let own = polar.map_or(uv, |polar| polar.at(uv));
         for k in 0..2 {
-            low[k] = low[k].min(uv[k]);
-            high[k] = high[k].max(uv[k]);
+            low[k] = low[k].min(own[k]);
+            high[k] = high[k].max(own[k]);
         }
     }
     let is_bare = loops.uv.is_empty();
@@ -155,7 +204,7 @@ pub(crate) fn first_triangles(
     }
 
     let extent = ((high[0] - low[0]) * stretch[0]).max((high[1] - low[1]) * stretch[1]);
-    let mut chart = Chart { origin: low, scale: [0.0; 2], period: [None; 2] };
+    let mut chart = Chart { polar, origin: low, scale: [0.0; 2], period: [None; 2] };
     for k in 0..2 {
         chart.scale[k] = EXTENT / extent * stretch[k];
         if let Some(period) = ranges[k].period {
