@@ -40,8 +40,8 @@ const PLACES: usize = 9;
 /// What is covered may end this part of its width beside an edge that it is said to reach.
 const FLUSH: f64 = 0.05;
 
-/// A wall stands on a face up to this cosine of the angle between their normals, which is that of 45 degrees. More than that, and what it covers of the face is too narrow.
-const STANDS: f64 = 0.7072;
+/// A wall stands on a face up to this cosine of the angle between their normals, which is that of 30 degrees. More than that, and what it covers of the face is too narrow.
+const STANDS: f64 = 0.8661;
 
 /// A place on an end, and some on the outline of what is covered there
 struct Print {

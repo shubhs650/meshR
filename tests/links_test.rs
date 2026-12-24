@@ -155,7 +155,7 @@ fn others() {
 
     // A plate that goes on from another one at a small angle doesn't stand on it, and neither does one that lies on a block.
     let first = flat("first", &[[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0]]);
-    for (angle, is_flat) in [(0.0f64, true), (30.0, true), (44.0, true), (46.0, false), (90.0, false), (120.0, false)] {
+    for (angle, is_flat) in [(0.0f64, true), (15.0, true), (29.0, true), (31.0, false), (90.0, false), (120.0, false)] {
         let (sin, cos) = angle.to_radians().sin_cos();
         let next = flat("next", &[[1.0, 0.0, 1.0], [1.0 + cos, 0.0, 1.0 + sin], [1.0 + cos, 1.0, 1.0 + sin], [1.0, 1.0, 1.0]]);
         let both = found(&together(&[first.clone(), next]), &[("first", wall(0.08)), ("next", wall(0.08))], None).unwrap();
@@ -164,6 +164,19 @@ fn others() {
     let within = flat("first", &[[0.3, 0.3, 1.0], [1.2, 0.3, 1.0], [1.2, 1.2, 1.0], [0.3, 1.2, 1.0]]);
     let lying = found(&together(&[block.clone(), within]), &[("first", wall(0.08))], None).unwrap();
     assert!(lying.len() == 4 && lying.iter().all(|end| end.is_flat), "{:?}", lying);
+
+    // Above the edge of a block, a wall goes on along one of its faces and stands on the other one.
+    for y in [0.0, 0.03] {
+        let edge = flat("plate", &[[0.4, y, 1.0], [1.5, y, 1.0], [1.5, y, 1.8], [0.4, y, 1.8]]);
+        let ends = found(&together(&[block.clone(), edge]), &own, None).unwrap();
+        assert!(ends.len() == 1 && !ends[0].is_flat, "{} from the edge: {:?}", y, ends);
+    }
+
+    // Between two blocks on which it stands, it lies on the side of a third one.
+    let row = boxed("row", &[[[0.0, -1.0, 0.0], [1.0, 1.0, 1.0]], [[1.0, 0.0, 0.0], [1.6, 1.0, 1.5]], [[1.6, -1.0, 0.0], [2.2, 1.0, 1.0]]]);
+    let across = flat("plate", &[[0.2, 0.0, 1.0], [1.9, 0.0, 1.0], [1.9, 0.0, 1.8], [0.2, 0.0, 1.8]]);
+    let partly = found(&together(&[row, across]), &own, None).unwrap();
+    assert!(partly.len() == 1 && partly[0].is_flat, "{:?}", partly);
 
     // What isn't asked for isn't found.
     let model = together(&[block.clone(), plate([0.4, 1.5], 1.0)]);

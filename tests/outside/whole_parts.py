@@ -4,8 +4,8 @@
 usage: whole_parts.py FOLDER [NAME...]. The folder can't be in the repository. For each vessel it writes NAME.step, and list.json with what is known: how many solids
 there are and their volume as the kernel sees it, how many of them the planner has to take for shells, beams and solid elements, and whether nobody may tune the
 code to it. `down` is the way of the weight if that isn't -z. `pressure` has the inside of a standing vessel from 0 up to `long` with 2:1 heads on both ends, the
-`nozzles` with their height, bore and end, and a `zone` of heights where nothing disturbs the wall. If it `is_open`, there are neither heads nor covers. `job` has the lines for a
-vessel that the planner can't divide. Lengths are in millimetres.
+`nozzles` with their height, bore and end, and a `zone` of heights where nothing disturbs the wall. If it `is_open`, there are neither heads nor covers. `jobs` has the lines for a
+vessel that the planner can't divide, in several ways. Lengths are in millimetres.
 
 All pieces are solids of their own that touch where they are welded or bolted, and nothing in the file says so.
 """
@@ -99,8 +99,15 @@ def with_zone():
     r, t = 300.0, 12.0
     whole = part.join(part.cylinder((0, 0, 0), (0, 0, 1500), r + t), part.cylinder((0, 0, 750), (480, 0, 0), 90))
     part.cut(whole, part.cylinder((0, 0, 0), (0, 0, 1500), r), part.cylinder((0, 0, 750), (481, 0, 0), 80))
-    zone = ["cut plane 0 0 450  0 0 1", "cut plane 0 0 1050  0 0 1", "idealise shells bodies 1-2", "link", "elements auto"]
-    return part, {"solids": 1, "job": zone, "pressure": {"radius": r, "wall": t, "long": 1500, "zone": [180, 270], "nozzles": [[750, 80, 480]], "is_open": True}}
+    cuts = ["cut plane 0 0 450  0 0 1", "cut plane 0 0 1050  0 0 1"]
+    # Hexahedra of first order need to be smaller for the same accuracy.
+    jobs = {
+        "shells": [*cuts, "idealise shells bodies 1-2", "link", "elements auto"],
+        "shells, first order": [*cuts, "idealise shells bodies 1-2", "link", "elements auto first-order"],
+        "pyramids": ["size 1/60", *cuts, "elements hex8 bodies 1-2", "elements tet4 bodies 0"],
+        "ties": [*cuts, "tie bodies 1-2 to bodies 0", "elements hex20 bodies 1-2", "elements tet10 bodies 0"],
+    }
+    return part, {"solids": 1, "jobs": jobs, "pressure": {"radius": r, "wall": t, "long": 1500, "zone": [300, 420], "nozzles": [[750, 80, 480]], "is_open": True}}
 
 
 def on_lugs():

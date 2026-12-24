@@ -848,6 +848,8 @@ fn links() -> usize {
 
     // Three ribs on a plate touch it. As shells they don't, unless they are linked or were one solid before.
     refuse("panel_of_plates", "idealise shells", "touching-bodies", None);
+    // Courses go on into each other, and only one shell can do that.
+    refuse("can_in_courses", "idealise shells\nlink", "not-supported", None);
     refuse("panel_of_plates", "idealise shells\nlink edges in box 0 0 0 30 60 20 to bodies 0", "touching-bodies", None);
     for (lines, area) in [("idealise shells\nlink", 80.0 * 60.0 + 3.0 * 60.0 * 15.0), ("unite\nidealise shells", 80.0 * 60.0 + 3.0 * 60.0 * 16.0)] {
         let (made, said) = accepted("panel_of_plates", lines);
@@ -903,7 +905,7 @@ fn choices() -> usize {
     // Each file with the words of its steps, and how many of its solids get hexahedra in second order
     let cases = [
         ("can_in_courses", "unite merge-faces idealise-shells", 0), ("post_on_floor", "idealise-shells idealise-beams link", 0), ("can_on_ring", "idealise-shells link", 1),
-        ("panel_of_plates", "share", 4), ("tower", "share", 0), ("flanges", "share", 2), ("round_pad", "share", 0),
+        ("panel_of_plates", "unite idealise-shells", 0), ("tower", "share", 0), ("flanges", "share", 2), ("round_pad", "share", 0),
     ];
     let mut elements = 0;
     for (file, steps, swept) in cases {

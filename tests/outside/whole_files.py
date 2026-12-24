@@ -3,11 +3,12 @@
 
 usage: whole_files.py [--only TEXT] [--held-out] [--keep FOLDER]. The files are those of `whole_parts.py`. Each is meshed in both orders, and then
 
-- the planner has to take as many bodies for shells, beams and solid elements as was drawn, but for one vessel in a single piece, whose job says where the solid part between shells begins,
+- the planner has to take as many bodies for shells, beams and solid elements as was drawn. One vessel is a single piece, and its jobs say where a zone of tetrahedra around the nozzle begins. The rest
+  of it is linked shells, or hexahedra that are joined to it by pyramids or ties,
 - all has to hang together, and the volume of what was meshed may differ by 2% from the file's, since walls overlap where they meet,
 - and the mesh in second order is solved twice, held where it is the lowest. First it carries its weight: the supports have to hold what the solids in the file weigh, up to the same 2%, and nothing may
   move by more than a thousandth of its size, as it would if some part could turn or slide. Then a vessel gets a pressure of 1 on all that is inside: walls, the bore of a flange and its cover. That is in
-  balance, so the supports have to hold nothing, or the push of an open nozzle. And in a zone away from heads, supports and nozzles the wall has to hold p r around and p r^2 / (2 r + t) along the axis, as `solve_files.py` explains.
+  balance, so the supports have to hold nothing, or the push of an open nozzle. And in a zone away from heads, supports and nozzles the wall has to hold p r around and p r^2 / (2 r + t) along the axis, as `solve_files.py` explains. Where it is open at both ends, it has to grow as wide as Lame's solution for a thick cylinder says.
 
 Each of the lowest nodes stands on a short stiff beam, whose other end is on springs, and how far those give way tells the forces. The reactions that CalculiX prints are wrong at beams: for one
 fixed bar that is pulled by 1000 and pushed aside by 100, it says 932 to 1038, and 111 to 599 in the third direction, where nothing acts. They also leave out what acts on the held nodes themselves.
@@ -27,7 +28,7 @@ import time
 
 import numpy
 
-from solve_files import AROUND, DATA, STEEL, UP, area_of, compared, meshed, middle_of, on_walls, solved, walls_of
+from solve_files import AROUND, DATA, MEAN, STEEL, UP, area_of, compared, meshed, middle_of, on_walls, solved, walls_of
 
 SIZE = "1/30"
 # Tonnes per cubic millimetre, and millimetres per square second
@@ -50,8 +51,8 @@ def check_log(log, known):
     assert number_after("connected parts", log) == 1, "not all parts hang together"
     volume = number_after("volume of the geometry", log)
     assert abs(volume / known["volume"] - 1) < OVERLAP, f"a volume of {volume} in place of {known['volume']}"
-    if "job" in known:
-        return "shells beside a solid part"
+    if "jobs" in known:
+        return "a zone of tetrahedra"
     chosen = {kind: len(re.findall(rf"^line \d+: body \d+ .*?: {word}, since", log, re.MULTILINE)) for kind, word in KINDS.items()}
     assert sum(chosen.values()) == known["solids"], f"{chosen} aren't all bodies"
     assert all(chosen[kind] == known.get(kind, chosen[kind]) for kind in KINDS), f"the planner chose {chosen}, and drawn were {({kind: known[kind] for kind in KINDS if kind in known})}"
@@ -109,7 +110,7 @@ def solve(folder, known, nodes, sets):
     inside = inside_of(pressure)
     faces = {name: found for name, found in sets.items() if name.startswith("E_FACE_")}
     walls = walls_of(sets, folder)
-    wet = on_walls(nodes, faces, walls, inside, 0.5)
+    wet = on_walls(nodes, faces, walls, inside, 0.5) if faces else []
     solid = [name[7:] for name in sets if name.startswith("N_FACE_") and "E" + name[1:] not in faces]
     wet += [f"S_FACE_{number}" for number in solid if all(inside(nodes[node], 1e-3) for node in sets[f"N_FACE_{number}"])]
     elements = {element[0]: element for found in faces.values() for element in found}
@@ -122,15 +123,30 @@ def solve(folder, known, nodes, sets):
     assert off < 0.01, f"under pressure the supports hold {held_by(moved)} in place of {push:.0f} along x"
     said.append(f"pressure on {len(wet)} faces pulls at the supports with {push:.0f} N as it should, up to {off:.2%} of what presses on a head")
     wanted = [("around", AROUND, lambda *at: radius, True), ("along", UP, lambda *at: radius**2 / (2 * radius + wall), False)][: 1 if is_open else 2]
+    if is_open:
+        outer = radius + wall
+        grows = lambda r: radius**2 / (STEEL[0] * (outer**2 - radius**2)) * ((1 - STEEL[1]) * r + (1 + STEEL[1]) * outer**2 / r)
+        parts, waves = [], []
+        for number, (x, y, z) in nodes.items():
+            r, turn = math.hypot(x, y), math.atan2(y, x)
+            if low < z < high and radius - 1 < r < outer + 1:
+                parts.append((moved[number][0] * x + moved[number][1] * y) / r / grows(r))
+                waves.append([1.0] + [wave(k * turn) for k in range(1, 5) for wave in (math.cos, math.sin)])
+        # The push of the nozzle also bends the vessel and makes it oval, which are waves around it. What is left grows.
+        even = float(numpy.linalg.lstsq(numpy.array(waves), numpy.array(parts), rcond=None)[0][0])
+        assert abs(even - 1) < MEAN, f"it grows by {even:.2%} of theory"
+        said.append(f"it grows by {even:.2%} of theory, at {len(parts)} nodes")
+    if not zone:
+        return said
     thick = {number: own[0] for number, own in walls.items()}
     return said + compared(f"{len(zone)} shells away from all", [("the shell", None, *wanted)], [zone], middles, stress, thick, {number: area_of(nodes, elements[number]) for number in zone})
 
 
-def run(folder, name, known, order):
+def run(folder, name, known, lines):
     start = time.time()
-    first = " first-order" if order == 1 else ""
-    # CalculiX has no pipes of first order.
-    nodes, sets = meshed(folder, DATA / "whole" / f"{name}.step", [f"size {SIZE}", *(line + (first if line.startswith("elements") else "") for line in known.get("job", ["auto", "elements auto"]))], "abaqus" if first else "calculix")
+    # CalculiX has no pipes of first order, and shells of three nodes are far too stiff there.
+    first = lines[-1].endswith("first-order")
+    nodes, sets = meshed(folder, DATA / "whole" / f"{name}.step", lines if lines[0].startswith("size") else [f"size {SIZE}", *lines], "abaqus" if first else "calculix")
     log = (folder / "log").read_text()
     chosen = check_log(log, known)
     said = [f"{chosen}; {number_after('elements', log):.0f} elements in {time.time() - start:.0f} s"]
@@ -151,13 +167,15 @@ def main():
     with tempfile.TemporaryDirectory() as scratch, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         base = (given.keep or pathlib.Path(scratch)).resolve()
         names = [name for name, known in listed.items() if given.only in name and (given.held_out or not known["held_out"])]
-        runs = {(name, order): pool.submit(run, base / f"{name}_{order}", name, listed[name], order) for name in names for order in (1, 2)}
-        for (name, order), done in runs.items():
+        both = {"second order": ["auto", "elements auto"], "first order": ["auto", "elements auto first-order"]}
+        jobs = [(name, what, lines) for name in names for what, lines in listed[name].get("jobs", both).items()]
+        runs = {f"{name}, {what}": pool.submit(run, base / f"{name}_{what}".replace(", ", "_").replace(" ", "_"), name, listed[name], lines) for name, what, lines in jobs}
+        for name, done in runs.items():
             try:
-                print(f"ok {name}, order {order}: " + "; ".join(done.result()), flush=True)
+                print(f"ok {name}: " + "; ".join(done.result()), flush=True)
             except AssertionError as error:
                 failed += 1
-                print(f"FAILED {name}, order {order}: {error}", flush=True)
+                print(f"FAILED {name}: {error}", flush=True)
     print(f"{len(runs)} runs, {failed} failed")
     sys.exit(1 if failed or not runs else 0)
 

@@ -14,7 +14,7 @@ one. Crates `assembly` (`ends.rs`) and `mesh_mixed` (`links.rs`).
 
 An edge is looked at in 9 places, and each has to be on the faces within their outlines. If only some are, that is `touch-unclear`, since one can't know what is meant.
 
-**A wall stands on a face** if their normals are at least 45 degrees apart. If not, it goes on along the face or lies on it, as two courses of a shell do that were made into sheets one by one.
+**A wall stands on a face** if their normals are at least 30 degrees apart. If not, it goes on along the face or lies on it, as two courses of a shell do that were made into sheets one by one.
 What it covers there is too narrow to hold it, so `link` refuses that with `not-supported`. Two walls that go on into each other become one shell if `unite` comes before `idealise`.
 
 An end that rests on something and that no link names is refused as `touching-bodies`, like solids that touch.

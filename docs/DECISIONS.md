@@ -125,3 +125,13 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 66. **Shells and beams share no nodes with solids.** It would be a hinge in every solver. Links are the only way.
 67. **Solvers may move tied nodes**, as they do by default. Holding them off the surface strains a part that turns, and nothing would say so.
 68. **The file says how many parts the model has.** A gap between bodies is a valid mesh, and only the geometry knows that it shouldn't be there.
+69. **Touching bodies are cut along each other's edges first, whatever joins them.** Then `share` makes one face of two that are the same, and `tie` leaves both. So nothing depends on which
+    body was meshed first, and what can't be cut that way is refused before any mesh exists.
+70. **Welded parts become one solid before they become a shell.** Mid-surfaces of single plates don't meet, and someone would have to say how far each has to be moved. The mid-surface of the
+    whole finds its joints by itself.
+71. **The planner prints lines of a job, and does nothing that a user couldn't write.** So its choice can be read, copied and changed, and one test covers both ways.
+72. **The planner goes down and never up**: from beam to shell to solid, with the refusal as the reason. A round that could go back might never end.
+73. **Up to a fifth of its span, a plate that touches a shell is a shell too.** Otherwise the ribs of a saddle, 55 wide and 10 thick, made a whole drum solid, with 438,305 elements in place of 1,785.
+74. **Edges share a number of segments only if none gets more than twice what it needs.** The foot of a skirt has small elements where it is linked to its base ring, and gave them to every shell above.
+75. **Two shells that go on into each other aren't linked.** Nodes on a line hold no moment. `unite` before `idealise` is the way, and the refusal says so.
+76. **Supports in our CalculiX tests are springs under short stiff beams.** Its printed reactions are up to 7% wrong at beams, and springs right at a shell's nodes 27%.
