@@ -54,6 +54,10 @@ enum Place {
 /// Two normals turn less than this at a smooth edge: the cosine of about a degree.
 const SMOOTH: f64 = 0.9998;
 
+/// Three surfaces give a point if the volume between their normals is at least this. The second one counts if there is no other point: two
+/// walls that meet at two degrees, and the end of both.
+const CROSS_WELL: [f64; 2] = [0.05, 0.01];
+
 fn middle(path: &Path) -> Vector {
     path.at((path.range().low + path.range().high) / 2.0).point
 }
@@ -121,8 +125,16 @@ impl Finder<'_, '_> {
                 Ok(Some(Way::Cross([Place::Leaf(one), Place::Leaf(other)])))
             }
             [Some(leaf), None] | [None, Some(leaf)] => {
-                let end = if self.walls.leaf_of[&a].is_none() { a } else { b };
+                let (side, end) = if self.walls.leaf_of[&a].is_none() { (b, a) } else { (a, b) };
                 let ends = self.ends(end);
+                let normals = [side, end].map(|face| self.walls.sides[&face].normal(at));
+                if dot(normals[0], normals[1]) > SMOOTH {
+                    let detail = format!(
+                        "{}: it goes on smoothly from {} and is narrower than the wall there is thick. `remove-fillets` makes sharp corners of fillets and small bends, and \
+                         `merge-faces` joins faces on one surface", self.name(end), self.name(side)
+                    );
+                    return Err(Fault::new(NOT_SUPPORTED, Subject::Face(end as u32), detail).at(at));
+                }
                 if ends.contains(&leaf) {
                     Ok(Some(Way::Cross([Place::Leaf(leaf), Place::End(end)])))
                 } else if ends.is_empty() {
@@ -177,15 +189,19 @@ impl Finder<'_, '_> {
                 found.extend(meets(&curve, self.surface(place), near, reach).map(|on| on.1));
             }
         }
-        // Three that cross well
+        // Three that cross well, or at least a little
         let normals: Vec<Vector> = places.iter().map(|&place| self.surface(place)).map(|surface| surface.at(surface.project(at).uv).normal).collect();
-        for i in 0..places.len() {
-            for j in i + 1..places.len() {
-                for k in j + 1..places.len() {
-                    if dot(normals[i], cross(normals[j], normals[k])).abs() < 0.05 {
-                        continue;
+        for least in CROSS_WELL {
+            if !found.is_empty() {
+                break;
+            }
+            for i in 0..places.len() {
+                for j in i + 1..places.len() {
+                    for k in j + 1..places.len() {
+                        if dot(normals[i], cross(normals[j], normals[k])).abs() >= least {
+                            found.extend(corner([i, j, k].map(|k| self.surface(places[k])), at, reach));
+                        }
                     }
-                    found.extend(corner([i, j, k].map(|k| self.surface(places[k])), at, reach));
                 }
             }
         }

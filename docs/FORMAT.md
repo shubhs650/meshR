@@ -129,7 +129,7 @@ counts. A body in a selection means its faces or edges.
 | `remove-slivers WIDTH` | take out faces that are nowhere wider |
 | `merge-edges DEGREES` | make one edge of those that follow each other with up to this corner |
 | `merge-faces TOLERANCE` | make one face of neighbours that lie on one surface up to the tolerance |
-| `remove-holes DIAMETER` | holes, pockets and engraved marks with outlines up to this wide |
+| `remove-holes DIAMETER` | holes, pockets and engraved marks with outlines up to this wide, as the diameter of a round one or the side of a square one |
 | `remove-bosses DIAMETER` | bosses and raised marks |
 | `remove-fillets RADIUS` | |
 | `remove-chamfers WIDTH` | |

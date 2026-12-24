@@ -9,7 +9,7 @@ use fault::Subject;
 use geom_api::vector::{Vector, add};
 use geom_api::{BodyKind, Geometry};
 use geom_shape::{Basic, Kind as Form, Place, Surface};
-use model_samples::{Maker, Side, Step, X, Y, Z, ball, check, cylinder, fits, is_close, plane, reversed, state, volume, work};
+use model_samples::{Maker, Side, Step, X, Y, Z, ball, check, cylinder, fits, is_close, plane, reversed, scaled, state, volume, work};
 use prep::{Kind, Work};
 
 /// The side of a cylinder along z between two circles, with the normal away from the axis
@@ -197,6 +197,113 @@ fn large_and_small() {
     assert!(work.remove_features(Kind::Hole, 2.0).is_empty() && work.changes().is_empty(), "nothing is left to close the bore");
 }
 
+/// A block of 4 by 4 by 1 with a pocket of depth 0.3 in the middle of its top, whose outline is turned by an angle. The outline goes
+/// counterclockwise, by the corners and, where an arc of a radius leads to the next one, that radius.
+fn pocketed(angle: f64, outline: &[(f64, f64, Option<f64>)]) -> Maker {
+    let mut maker = Maker::default();
+    let (s, c) = angle.sin_cos();
+    let at = |k: usize, z: f64| {
+        let (x, y, _) = outline[k % outline.len()];
+        [2.0 + x * c - y * s, 2.0 + x * s + y * c, z]
+    };
+    // An arc is half a turn here, so its centre is half of the way.
+    let centre = |k: usize, z: f64| scaled(add(at(k, z), at(k + 1, z)), 0.5);
+    let mut ring = |maker: &mut Maker, z: f64| -> Vec<Step> {
+        (0..outline.len()).map(|k| match outline[k].2 {
+            Some(_) => maker.arc(centre(k, z), Z, at(k, z), at(k + 1, z)),
+            None => maker.line(at(k, z), at(k + 1, z)),
+        }).collect()
+    };
+    let (mouth, foot) = (ring(&mut maker, 1.0), ring(&mut maker, 0.7));
+    maker.block([4.0, 4.0, 1.0], [Vec::new(), vec![reversed(&mouth)]]);
+    let mut round = Vec::new();
+    for (k, corner) in outline.iter().enumerate() {
+        let name = format!("wall {}", k);
+        let Some(radius) = corner.2 else {
+            maker.flat(&name, &[at(k, 0.7), at(k, 1.0), at(k + 1, 1.0), at(k + 1, 0.7)], Vec::new());
+            continue;
+        };
+        let up = maker.line(at(k + 1, 0.7), at(k + 1, 1.0));
+        let down = maker.line(at(k, 1.0), at(k, 0.7));
+        round.push(maker.face(&name, cylinder(centre(k, 0.7), Z, radius), vec![vec![foot[k], up, reversed(&mouth[k..k + 1])[0], down]]));
+    }
+    maker.face("floor", plane([2.0, 2.0, 0.7], Z), vec![foot]);
+    maker.body("a block with a pocket", BodyKind::Solid, &round);
+    maker
+}
+
+/// How wide a pocket is doesn't depend on how it lies.
+fn width() {
+    let half = [0.3, 0.2];
+    let square = |[a, b]: [f64; 2]| vec![(-a, -b, None), (a, -b, None), (a, b, None), (-a, b, None)];
+    // A slot of length 1, ends included, and a round pocket of two halves
+    let slot = vec![(-0.3, -0.2, None), (0.3, -0.2, Some(0.2)), (0.3, 0.2, None), (-0.3, 0.2, Some(0.2))];
+    let disc = vec![(-0.3, 0.0, Some(0.3)), (0.3, 0.0, Some(0.3))];
+    let shapes = [
+        ("a pocket", square(half), 0.24, 0.26f64.sqrt()),
+        ("a slot", slot, 0.24 + PI * 0.04, 0.58f64.sqrt()),
+        ("a round pocket", disc, PI * 0.09, 0.6),
+    ];
+    for (name, outline, area, wide) in shapes {
+        for angle in [0.0, 0.2, PI / 4.0, 1.3, 2.9] {
+            let what = format!("{} turned by {}", name, angle);
+            let mut work = work(pocketed(angle, &outline));
+            is_close(&what, volume(work.model()), 16.0 - 0.3 * area);
+            let before = state(&work);
+            assert!(work.remove_features(Kind::Hole, wide * (1.0 - 1e-5)).is_empty() && work.changes().is_empty(), "{} is wider", what);
+            // Exactly as wide as the limit is within it, however the last digit is rounded.
+            assert!(work.remove_features(Kind::Hole, wide).is_empty());
+            assert_eq!(work.changes().len(), 1, "{} is as wide as that", what);
+            check(&what, &mut work, 16.0, [6, 12, 8], before);
+        }
+    }
+}
+
+/// A hole of radius 0.2 through a block, with one of radius 0.4 around its upper half. A loop of the step in it is around the small one, so
+/// that is a hole of its own as well.
+fn stepped(is_upside_down: bool) -> Maker {
+    let mut maker = Maker::default();
+    let ring = |maker: &mut Maker, z: f64, radius: f64| maker.circle([1.0, 1.0, z], Z, radius);
+    let [narrow, wide] = if is_upside_down { [0.4, 0.2] } else { [0.2, 0.4] };
+    let below = vec![vec![ring(&mut maker, 0.0, narrow)]];
+    let above = vec![reversed(&[ring(&mut maker, 1.0, wide)])];
+    maker.block([2.0, 2.0, 1.0], [below, above]);
+    let low = around(&mut maker, "low", [1.0, 1.0, 0.0], 0.5, narrow);
+    let high = around(&mut maker, "high", [1.0, 1.0, 0.5], 0.5, wide);
+    let [inner, outer] = [0.2, 0.4].map(|radius| ring(&mut maker, 0.5, radius));
+    let way = if is_upside_down { -1.0 } else { 1.0 };
+    let loops = if is_upside_down { vec![reversed(&[outer]), vec![inner]] } else { vec![vec![outer], reversed(&[inner])] };
+    maker.face("step", plane([1.0, 1.0, 0.5], scaled(Z, way)), loops);
+    maker.body("a stepped hole", BodyKind::Solid, &[low, high]);
+    maker
+}
+
+/// A hole that leads through another one goes with it, whichever is found first.
+fn steps_in_holes() {
+    for is_upside_down in [false, true] {
+        let mut work = work(stepped(is_upside_down));
+        let (narrow, wide) = (PI * 0.04 * 0.5, PI * 0.16 * 0.5);
+        is_close("a block with a stepped hole", volume(work.model()), 4.0 - narrow - wide);
+        let before = state(&work);
+        assert_eq!(before.1, [9, 16, 8]);
+        assert!(work.remove_features(Kind::Hole, 0.5).is_empty());
+        check("without the narrow part", &mut work, 4.0 - wide, [8, 14, 8], before);
+        assert!(work.remove_features(Kind::Hole, 0.9).is_empty());
+        assert_eq!(work.changes().len(), 1, "both go in one step");
+        check("without the stepped hole", &mut work, 4.0, [6, 12, 8], before);
+
+        // If the wide part has to stay, the narrow one still goes, and the other is named.
+        let name = if is_upside_down { "low" } else { "high" };
+        let faces = &work.model().topology().faces;
+        let seat = Subject::Face(faces.ids().find(|&face| faces[face].name == name).unwrap().number());
+        work.add_to_group("seat", &[seat]).unwrap();
+        let failed = work.remove_features(Kind::Hole, 0.9);
+        assert_eq!(failed.len(), 1, "{:?}", failed);
+        assert_eq!(failed[0].1.reason, prep::GROUP_LOST);
+        is_close("with the seat of the bolt", volume(work.model()), 4.0 - wide);
+    }
+}
+
 /// The outline of a square of side 2 with one corner rounded or cut
 fn outline(corner: &str) -> Vec<Side> {
     let mut sides = vec![Side::Straight([0.0, 0.0, 0.0]), Side::Straight([2.0, 0.0, 0.0])];
@@ -220,10 +327,10 @@ fn rounded(size: Vector, radius: f64) -> Maker {
     let mut maker = Maker::default();
     let inner = |k: usize, up: bool| if up { size[k] - radius } else { radius };
     let axes = [X, Y, Z];
-    let far = |k: usize, up: bool| if up { axes[k] } else { model_samples::scaled(axes[k], -1.0) };
+    let far = |k: usize, up: bool| if up { axes[k] } else { scaled(axes[k], -1.0) };
     let centre = |at: [bool; 3]| [inner(0, at[0]), inner(1, at[1]), inner(2, at[2])];
     // Where the ball around a corner's centre touches the side across an axis
-    let touch = |at: [bool; 3], k: usize| add(centre(at), model_samples::scaled(far(k, at[k]), radius));
+    let touch = |at: [bool; 3], k: usize| add(centre(at), scaled(far(k, at[k]), radius));
     for k in 0..3 {
         let (i, j) = ((k + 1) % 3, (k + 2) % 3);
         for up in [false, true] {
@@ -258,13 +365,13 @@ fn rounded(size: Vector, radius: f64) -> Maker {
         let ring: Vec<Step> = (0..3).map(|k| {
             let axis = (k + 2) % 3;
             let (from, to) = (touch(at, k), touch(at, (k + 1) % 3));
-            let z = if is_even == at[axis] { axes[axis] } else { model_samples::scaled(axes[axis], -1.0) };
-            let z = if is_even { z } else { model_samples::scaled(z, 1.0) };
+            let z = if is_even == at[axis] { axes[axis] } else { scaled(axes[axis], -1.0) };
+            let z = if is_even { z } else { scaled(z, 1.0) };
             maker.arc(centre(at), z, from, to)
         }).collect();
         let ring = if is_even { ring } else { reversed(&ring) };
         let across = add(far(0, at[0]), far(1, !at[1]));
-        maker.face(&format!("corner {}", number), ball(centre(at), model_samples::scaled(across, 0.5f64.sqrt()), radius), vec![ring]);
+        maker.face(&format!("corner {}", number), ball(centre(at), scaled(across, 0.5f64.sqrt()), radius), vec![ring]);
     }
     maker.body("rounded", BodyKind::Solid, &[]);
     maker
@@ -371,7 +478,7 @@ fn fillets() {
     let rings = [-0.2, 0.2].map(|z| maker.circle([0.0, 0.0, z], Z, 1.0));
     let torus = Surface::Basic(Basic { place: Place::at([0.0; 3]), kind: Form::Torus { major: 1.0, minor: 0.2 } });
     maker.face("rim", torus, vec![vec![rings[0]], reversed(&rings[1..])]);
-    maker.face("below", plane([0.0, 0.0, -0.2], model_samples::scaled(Z, -1.0)), vec![reversed(&rings[..1])]);
+    maker.face("below", plane([0.0, 0.0, -0.2], scaled(Z, -1.0)), vec![reversed(&rings[..1])]);
     maker.face("above", plane([0.0, 0.0, 0.2], Z), vec![vec![rings[1]]]);
     maker.body("disc", BodyKind::Solid, &[]);
     let mut disc = work(maker);
@@ -400,11 +507,11 @@ fn fillets() {
     let mut maker = Maker::default();
     let at = |z: f64| [0.0, 0.0, z];
     let rings = [(0.0, 0.5), (0.8, 0.5), (1.0, 0.7), (1.0, 1.0), (1.4, 1.0)].map(|(z, radius)| maker.circle(at(z), Z, radius));
-    maker.face("foot", plane(at(0.0), model_samples::scaled(Z, -1.0)), vec![reversed(&rings[..1])]);
+    maker.face("foot", plane(at(0.0), scaled(Z, -1.0)), vec![reversed(&rings[..1])]);
     maker.face("shaft", cylinder(at(0.0), Z, 0.5), vec![vec![rings[0]], reversed(&rings[1..2])]);
     let torus = Surface::Basic(Basic { place: Place::at(at(0.8)), kind: Form::Torus { major: 0.7, minor: 0.2 } });
     let hollow = maker.face("hollow", torus, vec![vec![rings[2]], reversed(&rings[1..2])]);
-    maker.face("under the collar", plane(at(1.0), model_samples::scaled(Z, -1.0)), vec![reversed(&rings[3..4]), vec![rings[2]]]);
+    maker.face("under the collar", plane(at(1.0), scaled(Z, -1.0)), vec![reversed(&rings[3..4]), vec![rings[2]]]);
     maker.face("collar", cylinder(at(1.0), Z, 1.0), vec![vec![rings[3]], reversed(&rings[4..5])]);
     maker.face("head", plane(at(1.4), Z), vec![vec![rings[4]]]);
     maker.body("bolt", BodyKind::Solid, &[hollow]);
@@ -418,6 +525,8 @@ fn fillets() {
 fn main() {
     features();
     large_and_small();
+    width();
+    steps_in_holes();
     fillets();
     println!("prep: ok");
 }
