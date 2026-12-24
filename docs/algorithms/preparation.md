@@ -66,6 +66,15 @@ is exact. Whether it is a hole or a boss, the first wall tells: it goes into the
 A loop is an inner one if what it goes around is on its right. A loop around the pole of a sphere or a head counts too, as long as the
 normals on it are within 60 degrees of the pole's.
 
+*How wide* a loop is mustn't depend on how the model lies. It is seen along the way around which it runs, which is its area as a vector. There the box
+with the least diagonal is laid around it, at any angle, and the width is that diagonal over the square root of 2: the diameter of a circle, the side of a square.
+A hole across a shaft is as wide as its drill, however deep the shaft dips under its rim. The angle is tried in 32 places over a quarter of a turn and
+then narrowed down. A loop within a millionth of the limit is within it, since a hole exactly as wide as that has to go in every position.
+
+*A hole may lead through another one.* The narrow part of a counterbore ends at an inner loop of the step, so it is a hole of its own, and from the other side
+the whole is one too. Both are found and both are taken in the same step. If the wide part has to stay, because a group needs it, the
+narrow one still goes.
+
 *A small hole may lead into a vessel.* Its walls then are those of the whole inside, and filling it would make a block of steel. So the
 size of a hole isn't only that of its mouth. Four times its volume over the area of its walls is the diameter of a long round hole and less
 for a flat one, and that has to be within the limit as well. The volume comes from the faces' shares and flat lids over the loops. If the

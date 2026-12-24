@@ -4,7 +4,7 @@ import math
 import re
 
 from case import Case, add, either, family, known, many, meshed, refused, solid, tets, wrong
-from pierced import Tool, nozzle, through_sphere
+from pierced import Tool, hole, nozzle, through_cylinder, through_sphere
 from rings import Segment, circle, rounded
 from shapes import box, cells, polyhedron, prism, ring_of_tube, rounded_box, turned
 from solids import grid
@@ -41,7 +41,11 @@ def features():
     part("pocket", "a square pocket", blind, after(["remove-holes 12"], whole, skin, 6))
     part("pad", "a square boss", cells(grid(3, 3, 1) | {(1, 1, 1)}, [0, 25, 35, 60], [0, 15, 25, 40], [0, 10, 13]), after(["remove-bosses 12"], whole, skin, 6))
     disc = cylinder(30, 10)[0]
-    part("counterbore", "a hole in two steps", turned([[(6, 0), (30, 0), (30, 10), (12, 10), (12, 6), (6, 6)]]), after(["remove-holes 25"], *cylinder(30, 10), 3, euler=2))
+    part("counterbore", "a hole in two steps", turned([[(6, 0), (30, 0), (30, 10), (12, 10), (12, 6), (6, 6)]]), after(["remove-holes 25"], *cylinder(30, 10), 3, euler=2),
+         after(["remove-holes 15"], math.pi * (900 * 10 - 144 * 4), cylinder(30, 10)[1] + TAU * 12 * 4, 5, euler=2))
+    bar = hole(prism([circle((0, 0), 10)], 60.0), Tool((0, 0, 30), (0, 1, 0)), 4, (0, through_cylinder(10, False)), (0, through_cylinder(10)), 96)
+    part("bar_cross_hole", "a hole across a round bar, exactly as wide as the limit", bar, after(["remove-holes 7.99"], bar.volume, bar.area, 4, euler=0),
+         after(["remove-holes 8.0001"], *cylinder(10, 60), 3, euler=2))
     part("drilled", "a blind hole with the cone of its drill", turned([[(0, 0), (30, 0), (30, 20), (5, 20), (5, 8), (0, 5)]]), after(["remove-holes 11"], *cylinder(30, 20), 3))
     part("round_boss", "a boss with a hole in it", turned([[(3, 0), (30, 0), (30, 10), (8, 10), (8, 18), (3, 18)]]),
          after(["remove-holes 7"], disc + math.pi * 64 * 8, cylinder(30, 10)[1] + TAU * 8 * 8, 5, euler=2), after(["remove-holes 7", "remove-bosses 17"], *cylinder(30, 10), 3, euler=2))

@@ -136,11 +136,8 @@ The failures come from 14 causes. `tests/corpus/open.json` has them with their j
 | `estimate-too-high` | two holes 0.01 apart are refused for 10 million elements, and take 213,036 |
 | `leaning-tube` | the skin of a round spline surface that leans sideways has folds, and is refused |
 | `ring-nearly-closed` | a ring whose hole is 0.5% of its tube is refused |
-| `flat-bend` | `idealise shells` refuses plates bent by less than 10 degrees |
 | `ring-as-shell` | walls all around a ring aren't built as shells, and are refused as that |
 | `fold-in-face` | a fold within a face is refused with a reason that doesn't say so |
-| `hole-in-steps` | `remove-holes` leaves the wide part of a counterbore |
-| `width-by-axes` | whether a square pocket counts as small depends on how the part lies |
 | `middle-nodes-off` | middle nodes at the inner knuckle of a flat head stay 2.2 mm off the surface, as the log says |
 | `flat-elements` | a needle-shaped cone gets elements without any height, which the checker accepts |
 | `tets-for-quads` | `elements quad8` for a solid gives tetrahedra without a word |

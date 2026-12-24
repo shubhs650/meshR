@@ -44,10 +44,17 @@ def thin_solids():
     family("thin")
     t, deep = 2.0, 60.0
     thin("sheet", "one plate", prism([[(0, 0), (100, 0), (100, 60), (0, 60)]], t), [t], 6000.0)
+    turn = lambda start, angle, far: (start[0] + far * math.cos(math.radians(angle)), start[1] + far * math.sin(math.radians(angle)))
+    rolled = [(0.0, 0.0)]
+    for k in range(12):
+        rolled.append(turn(rolled[-1], 5 * k, 10))
     for name, about, points in (
         ("angle", "a plate bent by 90 degrees", [(0, 0), (60, 0), (60, 40)]),
         ("angle_sharp", "a plate bent by 135 degrees", [(0, 0), (60, 0), (20, 40)]),
         ("angle_flat", "a plate bent by 5 degrees", [(0, 0), (50, 0), (50 + 50 * math.cos(math.radians(5)), 50 * math.sin(math.radians(5)))]),
+        ("angle_2", "a plate bent by 2 degrees", [(0, 0), (50, 0), turn((50, 0), 2, 50)]),
+        ("joggle", "a plate that goes on 1.7 higher, behind a part that rises by 5 degrees", [(0, 0), (40, 0), turn((40, 0), 5, 20), turn(turn((40, 0), 5, 20), 0, 40)]),
+        ("plate_rolled", "a plate rolled in 12 flat strips, with 5 degrees between them", rolled),
         ("channel", "a U", [(0, 40), (0, 0), (50, 0), (50, 40)]),
         ("zigzag", "seven bends", [(20 * k, 15 * (k % 2)) for k in range(9)]),
     ):
@@ -95,6 +102,17 @@ def thin_solids():
     thin("sheet_corrugated", "five half round waves", prism([outer + back], deep), [1], 5 * math.pi * 10 * deep, size="1/20")
     outline = ring([(0, 0), (55, 0), ("arc", (55, 5), 1), (60, 5), (60, 45), (58, 45), (58, 5), ("arc", (55, 5), -1), (55, 2), (0, 2)])
     thin("angle_round", "a plate bent with a radius", prism([outline], deep), [2], (55 + math.pi / 2 * 4 + 40) * deep)
+    # The bend is 0.17 long inside and 0.35 outside, and the wall 2 thick.
+    c, s = math.cos(math.radians(5)), math.sin(math.radians(5))
+    at = lambda radius, along: (50 + radius * s + along * c, 4 - radius * c + along * s)
+    outline = ring([(0, 0), (50, 0), ("arc", (50, 4), 1), at(4, 0), at(4, 50), at(2, 50), at(2, 0), ("arc", (50, 4), -1), (50, 2), (0, 2)])
+    shape = prism([outline], deep)
+    add(Case("angle_round_5", "a plate bent by 5 degrees with a radius", written([shape], "angle_round_5"), known([shape]), [
+        refused("not-supported", "size 1/15", "idealise shells", "elements quad8", why="the round faces of the bend are far narrower than the wall is thick, and are no walls"),
+        # Then the middles go on straight until they meet.
+        *(meshed("size 1/15", "remove-fillets 5", "idealise shells", f"elements {shape}", shells={
+            "walls": [2.0], "parts": 1, "curved": False, "middle": 2 * (50 + 3 * math.tan(math.radians(2.5))) * deep}) for shape in ("quad8", "tri3")),
+    ]))
     shape = pipe(50, 49, 200)
     nozzle(shape, Tool((0, 0, 100), (0, 1, 0)), 20, 90, (1, through_cylinder(50)), 19.2, (3, through_cylinder(49)), 96)
     thin("tube_nozzle", "a tube on a tube, with another wall", shape, [0.8, 1], size="1/15")

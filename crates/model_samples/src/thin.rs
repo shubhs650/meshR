@@ -7,7 +7,7 @@ use geom_api::vector::Vector;
 use geom_model::Model;
 use geom_shape::{Basic, Kind, Place, Surface};
 
-use crate::{Maker, Step, X, Z, cylinder, plane, reversed, scaled};
+use crate::{Maker, Side, Step, X, Z, cylinder, plane, reversed, scaled};
 
 /// What should come of a thin solid
 pub struct ThinSample {
@@ -218,6 +218,49 @@ fn of_hoop(name: &'static str, profile: &[[f64; 2]], plates: &[[f64; 3]], counts
     maker.thin(name, plates.to_vec(), counts)
 }
 
+/// The outline of a plate that is bent along sharp edges, by the angle of each flat part in degrees and its length
+fn folded(ways: &[(f64, f64)], wall: f64) -> Vec<Side> {
+    let units: Vec<[f64; 2]> = ways.iter().map(|way| way.0.to_radians()).map(|angle| [angle.cos(), angle.sin()]).collect();
+    let mut middle = vec![[0.0, 0.0]];
+    for (unit, way) in units.iter().zip(ways) {
+        let last = middle[middle.len() - 1];
+        middle.push([last[0] + way.1 * unit[0], last[1] + way.1 * unit[1]]);
+    }
+    // Half of the wall to one side of it. At a bend, that is where both sides cross.
+    let side = |by: f64| -> Vec<Vector> {
+        (0..middle.len()).map(|k| {
+            let [a, b] = [units[k.max(1) - 1], units[k.min(units.len() - 1)]];
+            let far = by / (1.0 + a[0] * b[0] + a[1] * b[1]);
+            [middle[k][0] + far * (a[1] + b[1]), middle[k][1] - far * (a[0] + b[0]), 0.0]
+        }).collect()
+    };
+    side(wall / 2.0).into_iter().chain(side(-wall / 2.0).into_iter().rev()).map(Side::Straight).collect()
+}
+
+/// The same as a solid, with one face of the sheet for each part
+fn of_folds(name: &'static str, ways: &[(f64, f64)], wall: f64) -> ThinSample {
+    let mut maker = Maker::default();
+    maker.prism(&folded(ways, wall), 1.0);
+    maker.body(name, BodyKind::Solid, &[]);
+    maker.thin(name, ways.iter().map(|way| [wall, 0.0, way.1]).collect(), [2 * ways.len() + 2, 0])
+}
+
+/// A plate through another one, behind which it goes on at an angle in degrees. The middles of all three parts meet in one line.
+fn bent_within(angle: f64) -> ThinSample {
+    let (s, c) = angle.to_radians().sin_cos();
+    // Places on both sides of the part that slants, by the distance along it
+    let at = |along: f64, side: f64| [1.01 + along * c - side * s, along * s + side * c, 0.0];
+    let root = |side: f64| at((0.01 + side * s) / c, side);
+    let outline = [
+        [0.0, -0.01, 0.0], [1.0, -0.01, 0.0], [1.0, -0.3, 0.0], [1.02, -0.3, 0.0], root(-0.01), at(0.5, -0.01), at(0.5, 0.01), root(0.01), [1.02, 0.3, 0.0],
+        [1.0, 0.3, 0.0], [1.0, 0.01, 0.0], [0.0, 0.01, 0.0],
+    ];
+    let mut maker = Maker::default();
+    maker.prism(&outline.map(Side::Straight), 1.0);
+    maker.body("plate bent within a plate", BodyKind::Solid, &[]);
+    maker.thin("plate bent within a plate", [1.01, 0.5, 0.3, 0.3].map(|area| [0.02, 0.0, area]).to_vec(), [12, 1])
+}
+
 /// Solids whose sheets are known
 pub fn thin_solids() -> Vec<ThinSample> {
     use std::f64::consts::TAU;
@@ -283,6 +326,17 @@ pub fn thin_solids() -> Vec<ThinSample> {
                 [0.01, 0.0, band(0.505, 0.6)], [0.01, 0.0, band(0.505, 0.4)], [0.01, 0.0, disc(0.505, 0.45)], [0.01, 0.0, band(0.5525, 0.095 * 2f64.sqrt())],
             ], [4, 1],
         ),
+        // The parts on both sides of another plate have only their front and back edges in common with each other, and are flush below.
+        of_boxes(
+            "plate through a plate", &[[[0.0, 0.0, 0.0], [1.0, 1.0, 0.02]], [[1.0, 0.0, -0.3], [1.02, 1.0, 0.3]], [[1.02, 0.0, 0.0], [1.5, 1.0, 0.03]]],
+            &[[0.02, 0.0, 1.01], [0.03, 0.5 / 3.0, 0.49], [0.02, 0.0, 0.31], [0.02, 0.0, 0.29]], [12, 1],
+        ),
+        bent_within(3.0),
+        // Far from a slight bend, one part is less than two thicknesses above the plane of the other one, and that is no step.
+        of_folds("bend of 5 degrees", &[(0.0, 0.3), (5.0, 0.3)], 0.02),
+        of_folds("bend of 2 degrees", &[(0.0, 0.3), (2.0, 0.3)], 0.02),
+        of_folds("joggle", &[(0.0, 1.0), (5.0, 0.2), (0.0, 0.8)], 0.02),
+        of_folds("plate rolled in strips", &[3.0, 6.0, 9.0, 12.0, 15.0, 18.0, 21.0, 24.0].map(|angle| (angle, 0.05)), 0.02),
         // A cone between two tubes, whose walls meet at their middles
         of_hoop(
             "cone", &[[1.0, 0.0], [1.02, 0.0], [1.02, 1.0], [0.52, 2.0], [0.52, 2.5], [0.5, 2.5], [0.5, 2.0 - CONE], [1.0, 1.0 - CONE]],
@@ -320,6 +374,19 @@ pub fn thick_solids() -> Vec<(&'static str, Model, &'static str)> {
         maker.hoop(name, profile);
         (name, maker.thin(name, Vec::new(), [0; 2]).model, reason)
     };
+    // A bend of 5 degrees with a radius of 0.01 inside, whose round faces are narrower than the wall is thick
+    let of_bend = |name: &'static str, reason: &'static str| {
+        let (s, c) = 5f64.to_radians().sin_cos();
+        let centre = [1.0, 0.03, 0.0];
+        let at = |radius: f64, along: f64| [1.0 + radius * s + along * c, 0.03 - radius * c + along * s, 0.0];
+        let mut maker = Maker::default();
+        let faces = maker.prism(&[
+            Side::Straight([0.0; 3]), Side::Around([1.0, 0.0, 0.0], centre, true), Side::Straight(at(0.03, 0.0)), Side::Straight(at(0.03, 1.0)),
+            Side::Straight(at(0.01, 1.0)), Side::Around(at(0.01, 0.0), centre, false), Side::Straight([1.0, 0.02, 0.0]), Side::Straight([0.0, 0.02, 0.0]),
+        ], 1.0);
+        maker.body(name, BodyKind::Solid, &[faces[7]]);
+        (name, maker.thin(name, Vec::new(), [0; 2]).model, reason)
+    };
     vec![
         of_boxes("cube", &[[[0.0; 3], [1.0; 3]]], "not-thin"),
         of_boxes("bar", &[[[0.0; 3], [0.1, 0.1, 2.0]]], "not-thin"),
@@ -334,6 +401,7 @@ of_boxes(
                 [[0.0, 0.0, 0.0], [1.0, 1.0, 0.1]], [[0.1, 0.0, 0.1], [0.2, 1.0, 0.22]], [[0.4, 0.0, 0.1], [0.5, 1.0, 0.22]], [[0.7, 0.0, 0.1], [0.8, 1.0, 0.22]],
             ], "other-volume",
         ),
+        of_bend("small round bend", "not-supported"),
         of_hoop("tapered tube", &[[0.5, 0.0], [0.53, 0.0], [0.51, 1.0], [0.5, 1.0]], "tapered"),
         of_hoop("tube with a bevel", &[[0.5, 0.0], [0.505, 0.0], [0.51, 0.003], [0.51, 1.0], [0.5, 1.0]], "not-supported"),
     ]
