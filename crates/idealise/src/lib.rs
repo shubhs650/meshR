@@ -2,6 +2,7 @@
 
 mod cells;
 mod lines;
+mod region;
 mod walls;
 
 use std::collections::BTreeMap;
@@ -9,6 +10,8 @@ use std::collections::BTreeMap;
 use fault::{Fault, Reason, Subject};
 use geom_api::{BodyKind, Geometry};
 use geom_model::{Draft, DraftBody, DraftFace, Model};
+
+pub use crate::region::Region;
 
 use crate::lines::Lines;
 use crate::walls::{Wall, Walls};

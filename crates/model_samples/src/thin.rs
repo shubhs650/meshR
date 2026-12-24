@@ -140,9 +140,16 @@ impl Maker {
     pub fn hoop(&mut self, name: &str, profile: &[[f64; 2]]) {
         let at = |z: f64| [0.0, 0.0, z];
         let mut inwards = Vec::new();
-        for k in 0..profile.len() {
-            let ([a, y], [b, z]) = (profile[k], profile[(k + 1) % profile.len()]);
-            let rings = [self.circle(at(y), Z, a), self.circle(at(z), Z, b)];
+        let count = profile.len();
+        // Each circle starts at another angle, as in most files.
+        let start = |k: usize| {
+            let (s, c) = (0.7 * k as f64).sin_cos();
+            [c, s, 0.0]
+        };
+        for k in 0..count {
+            let next = (k + 1) % count;
+            let ([a, y], [b, z]) = (profile[k], profile[next]);
+            let rings = [self.circle_from(at(y), Z, start(k), a), self.circle_from(at(z), Z, start(next), b)];
             let number = self.draft.faces.len();
             let label = format!("ring {}", k);
             if y == z {
@@ -195,7 +202,7 @@ impl Maker {
     fn thin(self, name: &'static str, plates: Vec<[f64; 3]>, counts: [usize; 2]) -> ThinSample {
         let finished = self.draft.finish().unwrap_or_else(|fault| panic!("{} can't be finished: {}", name, fault));
         assert!(finished.open.is_empty(), "{} is open: {}", name, finished.open[0]);
-        ThinSample { name, model: finished.model, plates, counts, is_around: ["closed box", "tube", "cone"].contains(&name) }
+        ThinSample { name, model: finished.model, plates, counts, is_around: ["closed box", "tube", "stepped tube", "cone"].contains(&name) }
     }
 }
 
@@ -226,12 +233,13 @@ pub fn thin_solids() -> Vec<ThinSample> {
             "ribs on both sides", &[plate, [[0.0, 0.49, 0.0], [2.0, 0.51, 0.3]], [[0.8, 0.0, -0.4], [0.815, 1.0, 0.0]]],
             &[[0.02, 0.0, 0.8075 * 0.5], [0.02, 0.0, 0.8075 * 0.5], [0.02, 0.0, 1.1925 * 0.5], [0.02, 0.0, 1.1925 * 0.5], [0.02, 0.0, 0.6], [0.015, 0.0, 0.4]], [14, 4],
         ),
+        // One half of its top is thicker, and flush outside.
         of_boxes(
             "closed box", &[
-                [[0.0, 0.0, 0.0], [1.0, 0.8, 0.02]], [[0.0, 0.0, 0.58], [1.0, 0.8, 0.6]], [[0.0, 0.0, 0.0], [1.0, 0.02, 0.6]], [[0.0, 0.78, 0.0], [1.0, 0.8, 0.6]],
+                [[0.0, 0.0, 0.0], [1.0, 0.8, 0.02]], [[0.0, 0.0, 0.58], [1.0, 0.8, 0.6]], [[0.5, 0.0, 0.57], [1.0, 0.8, 0.6]], [[0.0, 0.0, 0.0], [1.0, 0.02, 0.6]], [[0.0, 0.78, 0.0], [1.0, 0.8, 0.6]],
                 [[0.0, 0.0, 0.0], [0.03, 0.8, 0.6]], [[0.96, 0.0, 0.0], [1.0, 0.8, 0.6]],
             ], &[
-                [0.02, 0.0, 0.965 * 0.78], [0.02, 0.0, 0.965 * 0.78], [0.02, 0.0, 0.965 * 0.58], [0.02, 0.0, 0.965 * 0.58],
+                [0.02, 0.0, 0.965 * 0.78], [0.02, 0.0, 0.485 * 0.78], [0.03, 0.5 / 3.0, 0.48 * 0.78], [0.02, 0.0, 0.965 * 0.58], [0.02, 0.0, 0.965 * 0.58],
                 [0.03, 0.0, 0.78 * 0.58], [0.04, 0.0, 0.78 * 0.58],
             ], [0, 0],
         ),
@@ -258,6 +266,23 @@ pub fn thin_solids() -> Vec<ThinSample> {
                 [0.01, 0.0, band(0.505, 0.31)], [0.01, 0.0, band(0.505, 0.3)], [0.01, 0.0, band(0.505, 0.39)], [0.02, 0.0, disc(0.6, 0.505)], [0.01, 0.0, disc(0.505, 0.45)],
             ], [4, 2],
         ),
+        // Its first two faces are the sides of the wide part, from outside in, and then come those of the narrow one, from inside out.
+        of_hoop(
+            "stepped tube", &[[0.536, 1.0], [0.536, 3.0], [0.516, 3.0], [0.516, 1.0], [0.5, 1.0], [0.5, 0.0], [0.52, 0.0], [0.52, 1.0]],
+            &[[0.02, 0.5, band(0.52, 1.0)], [0.02, 0.3, band(0.52, 2.0)]], [2, 0],
+        ),
+        // Next to these large circles, straight steps between places on them are further away than the rings are wide.
+        of_hoop("narrow ring", &[[0.985, 0.0], [1.0, 0.0], [1.0, 0.005], [0.985, 0.005]], &[[0.005, 0.0, disc(1.0, 0.985)]], [2, 0]),
+        of_hoop("wire ring", &[[0.997, 0.0], [1.0, 0.0], [1.0, 0.001], [0.997, 0.001]], &[[0.001, 0.0, disc(1.0, 0.997)]], [2, 0]),
+        // A cone outside and a ring inside, which meet the tube at one line
+        of_hoop(
+            "cone and ring", &[
+                [0.5, 0.0], [0.51, 0.0], [0.51, 0.605 - BEVEL], [0.6, 0.695 - BEVEL], [0.6, 0.695 + BEVEL], [0.51, 0.605 + BEVEL], [0.51, 1.0], [0.5, 1.0],
+                [0.5, 0.605], [0.45, 0.605], [0.45, 0.595], [0.5, 0.595],
+            ], &[
+                [0.01, 0.0, band(0.505, 0.6)], [0.01, 0.0, band(0.505, 0.4)], [0.01, 0.0, disc(0.505, 0.45)], [0.01, 0.0, band(0.5525, 0.095 * 2f64.sqrt())],
+            ], [4, 1],
+        ),
         // A cone between two tubes, whose walls meet at their middles
         of_hoop(
             "cone", &[[1.0, 0.0], [1.02, 0.0], [1.02, 1.0], [0.52, 2.0], [0.52, 2.5], [0.5, 2.5], [0.5, 2.0 - CONE], [1.0, 1.0 - CONE]],
@@ -275,6 +300,9 @@ pub fn thin_solids() -> Vec<ThinSample> {
     all.push(maker.thin("nozzle through", vec![[0.02, 0.0, area(0)], [0.015, 0.0, area(1)], [0.015, 0.0, area(2)]], [4, 1]));
     all
 }
+
+/// How far each side of a wall of 0.01 at 45 degrees is above or below its middle
+const BEVEL: f64 = 0.005 * std::f64::consts::SQRT_2;
 
 /// How much lower the inside of a cone is than its outside, if both sides of the wall are 0.02 apart and it narrows by 1 in 2
 const CONE: f64 = 0.02 * (1.118_033_988_749_895 - 1.0) / 0.5;

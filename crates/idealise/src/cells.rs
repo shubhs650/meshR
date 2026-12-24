@@ -9,7 +9,8 @@ use geom_shape::{Basic, Kind, Place, Surface};
 
 use crate::NO_JOINT;
 use crate::lines::Lines;
-use crate::walls::{Walls, to_segment};
+use crate::region::{Region, traced};
+use crate::walls::Walls;
 
 type Ring = Vec<(usize, bool)>;
 
@@ -184,7 +185,7 @@ pub fn find(draft: &Draft, walls: &Walls, lines: &Lines, leaf: usize) -> Result<
     let ranges = surface.range();
 
     // The rings in u and v. If v closes too, it is cut where no line is.
-    let trace = draft.trace(&rings, &surface);
+    let trace = traced(draft, &surface, &rings).0;
     let mut steps: Vec<Vec<Step>> = trace.loops.iter().enumerate().map(|(ring, stretches)| {
         let pairs = stretches.iter().flat_map(|stretch| stretch.samples.windows(2).map(|pair| [pair[0].1, pair[1].1]));
         pairs.map(|ends| Step { ends, ring }).collect()
@@ -258,18 +259,12 @@ const ENOUGH: usize = 5;
 
 /// A cell with its wall, or none if there is no material
 fn judged(draft: &Draft, walls: &Walls, surface: &Surface, leaf: usize, loops: Vec<Ring>) -> Result<Option<Cell>, Fault> {
-    let trace = draft.trace(&loops, surface);
-    let steps: Vec<[Vector; 2]> = loops.iter().flatten().flat_map(|&(line, _)| {
-        let path = &draft.edges[line].path;
-        let points: Vec<Vector> = path.parameters().into_iter().map(|t| path.at(t).point).collect();
-        points.windows(2).map(|pair| [pair[0], pair[1]]).collect::<Vec<_>>()
-    }).collect();
+    let region = Region::new(draft, surface, &loops);
     // Beside a joint, there is the inside of the other wall and no side of this one.
     let room = 0.6 * walls.walls.iter().map(|wall| wall.thickness).fold(0.0, f64::max);
     let mut places: Vec<(f64, Vector)> = Vec::new();
     for count in GRIDS {
-        let found = virtual_topo::places(surface, &trace, count).into_iter().map(|uv| surface.at(uv).point);
-        places = found.map(|point| (steps.iter().map(|&step| to_segment(point, step)).fold(f64::INFINITY, f64::min), point)).collect();
+        places = region.places(count).into_iter().map(|point| (region.nearest(point).map_or(f64::INFINITY, |near| near.1.distance), point)).collect();
         if places.iter().filter(|place| place.0 > room).count() >= ENOUGH {
             break;
         }

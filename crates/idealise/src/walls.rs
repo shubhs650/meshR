@@ -3,18 +3,15 @@
 use std::collections::BTreeMap;
 
 use fault::{Fault, Subject};
-use geom_api::OnCurve;
-use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
-use geom_model::{Draft, Trace};
-use geom_shape::{Path, Surface};
+use geom_api::vector::{Vector, dot, length, scale, sub};
+use geom_model::Draft;
+use geom_shape::Surface;
 
+use crate::region::Region;
 use crate::{Limits, NO_COMMON_SURFACE, NOT_THIN, TAPERED};
 
 /// How many places a face has along u and v
 const GRID: usize = 12;
-
-/// In how many parts places cut an edge
-const PLACES: usize = 8;
 
 /// The cosine of the most that a wall's sides may be turned against each other
 const OPPOSITE: f64 = 0.9;
@@ -28,34 +25,14 @@ const SLANTED: f64 = 1.6;
 /// The cosine of the angle up to which walls go on into each other: 20 degrees
 pub const GOES_ON: f64 = 0.94;
 
-/// An edge of a face's loops, which keep the face on their left as seen from where the surface's normal points
-struct Rim<'a> {
-    path: &'a Path,
-    is_forward: bool,
-    /// Close enough to draw it with straight lines
-    points: Vec<Vector>,
-}
-
-impl Rim<'_> {
-    /// How near it can be to a point, and the least distance from which its straight steps say on which side of it a point is
-    fn least(&self, point: Vector) -> [f64; 2] {
-        // An arc of up to a quarter of a turn is less than a quarter of its chord away from it.
-        self.points.windows(2).fold([f64::INFINITY, 0.0], |[least, off], pair| {
-            let bend = 0.25 * distance(pair[0], pair[1]);
-            [least.min(to_segment(point, [pair[0], pair[1]]) - bend), off.max(2.0 * bend)]
-        })
-    }
-}
-
 /// A face with what questions about it need
 pub struct Side<'a> {
     pub surface: &'a Surface,
-    pub trace: Trace,
+    region: Region<'a>,
     /// 1 if the surface's normal points out of the body, and -1 if not
     pub sign: f64,
     /// Two corners of a box around it
     around: [Vector; 2],
-    edges: Vec<Rim<'a>>,
     pub places: Vec<Vector>,
     pub width: f64,
 }
@@ -104,35 +81,19 @@ pub struct Walls<'a> {
     pub beside: BTreeMap<usize, [usize; 2]>,
 }
 
-pub fn to_segment(point: Vector, [a, b]: [Vector; 2]) -> f64 {
-    let way = sub(b, a);
-    let size = dot(way, way);
-    let t = if size > 0.0 { (dot(sub(point, a), way) / size).max(0.0).min(1.0) } else { 0.0 };
-    distance(point, [0, 1, 2].map(|k| a[k] + t * way[k]))
-}
-
 impl<'a> Side<'a> {
     pub fn new(draft: &'a Draft, face: usize, is_outward: bool) -> Side<'a> {
         let shape = &draft.faces[face];
-        let surface = &shape.surface;
-        let trace = draft.trace(&shape.loops, surface);
-        let edges: Vec<Rim> = shape.loops.iter().flatten().map(|&(edge, is_forward)| {
-            let path = &draft.edges[edge].path;
-            Rim { path, is_forward, points: path.parameters().into_iter().map(|t| path.at(t).point).collect() }
-        }).collect();
-        let mut side = Side { surface, trace, sign: if is_outward { 1.0 } else { -1.0 }, around: [[0.0; 3]; 2], edges, places: Vec::new(), width: 0.0 };
-        let circles = side.circles();
-        side.width = if side.edges.is_empty() { f64::INFINITY } else { 2.0 * circles.iter().map(|circle| circle.0).fold(0.0, f64::max) };
-        for count in [GRID, 4 * GRID] {
-            if side.places.is_empty() {
-                side.places = virtual_topo::places(surface, &side.trace, count).into_iter().filter(|&uv| side.has(uv)).map(|uv| surface.at(uv).point).collect();
-            }
+        let region = Region::new(draft, &shape.surface, &shape.loops);
+        let circles = region.circles();
+        let width = if region.is_whole() { f64::INFINITY } else { 2.0 * circles.iter().map(|circle| circle.0).fold(0.0, f64::max) };
+        let mut places = region.places(GRID);
+        if places.is_empty() {
+            places = circles.into_iter().map(|circle| circle.1).collect();
         }
-        if side.places.is_empty() {
-            side.places = circles.into_iter().map(|circle| circle.1).collect();
-        }
+        let mut side = Side { surface: &shape.surface, sign: if is_outward { 1.0 } else { -1.0 }, around: [[0.0; 3]; 2], region, places, width };
         let mut around = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
-        for point in side.places.iter().chain(side.edges.iter().flat_map(|rim| &rim.points)) {
+        for point in side.places.iter().chain(side.region.corners()) {
             for k in 0..3 {
                 around[0][k] = around[0][k].min(point[k]);
                 around[1][k] = around[1][k].max(point[k]);
@@ -140,79 +101,6 @@ impl<'a> Side<'a> {
         }
         side.around = around;
         side
-    }
-
-    /// The nearest place on an edge, the edge, and how far that is
-    fn nearest(&self, point: Vector) -> Option<(&Rim, OnCurve)> {
-        let mut all: Vec<(f64, &Rim)> = self.edges.iter().map(|rim| (rim.least(point)[0], rim)).collect();
-        all.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut best: Option<(&Rim, OnCurve)> = None;
-        for (least, rim) in all {
-            if best.as_ref().is_some_and(|best| least >= best.1.distance) {
-                break;
-            }
-            let on = rim.path.project(point);
-            if best.as_ref().map_or(true, |best| on.distance < best.1.distance) {
-                best = Some((rim, on));
-            }
-        }
-        best
-    }
-
-    /// Whether the face has a place of its surface. Close to an edge, the straight steps of its trace don't tell.
-    pub fn has(&self, uv: [f64; 2]) -> bool {
-        let at = self.surface.at(uv);
-        if let Some((rim, on)) = self.nearest(at.point) {
-            let range = rim.path.range();
-            // Next to a corner the straight steps are right.
-            let is_within = range.period.is_some() || on.t > range.low && on.t < range.high;
-            let way = sub(at.point, on.point);
-            let along = scale(rim.path.at(on.t).first, if rim.is_forward { 1.0 } else { -1.0 });
-            let left = cross(at.normal, along);
-            let aside = dot(way, left) / (length(way) * length(left));
-            if is_within && on.distance < rim.least(at.point)[1] && aside.abs() > 0.5 {
-                return aside > 0.0;
-            }
-        }
-        self.trace.contains(self.surface, uv)
-    }
-
-    /// The largest circles in it that touch its edges at some places: half their width, and their centre
-    fn circles(&self) -> Vec<(f64, Vector)> {
-        let corners = self.edges.iter().flat_map(|rim| &rim.points);
-        let around = corners.fold([[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]], |[low, high], at| {
-            [[0, 1, 2].map(|k| low[k].min(at[k])), [0, 1, 2].map(|k| high[k].max(at[k]))]
-        });
-        let whole = distance(around[0], around[1]);
-        let mut circles = Vec::new();
-        for rim in &self.edges {
-            let range = rim.path.range();
-            // Among them the middle
-            for k in 1..PLACES {
-                let at = rim.path.at(range.low + (range.high - range.low) * k as f64 / PLACES as f64);
-                let normal = self.surface.at(self.surface.project(at.point).uv).normal;
-                let Some(left) = unit(scale(cross(normal, at.first), if rim.is_forward { 1.0 } else { -1.0 })) else { continue };
-                let circle = |radius: f64| {
-                    let centre = self.surface.project(add(at.point, scale(left, radius))).point;
-                    let free = self.nearest(centre).map_or(0.0, |near| near.1.distance);
-                    (free >= (1.0 - 1e-6) * distance(centre, at.point)).then_some((free, centre))
-                };
-                let (mut low, mut high) = (0.0, whole);
-                let mut best = None;
-                for _ in 0..24 {
-                    let radius = (low + high) / 2.0;
-                    match circle(radius) {
-                        Some(found) => {
-                            low = radius;
-                            best = Some(found);
-                        }
-                        None => high = radius,
-                    }
-                }
-                circles.extend(best);
-            }
-        }
-        circles
     }
 
     /// The normal out of the body at the point of the surface nearest to another one
@@ -228,7 +116,7 @@ impl<'a> Side<'a> {
     /// How far the face is from a point whose nearest place on the surface it has
     pub fn holds(&self, point: Vector) -> Option<f64> {
         let on = self.surface.project(point);
-        self.has(on.uv).then_some(on.distance)
+        self.region.has(on.uv).then_some(on.distance)
     }
 }
 
@@ -247,7 +135,7 @@ fn across(sides: &BTreeMap<usize, Side>, face: usize, from: Vector) -> Option<(u
         }
         let way = scale(sub(on.point, from), 1.0 / on.distance);
         let normal = scale(side.surface.at(on.uv).normal, side.sign);
-        if dot(way, out) < -OPPOSITE && dot(way, normal) > OPPOSITE && side.has(on.uv) {
+        if dot(way, out) < -OPPOSITE && dot(way, normal) > OPPOSITE && side.region.has(on.uv) {
             best = Some((other, on.distance));
         }
     }

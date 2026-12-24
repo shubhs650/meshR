@@ -1,0 +1,154 @@
+//! A part of a surface within loops, by the true curves of its edges. A trace has straight steps between places on them, and next to a large
+//! circle those are further away from it than a thin wall is thick.
+
+use geom_api::OnCurve;
+use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
+use geom_model::{Draft, Trace};
+use geom_shape::{Path, Surface};
+
+/// In how many parts places cut an edge
+const PLACES: usize = 8;
+
+/// An edge of a loop
+pub struct Rim<'a> {
+    path: &'a Path,
+    is_forward: bool,
+    /// Close enough to draw it with straight lines
+    points: Vec<Vector>,
+}
+
+impl Rim<'_> {
+    /// How near it can be to a point, and the least distance from which its straight steps say on which side of it a point is
+    fn least(&self, point: Vector) -> [f64; 2] {
+        // An arc of up to a quarter of a turn is less than a quarter of its chord away from it.
+        self.points.windows(2).fold([f64::INFINITY, 0.0], |[least, off], pair| {
+            let bend = 0.25 * distance(pair[0], pair[1]);
+            [least.min(to_segment(point, [pair[0], pair[1]]) - bend), off.max(2.0 * bend)]
+        })
+    }
+}
+
+/// The loops keep it on their left as seen from where the surface's normal points.
+pub struct Region<'a> {
+    surface: &'a Surface,
+    trace: Trace,
+    rims: Vec<Rim<'a>>,
+}
+
+fn to_segment(point: Vector, [a, b]: [Vector; 2]) -> f64 {
+    let way = sub(b, a);
+    let size = dot(way, way);
+    let t = if size > 0.0 { (dot(sub(point, a), way) / size).max(0.0).min(1.0) } else { 0.0 };
+    distance(point, [0, 1, 2].map(|k| a[k] + t * way[k]))
+}
+
+/// The loops in u and v, in steps that don't cross, and their edges
+pub fn traced<'a>(draft: &'a Draft, surface: &Surface, loops: &[Vec<(usize, bool)>]) -> (Trace, Vec<Rim<'a>>) {
+    let rims: Vec<Rim> = loops.iter().flatten().map(|&(edge, is_forward)| {
+        let path = &draft.edges[edge].path;
+        Rim { path, is_forward, points: path.parameters().into_iter().map(|t| path.at(t).point).collect() }
+    }).collect();
+    // Straight steps along one edge may not cross those along another one.
+    let is_far = |edge: usize, [from, to]: [f64; 2]| {
+        let path = &draft.edges[edge].path;
+        let at = path.at((from + to) / 2.0).point;
+        let bend = to_segment(at, [from, to].map(|t| path.at(t).point));
+        rims.iter().filter(|rim| !std::ptr::eq(rim.path, path)).any(|rim| bend > 0.1 * rim.least(at)[0] && bend > 0.1 * rim.path.project(at).distance)
+    };
+    let trace = draft.fine_trace(loops, surface, &is_far);
+    (trace, rims)
+}
+
+impl<'a> Region<'a> {
+    pub fn new(draft: &'a Draft, surface: &'a Surface, loops: &[Vec<(usize, bool)>]) -> Region<'a> {
+        let (trace, rims) = traced(draft, surface, loops);
+        Region { surface, trace, rims }
+    }
+
+    /// Whether it has no edge at all
+    pub fn is_whole(&self) -> bool {
+        self.rims.is_empty()
+    }
+
+    /// Points on its edges, close enough to draw them with straight lines
+    pub fn corners(&self) -> impl Iterator<Item = &Vector> {
+        self.rims.iter().flat_map(|rim| &rim.points)
+    }
+
+    /// Those of a grid of places that are in it
+    pub fn places(&self, count: usize) -> Vec<Vector> {
+        virtual_topo::places(self.surface, &self.trace, count).into_iter().filter(|&uv| self.has(uv)).map(|uv| self.surface.at(uv).point).collect()
+    }
+
+    /// The nearest place on an edge, the edge, and how far that is
+    pub fn nearest(&self, point: Vector) -> Option<(&Rim, OnCurve)> {
+        let mut all: Vec<(f64, &Rim)> = self.rims.iter().map(|rim| (rim.least(point)[0], rim)).collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut best: Option<(&Rim, OnCurve)> = None;
+        for (least, rim) in all {
+            if best.as_ref().is_some_and(|best| least >= best.1.distance) {
+                break;
+            }
+            let on = rim.path.project(point);
+            if best.as_ref().map_or(true, |best| on.distance < best.1.distance) {
+                best = Some((rim, on));
+            }
+        }
+        best
+    }
+
+    /// Whether it has a place of the surface. Close to an edge, the straight steps of its trace don't tell.
+    pub fn has(&self, uv: [f64; 2]) -> bool {
+        let at = self.surface.at(uv);
+        if let Some((rim, on)) = self.nearest(at.point) {
+            let range = rim.path.range();
+            // Next to a corner the straight steps are right.
+            let is_within = range.period.is_some() || on.t > range.low && on.t < range.high;
+            let way = sub(at.point, on.point);
+            let along = scale(rim.path.at(on.t).first, if rim.is_forward { 1.0 } else { -1.0 });
+            let left = cross(at.normal, along);
+            let aside = dot(way, left) / (length(way) * length(left));
+            if is_within && on.distance < rim.least(at.point)[1] && aside.abs() > 0.5 {
+                return aside > 0.0;
+            }
+        }
+        self.trace.contains(self.surface, uv)
+    }
+
+    /// The largest circles in it that touch its edges at some places: half their width, and their centre
+    pub fn circles(&self) -> Vec<(f64, Vector)> {
+        let around = self.corners().fold([[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]], |[low, high], at| {
+            [[0, 1, 2].map(|k| low[k].min(at[k])), [0, 1, 2].map(|k| high[k].max(at[k]))]
+        });
+        let whole = distance(around[0], around[1]);
+        let mut circles = Vec::new();
+        for rim in &self.rims {
+            let range = rim.path.range();
+            // Among them the middle
+            for k in 1..PLACES {
+                let at = rim.path.at(range.low + (range.high - range.low) * k as f64 / PLACES as f64);
+                let normal = self.surface.at(self.surface.project(at.point).uv).normal;
+                let Some(left) = unit(scale(cross(normal, at.first), if rim.is_forward { 1.0 } else { -1.0 })) else { continue };
+                let circle = |radius: f64| {
+                    let centre = self.surface.project(add(at.point, scale(left, radius))).point;
+                    let free = self.nearest(centre).map_or(0.0, |near| near.1.distance);
+                    (free >= (1.0 - 1e-6) * distance(centre, at.point)).then_some((free, centre))
+                };
+                let (mut low, mut high) = (0.0, whole);
+                let mut best = None;
+                for _ in 0..24 {
+                    let radius = (low + high) / 2.0;
+                    match circle(radius) {
+                        Some(found) => {
+                            low = radius;
+                            best = Some(found);
+                        }
+                        None => high = radius,
+                    }
+                }
+                circles.extend(best);
+            }
+        }
+        circles
+    }
+}

@@ -456,14 +456,14 @@ impl Lines {
                                 break;
                             }
                         }
-                        let is_end = |line: &Line| line.ends.into_iter().flatten().any(|end| distance(self.spots[end].at, at) <= near);
-                        if off <= 0.1 * near && !(is_end(one) && is_end(other)) {
+                        if off <= 0.1 * near {
                             found.push(at);
                         }
                     }
                 }
             }
         }
+        // Most of them are spots already.
         let before = self.spots.len();
         for at in found {
             self.spot(at, near, None);
