@@ -171,6 +171,47 @@ fn breaks_of(surface: &Surface, along: usize, low: f64, high: f64) -> Vec<f64> {
     breaks
 }
 
+/// How often a stretch between two breaks is halved at most
+const FINER: u32 = 6;
+
+impl Column<'_> {
+    /// Adds breaks until the rule is as good along each stretch as it can be, and says how far off it may still be. `other` is the
+    /// face's range of the other parameter, and `size` about how large the face is.
+    fn refine(&mut self, [low, high]: [f64; 2], other: Range, size: f64) -> Pair {
+        const PLACES: [f64; 6] = [0.03, 0.21, 0.4, 0.59, 0.78, 0.97];
+        let whole = other.high - other.low;
+        let differs = |from: f64, to: f64| {
+            let mut worst = [0.0; 2];
+            for place in PLACES {
+                let other = other.low + place * whole;
+                let mut f = |t: f64| self.density(if self.along == 0 { [t, other] } else { [other, t] });
+                let middle = (from + to) / 2.0;
+                let (all, first, last) = (gauss(from, to, &mut f), gauss(from, middle, &mut f), gauss(middle, to, &mut f));
+                worst = [0, 1].map(|k| f64::max(worst[k], whole * (first[k] + last[k] - all[k]).abs()));
+            }
+            worst
+        };
+        let enough = [1e-13 * size * size, 1e-13 * size * size * size];
+        let (mut breaks, mut off) = (vec![self.breaks[0]], [0.0; 2]);
+        for pair in self.breaks.windows(2) {
+            // From the end to the start, so that the first one is the next to be looked at
+            let mut open = vec![(pair[0], pair[1], 0)];
+            while let Some((from, to, depth)) = open.pop() {
+                let differs = if to <= low || from >= high { [0.0; 2] } else { differs(from, to) };
+                if depth == FINER || (0..2).all(|k| differs[k] <= enough[k]) {
+                    breaks.push(to);
+                    off = [0, 1].map(|k| off[k] + differs[k]);
+                } else {
+                    let middle = (from + to) / 2.0;
+                    open.extend([(middle, to, depth + 1), (from, middle, depth + 1)]);
+                }
+            }
+        }
+        self.breaks = breaks;
+        off
+    }
+}
+
 /// Integrates over what the loops of a face enclose. `size` is about how large the face is, and `times` is what a former call found.
 pub(crate) fn enclosed(
     surface: &Surface, face_range: [Range; 2], trace: &Trace, edges: &[EdgeShape], density: Density, size: f64,
@@ -198,9 +239,18 @@ pub(crate) fn enclosed(
     if around != 0 && !poles[0] && !poles[1] {
         return Err(Trouble::Open);
     }
-    let column = Column { surface, density, along, base, breaks: breaks_of(surface, along, low, high), period: ranges[along].period };
+    let mut column = Column { surface, density, along, base, breaks: breaks_of(surface, along, low, high), period: ranges[along].period };
 
     let mut total = [[0.0; 2]; 2];
+    if let (Density::Volume(_), Surface::Turned(_) | Surface::Swept(_) | Surface::Free(_)) = (density, surface) {
+        total[1] = column.refine([low, high], other, size);
+    }
+    // All lines of a cone meet at its tip, and the normal changes there at once. But along each line, `S · n` is the same as at the tip.
+    // So the triangle between the tip and a piece of a loop has a share that is its area times that.
+    let from_tip = match (density, surface) {
+        (Density::Volume(centre), Surface::Fan(fan)) => Some(sub(fan.tip(), centre)),
+        _ => None,
+    };
     // Edges that are off the surface leave an uncertainty that no rule can take away, so a small part of that is enough.
     let enough = match density {
         Density::Volume(_) => {
@@ -228,11 +278,17 @@ pub(crate) fn enclosed(
                     }
                     let at = near.uv;
                     let uv = [0, 1].map(|k| unwrapped(at[k], beside[k], ranges[k]));
-                    (speed(&surface.at(at), on.first)[1 - along], uv)
+                    (speed(&surface.at(at), on.first), uv)
                 }
-                None => (samples[1].1[1 - along] - samples[0].1[1 - along], near(t)),
+                None => ([0, 1].map(|k| samples[1].1[k] - samples[0].1[k]), near(t)),
             };
-            let (rate, uv) = rate_and_place;
+            let (rates, uv) = rate_and_place;
+            if let Some(tip) = from_tip {
+                let area = (uv[0] * rates[1] - uv[1] * rates[0]) / 2.0;
+                let share = dot(tip, surface.at(uv).normal) / 3.0;
+                return if area.is_finite() { [area, area * share] } else { [0.0; 2] };
+            }
+            let rate = rates[1 - along];
             let part = column.up_to(uv[1 - along], uv[along]);
             let rate = if rate.is_finite() { rate } else { 0.0 };
             [sign * rate * part[0], sign * rate * part[1]]

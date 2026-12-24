@@ -3,7 +3,7 @@
 //! Small STEP files written here, in all the ways in which a file may say the same: solids whose volumes, areas and edges are known,
 //! and files with one flaw, each of which has its reason. A seed may be given.
 
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 
 use arena::Id;
 use fault::Reason;
@@ -45,6 +45,9 @@ struct Step {
     random: Random,
     /// Whether it uses all freedom, or says everything in the plainest way
     varies: bool,
+    /// How much a whole turn is in the file's unit
+    turn: f64,
+    uncertainty: f64,
 }
 
 type Entity = usize;
@@ -74,7 +77,7 @@ impl Step {
         let mut random = Random(seed.wrapping_mul(977).wrapping_add(5));
         random.next();
         let place = if varies { random.place() } else { Place::HOME };
-        Step { entities: Vec::new(), place, random, varies }
+        Step { entities: Vec::new(), place, random, varies, turn: TAU, uncertainty: 1e-6 }
     }
 
     fn add(&mut self, text: String) -> Entity {
@@ -139,7 +142,22 @@ impl Step {
         } else {
             format!("ELLIPSE('',#{},{:?},{:?})", axes, radii[0], radii[1])
         });
-        self.edge(ends, curve, is_along)
+        // The curve may be one that is cut, and that turns it around.
+        let is_against = self.coin();
+        let curve = if is_against { self.cut(curve, [self.turn, 0.0], false) } else { curve };
+        self.edge(ends, curve, is_along != is_against)
+    }
+
+    /// A part of a curve between two parameters
+    fn cut(&mut self, curve: Entity, [from, to]: [f64; 2], is_along: bool) -> Entity {
+        let [from, to] = [from, to].map(|t| format!("(PARAMETER_VALUE({:?}))", t));
+        self.add(format!("TRIMMED_CURVE('',#{},{},{},{},.PARAMETER.)", curve, from, to, flag(is_along)))
+    }
+
+    /// Straight up or down, or somewhere else, with any length
+    fn vector(&mut self, way: Vector, size: f64) -> Entity {
+        let way = self.way(way);
+        self.add(format!("VECTOR('',#{},{:?})", way, size))
     }
 
     fn ring(&mut self, steps: &[(Arc, bool)]) -> Entity {
@@ -168,7 +186,9 @@ impl Step {
     /// A flat face with its loops counterclockwise around z
     fn flat(&mut self, rings: &[Entity], origin: Vector, z: Vector, x: Vector) -> Entity {
         let is_same = !self.coin();
-        let axes = self.axes(origin, if is_same { z } else { opposite(z) }, x);
+        // A plane may have its origin far from the face.
+        let far = if self.varies { 50.0 * self.random.next() } else { 0.0 };
+        let axes = self.axes(add(origin, scale(x, far)), if is_same { z } else { opposite(z) }, x);
         let plane = self.add(format!("PLANE('',#{})", axes));
         self.face(rings, plane, is_same)
     }
@@ -195,7 +215,7 @@ impl Step {
     fn metric(&mut self) -> Entity {
         let length = self.add(String::from("(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))"));
         let angle = self.add(String::from("(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.))"));
-        self.units(length, angle, 1e-6)
+        self.units(length, angle, self.uncertainty)
     }
 
     /// Inches and degrees
@@ -206,7 +226,7 @@ impl Step {
         let radian = self.add(String::from("(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.))"));
         let factor = self.add(format!("PLANE_ANGLE_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE({:?}),#{})", PI / 180.0, radian));
         let degree = self.add(format!("(CONVERSION_BASED_UNIT('DEGREE',#{}) NAMED_UNIT(*) PLANE_ANGLE_UNIT())", factor));
-        self.units(inch, degree, 1e-6)
+        self.units(inch, degree, self.uncertainty)
     }
 
     fn representation(&mut self, items: &[Entity], context: Entity) -> Entity {
@@ -461,30 +481,35 @@ fn solids(seed: u64, varies: bool) {
     check(&name, &import, [1, 0, 0]);
 
     // A side that is swept, and one that is turned, between the same ellipses or circles
-    for (kind, radii) in [("swept", [2.0, 1.0]), ("turned", [1.0, 1.0])] {
-        let name = what(kind);
+    for (kind, radii) in [("swept", [2.0, 1.0]), ("swept", [1.0, 1.0]), ("turned", [1.0, 1.0])] {
+        let name = what(&format!("{} {:?}", kind, radii));
         let mut step = Step::new(seed, varies);
         let centres = [[0.0; 3], [0.0, 0.0, 3.0]];
         let starts = centres.map(|centre| add(centre, [radii[0], 0.0, 0.0]));
         let ends = starts.map(|start| step.vertex(start));
         let rings = [0, 1].map(|k| step.circle([ends[k]; 2], centres[k], Z, X, radii));
         let seam = step.line(ends, starts);
+        let (is_up, is_against) = (!step.coin(), step.coin());
+        let way = step.vector(if is_up { Z } else { opposite(Z) }, 1.0);
         let surface = if kind == "swept" {
-            // The curve runs around z, so that the normal points out.
+            // The curve runs around z, so that the normal points out, or the other way.
             let axes = step.axes([0.0, 0.0, 1.0], Z, X);
-            let curve = step.add(format!("ELLIPSE('',#{},{:?},{:?})", axes, radii[0], radii[1]));
-            let way = step.way(Z);
-            let way = step.add(format!("VECTOR('',#{},1.)", way));
+            let curve = step.add(if radii[0] == radii[1] {
+                format!("CIRCLE('',#{},{:?})", axes, radii[0])
+            } else {
+                format!("ELLIPSE('',#{},{:?},{:?})", axes, radii[0], radii[1])
+            });
+            let curve = if is_against { step.cut(curve, [step.turn, 0.0], false) } else { curve };
             step.add(format!("SURFACE_OF_LINEAR_EXTRUSION('',#{},#{})", curve, way))
         } else {
-            let (start, way) = (step.point([1.0, 0.0, -1.0]), step.way(Z));
-            let way = step.add(format!("VECTOR('',#{},1.)", way));
+            let start = step.point([1.0, 0.0, -1.0]);
             let curve = step.add(format!("LINE('',#{},#{})", start, way));
-            let (origin, z) = (step.point([0.0, 0.0, 7.0]), step.way(Z));
+            let (origin, z) = (step.point([0.0, 0.0, 7.0]), step.way(if is_against { opposite(Z) } else { Z }));
             let axis = step.add(format!("AXIS1_PLACEMENT('',#{},#{})", origin, z));
             step.add(format!("SURFACE_OF_REVOLUTION('',#{},#{})", curve, axis))
         };
-        let around = side(&mut step, surface, rings, seam, true);
+        let around = step.ring(&[(rings[0], true), (seam, true), (rings[1], false), (seam, false)]);
+        let around = step.face(&[around], surface, is_up != is_against);
         let (floor, lid) = (step.ring(&[(rings[0], false)]), step.ring(&[(rings[1], true)]));
         let faces = [around, step.flat(&[floor], centres[0], opposite(Z), X), step.flat(&[lid], centres[1], Z, X)];
         let solid = step.solid(&faces, "");
@@ -516,11 +541,11 @@ fn bow(a: [f64; 2], c: [f64; 2], b: [f64; 2]) -> f64 {
     2.0 / 3.0 * ((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0]))
 }
 
-/// A prism over an outline with one edge of each kind of curve, and its sides swept from the same curves
-fn prism(seed: u64) {
-    let name = format!("prism with seed {}", seed);
-    let mut step = Step::new(seed, true);
+/// A prism over an outline with one edge of each kind of curve, and its sides swept from the same curves. It may lean over. With its
+/// faces comes its volume.
+fn prism(step: &mut Step, lean: [f64; 2]) -> (Vec<Entity>, f64) {
     let height = 1.5;
+    let over = |[x, y]: [f64; 2], z: f64| [x + lean[0] * z, y + lean[1] * z, z];
     let half = 0.5f64.sqrt();
     let corners: [[f64; 2]; 8] = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [3.0, 5.0], [0.0, 4.0], [-2.0, 3.0], [-2.0, 1.0], [-1.0, 0.0]];
     let count = corners.len();
@@ -543,7 +568,7 @@ fn prism(seed: u64) {
     let mut curves: Vec<[(Entity, bool); 2]> = Vec::new();
     for k in 0..count {
         curves.push([0.0, height].map(|z| {
-            let at = |x: f64, y: f64| [x, y, z];
+            let at = |x: f64, y: f64| over([x, y], z);
             let points = |step: &mut Step, points: &[[f64; 2]]| {
                 let points: Vec<Entity> = points.iter().map(|&[x, y]| step.point(at(x, y))).collect();
                 list(&points)
@@ -562,7 +587,7 @@ fn prism(seed: u64) {
                     }
                 }
                 2 => {
-                    let points = points(&mut step, &[[4.0, 4.0], [4.0, 5.0], [3.0, 5.0]]);
+                    let points = points(step, &[[4.0, 4.0], [4.0, 5.0], [3.0, 5.0]]);
                     let text = format!(
                         "(BOUNDED_CURVE() B_SPLINE_CURVE(2,{},.UNSPECIFIED.,.F.,.F.) \
                          B_SPLINE_CURVE_WITH_KNOTS((3,3),(2.,5.),.UNSPECIFIED.) CURVE() GEOMETRIC_REPRESENTATION_ITEM() \
@@ -584,7 +609,10 @@ fn prism(seed: u64) {
                             let (c, s) = (0.7f64.cos(), 0.7f64.sin());
                             let x = if is_along { [c, -s, 0.0] } else { [-c, -s, 0.0] };
                             let axes = step.axes(at(1.5, 5.0), turn, x);
-                            (step.add(format!("CIRCLE('',#{},0.5)", axes)), [0.7, 0.7 + PI])
+                            // Whole turns more at one end change nothing.
+                            let more = if step.coin() { [2.0, 0.0] } else { [0.0, 1.0] };
+                            let ends = [0.7 / TAU + more[0], 0.7 / TAU + 0.5 + more[1]].map(|part| part * step.turn);
+                            (step.add(format!("CIRCLE('',#{},0.5)", axes)), ends)
                         } else {
                             let way = [b[0] - a[0], b[1] - a[1], 0.0];
                             let size = length(way);
@@ -602,25 +630,26 @@ fn prism(seed: u64) {
                     (step.add(format!("COMPOSITE_CURVE('',{},.F.)", list(&segments))), true)
                 }
                 4 => {
-                    let points = points(&mut step, &[corners[4], [-1.0, 5.0], corners[5]]);
+                    // Two pieces that share a point, and are halves of one bow
+                    let points = points(step, &[corners[4], [-0.5, 4.5], [-1.0, 4.25], [-1.5, 4.0], corners[5]]);
                     (step.add(format!("BEZIER_CURVE('',2,{},.UNSPECIFIED.,.F.,.F.)", points)), true)
                 }
                 5 => {
-                    let points = points(&mut step, &[corners[5], [-3.0, 2.5], [-3.0, 1.5], corners[6]]);
+                    let points = points(step, &[corners[5], [-3.0, 2.5], [-3.0, 1.5], corners[6]]);
                     (step.add(format!("QUASI_UNIFORM_CURVE('',2,{},.UNSPECIFIED.,.F.,.F.)", points)), true)
                 }
                 6 => {
-                    let points = points(&mut step, &[[-2.0, 2.0], [-2.0, 0.0], [0.0, 0.0]]);
+                    let points = points(step, &[[-2.0, 2.0], [-2.0, 0.0], [0.0, 0.0]]);
                     (step.add(format!("UNIFORM_CURVE('',2,{},.UNSPECIFIED.,.F.,.F.)", points)), true)
                 }
                 _ => {
-                    let points = points(&mut step, &[corners[7], [-0.7, -0.3], [-0.3, -0.3], [0.0, 0.0]]);
+                    let points = points(step, &[corners[7], [-0.7, -0.3], [-0.3, -0.3], [0.0, 0.0]]);
                     (step.add(format!("POLYLINE('',{})", points)), true)
                 }
             }
         }));
     }
-    let places = |z: f64| corners.map(|[x, y]| [x, y, z]);
+    let places = |z: f64| corners.map(|corner| over(corner, z));
     let (feet, heads) = (places(0.0), places(height));
     let (low, high) = (feet.map(|at| step.vertex(at)), heads.map(|at| step.vertex(at)));
     let mut rims = Vec::new();
@@ -640,52 +669,241 @@ fn prism(seed: u64) {
         let (curve, is_along) = curves[k][0];
         // Turned around once more by a sweep down
         let is_up = !step.coin();
-        let way = step.way(if is_up { Z } else { opposite(Z) });
-        let way = step.add(format!("VECTOR('',#{},{:?})", way, height));
+        let up = over([0.0; 2], 1.0);
+        let way = step.vector(if is_up { up } else { opposite(up) }, height);
         let surface = step.add(format!("SURFACE_OF_LINEAR_EXTRUSION('',#{},#{})", curve, way));
         faces.push(step.face(&[ring], surface, is_along == is_up));
     }
-    let solid = step.solid(&faces, "");
-    let import = step.read(&[solid]).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
-    is_close(&name, volume(&name, &import, 0), area * height);
-    check(&name, &import, [count + 2, 3 * count, 2 * count]);
+    (faces, area * height)
 }
 
-/// Domes of an ellipse that turns, which the file writes whole or cut
+fn prisms(seed: u64) {
+    for lean in [[0.0; 2], [0.4, -0.7]] {
+        let name = format!("prism that leans by {:?} with seed {}", lean, seed);
+        let mut step = Step::new(seed, true);
+        let (faces, truth) = prism(&mut step, lean);
+        let solid = step.solid(&faces, "");
+        let import = step.read(&[solid]).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
+        is_close(&name, volume(&name, &import, 0), truth);
+        check(&name, &import, [10, 24, 16]);
+    }
+    // In inches and degrees, in a file whose first unit is a millimetre
+    let mut step = Step::new(seed, true);
+    let metric = step.metric();
+    let own = block(&mut step, [0.0; 3], [1.0, 1.0, 1.0], 0.0);
+    let own = step.solid(&own, "own");
+    step.representation(&[own], metric);
+    step.turn = 360.0;
+    let (faces, truth) = prism(&mut step, [0.0; 2]);
+    let solid = step.solid(&faces, "");
+    let imperial = step.imperial();
+    step.representation(&[solid], imperial);
+    let import = read(step.text().as_bytes()).unwrap_or_else(|fault| panic!("a prism in inches with seed {}: {}", seed, fault));
+    let found = import.model.volume(Id::new(1)).value;
+    assert!((found / truth / 25.4f64.powi(3) - 1.0).abs() < 1e-9, "a prism in inches has a volume of {} in place of {}", found, truth);
+}
+
+/// The surface of a dome of an ellipse that turns, and whether its normal points out
+fn dome(step: &mut Step, kind: &str, radius: f64, height: f64) -> (Entity, bool) {
+    let axes = step.axes([0.0; 3], opposite(Y), X);
+    let whole = step.add(format!("ELLIPSE('',#{},{:?},{:?})", axes, radius, height));
+    let is_along = kind != "cut against";
+    let curve = match kind {
+        "whole" => whole,
+        "half" => step.cut(whole, [-0.25 * step.turn, 0.25 * step.turn], true),
+        "cut" => step.cut(whole, [0.0, 0.25 * step.turn], true),
+        _ => step.cut(whole, [0.25 * step.turn, 0.0], false),
+    };
+    let is_up = !step.coin();
+    let (origin, z) = (step.point([0.0, 0.0, 7.0]), step.way(if is_up { Z } else { opposite(Z) }));
+    let axis = step.add(format!("AXIS1_PLACEMENT('',#{},#{})", origin, z));
+    // Up along the ellipse and counterclockwise around the axis, the normal points out.
+    (step.add(format!("SURFACE_OF_REVOLUTION('',#{},#{})", curve, axis)), is_up == is_along)
+}
+
+/// Domes that the file writes whole or cut
 fn domes(seed: u64) {
     for kind in ["whole", "half", "cut", "cut against"] {
+        let (radius, height) = (2.0, 1.0);
+        let truth = 2.0 / 3.0 * PI * radius * radius * height;
         let name = format!("{} dome with seed {}", kind, seed);
         let mut step = Step::new(seed, true);
-        let (radius, height) = (2.0, 1.0);
         let (rim, top) = (step.vertex([radius, 0.0, 0.0]), step.vertex([0.0, 0.0, height]));
         let around = step.circle([rim; 2], [0.0; 3], Z, X, [radius; 2]);
         let seam = step.circle([rim, top], [0.0; 3], opposite(Y), X, [radius, height]);
-        let axes = step.axes([0.0; 3], opposite(Y), X);
-        let whole = step.add(format!("ELLIPSE('',#{},{:?},{:?})", axes, radius, height));
-        let is_along = kind != "cut against";
-        let [from, to] = match kind {
-            "half" => [-PI / 2.0, PI / 2.0],
-            "cut" => [0.0, PI / 2.0],
-            _ => [PI / 2.0, 0.0],
-        };
-        let curve = if kind == "whole" { whole } else {
-            step.add(format!(
-                "TRIMMED_CURVE('',#{},(PARAMETER_VALUE({:?})),(PARAMETER_VALUE({:?})),{},.PARAMETER.)", whole, from, to, flag(is_along),
-            ))
-        };
-        let is_up = !step.coin();
-        let (origin, z) = (step.point([0.0, 0.0, 7.0]), step.way(if is_up { Z } else { opposite(Z) }));
-        let axis = step.add(format!("AXIS1_PLACEMENT('',#{},#{})", origin, z));
-        let surface = step.add(format!("SURFACE_OF_REVOLUTION('',#{},#{})", curve, axis));
-        // Up along the ellipse and counterclockwise around the axis, the normal points out.
+        let (surface, is_outward) = dome(&mut step, kind, radius, height);
         let ring = step.ring(&[(around, true), (seam, true), (seam, false)]);
-        let dome = step.face(&[ring], surface, is_up == is_along);
+        let above = step.face(&[ring], surface, is_outward);
         let floor = step.ring(&[(around, false)]);
-        let faces = [dome, step.flat(&[floor], [0.0; 3], opposite(Z), X)];
+        let faces = [above, step.flat(&[floor], [0.0; 3], opposite(Z), X)];
         let solid = step.solid(&faces, "");
         let import = step.read(&[solid]).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
-        is_close(&name, volume(&name, &import, 0), 2.0 / 3.0 * PI * radius * radius * height);
+        is_close(&name, volume(&name, &import, 0), truth);
         check(&name, &import, [2, 1, 0]);
+
+        // A piece of it, so that its loop passes through the pole
+        for part in [0.3, 0.7] {
+            let name = format!("{} of a {}", part, name);
+            let mut step = Step::new(seed, true);
+            let (surface, is_outward) = dome(&mut step, kind, radius, height);
+            let ends = [[radius, 0.0, 0.0], [0.0, 0.0, height]];
+            let faces = piece(&mut step, surface, is_outward, part, ends, [radius, height]);
+            let solid = step.solid(&faces, "");
+            let import = step.read(&[solid]).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
+            is_close(&name, volume(&name, &import, 0), part * truth);
+            check(&name, &import, [4, 6, 4]);
+        }
+    }
+}
+
+/// A part of what is below a dome or beside a cone, cut out by two planes through the axis. Its edges on the surface run from the
+/// first of two points, which is turned around z, to the second one on the axis. They are quarters of an ellipse, or straight if that
+/// has no size. The foot is on the axis at the height of the first point.
+fn piece(step: &mut Step, surface: Entity, is_outward: bool, part: f64, [rim, tip]: [Vector; 2], radii: [f64; 2]) -> Vec<Entity> {
+    let (s, c) = (TAU * part).sin_cos();
+    let foot = [0.0, 0.0, rim[2]];
+    let turned = [[1.0, 0.0, 0.0], [c, s, 0.0]];
+    let rims = turned.map(|x| add(foot, scale(x, rim[0])));
+    let ends = [step.vertex(rims[0]), step.vertex(rims[1])];
+    let (below, top) = (step.vertex(foot), step.vertex(tip));
+    let around = step.circle(ends, foot, Z, X, [rim[0]; 2]);
+    let slopes = [0, 1].map(|k| {
+        if radii[0] > 0.0 {
+            step.circle([ends[k], top], foot, cross(turned[k], Z), turned[k], radii)
+        } else {
+            step.line([ends[k], top], [rims[k], tip])
+        }
+    });
+    let spokes = [0, 1].map(|k| step.line([below, ends[k]], [foot, rims[k]]));
+    let axis = step.line([below, top], [foot, tip]);
+    // Whether the tip is above. If not, all is seen in a mirror.
+    let is_above = tip[2] > rim[2];
+    let ring = |step: &mut Step, mut steps: Vec<(Arc, bool)>| {
+        if !is_above {
+            steps.reverse();
+            steps.iter_mut().for_each(|step| step.1 = !step.1);
+        }
+        step.ring(&steps)
+    };
+    let side = ring(step, vec![(around, true), (slopes[1], true), (slopes[0], false)]);
+    let base = ring(step, vec![(spokes[1], true), (around, false), (spokes[0], false)]);
+    let first = ring(step, vec![(spokes[0], true), (slopes[0], true), (axis, false)]);
+    let last = ring(step, vec![(axis, true), (slopes[1], false), (spokes[1], false)]);
+    vec![
+        step.face(&[side], surface, is_outward),
+        step.flat(&[base], foot, if is_above { opposite(Z) } else { Z }, X),
+        step.flat(&[first], foot, opposite(Y), X),
+        step.flat(&[last], foot, cross(Z, turned[1]), turned[1]),
+    ]
+}
+
+/// Faces whose loops pass through a tip, go around a tube, or bound most of a closed surface
+fn pieces(seed: u64) {
+    let read = |name: &str, step: Step, faces: Vec<Entity>| {
+        let mut step = step;
+        let solid = step.solid(&faces, "");
+        step.read(&[solid]).unwrap_or_else(|fault| panic!("{}: {}", name, fault))
+    };
+    let on_cone = |step: &mut Step, part: f64, radius: f64, height: f64| {
+        let axes = step.axes([0.0; 3], Z, X);
+        let surface = step.add(format!("CONICAL_SURFACE('',#{},{:?},{:?})", axes, radius / 2.0, (radius / height).atan()));
+        // The surface has half of the radius at its origin.
+        piece(step, surface, true, part, [[radius, 0.0, height / 2.0], [0.0, 0.0, -height / 2.0]], [0.0; 2])
+    };
+    for part in [0.2, 0.7] {
+        let name = format!("{} of a cone with seed {}", part, seed);
+        let mut step = Step::new(seed, true);
+        let faces = on_cone(&mut step, part, 1.0, 2.0);
+        let import = read(&name, step, faces);
+        is_close(&name, volume(&name, &import, 0), part * 2.0 * PI / 3.0);
+        is_close(&name, area(&import), part * PI * (1.0 + 5f64.sqrt()) + 2.0);
+        check(&name, &import, [4, 6, 4]);
+    }
+    // A small one in a file that promises little. All of it is as close to the tip as such files' gaps may be wide.
+    let name = "a small part of a cone";
+    let mut step = Step::new(seed, true);
+    step.uncertainty = 5e-3;
+    let faces = on_cone(&mut step, 0.7, 0.3, 0.4);
+    let import = read(name, step, faces);
+    is_close(name, volume(name, &import, 0), 0.7 * 12e-3 * PI);
+    check(name, &import, [4, 6, 4]);
+    // The vertex at the tip is beside it, by little and by more. It moves only if that is little.
+    for (away, is_moved) in [(2e-5, true), (5e-4, false)] {
+        let mut step = Step::new(seed, false);
+        let faces = on_cone(&mut step, 0.7, 1.0, 2.0);
+        // After the two ends of the arc and the foot
+        let at = find(&step, "VERTEX_POINT", 3);
+        let point = step.point([away, 0.0, -1.0]);
+        step.entities[at] = format!("VERTEX_POINT('',#{})", point);
+        let import = read("a tip beside its vertex", step, faces);
+        let off = import.model.topology().vertices.items().iter().map(|vertex| distance(vertex.point, [0.0, 0.0, -1.0]));
+        let off = off.fold(f64::INFINITY, f64::min);
+        assert!((off - if is_moved { 0.0 } else { away }).abs() < 1e-15, "a vertex {} beside the tip is {} beside it", away, off);
+        let (volume, truth) = (import.model.volume(Id::new(0)), 1.4 / 3.0 * PI);
+        assert!((volume.value - truth).abs() < volume.error && volume.error > 0.1 * away && volume.error < 50.0 * away, "{:?}", volume);
+    }
+
+    let name = format!("an eighth of a ball with seed {}", seed);
+    let mut step = Step::new(seed, true);
+    let axes = step.axes([0.0; 3], Z, X);
+    let surface = step.add(format!("SPHERICAL_SURFACE('',#{},2.)", axes));
+    let ways = [X, Y, Z];
+    let middle = step.vertex([0.0; 3]);
+    let ends = ways.map(|way| step.vertex(scale(way, 2.0)));
+    let arcs = [0, 1, 2].map(|k| step.circle([ends[k], ends[(k + 1) % 3]], [0.0; 3], ways[(k + 2) % 3], ways[k], [2.0; 2]));
+    let spokes = [0, 1, 2].map(|k| step.line([middle, ends[k]], [[0.0; 3], scale(ways[k], 2.0)]));
+    let ring = step.ring(&arcs.map(|arc| (arc, true)));
+    let mut faces = vec![step.face(&[ring], surface, true)];
+    for k in 0..3 {
+        let next = (k + 1) % 3;
+        let ring = step.ring(&[(spokes[next], true), (arcs[k], false), (spokes[k], false)]);
+        faces.push(step.flat(&[ring], [0.0; 3], opposite(ways[(k + 2) % 3]), ways[k]));
+    }
+    let import = read(&name, step, faces);
+    is_close(&name, volume(&name, &import, 0), 4.0 / 3.0 * PI);
+    is_close(&name, area(&import), 5.0 * PI);
+    check(&name, &import, [4, 6, 4]);
+
+    // Below a plane, more or less than half of a ball whose axis goes anywhere
+    let name = format!("a cut ball with seed {}", seed);
+    let mut step = Step::new(seed, true);
+    let height = 1.5 * step.random.next();
+    let turned = step.random.place();
+    let axes = step.axes([0.0; 3], turned.z, turned.x);
+    let surface = step.add(format!("SPHERICAL_SURFACE('',#{},2.)", axes));
+    let radius = (4.0 - height * height).sqrt();
+    let start = step.vertex([radius, 0.0, height]);
+    let around = step.circle([start; 2], [0.0, 0.0, height], Z, X, [radius; 2]);
+    let (side, lid) = (step.ring(&[(around, false)]), step.ring(&[(around, true)]));
+    let faces = vec![step.face(&[side], surface, true), step.flat(&[lid], [0.0, 0.0, height], Z, X)];
+    let import = read(&name, step, faces);
+    let deep = 2.0 + height;
+    is_close(&name, volume(&name, &import, 0), PI * deep * deep * (6.0 - deep) / 3.0);
+    is_close(&name, area(&import), 4.0 * PI * deep + PI * radius * radius);
+    check(&name, &import, [2, 1, 0]);
+
+    // A bent pipe without a hole
+    for part in [0.25, 0.8] {
+        let name = format!("{} of a ring with seed {}", part, seed);
+        let mut step = Step::new(seed, true);
+        let (s, c) = (TAU * part).sin_cos();
+        let ways = [X, [c, s, 0.0]];
+        let axes = step.axes([0.0; 3], Z, X);
+        let surface = step.add(format!("TOROIDAL_SURFACE('',#{},3.,1.)", axes));
+        let ends = ways.map(|way| step.vertex(scale(way, 4.0)));
+        let rings = [0, 1].map(|k| step.circle([ends[k]; 2], scale(ways[k], 3.0), cross(ways[k], Z), ways[k], [1.0; 2]));
+        let seam = step.circle(ends, [0.0; 3], Z, X, [4.0; 2]);
+        let ring = step.ring(&[(seam, true), (rings[1], true), (seam, false), (rings[0], false)]);
+        let (first, last) = (step.ring(&[(rings[0], true)]), step.ring(&[(rings[1], false)]));
+        let faces = vec![
+            step.face(&[ring], surface, true),
+            step.flat(&[first], scale(ways[0], 3.0), cross(ways[0], Z), Z),
+            step.flat(&[last], scale(ways[1], 3.0), cross(Z, ways[1]), Z),
+        ];
+        let import = read(&name, step, faces);
+        is_close(&name, volume(&name, &import, 0), part * 6.0 * PI * PI);
+        is_close(&name, area(&import), part * 12.0 * PI * PI + 2.0 * PI);
+        check(&name, &import, [3, 2, 0]);
     }
 }
 
@@ -773,7 +991,8 @@ fn files(seed: u64) {
     step.add(format!("SHAPE_REPRESENTATION_RELATIONSHIP('','',#{},#{})", named, whole));
     step.product("tied", named);
     let import = read(step.text().as_bytes()).expect("a mapped item");
-    assert_eq!(import.model.topology().bodies.len(), 1);
+    let bodies = &import.model.topology().bodies;
+    assert!(bodies.len() == 1 && bodies[Id::<Body>::new(0)].name == "tied", "{:?}", bodies);
     let place = places[1].point(places[0].local([0.9, 1.9, 2.9]));
     assert_eq!(import.model.classify(Id::new(0), place, 1e-6), Where::Inside);
 
@@ -831,7 +1050,12 @@ fn refusals(seed: u64) {
         step.entities[at] = step.entities[at].replace(old, new);
     };
     assert!(block_with(&|_, _| {}).is_ok());
-    refused("a missing face", block_with(&|_, faces| drop(faces.pop())), OPEN_SHELL);
+    let missing_face = block_with(&|_, faces| drop(faces.pop()));
+    assert!(matches!(&missing_face, Err(fault) if fault.detail.contains("has only face") && fault.place.is_some()), "{:?}", missing_face.err());
+    refused("a missing face", missing_face, OPEN_SHELL);
+    let turned_side = block_with(&|step, faces| faces[3] = step.add(format!("ORIENTED_FACE('',*,#{},.F.)", faces[3])));
+    assert!(matches!(&turned_side, Err(fault) if fault.detail.contains("don't agree") && fault.place.is_some()), "{:?}", turned_side.err());
+    refused("a face that the shell turns around", turned_side, OPEN_SHELL);
     let moved_vertex = block_with(&|step, _| {
         let at = find(step, "VERTEX_POINT", 0);
         let point = step.point([0.1, -0.1, 0.0]);
@@ -853,6 +1077,17 @@ fn refusals(seed: u64) {
     assert!(matches!(&turned_rim, Err(fault) if [LOOPS_REVERSED, OPEN_SHELL, OPEN_FACE].contains(&fault.reason)), "{:?}", turned_rim.err());
     let turned_face = block_with(&|step, faces| step.entities[faces[2] - 1] = flipped(&step.entities[faces[2] - 1]));
     refused("a face with its normal turned around", turned_face, LOOPS_REVERSED);
+    // An arc around the origin that turns around an axis through its middle
+    let crossing = block_with(&|step, _| {
+        let axes = step.axes([0.5, 0.0, 0.0], Y, X);
+        let circle = step.add(format!("CIRCLE('',#{},1.)", axes));
+        let arc = step.cut(circle, [2.0, 4.0], true);
+        let (origin, z) = (step.point([-0.4, 0.0, 0.0]), step.way(X));
+        let axis = step.add(format!("AXIS1_PLACEMENT('',#{},#{})", origin, z));
+        let at = find(step, "PLANE", 0);
+        step.entities[at] = format!("SURFACE_OF_REVOLUTION('',#{},#{})", arc, axis);
+    });
+    refused("a curve that crosses its axis", crossing, fault::NOT_SUPPORTED);
     // Within what files may be off by, a gap is no reason to refuse, and it is reported.
     let gap = block_with(&|step, _| {
         let at = find(step, "PLANE", 1);
@@ -864,6 +1099,28 @@ fn refusals(seed: u64) {
     assert!((gaps[1] - 5e-5).abs() < 1e-12 && gaps[0] < 1e-12, "{:?}", gaps);
     let volume = gap.model.volume(Id::new(0));
     assert!(volume.error > 5e-5 * 14.0 / 3.0 && volume.error < 1e-2 && (volume.value - 24.0 + 2.0 * PI).abs() < volume.error, "{:?}", volume);
+    // A corner beside the ends of its edges, on planes whose origins are far away
+    let far = block_with(&|step, _| {
+        for k in 0..step.entities.len() {
+            if step.entities[k].starts_with("PLANE(") {
+                let axes: usize = step.entities[k][10..step.entities[k].len() - 1].parse().unwrap();
+                let parts: Vec<usize> = step.entities[axes - 1].split(&['#', ',', ')'][..]).filter_map(|part| part.parse().ok()).collect();
+                let numbers = |of: usize| -> Vec<f64> {
+                    let text = &step.entities[of - 1];
+                    text[text.find(",(").unwrap() + 2..text.len() - 2].split(',').map(|part| part.parse().unwrap()).collect()
+                };
+                let (at, way) = (numbers(parts[0]), numbers(parts[2]));
+                let far = step.point([0, 1, 2].map(|k| at[k] + 1000.0 * way[k]));
+                step.entities[axes - 1] = format!("AXIS2_PLACEMENT_3D('',#{},#{},#{})", far, parts[1], parts[2]);
+            }
+        }
+        let at = find(step, "VERTEX_POINT", 0);
+        let point = step.point([2e-5, -1e-5, 0.0]);
+        step.entities[at] = format!("VERTEX_POINT('',#{})", point);
+    })
+    .expect("a corner that is a little off");
+    let volume = far.model.volume(Id::new(0));
+    assert!(volume.error < 1e-3 && (volume.value - 24.0 + 2.0 * PI).abs() < volume.error, "{:?}", volume);
     // An edge that says that its line runs the other way
     let sense = block_with(&|step, _| {
         let at = find(step, "EDGE_CURVE", 0);
@@ -910,12 +1167,15 @@ fn refusals(seed: u64) {
 
 fn main() {
     let first: u64 = std::env::args().nth(1).and_then(|seed| seed.parse().ok()).unwrap_or(1);
+    let parts: [fn(u64); 5] = [|seed| solids(seed, true), prisms, domes, files, pieces];
+    let threads: Vec<_> = (0..4u64).map(|k| std::thread::spawn(move || {
+        for number in (0..30).filter(|number| number % 4 == k) {
+            parts[number as usize % 5](first + number / 5);
+        }
+    })).collect();
     solids(first, false);
-    for seed in first..first + 6 {
-        solids(seed, true);
-        prism(seed);
-        domes(seed);
-        files(seed);
+    for thread in threads {
+        thread.join().unwrap();
     }
     refusals(first);
     println!("step_import_test: ok");

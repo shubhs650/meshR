@@ -135,12 +135,13 @@ impl Shapes<'_> {
                 let is_forward = only.flag(4)?;
                 let [from, to] = [self.trim(&only, 2, &basis.curve)?, self.trim(&only, 3, &basis.curve)?];
                 let [mut low, high] = if is_forward { [from, to] } else { [to, from] };
-                if low >= high {
+                if let Curve::Ellipse { .. } = basis.curve {
+                    // One turn at the most, and a whole one if both are the same place
+                    let part = (high - low).rem_euclid(TAU);
+                    low = high - if part < 1e-9 { TAU } else { part };
+                } else if low >= high {
                     let [start, end] = basis.curve.range();
-                    if !matches!(basis.curve, Curve::Ellipse { .. }) {
-                        return Err(content(entity, format!("it runs from {} to {} within {} to {}", from, to, start, end)));
-                    }
-                    low -= TAU * ((low - high) / TAU).floor() + TAU;
+                    return Err(content(entity, format!("it runs from {} to {} within {} to {}", from, to, start, end)));
                 }
                 basis.ends = Some([low, high]);
                 basis.is_reversed = !is_forward;

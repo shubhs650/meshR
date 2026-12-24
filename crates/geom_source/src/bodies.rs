@@ -76,7 +76,7 @@ pub(crate) fn bodies(file: &File) -> Result<Bodies<'_>, Fault> {
     }
     for group in 0..walk.all.len() {
         if walk.all[group].group == group && !is_child[group] {
-            walk.visit(group, Place::HOME, 0)?;
+            walk.visit(group, Place::HOME, "", 0)?;
         }
     }
     let Walk { found: all, .. } = walk;
@@ -209,11 +209,13 @@ impl<'a> Walk<'a> {
         Ok(units)
     }
 
-    /// `place` takes the group's axes to those of the model, in metres.
-    fn visit(&mut self, group: usize, place: Place, depth: usize) -> Result<(), Fault> {
+    /// `place` takes the group's axes to those of the model, in metres. `product` is the name of what this is a part of, for groups
+    /// without a product of their own.
+    fn visit(&mut self, group: usize, place: Place, product: &'a str, depth: usize) -> Result<(), Fault> {
         if depth > DEPTH {
             return Err(Fault::new(crate::CONTENT, Subject::Request, String::from("an assembly is a part of itself")));
         }
+        let product = self.products.get(&group).copied().unwrap_or(product);
         for number in (0..self.all.len()).filter(|&number| self.all[number].group == group).collect::<Vec<usize>>() {
             for item in self.all[number].items.iter().filter_map(reference) {
                 let entity = get(self.file, item)?;
@@ -221,7 +223,6 @@ impl<'a> Walk<'a> {
                 let is_solid = has(&["MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS", "FACETED_BREP"]);
                 if is_solid || has(&["SHELL_BASED_SURFACE_MODEL", "FACE_BASED_SURFACE_MODEL"]) {
                     let units = self.units(number)?;
-                    let product = self.products.get(&group).copied().unwrap_or("");
                     self.found.push(Found { item: entity, is_solid, product, units, place });
                 }
             }
@@ -240,7 +241,7 @@ impl<'a> Walk<'a> {
                 place.direction(to.direction(own))
             };
             let [x, y, z] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(turned);
-            self.visit(self.all[child].group, Place { origin: moved([0.0; 3]), x, y, z }, depth + 1)?;
+            self.visit(self.all[child].group, Place { origin: moved([0.0; 3]), x, y, z }, product, depth + 1)?;
         }
         Ok(())
     }
