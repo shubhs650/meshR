@@ -11,7 +11,7 @@ use geom_api::vector::{Vector, distance};
 use job::{BAD_JOB, Job, Kind, Kinds, Length, NOT_CLEAR, NOTHING_SELECTED, Prepared, Rule, Selection, Step, place_of, prepare, read, select, words};
 use io::Solver;
 use mesh_core::{Entity, Mesh, Region, Shape};
-use pipeline::{Cells, Order};
+use pipeline::{Cells, Filling, Order};
 use section::{Profile, Section};
 use step_samples::{Step as Sample, plate};
 
@@ -156,6 +156,15 @@ fn thin_statements() {
     assert_eq!(shapes("line2 quad4 only"), (Order::First, Cells::Quads));
     assert_eq!(shapes("quad8 only"), (Order::Second, Cells::Quads));
     assert_eq!(shapes("line3"), (Order::Second, Cells::MostlyQuads));
+    let filling = |text: &str| {
+        let found = job(&format!("elements {}", text));
+        (found.order, found.filling)
+    };
+    assert_eq!(job("size 1").filling, Filling::Tets);
+    assert_eq!(filling("tri6"), (Order::Second, Filling::Tets));
+    assert_eq!(filling("hex8"), (Order::First, Filling::Hexes));
+    assert_eq!(filling("quad8 hex20"), (Order::Second, Filling::Hexes));
+    assert_eq!(filling("wedge15 hex20"), (Order::Second, Filling::HexesAndWedges));
 }
 
 /// Each with the line and the reason
@@ -174,7 +183,9 @@ fn bad_files() -> usize {
         ("size -1", "bad-job"), ("size nan", "bad-job"), ("size inf", "bad-job"), ("size 1/0", "bad-job"), ("size 1/0.5", "bad-job"),
         ("size x", "bad-job"), ("size 1\nsize 2", "bad-job"), ("size 1/20 faces all", "bad-job"), ("size 1 bodies all", "bad-job"),
         ("size 1 faces", "bad-job"), ("size 1 2", "bad-job"), ("growth 0", "bad-job"), ("turn", "bad-job"), ("elements tet5", "bad-job"),
-        ("elements hex8", "not-supported"), ("elements tri3 wedge6", "not-supported"), ("limit 0", "bad-job"), ("limit 1.5", "bad-job"),
+        ("elements pyramid5", "not-supported"), ("elements tri3 pyramid5", "not-supported"), ("elements tri3 wedge6", "bad-job"),
+        ("elements tet10 wedge15", "bad-job"), ("elements hex8 wedge15", "bad-job"), ("elements hex8 tet4", "bad-job"), ("elements hex20 only", "bad-job"),
+        ("limit 0", "bad-job"), ("limit 1.5", "bad-job"),
         ("limit 1e10", "bad-job"), ("output a.txt", "not-supported"), ("output a.inp\noutput a.inp", "bad-job"), ("output a.inp b.inp", "bad-job"),
         ("output \"a.inp", "bad-job"), ("group", "bad-job"), ("group A", "bad-job"), ("group A faces", "bad-job"), ("group A tables all", "bad-job"),
         ("group 1st faces all", "bad-name"), ("group \"a b\" faces all", "bad-name"), ("group S_FACE_1 faces all", "bad-name"),
@@ -538,7 +549,7 @@ fn meshes() -> usize {
     let base = "group FIX faces named \"side 3\"\ngroup HOLE faces named \"hole 1\"\ngroup CORNER vertices at 40 30 10\ngroup RIM edges in group HOLE\n\
                 group PART bodies all\nsize 6\nsize 1 edges in group HOLE\nsize 0.5 vertices in group CORNER\n";
     for (unit, scale) in [("mm", 1.0), ("cm", 0.1), ("in", 1.0 / 25.4)] {
-        for (shape, order) in [("tet4", Order::First), ("tet10", Order::Second)] {
+        for (shape, order) in [("tet4", Order::First), ("tet10", Order::Second), ("hex8 wedge6", Order::First), ("hex20", Order::Second)] {
             // The numbers in the job are in its own unit.
             let lines: Vec<String> = base.lines().map(|line| {
                 let words = line.split(' ').map(|word| match word.parse::<f64>() {

@@ -1,10 +1,12 @@
 //! Models for tests of whatever changes them, built face by face, with or without gaps between the faces. Only tests use it.
 
+mod changed;
 mod frames;
 mod sheets;
 mod sweeps;
 mod thin;
 
+pub use changed::changed;
 pub use frames::{Bar, Expected, FrameSample, Shape, frames, hollow, i_beam, other_solids, pipe, rectangle, round, strip};
 pub use sheets::{SheetSample, sheets};
 pub use sweeps::{Bend, SweepSample, head, head_solid, no_sweeps, sweeps};
