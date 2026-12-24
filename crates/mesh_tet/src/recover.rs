@@ -42,6 +42,8 @@ struct SkinEdge {
     is_there: bool,
     /// Whether nodes were added beside it
     has_company: bool,
+    /// The skin's pair of triangles whose common side it is, if that may still be the other diagonal
+    pair: u32,
 }
 
 struct Work<'a> {
@@ -240,7 +242,7 @@ impl Work<'_> {
             return edge;
         }
         let edge = self.edges.len() as u32;
-        self.edges.push(SkinEdge { nodes: [a.min(b), a.max(b)], first: NONE, segment: NONE, is_there: false, has_company: false });
+        self.edges.push(SkinEdge { nodes: [a.min(b), a.max(b)], first: NONE, segment: NONE, is_there: false, has_company: false, pair: NONE });
         self.table.add(a, b, edge);
         edge
     }
@@ -298,6 +300,11 @@ impl Work<'_> {
             let edge = self.edge(a, b);
             self.edges[edge as usize].segment = number as u32;
         }
+        for number in 0..self.skin.pairs.len() {
+            let [a, _, c, _] = self.skin.pairs[number].map(|node| self.numbers[node as usize]);
+            let edge = self.edge(a, c);
+            self.edges[edge as usize].pair = number as u32;
+        }
 
         // By their lowest node, so that one look around each node is enough
         let mut edges: Vec<(u32, u32, u32)> =
@@ -347,6 +354,9 @@ impl Work<'_> {
                 if entry.first == NONE && entry.segment == NONE || entry.is_there {
                     continue;
                 }
+                if self.turn_pair(edge) {
+                    continue;
+                }
                 if self.flip_in_edge(self.edges[edge as usize].nodes)? {
                     self.edges[edge as usize].is_there = true;
                 } else if self.add_beside(edge)? {
@@ -362,6 +372,10 @@ impl Work<'_> {
                 }
                 if !self.flip_in_triangle(number)? {
                     let nodes = self.triangle(number);
+                    let edges = [0, 1, 2].map(|k: usize| self.edge(nodes[k], nodes[(k + 1) % 3]));
+                    if edges.into_iter().any(|edge| self.turn_pair(edge)) {
+                        continue;
+                    }
                     let size = |k: usize| distance(self.position(nodes[k]), self.position(nodes[(k + 1) % 3]));
                     let sizes = [size(0), size(1), size(2)];
                     let longest = (0..3).fold(0, |best, k| if sizes[k] > sizes[best] { k } else { best });
@@ -380,6 +394,41 @@ impl Work<'_> {
         let has = list.iter().any(|&tet| self.tets.corners(tet).contains(&b));
         self.list = list;
         has
+    }
+
+    /// If the edge is the common side of a pair of triangles, takes the pair's other diagonal instead, once. False if it can't.
+    fn turn_pair(&mut self, edge: u32) -> bool {
+        let pair = std::mem::replace(&mut self.edges[edge as usize].pair, NONE);
+        if pair == NONE {
+            return false;
+        }
+        let [a, b, c, d] = self.skin.pairs[pair as usize];
+        let mut users = Vec::new();
+        let mut place = self.edges[edge as usize].first;
+        while place != NONE {
+            users.push(place / 3);
+            place = self.next_use[place as usize];
+        }
+        let [one, other] = users[..] else { return false };
+        for (number, nodes) in [(one, [b, c, d]), (other, [b, d, a])] {
+            if std::mem::replace(&mut self.is_wall[number as usize], false) {
+                self.open_wall(number);
+            }
+            self.drop_uses(number);
+            self.skin.triangles[number as usize].nodes = nodes;
+        }
+        self.edges[edge as usize].is_there = false;
+        self.add_uses(one);
+        self.add_uses(other);
+        self.missing_triangles.extend([one, other]);
+        self.skin.pairs[pair as usize] = [b, c, d, a];
+        let [b, d] = [b, d].map(|node| self.numbers[node as usize]);
+        let turned = self.edge(b, d);
+        self.edges[turned as usize].is_there = self.has_edge(b, d);
+        if !self.edges[turned as usize].is_there {
+            self.missing_edges.push(turned);
+        }
+        true
     }
 
     /// Takes away what crosses the edge. False if that doesn't work out.

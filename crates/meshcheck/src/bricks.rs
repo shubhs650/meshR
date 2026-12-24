@@ -285,7 +285,9 @@ fn check_apart<const N: usize>(file: &File, all: &[Half<N>], ties: &Ties<N>) -> 
     Tree::new(&boxes).pairs(|one, other| {
         let (one, other) = (one as usize, other as usize);
         let (a, b) = (all[one].nodes, all[other].nodes);
-        if !search.are_apart([&shapes[one], &shapes[other]], [a, b]) && !ties.excuse(&mut search, [&all[one], &all[other]], [&shapes[one], &shapes[other]]) {
+        // Ties first, since two facets that lie on each other take the search the longest
+        let near = [&shapes[one], &shapes[other]];
+        if !ties.excuse(&mut search, [&all[one], &all[other]], near) && !search.are_apart(near, [a, b]) {
             let detail = || format!("the facets at the nodes {:?} and {:?} may meet where they share nothing", a, b);
             found.add_facets("facets-not-shown-apart", Some(file.middle(&a)), &[a, b], detail);
         }

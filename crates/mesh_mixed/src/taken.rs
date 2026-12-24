@@ -13,9 +13,7 @@ use skin::{Segment, Skin, Spot, Triangle};
 pub struct Taken {
     /// The node in the mesh for each of the skin's
     pub nodes: BTreeMap<u32, u32>,
-    /// Two triangles of the skin stand for each of these. The first and the third corner are the ends of the side between them.
-    pub quads: Vec<[u32; 4]>,
-    /// All triangles that were put in
+    /// The triangles that were put in. Quadrilaterals become pairs of the skin.
     triangles: BTreeSet<[u32; 3]>,
 }
 
@@ -50,7 +48,7 @@ impl Taken {
     /// Puts into an empty skin of some bodies what a mesh of first order has on their vertices, edges and faces.
     pub fn from(mesh: &Mesh, view: &View, skin: &mut Skin) -> Taken {
         let mut putting = Putting { mesh, skin, own: BTreeMap::new(), nodes: BTreeMap::new() };
-        let (mut quads, mut triangles) = (Vec::new(), BTreeSet::new());
+        let mut triangles = BTreeSet::new();
         for corner in &mesh.corners {
             if let Some(vertex) = view.own_vertex(Id::new(corner.vertex as usize)) {
                 putting.put(corner.node, &|_| Spot::Vertex(vertex));
@@ -66,27 +64,27 @@ impl Taken {
             let Some(face) = view.own_face(Id::new(facet.face as usize)) else { continue };
             let nodes: Vec<u32> = facet.corners().iter().map(|&node| putting.put(node, &|at| Spot::Face(face, view.project_to_face(face, at).uv))).collect();
             let long = |p: usize, q: usize| distance(putting.skin.position(nodes[p]), putting.skin.position(nodes[q]));
-            let halves = match nodes[..] {
-                [a, b, c] => vec![[a, b, c]],
+            // A facet turns as its face's normal looks, and so does a triangle of a skin.
+            match nodes[..] {
+                [a, b, c] => {
+                    putting.skin.triangles.push(Triangle { nodes: [a, b, c], face });
+                    triangles.insert(sorted([a, b, c]));
+                }
                 [a, b, c, d] => {
                     let [p, q, r, s] = if long(0, 2) <= long(1, 3) { [a, b, c, d] } else { [b, c, d, a] };
-                    quads.push([p, q, r, s]);
-                    vec![[p, q, r], [p, r, s]]
+                    putting.skin.triangles.extend([[p, q, r], [p, r, s]].map(|nodes| Triangle { nodes, face }));
+                    putting.skin.pairs.push([p, q, r, s]);
                 }
-                _ => Vec::new(),
-            };
-            // A facet turns as its face's normal looks, and so does a triangle of a skin.
-            for nodes in halves {
-                putting.skin.triangles.push(Triangle { nodes, face });
-                triangles.insert(sorted(nodes));
+                _ => {}
             }
         }
-        Taken { nodes: putting.nodes, quads, triangles }
+        Taken { nodes: putting.nodes, triangles }
     }
 
-    /// The first of the triangles that isn't in a skin any more
+    /// The first of the triangles, or of those that stand for a quadrilateral, that isn't in a skin any more
     pub fn lost(&self, skin: &Skin) -> Option<[u32; 3]> {
         let now: BTreeSet<[u32; 3]> = skin.triangles.iter().map(|triangle| sorted(triangle.nodes)).collect();
-        self.triangles.iter().find(|triangle| !now.contains(*triangle)).copied()
+        let halves = skin.pairs.iter().flat_map(|&[p, q, r, s]| [[p, q, r], [p, r, s]]).map(sorted);
+        self.triangles.iter().copied().chain(halves).find(|triangle| !now.contains(triangle))
     }
 }

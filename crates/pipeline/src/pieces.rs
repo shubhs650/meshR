@@ -225,8 +225,9 @@ fn one_piece(sized: &Sized, family: Family, view: &View, sweeps: &[Sweep], whole
             let (volume, mut taken) = solids::fill(view, &sizes, whole.frame.clone(), request, whole, clock)?;
             piece.same = std::mem::take(&mut taken.nodes);
             let (mesh, curved) = solids::elements(view, &volume, request, &[])?;
+            let mesh = if volume.skin.pairs.is_empty() { mesh } else { mesh_mixed::pyramids(&mesh, &volume.skin.pairs)? };
             (piece.volume, piece.curved) = (Some(volume), curved);
-            if taken.quads.is_empty() { mesh } else { mesh_mixed::pyramids(&mesh, &taken.quads)? }
+            mesh
         }
         Family::Thin => {
             let (mesh, curved) = sheets::cover(view, &sizes, whole.frame.clone(), &on_view(request, view), clock)?;

@@ -18,7 +18,8 @@ bodies of different groups count. All groups have one grid.
 
 1. **Hexahedra and wedges**, since a sweep has the least choice.
 2. **Tetrahedra.** Their skin starts with the nodes, segments and facets that hexahedra have on common vertices, edges and faces. A quadrilateral becomes two triangles, along its shorter diagonal.
-   What the skin has is left as it is. If the recovery of the boundary has to divide a triangle that hexahedra have too, that is `face-not-kept`.
+   What the skin has is left as it is, but the recovery of the boundary may take the other diagonal of such a pair once, because the pyramid takes either. That happens often: the corners of
+   regular hexahedra lie on common spheres, so chance picks the diagonal that the tetrahedra have. If recovery has to divide a triangle that hexahedra have too, that is `face-not-kept`.
 3. **Shells and beams.**
 
 Facets that two groups share are there once in the whole mesh, with a body on each side.
