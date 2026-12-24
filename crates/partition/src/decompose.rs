@@ -351,7 +351,8 @@ impl Search<'_> {
             let strain = known.unwrap_or_else(|| (self.judge)(&model, body).ok());
             self.known.borrow_mut().insert(key, strain);
             if strain.is_none_or(|strain| strain > 1.0) {
-                all.rest.volume += volume;
+                // Up to twice for what is worst
+                all.rest.volume += volume * strain.map_or(1.0, |strain| 2.0 - 1.0 / strain);
             }
             if strain.is_none() {
                 all.rest.stuck += volume;

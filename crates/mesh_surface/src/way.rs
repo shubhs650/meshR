@@ -23,11 +23,39 @@ pub struct Way<'a> {
     geometry: &'a dyn Geometry,
     face: Id<Face>,
     ranges: [Range; 2],
+    /// Whether the loops of the face run around the surface along u, and along v
+    is_around: [bool; 2],
 }
+
+/// How many steps along an edge tell whether it runs around
+const STEPS: usize = 16;
 
 impl<'a> Way<'a> {
     pub fn new(geometry: &'a dyn Geometry, face: Id<Face>) -> Way<'a> {
-        Way { geometry, face, ranges: geometry.face_range(face) }
+        let mut way = Way { geometry, face, ranges: geometry.face_range(face), is_around: [false; 2] };
+        if way.ranges.iter().all(|range| range.period.is_none()) {
+            return way;
+        }
+        for ring in &geometry.topology().faces[face].loops {
+            let mut turns = [0.0; 2];
+            let mut last: Option<[f64; 2]> = None;
+            for step in &ring.edges {
+                let range = geometry.edge_range(step.edge);
+                for k in 0..=STEPS {
+                    let part = if step.is_forward { k as f64 } else { (STEPS - k) as f64 } / STEPS as f64;
+                    let uv = way.on(geometry.on_edge(step.edge, range.low + part * (range.high - range.low)).point).uv;
+                    let before = last.replace(uv).unwrap_or(uv);
+                    for x in 0..2 {
+                        let by = way.ranges[x].period.map_or(0.0, |period| (uv[x] - before[x]) / period);
+                        turns[x] += by - by.round();
+                    }
+                }
+            }
+            for x in 0..2 {
+                way.is_around[x] |= turns[x].abs() > 0.5;
+            }
+        }
+        way
     }
 
     /// The nearest point of the surface. A parameter that is just below its range, by rounding, isn't taken for one a period above.
@@ -48,9 +76,10 @@ impl<'a> Way<'a> {
         let on = self.on(point);
         let at = self.geometry.on_face(self.face, on.uv);
         let inward = cross(at.normal, along);
-        let grows = [at.du, at.dv].map(|way| {
+        let grows = [(at.du, self.is_around[0]), (at.dv, self.is_around[1])].map(|(way, is_around)| {
             let cos = dot(way, inward) / (length(way) * length(inward));
-            (cos.abs() > ALONG).then_some(cos > 0.0)
+            // Between loops that run around, no way has to.
+            (!is_around && cos.abs() > ALONG).then_some(cos > 0.0)
         });
         Start { on, grows }
     }

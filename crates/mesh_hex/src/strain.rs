@@ -28,11 +28,12 @@ pub fn strain(view: &View, sweep: &Sweep, slant: f64, size: f64) -> f64 {
     let area = sweep.caps.iter().flatten().map(|&face| geometry.area(face).value).sum::<f64>() / 2.0;
     let mut ways: Vec<f64> = rims.iter().map(|rim| rim.0.iter().sum()).collect();
     ways.push(geometry.volume(sweep.body).value / area);
-    let most = ways.iter().fold(0.0f64, |most, &way| most.max(way));
-    let least = ways.iter().fold(f64::INFINITY, |least, &way| least.min(way));
     let above: BTreeMap<Id<Edge>, Pair> = sweep.rungs.iter().map(|pair| (pair.edges[0], *pair)).collect();
     let climbs: Vec<Climb> = sweep.rims.iter().map(|rim| Climb::new(view, rim, &above)).collect();
     let rails: Vec<Vec<Rail>> = climbs.iter().map(Climb::rails).collect();
+    let long = |rail: &Rail| rail.points.windows(2).map(|pair| distance(pair[0], pair[1])).sum::<f64>();
+    let all = ways.iter().copied().chain(climbs.iter().flat_map(|climb| climb.places().map(|place| long(&climb.rail(place)))));
+    let [least, most] = all.fold([f64::INFINITY, 0.0f64], |[least, most], way| [least.min(way), most.max(way)]);
     let (tilt, narrow) = between_ends(view, &climbs, &rails, &rims, size);
     let mut slant = slant.max(tilt);
     // A way that is short for how wide the body is goes straight.
@@ -65,8 +66,7 @@ const FINER: usize = 10;
 /// The places of two rims that are the closest to each other at one end of the sweep
 fn closest(one: &Climb, other: &Climb, end: usize) -> [f64; 2] {
     let points = |climb: &Climb| {
-        let places = (0..climb.low.len() * ROUGH).map(|k| (k as f64 + 0.5) / ROUGH as f64);
-        places.map(|place| (place, climb.ends(place)[end])).collect::<Vec<_>>()
+        climb.places().map(|place| (place, climb.ends(place)[end])).collect::<Vec<_>>()
     };
     let others = points(other);
     let mut best = ([0.0; 2], f64::INFINITY);
@@ -170,6 +170,11 @@ impl<'b, 'a> Climb<'b, 'a> {
             edge
         };
         self.low.iter().map(|&edge| last(edge)).collect()
+    }
+
+    /// Many places
+    fn places(&self) -> impl Iterator<Item = f64> + use<> {
+        (0..self.low.len() * ROUGH).map(|k| (k as f64 + 0.5) / ROUGH as f64)
     }
 
     fn ends(&self, place: f64) -> [Vector; 2] {
