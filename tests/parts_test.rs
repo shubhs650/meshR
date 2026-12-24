@@ -131,6 +131,11 @@ fn main() {
             }
         }
     }
+    // A ball that is drilled across its axis: its poles are inside of the ring's faces, and the way over them is short, while the way around the axis is long.
+    let drilled = "size 1/12\ncut cylinder 0 0 0  1 0 0  4\ncut plane 0 0 0  0 0 1\nelements hex8";
+    let (pieces, _, accepted) = done("turned/ball", drilled).unwrap_or_else(|trouble| panic!("a drilled ball: {}", trouble));
+    let worst = accepted.solid.expect("it has solids").quality.scaled_jacobian.value;
+    assert!(pieces == 4 && accepted.elements < 1300 && worst > 0.12, "a drilled ball: {} pieces, {} elements, worst {}", pieces, accepted.elements, worst);
     // A ridge within a face has a name of its own, however meshing ends there.
     let ridge = done("freeform/roof_in_one_face", "size 1/10\nelements tet4").err().expect("no triangle can lie on it");
     assert!(matches!(&ridge, Trouble::Fault(fault) if fault.reason.0 == "creased-surface" && fault.detail.contains("70 degrees")), "{}", ridge);
