@@ -1,4 +1,4 @@
-//! crates: arena exact fault geom_api geom_shape geom_source step_file step_samples size_field mesh_core skin mesh_line mesh_surface survey mesh_tet optimise high_order fit pipeline io tet_rules meshcheck checked
+//! crates: arena exact fault geom_api geom_shape geom_model geom_source step_file step_samples size_field mesh_core skin mesh_line mesh_surface survey mesh_tet optimise high_order fit pipeline io tet_rules meshcheck checked
 //! build: release
 //! The engine and the checker together: what the checker can't accept is made again, and what comes out was read and accepted.
 

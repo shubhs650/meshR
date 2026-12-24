@@ -1,14 +1,12 @@
 //! The loops of a face in the parameters of its surface
 
-use geom_api::vector::{Vector, add, dot, length, scale};
+use geom_api::vector::{Vector, add, distance, dot, length, scale};
 use geom_api::{Range, SurfacePoint};
-use geom_shape::Surface;
-
-use crate::model::EdgeShape;
+use geom_shape::{Path, Surface};
 
 /// A stretch of a loop
 #[derive(Clone, Debug)]
-pub(crate) struct Stretch {
+pub struct Stretch {
     /// The edge's place in the model. None for a step around a pole, where all values of u mean one point, and for one between the ends
     /// of two edges that don't quite meet
     pub edge: Option<usize>,
@@ -18,7 +16,7 @@ pub(crate) struct Stretch {
 
 /// A face's loops in the plane of u and v
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Trace {
+pub struct Trace {
     pub loops: Vec<Vec<Stretch>>,
     /// How far the edges are from the surface at the most, and where
     pub off: f64,
@@ -35,17 +33,21 @@ fn is_pole(at: &SurfacePoint, width: f64) -> bool {
     length(at.du) * width < 1e-7 * (length(at.dv) * width + length(at.du) * width).max(f64::MIN_POSITIVE)
 }
 
-/// Follows loops of edges with their directions.
-pub(crate) fn trace(surface: &Surface, edges: &[EdgeShape], loops: &[Vec<(usize, bool)>]) -> Trace {
+/// Follows loops of edges with their directions. `path_of` knows the path of each edge.
+pub(crate) fn trace<'a>(surface: &Surface, path_of: &dyn Fn(usize) -> &'a Path, loops: &[Vec<(usize, bool)>]) -> Trace {
     let ranges = surface.range();
     let width = ranges[0].period.unwrap_or(1.0);
     let mut trace = Trace::default();
     for ring in loops {
         let mut stretches: Vec<Stretch> = Vec::new();
-        let long = ring.iter().map(|&(edge, _)| edges[edge].length.value).sum::<f64>();
-        let near = 1e-11 * long;
+        // About as long as the loop
+        let long = |path: &Path| {
+            let points: Vec<Vector> = path.parameters().into_iter().map(|t| path.at(t).point).collect();
+            points.windows(2).map(|pair| distance(pair[0], pair[1])).sum::<f64>()
+        };
+        let near = 1e-11 * ring.iter().map(|&(edge, _)| long(path_of(edge))).sum::<f64>();
         for &(edge, is_forward) in ring {
-            let path = &edges[edge].path;
+            let path = path_of(edge);
             let mut parameters = path.parameters();
             if !is_forward {
                 parameters.reverse();

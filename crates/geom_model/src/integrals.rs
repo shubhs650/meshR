@@ -53,7 +53,8 @@ const HALVINGS: u32 = 12;
 /// How exact a view has to be. A point is inside if the whole boundary hides all directions, and outside if it hides none.
 const VIEW: f64 = 1e-4;
 
-pub(crate) fn length_of(path: &Path) -> Extent {
+/// The length of a path from its start to its end
+pub fn length_of(path: &Path) -> Extent {
     let mut total = [[0.0; 2]; 2];
     let mut speed = |t: f64| [length(path.at(t).first), 0.0];
     let breaks = path.breaks();

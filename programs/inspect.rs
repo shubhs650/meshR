@@ -1,4 +1,4 @@
-//! crates: fault arena geom_api geom_source
+//! crates: fault arena geom_api geom_model geom_source
 //! build: release
 //! Says what a STEP file holds: `inspect FILE...`
 use std::time::Instant;

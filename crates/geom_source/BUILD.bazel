@@ -7,6 +7,7 @@ rattle_library(
         "//crates/arena",
         "//crates/fault",
         "//crates/geom_api",
+        "//crates/geom_model",
         "//crates/geom_shape",
         "//crates/step_file",
         "@rattle//library/std",

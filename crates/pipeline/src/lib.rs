@@ -79,6 +79,9 @@ pub fn mesh_solids(geometry: &dyn Geometry, request: &Request) -> Result<Made, F
         let detail = String::from("only solids can be meshed with tetrahedra, and this body is a sheet or a wire");
         return Err(Fault::new(NOT_SUPPORTED, Subject::Body(body.number()), detail));
     }
+    if let Some(fault) = geometry.topology().faults().into_iter().next() {
+        return Err(fault);
+    }
 
     let mut steps = Vec::new();
     let mut clock = Instant::now();

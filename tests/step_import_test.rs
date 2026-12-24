@@ -1,4 +1,4 @@
-//! crates: arena fault geom_api geom_shape step_file geom_source step_samples
+//! crates: arena fault geom_api geom_shape step_file geom_model geom_source step_samples
 //! build: release
 //! Small STEP files written here, in all the ways in which a file may say the same: solids whose volumes, areas and edges are known,
 //! and files with one flaw, each of which has its reason. A seed may be given.

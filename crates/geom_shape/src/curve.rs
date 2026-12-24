@@ -7,6 +7,7 @@ use geom_api::{CurvePoint, OnCurve, Range};
 
 use crate::Place;
 use crate::basic::angle_of;
+use crate::crossing::{Crossing, Straight};
 use crate::spline::SplineCurve;
 
 #[derive(Clone, Debug)]
@@ -22,6 +23,10 @@ pub enum Curve {
     Spline(SplineCurve),
     /// Piece k runs from k to k + 1.
     Chain(Vec<Piece>),
+    /// Where two surfaces meet
+    Crossing(Box<Crossing>),
+    /// Straight in the parameters of a surface
+    Straight(Box<Straight>),
 }
 
 /// A part of a curve, from one parameter to the other, which may be the lesser one
@@ -29,6 +34,40 @@ pub enum Curve {
 pub struct Piece {
     pub curve: Curve,
     pub ends: [f64; 2],
+}
+
+impl Piece {
+    /// This piece and the next one as one, if both are parts of one line or circle and run on
+    fn with(&self, next: &Piece) -> Option<Piece> {
+        let [start, middle, after, end] = [(self, 0), (self, 1), (next, 0), (next, 1)].map(|(piece, end)| piece.curve.at(piece.ends[end]).point);
+        let ways = [(self, 1), (next, 0)].map(|(piece, end)| {
+            let first = piece.curve.at(piece.ends[end]).first;
+            unit(if piece.ends[1] < piece.ends[0] { scale(first, -1.0) } else { first })
+        });
+        let size = distance(start, middle) + distance(after, end);
+        let is_one = distance(middle, after) <= 1e-9 * size && matches!(ways, [Some(a), Some(b)] if distance(a, b) < 1e-7);
+        match (&self.curve, &next.curve) {
+            (Curve::Line { .. }, Curve::Line { .. }) if is_one => {
+                Some(Piece { curve: Curve::Line { start, direction: sub(end, start) }, ends: [0.0, 1.0] })
+            }
+            (Curve::Ellipse { place, radii: [a, b] }, Curve::Ellipse { place: other, radii: [c, d] }) => {
+                let is_same = a == b && c == d && (a - c).abs() <= 1e-9 * a && distance(place.origin, other.origin) <= 1e-9 * a;
+                let turn = (self.ends[1] - self.ends[0]).abs() + (next.ends[1] - next.ends[0]).abs();
+                if !(is_same && is_one && turn <= TAU + 1e-9) {
+                    return None;
+                }
+                // The angle grows along it from here on.
+                let is_forward = self.ends[0] < self.ends[1];
+                let sign = if is_forward { 1.0 } else { -1.0 };
+                let place = Place { y: scale(place.y, sign), z: scale(place.z, sign), ..*place };
+                let from = sign * self.ends[0];
+                // Back at the start after a whole turn, whatever rounding says
+                let to = from + if (turn - TAU).abs() < 1e-9 { TAU } else { turn };
+                Some(Piece { curve: Curve::Ellipse { place, radii: [*a, *b] }, ends: [from, to] })
+            }
+            _ => None,
+        }
+    }
 }
 
 /// The most that a curve turns between two samples
@@ -45,6 +84,8 @@ impl Curve {
             Curve::Ellipse { .. } => [0.0, TAU],
             Curve::Spline(spline) => spline.range(),
             Curve::Chain(pieces) => [0.0, pieces.len() as f64],
+            Curve::Crossing(crossing) => crossing.range,
+            Curve::Straight(_) => [0.0, 1.0],
         }
     }
 
@@ -63,6 +104,7 @@ impl Curve {
                 all.dedup_by(|a, b| *a - *b < 1e-12);
                 all
             }
+            Curve::Crossing(crossing) => crossing.guide.breaks(range),
             _ => Vec::new(),
         };
         let [low, high] = range;
@@ -108,10 +150,13 @@ impl Curve {
                 let at = curve.at(from + (t - k as f64) * speed);
                 CurvePoint { point: at.point, first: scale(at.first, speed), second: scale(at.second, speed * speed) }
             }
+            Curve::Crossing(crossing) => crossing.at(t),
+            Curve::Straight(straight) => straight.at(t),
         }
     }
 
-    /// After a change that keeps the form of all lengths, which `to` applies to points and `size` to lengths
+    /// After a change that keeps the form of all lengths, which `to` applies to points and `size` to lengths. Curves that surfaces define
+    /// come from our own changes, later than this.
     pub fn moved(&self, to: &Place, size: f64) -> Curve {
         let place = |place: &Place| Place {
             origin: to.point(scale(place.origin, size)),
@@ -131,6 +176,7 @@ impl Curve {
                 let piece = |piece: &Piece| Piece { curve: piece.curve.moved(to, size), ends: piece.ends };
                 Curve::Chain(pieces.iter().map(piece).collect())
             }
+            Curve::Crossing(_) | Curve::Straight(_) => unreachable!("no file holds such a curve"),
         }
     }
 }
@@ -220,6 +266,64 @@ impl Path {
     /// If it closes, the parameter may run past the ends of the range.
     pub fn new(curve: Curve, range: [f64; 2], closes: bool) -> Path {
         Path::seen(curve, range, closes, Seen::All)
+    }
+
+    /// The part from one parameter to a greater one. On a path that closes, it may go on past the end by up to a turn.
+    pub fn part(&self, from: f64, to: f64) -> Path {
+        let Range { low, high, period } = self.range;
+        let (Some(period), Curve::Spline(_) | Curve::Chain(_)) = (period, &self.curve) else {
+            return Path::new(self.curve.clone(), [from, to], false);
+        };
+        let turns = ((from - low) / period).floor();
+        let (from, to) = (from - turns * period, to - turns * period);
+        if to <= high {
+            return Path::new(self.curve.clone(), [from, to], false);
+        }
+        let piece = |ends: [f64; 2]| Piece { curve: self.curve.clone(), ends };
+        Path::new(Curve::Chain(vec![piece([from, high]), piece([low, to - period])]), [0.0, 2.0], false)
+    }
+
+    /// A closed path that starts and ends at another place
+    pub fn starting_at(&self, t: f64) -> Path {
+        let part = self.part(t, t + self.range.period.unwrap_or(0.0));
+        Path::new(part.curve, [part.range.low, part.range.high], true)
+    }
+
+    /// One path along several, each of which may run backwards. Pieces of one line or circle become one piece again.
+    pub fn joined(parts: &[(&Path, bool)], closes: bool) -> Path {
+        let mut pieces: Vec<Piece> = Vec::new();
+        for (path, is_forward) in parts {
+            let mut own = path.pieces();
+            if !is_forward {
+                own.reverse();
+                own.iter_mut().for_each(|piece| piece.ends = [piece.ends[1], piece.ends[0]]);
+            }
+            for piece in own {
+                match pieces.last().and_then(|last| last.with(&piece)) {
+                    Some(both) => *pieces.last_mut().expect("there is one") = both,
+                    None => pieces.push(piece),
+                }
+            }
+        }
+        if let [Piece { curve, ends: [from, to] }] = &pieces[..] {
+            if from < to {
+                return Path::new(curve.clone(), [*from, *to], closes);
+            }
+        }
+        let count = pieces.len() as f64;
+        Path::new(Curve::Chain(pieces), [0.0, count], closes)
+    }
+
+    fn pieces(&self) -> Vec<Piece> {
+        let Range { low, high, .. } = self.range;
+        let Curve::Chain(pieces) = &self.curve else { return vec![Piece { curve: self.curve.clone(), ends: [low, high] }] };
+        let within = |(k, piece): (usize, &Piece)| {
+            let [from, to] = piece.ends;
+            let [start, end] = [low - k as f64, high - k as f64].map(|t| t.max(0.0).min(1.0));
+            let at = |t: f64| if t == 0.0 { from } else if t == 1.0 { to } else { from + t * (to - from) };
+            (end > start).then(|| Piece { curve: piece.curve.clone(), ends: [at(start), at(end)] })
+        };
+        pieces.iter().enumerate().filter_map(within).collect()
     }
 
     pub(crate) fn seen(curve: Curve, range: [f64; 2], closes: bool, seen: Seen) -> Path {

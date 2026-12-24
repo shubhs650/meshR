@@ -1,4 +1,4 @@
-//! crates: arena exact geom_api geom_shape geom_source size_field mesh_core skin mesh_line mesh_surface survey mesh_tet optimise high_order fit pipeline io fault tet_rules meshcheck checked
+//! crates: arena exact geom_api geom_shape geom_model geom_source size_field mesh_core skin mesh_line mesh_surface survey mesh_tet optimise high_order fit pipeline io fault tet_rules meshcheck checked
 //! build: release
 //! Meshes the solids of a STEP file and writes them for solvers: `mesh_step FILE SIZE SMALLEST TURN ORDER OUTPUT`. SIZE and SMALLEST are
 //! lengths in the file's unit, or parts of the diagonal of the model's box, such as `1/20`. ORDER is 1 or 2. It writes OUTPUT.mesh, OUTPUT.inp and
@@ -73,9 +73,12 @@ fn main() -> ExitCode {
         let furthest = curved.given.iter().map(|given| given.distance).fold(0.0, f64::max);
         format!("; {} middle nodes up to {:.1e} off the surface, so that nothing folds, in {} rounds", curved.given.len(), furthest, checked.rounds)
     });
+    // In cubic millimetres, for whoever compares it with other programs
+    let volume: f64 = import.model.topology().bodies.ids().map(|body| import.model.volume(body).value).sum();
+    let millimetres = import.metres * 1000.0;
     println!(
-        "meshed {}: {} elements, {:.2} of the estimate, furthest node {:.1e} of size {:.3}, {:.2} s: {}{}",
-        name, made.mesh.element_count(), made.mesh.element_count() as f64 / made.estimate,
+        "meshed {}: volume {:?} mm3, {} elements, {:.2} of the estimate, furthest node {:.1e} of size {:.3}, {:.2} s: {}{}",
+        name, volume * millimetres * millimetres * millimetres, made.mesh.element_count(), made.mesh.element_count() as f64 / made.estimate,
         made.furthest.map_or(0.0, |furthest| furthest.distance), size, start.elapsed().as_secs_f64(), steps.join(", "), given,
     );
     if output != "-" {

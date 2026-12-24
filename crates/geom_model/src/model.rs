@@ -1,4 +1,4 @@
-//! What an importer made, which answers as `geom_api` asks
+//! A finished model, which answers as `geom_api` asks
 
 use arena::Id;
 use geom_api::vector::{Vector, distance, sub};
@@ -11,12 +11,12 @@ use crate::integrals::{Density, enclosed};
 use crate::trace::Trace;
 
 #[derive(Clone, Debug)]
-pub(crate) struct FaceShape {
+pub struct FaceShape {
     pub surface: Surface,
     pub range: [Range; 2],
     pub trace: Trace,
     pub area: Extent,
-    /// Of the volume, if the normal points out
+    /// Of the volume, if the normal points out, as seen from the model's centre
     pub share: Extent,
     /// How often the whole surface counts in integrals along the loops
     pub times: f64,
@@ -38,6 +38,12 @@ pub struct Model {
     pub(crate) edges: Vec<EdgeShape>,
     pub(crate) volumes: Vec<Extent>,
     pub(crate) bounds: [Vector; 2],
+    /// How exact the file said it is
+    pub uncertainty: f64,
+    /// Gaps up to this are fine, because someone asked for that.
+    pub tolerance: f64,
+    /// The faces' shares of the volume are seen from here.
+    pub(crate) centre: Vector,
 }
 
 impl Model {
@@ -50,6 +56,14 @@ impl Model {
     pub fn gap_of_face(&self, face: Id<Face>) -> (f64, Vector) {
         let trace = &self.faces[face.index()].trace;
         (trace.off, trace.off_at)
+    }
+
+    pub fn shape(&self, face: Id<Face>) -> &FaceShape {
+        &self.faces[face.index()]
+    }
+
+    pub fn path(&self, edge: Id<Edge>) -> &Path {
+        &self.edges[edge.index()].path
     }
 
     /// A box around samples of all edges, and of all faces within their loops, with some room for what is between them
@@ -179,11 +193,11 @@ pub(crate) fn volume(topology: &Topology, faces: &[FaceShape], body: Id<Body>) -
 }
 
 /// The length of a box's diagonal
-pub(crate) fn diagonal([low, high]: [Vector; 2]) -> f64 {
+pub fn diagonal([low, high]: [Vector; 2]) -> f64 {
     if low[0] <= high[0] { distance(low, high) } else { 0.0 }
 }
 
-pub(crate) fn around(points: impl Iterator<Item = Vector>) -> [Vector; 2] {
+pub fn around(points: impl Iterator<Item = Vector>) -> [Vector; 2] {
     let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
     for point in points {
         for k in 0..3 {

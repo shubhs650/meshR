@@ -7,7 +7,8 @@ step_file fault
 geom_api fault arena
 geom_shape geom_api
 geom_analytic fault arena geom_api geom_shape
-geom_source fault arena geom_api geom_shape step_file
+geom_model fault arena geom_api geom_shape
+geom_source fault arena geom_api geom_shape geom_model step_file
 size_field arena geom_api
 mesh_core exact fault
 skin arena exact fault geom_api mesh_core
