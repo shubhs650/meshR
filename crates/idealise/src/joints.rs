@@ -167,7 +167,8 @@ pub fn join(members: &[Member], limits: &Limits) -> Result<Frame, Fault> {
                 range[end] = outermost;
             }
         }
-        let mut places: Vec<f64> = met[own].iter().map(|joint| joint.0).filter(|&t| t > range[0] && t < range[1]).collect();
+        // No joint is beyond the ends now.
+        let mut places: Vec<f64> = met[own].iter().map(|joint| joint.0).collect();
         places.extend(range);
         places.sort_by(f64::total_cmp);
         let near = 1e-6 * width(member);

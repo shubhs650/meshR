@@ -16,8 +16,8 @@ type Point = [f64; 2];
 #[derive(Clone, Debug, Default)]
 pub struct Shape {
     pub loops: Vec<Vec<(Point, f64)>>,
-    /// Around the origin, with whether the material is inside
-    pub circles: Vec<(f64, bool)>,
+    /// Centre, radius, and whether the material is inside
+    pub circles: Vec<(Point, f64, bool)>,
 }
 
 /// Where a member is: its section's origin and first axis, and which way it leads. An end is a plane through a point with a normal.
@@ -156,12 +156,12 @@ impl Maker {
             rings[0].push(low);
             rings[1].push(high);
         }
-        for &(radius, is_full) in &shape.circles {
-            let both = [0, 1].map(|end| self.slanted(bar, end, [0.0; 2], radius, None));
+        for &(centre, radius, is_full) in &shape.circles {
+            let both = [0, 1].map(|end| self.slanted(bar, end, centre, radius, None));
             if !is_full {
                 inwards.push(self.draft.faces.len());
             }
-            self.face(&format!("{} around {}", name, radius), cylinder(bar.start, bar.along, radius), vec![vec![both[0]], reversed(&[both[1]])]);
+            self.face(&format!("{} around {}", name, radius), cylinder(bar.at(centre, 0), bar.along, radius), vec![vec![both[0]], reversed(&[both[1]])]);
             (0..2).for_each(|end| rings[end].push(if is_full { vec![both[end]] } else { reversed(&[both[end]]) }));
         }
         for (end, sign) in [(0, -1.0), (1, 1.0)] {
@@ -178,17 +178,22 @@ fn block([a, b]: Point, [c, d]: Point, radius: f64) -> Vec<(Point, f64)> {
     vec![([a, b], radius), ([c, b], radius), ([c, d], radius), ([a, d], radius)]
 }
 
+/// With sharp corners, counterclockwise
+fn of_corners(corners: &[Point]) -> Shape {
+    Shape { loops: vec![corners.iter().map(|&corner| (corner, 0.0)).collect()], circles: Vec::new() }
+}
+
 /// With its middle at the origin, as all that follow
 pub fn rectangle(width: f64, height: f64) -> Shape {
     Shape { loops: vec![block([-width / 2.0, -height / 2.0], [width / 2.0, height / 2.0], 0.0)], circles: Vec::new() }
 }
 
 pub fn round(radius: f64) -> Shape {
-    Shape { loops: Vec::new(), circles: vec![(radius, true)] }
+    Shape { loops: Vec::new(), circles: vec![([0.0; 2], radius, true)] }
 }
 
 pub fn pipe(radius: f64, wall: f64) -> Shape {
-    Shape { loops: Vec::new(), circles: vec![(radius, true), (radius - wall, false)] }
+    Shape { loops: Vec::new(), circles: vec![([0.0; 2], radius, true), ([0.0; 2], radius - wall, false)] }
 }
 
 /// With round corners, whose radius outside is given
@@ -284,19 +289,28 @@ pub fn frames() -> Vec<FrameSample> {
         strip(&[[0.075, 0.0], [0.0, 0.0], [0.0, 0.2], [0.075, 0.2]], 0.01, 0.01),
         strip(&[[-0.06, 0.0], [0.0, 0.0], [0.0, 0.15], [0.06, 0.15]], 0.006, 0.0),
         strip(&[[0.05, 0.02], [0.05, 0.0], [0.0, 0.0], [0.0, 0.15], [0.05, 0.15], [0.05, 0.13]], 0.002, 0.0),
+        // Two of its sides are two faces each, and its outline starts between those of one.
+        (
+            of_corners(&[[0.0, -0.05], [0.02, -0.05], [0.02, 0.01], [0.02, 0.05], [-0.02, 0.05], [-0.02, -0.05]]),
+            Profile::Rectangle { width: 0.04, height: 0.1 },
+        ),
     ];
     for (k, (shape, profile)) in sections.into_iter().enumerate() {
         let turn = 0.7 * k as f64;
         let start = [k as f64, 0.3, -0.2];
         let end = add(start, [0.5 * turn.cos(), 0.5 * turn.sin(), 1.5]);
+        // The first cut is steep, so that the edges at that end lead more along the member than across it.
         let bar = Bar::between(start, end, [turn.sin(), 0.4, 0.1 * turn]).cut(1, end, [0.3, 0.0, 1.0]);
+        let bar = if k % 3 == 2 { bar.cut(0, start, add(scale(bar.along, 0.6), bar.axis)) } else { bar };
         frame.put(&shape, profile, &bar, &[start, end], none);
     }
     all.push(frame.finish("sections"));
 
     // Two columns and a beam between their flanges, which is flush with their tops, and a smaller one at a web
     let mut frame = FrameMaker::new();
-    let (column, own) = (i_beam(0.2, [0.2; 2], [0.015; 2], 0.009, 0.018), i_of(0.2, [0.2; 2], [0.015; 2], 0.009));
+    let (mut column, own) = (i_beam(0.2, [0.2; 2], [0.015; 2], 0.009, 0.018), i_of(0.2, [0.2; 2], [0.015; 2], 0.009));
+    // Its outline starts with a side across the web.
+    column.loops[0].rotate_left(1);
     let (beam, beams) = (i_beam(0.3, [0.15; 2], [0.0107; 2], 0.0071, 0.015), i_of(0.3, [0.15; 2], [0.0107; 2], 0.0071));
     // The columns' webs lie in the plane of the frame.
     for x in [0.0, 4.0] {
@@ -320,12 +334,12 @@ pub fn frames() -> Vec<FrameSample> {
     frame.put(&shape, profile, &Bar::between([0.05, -0.5, high], [0.05, 4.02, high], X), &[line(-0.5), line(0.0), line(2.0), line(4.0)], [0.0, 0.0, high]);
     all.push(frame.finish("purlin"));
 
-    // A box goes on as a smaller one, with their lower sides flush.
+    // A box goes on as a smaller one, with their lower sides flush and a small gap between them.
     let mut frame = FrameMaker::new();
-    frame.put(&hollow(0.1, 0.2, 0.01, 0.0), box_of(0.1, 0.2, 0.01), &Bar::between(none, [2.0, 0.0, 0.0], Y), &[none, [2.0, 0.0, 0.0]], none);
+    frame.put(&hollow(0.1, 0.2, 0.01, 0.0), box_of(0.1, 0.2, 0.01), &Bar::between(none, [1.9995, 0.0, 0.0], Y), &[none, [2.0, 0.0, 0.0]], none);
     let low = -0.025;
     frame.put(
-        &hollow(0.1, 0.15, 0.008, 0.0), box_of(0.1, 0.15, 0.008), &Bar::between([3.5, 0.0, low], [2.0, 0.0, low], Y), &[[3.5, 0.0, 0.0], [2.0, 0.0, 0.0]],
+        &hollow(0.1, 0.15, 0.008, 0.0), box_of(0.1, 0.15, 0.008), &Bar::between([3.5, 0.0, low], [2.0005, 0.0, low], Y), &[[3.5, 0.0, 0.0], [2.0, 0.0, 0.0]],
         [0.0, 0.0, low],
     );
     all.push(frame.finish("splice"));
@@ -354,9 +368,52 @@ pub fn frames() -> Vec<FrameSample> {
         let at = |x: f64| [x, y, 1.0 + side * slope * (x - 1.5)];
         let bar = Bar::between(at(0.06), at(2.94), Y).cut(0, at(0.06), X).cut(1, at(2.94), X);
         let on_line = |x: f64| [x, 0.0, at(x)[2]];
-        frame.put(&rectangle(0.01, 0.08), Profile::Rectangle { width: 0.01, height: 0.08 }, &bar, &[on_line(0.0), on_line(1.5), on_line(3.0)], [0.0, y, 0.0]);
+        let mut flat = rectangle(0.01, 0.08);
+        // Its outline starts with a long side.
+        flat.loops[0].rotate_left(1);
+        frame.put(&flat, Profile::Rectangle { width: 0.01, height: 0.08 }, &bar, &[on_line(0.0), on_line(1.5), on_line(3.0)], [0.0, y, 0.0]);
     }
     all.push(frame.finish("cross brace"));
+
+    // Two square bars, each on one of its edges, that pass each other closely and don't touch
+    let mut frame = FrameMaker::new();
+    let square = Profile::Rectangle { width: 0.1, height: 0.1 };
+    let half = 0.05 * 2f64.sqrt();
+    for (a, b, side) in [([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], Y), ([0.0, -1.0, 2.0 * half + 0.01], [0.0, 1.0, 2.0 * half + 0.01], X)] {
+        frame.put(&rectangle(0.1, 0.1), square.clone(), &Bar::between(a, b, add(side, Z)), &[a, b], none);
+    }
+    all.push(frame.finish("bars that pass"));
+
+    // A rail beside a post, whose line moves to that of the post, and a bar that ends on the rail, beyond the post's line
+    let mut frame = FrameMaker::new();
+    frame.put(&rectangle(0.2, 0.2), Profile::Rectangle { width: 0.2, height: 0.2 }, &Bar::between(none, [0.0, 0.0, 2.0], X), &[none, [0.0, 0.0, 1.0], [0.0, 0.0, 2.0]], none);
+    let rail = [[0.0, -1.0, 1.0], [0.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 1.5, 1.0]];
+    frame.put(&rectangle(0.1, 0.12), Profile::Rectangle { width: 0.1, height: 0.12 }, &Bar::between([-0.15, -1.0, 1.0], [-0.15, 1.5, 1.0], X), &rail, [-0.15, 0.0, 0.0]);
+    frame.put(&round(0.02), Profile::Circle { radius: 0.02 }, &Bar::between([2.0, 1.0, 1.0], [-0.1, 1.0, 1.0], Y), &[[2.0, 1.0, 1.0], [0.0, 1.0, 1.0]], none);
+    all.push(frame.finish("rail"));
+
+    // A post beside two beams that cross at an angle, one above the other. Its line has to meet both.
+    let mut frame = FrameMaker::new();
+    let slant = 0.5f64.sqrt();
+    for (z, way) in [(0.0, X), (2.0, [slant, slant, 0.0])] {
+        let at = |t: f64| add([0.0, 0.0, z], scale(way, t));
+        frame.put(&rectangle(0.2, 0.3), Profile::Rectangle { width: 0.2, height: 0.3 }, &Bar::between(at(-1.0), at(1.0), cross(Z, way)), &[at(-1.0), at(0.0), at(1.0)], none);
+    }
+    // Right beside the first beam, and touching the second one with an edge
+    let (x, y) = (0.13 - (0.1 + 0.03 * 2f64.sqrt()) * 2f64.sqrt(), 0.13);
+    let line = [[0.0, 0.0, -0.5], [0.0, 0.0, 0.0], [0.0, 0.0, 2.0], [0.0, 0.0, 2.5]];
+    frame.put(&rectangle(0.06, 0.06), Profile::Rectangle { width: 0.06, height: 0.06 }, &Bar::between([x, y, -0.5], [x, y, 2.5], X), &line, [x, y, 0.0]);
+    all.push(frame.finish("post beside two beams"));
+
+    // Its web goes on where its flanges have ended.
+    let mut maker = Maker::default();
+    let (deep, wide, thick, web) = (0.2, 0.1, 0.008, 0.006);
+    maker.boxes("coped", &[
+        [[0.0, -web / 2.0, -deep / 2.0], [2.0, web / 2.0, deep / 2.0]], [[0.04, -wide / 2.0, -deep / 2.0], [1.95, wide / 2.0, thick - deep / 2.0]],
+        [[0.04, -wide / 2.0, deep / 2.0 - thick], [1.95, wide / 2.0, deep / 2.0]],
+    ]);
+    let frame = FrameMaker { maker, members: vec![Expected { profile: i_of(deep, [wide; 2], [thick; 2], web), axis: Y, points: vec![none, [2.0, 0.0, 0.0]], offset: none }] };
+    all.push(frame.finish("coped beam"));
     all
 }
 
@@ -377,6 +434,49 @@ pub fn other_solids() -> Vec<(&'static str, Model, &'static str)> {
     put("bar with a collar", "not-a-member", &|maker| maker.boxes("collar", &[[[0.0; 3], [0.1, 0.1, 2.0]], [[-0.05, -0.05, 0.6], [0.15, 0.15, 0.62]]]));
     put("bar with a collar half way", "not-a-member", &|maker| maker.boxes("collar", &[[[0.0; 3], [0.1, 0.1, 2.0]], [[-0.05, -0.05, 0.95], [0.15, 0.15, 1.05]]]));
     put("tee", "not-supported", &|maker| maker.boxes("tee", &[[[0.0; 3], [0.1, 0.01, 1.0]], [[0.045, 0.0, 0.0], [0.055, 0.1, 1.0]]]));
+    put("notched bar", "not-supported", &|maker| maker.boxes("notched", &[[[0.0; 3], [0.1, 0.07, 1.0]], [[0.0; 3], [0.07, 0.1, 1.0]]]));
+    // The section is right half way along, and its area there times the length is the volume.
+    put("bar that gets lower", "not-a-member", &|maker| {
+        let corners = |x: f64, high: f64| [[x, 0.0, 0.0], [x, 0.1, 0.0], [x, 0.1, high], [x, 0.0, high]];
+        let (a, b) = (corners(0.0, 0.25), corners(2.0, 0.05));
+        maker.flat("start", &[a[3], a[2], a[1], a[0]], Vec::new());
+        maker.flat("end", &b, Vec::new());
+        (0..4).for_each(|k| { maker.flat(&format!("side {}", k), &[a[k], a[(k + 1) % 4], b[(k + 1) % 4], b[k]], Vec::new()); });
+        maker.body("lower", BodyKind::Solid, &[]);
+    });
+    put("post with a thick foot", "not-a-member", &|maker| maker.boxes("post", &[[[0.0; 3], [0.1, 0.1, 1.0]], [[-0.1, -0.1, 0.0], [0.2, 0.2, 0.05]]]));
+    let along = |maker: &mut Maker, shape: &Shape| maker.bar("bar", shape, &Bar::between([0.0; 3], [2.0, 0.0, 0.0], Z));
+    let hole = |low: Point, high: Point| {
+        let mut shape = rectangle(0.2, 0.1);
+        let mut inner = block(low, high, 0.0);
+        inner.reverse();
+        shape.loops.push(inner);
+        shape
+    };
+    put("box with thicker sides", "not-supported", &|maker| along(maker, &hole([-0.089, -0.04], [0.089, 0.04])));
+    put("box with its hole aside", "not-supported", &|maker| along(maker, &hole([-0.085, -0.04], [0.095, 0.04])));
+    put("pipe with its hole aside", "not-supported", &|maker| {
+        along(maker, &Shape { loops: Vec::new(), circles: vec![([0.0; 2], 0.05, true), ([0.005, 0.0], 0.04, false)] })
+    });
+    put("very round bar", "not-supported", &|maker| along(maker, &Shape { loops: vec![block([0.0; 2], [0.1, 0.1], 0.045)], circles: Vec::new() }));
+    let mirrored = |half: &[Point]| {
+        let other: Vec<Point> = half.iter().rev().map(|&[x, y]| [-x, y]).collect();
+        of_corners(&[half, &other[..]].concat())
+    };
+    put("beam with a web that gets thicker", "not-supported", &|maker| {
+        along(maker, &mirrored(&[[0.05, 0.0], [0.05, 0.01], [0.004, 0.01], [0.006, 0.19], [0.05, 0.19], [0.05, 0.2]]))
+    });
+    put("beam with a flange that gets wider", "not-supported", &|maker| {
+        along(maker, &mirrored(&[[0.05, 0.0], [0.05, 0.01], [0.005, 0.01], [0.005, 0.19], [0.045, 0.19], [0.05, 0.2]]))
+    });
+    put("beam with a flange that gets narrower", "not-supported", &|maker| {
+        let mut shape = mirrored(&[[0.05, 0.0], [0.045, 0.01], [0.005, 0.01], [0.005, 0.19], [0.05, 0.19], [0.05, 0.2]]);
+        shape.loops[0].rotate_left(2);
+        along(maker, &shape);
+    });
+    put("angle with a bevelled toe", "not-supported", &|maker| {
+        along(maker, &of_corners(&[[0.0, 0.0], [0.1, 0.0], [0.09, 0.01], [0.01, 0.01], [0.01, 0.1], [0.0, 0.1]]))
+    });
     put("two bars side by side", "no-joint", &|maker| {
         bar(maker, &rectangle(0.1, 0.1), [0.0; 3], [2.0, 0.0, 0.0], Z);
         bar(maker, &rectangle(0.1, 0.12), [1.0, 0.1, 0.0], [3.0, 0.1, 0.0], Z);

@@ -492,7 +492,7 @@ fn close_calls() {
     let tilted = maker.flat("tilted", &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.1], [1.0, 1.0, 0.1], [0.0, 1.0, 0.0]], Vec::new());
     maker.draft.faces[tilted].surface = plane([0.06, 0.0, 0.0], [-0.1, 0.0, 1.0]);
     maker.draft.tolerance = 0.01;
-    maker.body("a wedge", BodyKind::Sheet, &[]);
+    maker.body("a wedge", BodyKind::Sheet, &[tilted]);
     let wedge = work(maker);
     let all = found(&wedge, Limits { gap: 0.01, ..LIMITS });
     assert!(all.is_empty(), "{:?}", all);

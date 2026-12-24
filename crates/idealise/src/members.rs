@@ -114,9 +114,10 @@ fn cut(draft: &Draft, faces: &[(usize, bool)], [x, y, z]: [Vector; 3]) -> Result
         let shape = &draft.faces[face];
         let no = |detail: &str| Err((face, format!("{} {}", shape.name, detail)));
         let round = match &shape.surface {
-            geom_shape::Surface::Basic(Basic { place, kind: Kind::Plane }) if dot(place.z, z).abs() < PARALLEL => None,
+            // Its edges tell whether it is parallel.
+            geom_shape::Surface::Basic(Basic { kind: Kind::Plane, .. }) => None,
             geom_shape::Surface::Basic(Basic { place, kind: Kind::Cylinder { radius } }) if length(cross(place.z, z)) < PARALLEL => Some((flat(place.origin), *radius)),
-            geom_shape::Surface::Basic(Basic { kind: Kind::Plane | Kind::Cylinder { .. }, .. }) => return no("crosses the middle and isn't parallel to the member"),
+            geom_shape::Surface::Basic(Basic { kind: Kind::Cylinder { .. }, .. }) => return no("crosses the middle and isn't parallel to the member"),
             _ => return no("is neither flat nor round"),
         };
         sides.push(face);
@@ -215,16 +216,15 @@ pub fn member(model: &Model, draft: &Draft, body: usize, limits: &Limits) -> Res
             }
         }
     }
-    let Some((slender, [x, y, z], cut)) = best else {
-        return Err(match why {
-            Some((_, face, detail)) => Fault::new(NOT_A_MEMBER, Subject::Face(face as u32), format!("{} is no straight member: {}", solid.name, detail)),
-            None => fault(NOT_A_MEMBER, String::from("it has no straight edge and no cylinder, and so it is no straight member")),
+    let slender = best.as_ref().map(|best| best.0);
+    let Some((_, [x, y, z], cut)) = best.filter(|best| best.0 >= limits.slender) else {
+        return Err(match (why, slender) {
+            (Some((_, face, detail)), _) => Fault::new(NOT_A_MEMBER, Subject::Face(face as u32), format!("{} is no straight member: {}", solid.name, detail)),
+            (None, Some(slender)) => fault(NOT_A_MEMBER, format!("it is {:.2} times as long as wide, and a member is at least {} times", slender, limits.slender)),
+            (None, None) => fault(NOT_A_MEMBER, String::from("it has no straight edge and no cylinder, and so it is no straight member")),
         });
     };
     let found = cut.outline.profile().map_err(|detail| fault(NOT_SUPPORTED, format!("its section has {}", detail)))?;
-    if slender < limits.slender {
-        return Err(fault(NOT_A_MEMBER, format!("it is {:.2} times as long as wide, and a member is at least {} times", slender, limits.slender)));
-    }
     let area = cut.outline.area();
     let of_profile = found.profile.stiffness()[0];
     if (of_profile - area).abs() > limits.volume * area {

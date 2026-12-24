@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use fault::{BAD_REQUEST, Fault, Subject};
-use geom_api::vector::{distance, dot, length, sub};
+use geom_api::vector::{distance, dot, sub};
 use geom_api::{BodyKind, Geometry};
 use geom_model::{Draft, DraftBody, DraftEdge, DraftVertex, Model};
 use geom_shape::{Curve, Path};
@@ -174,12 +174,11 @@ pub fn beams<'a>(work: &'a mut Work, bodies: &[usize], limits: &Limits) -> Resul
         all.draft.bodies.push(DraftBody { name: one.name.clone(), kind: BodyKind::Wire, shells: Vec::new(), edges: edges.clone(), from: Vec::new() });
         all.pairs.push((Subject::Body(number(one.body)), Subject::Body(number(all.draft.bodies.len() - 1))));
 
-        // How far the ends and the line itself have moved
+        // How far the ends have moved, which is at least as far as the line has
         let ends = [line.points[0], line.points[line.points.len() - 1]];
         for (end, t) in ends.into_iter().zip(one.range) {
             all.deviation = all.deviation.or(Deviation { distance: distance(frame.points[end], one.at(t)), at: one.at(t) });
         }
-        all.deviation = all.deviation.or(Deviation { distance: length(line.shift), at: one.at((one.range[0] + one.range[1]) / 2.0) });
 
         // Everything around the member goes to its edges, and everything at an end to the vertex there.
         let middle = (one.extent[0] + one.extent[1]) / 2.0;

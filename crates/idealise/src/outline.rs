@@ -7,6 +7,9 @@ type Point = [f64; 2];
 /// Lengths are equal and angles are right up to this part.
 const EXACT: f64 = 1e-4;
 
+/// The thickness of a strip's wall is below this part of its length.
+const THIN: f64 = 0.5;
+
 /// A side of an outline, with the material on its left
 #[derive(Clone, Copy, Debug)]
 pub struct Side {
@@ -271,7 +274,7 @@ fn strip(corners: &[Point]) -> Option<Found> {
             let along = unit(out);
             let is_parallel = cross(along, unit(back)).abs() < EXACT && dot(out, back) < 0.0;
             let thickness = dot(sub(b, a), left(along));
-            if !is_parallel || !(thickness > 0.0) || !(thickness < long(out).max(long(back))) {
+            if !is_parallel || !(thickness > 0.0) || !(thickness < THIN * long(out).max(long(back))) {
                 break;
             }
             middles.push(([a[0] + 0.5 * thickness * left(along)[0], a[1] + 0.5 * thickness * left(along)[1]], along, thickness));
