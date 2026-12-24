@@ -8,9 +8,9 @@ use geom_api::vector::{Vector, add, cross, dot, length, scale, sub, unit};
 use geom_model::{Draft, Model};
 use geom_shape::{Basic, Curve, Kind};
 use section::Profile;
+use virtual_topo::Region;
 
 use crate::outline::{Outline, Side};
-use crate::region::Region;
 use crate::{Limits, NOT_A_MEMBER};
 
 /// How far a direction may be from another one that is meant to be the same, as a sine

@@ -77,9 +77,14 @@ impl<'a> Region<'a> {
         self.rims.iter().flat_map(|rim| &rim.points)
     }
 
+    /// The least and the greatest values of u and v between which it is
+    pub fn extent(&self) -> [[f64; 2]; 2] {
+        crate::extent(self.surface, &self.trace)
+    }
+
     /// Those of a grid of places that are in it
     pub fn places(&self, count: usize) -> Vec<Vector> {
-        virtual_topo::places(self.surface, &self.trace, count).into_iter().filter(|&uv| self.has(uv)).map(|uv| self.surface.at(uv).point).collect()
+        crate::places(self.surface, &self.trace, count).into_iter().filter(|&uv| self.has(uv)).map(|uv| self.surface.at(uv).point).collect()
     }
 
     /// The nearest place on an edge, the edge, and how far that is

@@ -21,11 +21,11 @@ fn no(draft: &Draft, face: usize, why: String) -> Fault {
     }
 }
 
-/// Parameters of a face on a grid, within its loops
-pub fn places(surface: &Surface, trace: &Trace, count: usize) -> Vec<[f64; 2]> {
+/// The least and the greatest values of u and v on a face
+pub(crate) fn extent(surface: &Surface, trace: &Trace) -> [[f64; 2]; 2] {
     let ranges = surface.range();
     let extent = trace.extent(ranges);
-    let ends = [0, 1].map(|k| {
+    [0, 1].map(|k| {
         let Range { low, high, period } = ranges[k];
         let [from, to] = extent[k];
         // Loops may run past the ends of a period.
@@ -40,7 +40,12 @@ pub fn places(surface: &Surface, trace: &Trace, count: usize) -> Vec<[f64; 2]> {
             if is_known && !has_end(low) { from.max(least) } else { low },
             if is_known && !has_end(high) { to.min(greatest) } else { high },
         ]
-    });
+    })
+}
+
+/// Parameters of a face on a grid, within its loops
+pub fn places(surface: &Surface, trace: &Trace, count: usize) -> Vec<[f64; 2]> {
+    let ends = extent(surface, trace);
     if !ends.iter().flatten().all(|end| end.is_finite()) {
         return Vec::new();
     }

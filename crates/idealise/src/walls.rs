@@ -6,8 +6,8 @@ use fault::{Fault, Subject};
 use geom_api::vector::{Vector, dot, length, scale, sub};
 use geom_model::Draft;
 use geom_shape::Surface;
+use virtual_topo::Region;
 
-use crate::region::Region;
 use crate::{Limits, NO_COMMON_SURFACE, NOT_THIN, TAPERED};
 
 /// How many places a face has along u and v
