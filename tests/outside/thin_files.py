@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Meshes the vessels and frames of `thin_parts.py` as shells and beams. This is the gate of phase 3, on files that aren't in the repository.
+"""Meshes the vessels and frames of `thin_parts.py` and `vessel_parts.py` as shells and beams. This is the gate of phase 3, on files that aren't in
+the repository.
 
 usage: thin_files.py [--only TEXT] [--held-out] [--keep FOLDER]. Each file gets a job that turns its vessel into sheets and its members into
 lines, with a size of 1/40 of the model's diagonal, and asks for an Abaqus file. It is meshed with mostly quadrilaterals and with triangles alone, in
@@ -24,15 +25,43 @@ import tempfile
 import time
 
 HERE = pathlib.Path(__file__).resolve().parents[2]
-DATA = pathlib.Path(os.environ.get("MESHR_DATA", "/opt/meshr-data")) / "thin"
+DATA = pathlib.Path(os.environ.get("MESHR_DATA", "/opt/meshr-data"))
 SHAPES = ["quad8 line3", "quad4 line2", "tri6 line3", "tri3 line2"]
 # Walls between ellipses are a little thinner half way than at their ends.
 WALL = 0.04
 
 
+# The walls that `vessel_parts.py` gives each part, or why one can't be made of shells
+VESSELS = {
+    "v01_shell": [10],
+    "v02_shell_thin": [1],
+    "v03_head_ellipsoidal": [12],
+    "v04_head_torispherical": [12],
+    "v05_closed_vessel": [9, 16],
+    "v06_nozzle": [10, 12],
+    "v07_nozzle_pad": [10, 20],
+    "v08_nozzle_hillside": [8, 12],
+    "v09_nozzle_tangential": [8, 12],
+    "v10_nozzle_oblique": [10, 12],
+    "v11_cone_joint": [12],
+    "v12_cone_knuckle": [12],
+    "v13_skirt": [10, 12, 25],
+    # Its hub narrows from 25 to 8.
+    "v14_flange_weld_neck": "tapered",
+    # A plate with a raised face
+    "v15_flange_blind": [26, 29],
+    "v16_head_nozzle": [8, 12],
+    "v17_manway": [12, 14, 40],
+    "v18_vessel": [5, 6, 10],
+    "v19_ball_stubs": [9, 14],
+    # The plate between the shell and the saddle makes 22 of 10 and 12.
+    "v20_saddle": [10, 12, 22],
+}
+
+
 def job(name, known, shapes):
     count = len(known["members"])
-    lines = ["meshr-job 1", f'geometry "{DATA / name}.step"', "unit mm"]
+    lines = ["meshr-job 1", f'geometry "{DATA / known["folder"] / name}.step"', "unit mm"]
     if count:
         lines.append(f"group FRAME bodies 0-{count - 1}")
     if "walls" in known:
@@ -101,8 +130,10 @@ def run(name, known, shapes, folder):
     except subprocess.TimeoutExpired:
         text, code = "", "none after two minutes"
     (own / "log").write_text(text)
-    if code != 0:
-        refused = re.findall(r"^(?:refused|panicked).*$", text, re.M)
+    refused = re.findall(r"^(?:refused|panicked).*$", text, re.M)
+    if "reason" in known:
+        wrong = [] if code == 1 and refused and known["reason"] in refused[-1] else [f"exit {code} and not {known['reason']}: {refused}"]
+    elif code != 0:
         wrong = [f"exit {code}: " + (refused[-1] if refused else text[-300:])]
     else:
         wrong = problems(text, known)
@@ -116,7 +147,10 @@ def main():
     parser.add_argument("--held-out", action="store_true")
     parser.add_argument("--keep", type=pathlib.Path, help="a folder for the meshes")
     given = parser.parse_args()
-    listed = json.loads((DATA / "list.json").read_text())
+    listed = {name: {"folder": "thin", **known} for name, known in json.loads((DATA / "thin" / "list.json").read_text()).items()}
+    for name, walls in VESSELS.items():
+        found = {"reason": walls, "walls": []} if isinstance(walls, str) else {"walls": walls}
+        listed[name] = {"folder": "vessels", "held_out": False, "members": [], **found}
     todo = [(name, known, shapes) for name, known in listed.items() for shapes in SHAPES
             if given.only in name and (given.held_out or not known["held_out"]) and ("walls" in known or shapes.startswith("quad"))]
     failed = 0
