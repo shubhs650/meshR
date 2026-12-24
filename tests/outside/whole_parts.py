@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Makes whole vessels on their supports as STEP files, drawn piece by piece as a workshop builds them, with the CAD kernel of Gmsh as a separate program.
+
+usage: whole_parts.py FOLDER [NAME...]. The folder can't be in the repository. For each vessel it writes NAME.step, and list.json with what is known: how many solids
+there are and their volume as the kernel sees it, what the planner has to find, and whether nobody may tune the code to it. Lengths are in millimetres.
+
+All pieces are solids of their own that touch where they are welded or bolted, and nothing in the file says so.
+"""
+
+import json
+import math
+import pathlib
+import subprocess
+import sys
+
+from thin_parts import Frame, box_section
+
+
+class Whole(Frame):
+    """Pieces side by side"""
+
+    def tube(self, start, way, radius, wall):
+        """`radius` is the inner one."""
+        return self.cut(self.cylinder(start, way, radius + wall), self.cylinder(start, way, radius))
+
+    def head(self, radius, wall, z, side):
+        """A 2:1 head without a straight part, whose rim is at z. It is above that for a side of 1 and below for -1."""
+        curve = lambda a: ("ellipse", (0, z), (a, z))
+        a, b = radius, radius / 2
+        self.turned([(a, z), (a + wall, z), curve(a + wall), (0, z + side * (b + wall)), (0, z + side * b), curve(a)])
+
+    def below(self, radius, wall):
+        """All that is within the outside of such a head under a rim at 0"""
+        a = radius + wall
+        return self.turned([(0, 0), (0, -radius / 2 - wall), ("ellipse", (0, 0), (a, 0)), (a, 0)])
+
+    def flange(self, start, thick, bore, plate, bolts, circle, hole):
+        """A ring with bolt holes, that begins at a place and goes on along x. Without a bore it is a cover."""
+        x, y, z = start
+        holes = [self.cylinder((x - 1, y, z), (thick + 2, 0, 0), bore)] if bore else []
+        for k in range(bolts):
+            turn = 2 * math.pi * (k + 0.5) / bolts
+            holes.append(self.cylinder((x - 1, y + circle * math.cos(turn), z + circle * math.sin(turn)), (thick + 2, 0, 0), hole))
+        self.cut(self.cylinder(start, (thick, 0, 0), plate), *holes)
+
+
+def nozzle_neck(part, radius, wall, z, bore, neck, out):
+    """A pipe along x that is set on the outside of the shell"""
+    pipe = part.cylinder((0, 0, z), (out, 0, 0), bore + neck)
+    return part.cut(pipe, part.cylinder((0, 0, z), (out + 1, 0, 0), bore), part.cylinder((0, 0, z - 3 * bore), (0, 0, 6 * bore), radius + wall))
+
+
+def on_legs():
+    """A standing vessel in two courses with 2:1 heads, a lap skirt on a thick base ring, four pipes under that, and a nozzle with a flange and a blind cover"""
+    part = Whole()
+    r, t = 500.0, 10.0
+    part.tube((0, 0, 0), (0, 0, 1000), r, t)
+    upper = part.tube((0, 0, 1000), (0, 0, 1000), r, t)
+    part.cut(upper, part.cylinder((0, 0, 1450), (900, 0, 0), 100))
+    part.head(r, t, 0, -1)
+    part.head(r, t, 2000, 1)
+    part.tube((0, 0, -700), (0, 0, 760), r + t, 8)
+    part.tube((0, 0, -730), (0, 0, 30), 450, 140)
+    for x, y in ((520, 0), (0, 520), (-520, 0), (0, -520)):
+        part.tube((x, y, -2230), (0, 0, 1500), 50.0, 7.15)
+    nozzle_neck(part, r, t, 1450, 100, 8, 700)
+    part.flange((700, 0, 1450), 40, 100, 200, 8, 160, 11)
+    part.flange((740, 0, 1450), 45, 0, 200, 8, 160, 11)
+    return part, {"solids": 13, "shell": 6, "beam": 4, "solid": 3, "held": -2230.0, "pressure": {"radius": r, "wall": t, "zone": [300, 700]}}
+
+
+def on_saddles():
+    """A lying drum on two saddles, with each plate drawn by itself. It lies along z, and down is -x."""
+    part = Whole()
+    r, t, long = 500.0, 12.0, 2400.0
+    outer, plate, wide, high = r + t, 10.0, 800.0, 750.0
+    drum = part.tube((0, 0, 0), (0, 0, long), r, t)
+    part.cut(drum, part.cylinder((0, 0, 1200), (900, 0, 0), 100))
+    part.head(r, t, 0, -1)
+    part.head(r, t, long, 1)
+    nozzle_neck(part, r, t, 1200, 100, 8, 700)
+    for z in (450.0, long - 450):
+        part.common(part.tube((0, 0, z - 75), (0, 0, 150), outer, plate), part.box((-2 * r, -wide / 2, z - 75), (2 * r, wide, 150)))
+        under = lambda: part.cylinder((0, 0, z - 200), (0, 0, 400), outer + plate)
+        part.cut(part.box((-high, -wide / 2, z - plate / 2), (high, wide, plate)), under())
+        for y in (-275.0, 0.0, 275.0):
+            for low, deep in ((z - 60, 60 - plate / 2), (z + plate / 2, 60 - plate / 2)):
+                part.cut(part.box((-high, y - plate / 2, low), (high, plate, deep)), under())
+        part.box((-high - 15, -wide / 2 - 30, z - 90), (15, wide + 60, 180))
+    return part, {"solids": 22, "shell": 22, "beam": 0, "solid": 0}
+
+
+def with_zone():
+    """A vessel in one piece with a nozzle, whose middle is to stay solid while the rest becomes shells"""
+    part = Whole()
+    r, t = 300.0, 12.0
+    whole = part.join(part.cylinder((0, 0, 0), (0, 0, 1500), r + t), part.cylinder((0, 0, 750), (480, 0, 0), 90))
+    part.cut(whole, part.cylinder((0, 0, 0), (0, 0, 1500), r), part.cylinder((0, 0, 750), (481, 0, 0), 80))
+    return part, {"solids": 1}
+
+
+def on_lugs():
+    """A vessel with four thick lugs on its lower course, which stand on square tubes"""
+    part = Whole()
+    r, t = 400.0, 10.0
+    outer = r + t
+    part.head(r, t, 0, -1)
+    part.tube((0, 0, 0), (0, 0, 400), r, t)
+    part.tube((0, 0, 400), (0, 0, 1000), r, t)
+    part.head(r, t, 1400, 1)
+    for x, y in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+        # A plate of 120 by 40 that ends 560 from the axis
+        corners = [sorted((0, 560 * x)) if x else [-60, 60], sorted((0, 560 * y)) if y else [-60, 60], [180, 220]]
+        part.cut(part.block(*zip(*corners)), part.cylinder((0, 0, 100), (0, 0, 200), r + t))
+        part.bar(box_section(80, 80, 6, 0), (500 * x, 500 * y, -1200), (500 * x, 500 * y, 180), (y, x, 0))
+    return part, {"solids": 12, "beam": 4, "held": -1200.0, "pressure": {"radius": r, "wall": t, "zone": [750, 1050]}}
+
+
+def exchanger():
+    """Two tube sheets with nineteen tubes between them, in a shell, with a flat cover on a channel at one end and a head at the other. Along z"""
+    part = Whole()
+    r, t, long, thick = 200.0, 8.0, 1800.0, 50.0
+    places = [(48.0 * (a + b / 2), 48.0 * b * math.sqrt(3) / 2) for a in range(-2, 3) for b in range(-2, 3) if abs(a + b) < 3]
+    for z in (-thick, long):
+        plate = part.cylinder((0, 0, z), (0, 0, thick), 270)
+        part.cut(plate, *[part.cylinder((x, y, z - 1), (0, 0, thick + 2), 10) for x, y in places])
+    part.tube((0, 0, 0), (0, 0, long), r, t)
+    for x, y in places:
+        part.tube((x, y, 0), (0, 0, long), 10, 2.5)
+    part.tube((0, 0, -thick - 300), (0, 0, 300), r, t)
+    part.cylinder((0, 0, -thick - 340), (0, 0, 40), 270)
+    part.head(r, t, long + thick, 1)
+    return part, {"solids": 5 + len(places) + 1, "beam": len(places)}
+
+
+def on_leaning_legs():
+    """A small vessel of a shell and two heads on four pipes that lean and end on its lower head, tied by a ring of pipes"""
+    part = Whole()
+    r, t = 300.0, 8.0
+    part.head(r, t, 0, -1)
+    part.tube((0, 0, 0), (0, 0, 700), r, t)
+    part.head(r, t, 700, 1)
+    ways = [(1, 1), (-1, 1), (-1, -1), (1, -1)]
+    leg = lambda x, y, radius: part.cylinder((260 * x, 260 * y, -900), (-120 * x, -120 * y, 900), radius)
+    for x, y in ways:
+        part.cut(leg(x, y, 30.15), leg(x, y, 26.15), part.below(r, t), part.box((-400, -400, 0), (800, 800, 200)))
+    at = [(260 * x - 120 * x / 3, 260 * y - 120 * y / 3, -600) for x, y in ways]
+    for k in range(4):
+        a, b = at[k], at[(k + 1) % 4]
+        way = tuple(q - p for p, q in zip(a, b))
+        pipe = part.cut(part.cylinder(a, way, 21.2), part.cylinder(a, way, 18.2))
+        part.cut(pipe, leg(*ways[k], 30.15), leg(*ways[(k + 1) % 4], 30.15))
+    return part, {"solids": 11, "beam": 8, "shell": 3, "solid": 0, "held": -900.0, "pressure": {"radius": r, "wall": t, "zone": [250, 450]}}
+
+
+PARTS = {"w01_on_legs": on_legs, "w02_on_saddles": on_saddles, "w03_with_zone": with_zone, "w04_on_lugs": on_lugs, "w05_exchanger": exchanger, "w06_leaning_legs": on_leaning_legs}
+# Nobody may tune the code to these. They are run at a phase's gate and not in between.
+HELD_OUT = {"w04_on_lugs", "w05_exchanger", "w06_leaning_legs"}
+
+
+def main():
+    folder = pathlib.Path(sys.argv[1]).resolve()
+    if pathlib.Path(__file__).resolve().parents[2] in [folder, *folder.parents]:
+        sys.exit("the folder can't be in the repository")
+    folder.mkdir(parents=True, exist_ok=True)
+    listed, failed = {}, 0
+    for name in sys.argv[2:] or PARTS:
+        part, known = PARTS[name]()
+        script = folder / f"{name}.geo"
+        script.write_text("\n".join(part.lines + ["all[]=Volume{:};", 'Printf("solids %g", #all[]);', "m=0;", "For k In {0:#all[]-1}", "m+=Mass Volume{all[k]};", "EndFor",
+                                                 'Printf("volume %.12g", m);', f'Save "{folder / name}.step";', "Exit;"]))
+        found = subprocess.run(["gmsh", "-", str(script), "-v", "5"], capture_output=True, text=True, cwd=folder)
+        words = {line.split(":", 1)[-1].split()[0]: float(line.split()[-1]) for line in found.stdout.splitlines() if "solids " in line or "volume " in line}
+        good = "Error" not in found.stdout and words.get("solids") == known["solids"] and (folder / f"{name}.step").exists()
+        failed += not good
+        print("made" if good else "FAILED", name, words, "" if good else found.stdout[-1500:] + found.stderr[-500:])
+        listed[name] = {"held_out": name in HELD_OUT, "volume": words.get("volume"), **known}
+    if len(sys.argv) == 2:
+        (folder / "list.json").write_text(json.dumps(listed, indent=1) + "\n")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

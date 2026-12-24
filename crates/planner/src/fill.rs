@@ -54,7 +54,7 @@ fn lower(geometry: &dyn Geometry, request: &mut Request, filled: &mut [Filled], 
         if request.order == Order::First {
             return;
         }
-        let more = sides.values().filter(|both| both.len() == 2 && both[0] != both[1]).flat_map(|both| [[both[0], both[1]], [both[1], both[0]]]).find_map(|[one, other]| {
+        let more = sides.values().filter(|both| both.len() == 2).flat_map(|both| [[both[0], both[1]], [both[1], both[0]]]).find_map(|[one, other]| {
             let place = filled.iter().position(|own| own.body == one && own.filling != Filling::Tets)?;
             (request.filling_of(other) == Filling::Tets).then_some((place, other))
         });
@@ -65,9 +65,8 @@ fn lower(geometry: &dyn Geometry, request: &mut Request, filled: &mut [Filled], 
     }
 }
 
-/// The request's own words on these bodies, in place of earlier ones
+/// Tells the request, in which the last word on a body counts
 fn give(request: &mut Request, filled: &[Filled]) {
-    request.fillings.retain(|own| !filled.iter().any(|other| other.body == own.0));
     request.fillings.extend(filled.iter().map(|own| (own.body, own.filling)));
 }
 

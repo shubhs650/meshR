@@ -14,8 +14,9 @@ faces can have different methods.
   the parameters, and on others in space and then on the surface. The number of rows fits the sizes on the way.
 
 **Counts.** Opposite sides that are one edge each, and both rings of a tube, get the same number of segments before edges are cut: such
-edges form classes over the whole model, and a class gets the largest count that one of its edges asks for. Edges whose lengths differ by more than
-a factor of 2 aren't put in one class.
+edges form groups over the whole model, and a group gets the largest count that one of its edges asks for. Edges whose lengths differ by more than
+a factor of 2 aren't put in one group, and neither are those of which one would get more than twice as many segments as it needs. So the pairs whose counts are the closest come first.
+Without the second limit, the foot of a skirt that has small elements where it stands gave these to every shell above it, 7 times as high as wide.
 
 A map is used only if all its cells are good: no corner's sine below 0.5, and no side more than 1.6 times the size that is wanted there.
 So sizes that change within the face lead to the method below.

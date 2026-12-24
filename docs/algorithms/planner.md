@@ -9,12 +9,15 @@ choice that is wrong for the purpose can be copied into the job and changed.
 | Choice | When |
 |---|---|
 | beam | it is a straight member (`centreline.md`), and at least 10 times as long as its section is wide, or 5 times if it touches a beam |
-| shell | it is made of walls (`mid-surface.md`), and at least half of its volume is in walls no thicker than a tenth of their span |
+| shell | it is made of walls (`mid-surface.md`), and at least half of its volume is in walls no thicker than a tenth of their span, or a fifth if it touches a shell |
 | solid | neither, and the reason is what is in the way |
 
 The span of a wall is the smaller one of its radius of curvature and its width, which is the diameter of the largest circle in it or in a wall into which it goes on. A tenth is where the theory of beams with
 shear ends by the Abaqus guide "Getting Started", 6.2, which also holds for the shells that we write: 5.2 there calls them thick from a fifteenth on, and they
 take shear into account up to that.
+
+**Up to a fifth for what touches a shell.** The rib of a saddle is 5 to 10 times as wide as thick and carries loads in its plane, where the thickness doesn't matter. A solid rib on a
+shell can't be joined to it, so the vessel would have to be solid as well. This limit is our own judgement.
 
 Half of the volume, since vessels have thick parts that nobody would leave out of a shell: necks, pads and the knuckles of heads. Of the 36 vessel parts in our set, all that are made of
 walls have 63% or more in thin ones, or none, so the choice doesn't hang on this number there.

@@ -13,6 +13,8 @@ pub const SLENDER: f64 = 10.0;
 pub const BESIDE: f64 = 5.0;
 /// Walls are thin up to this part of their span.
 pub const THIN: f64 = 0.1;
+/// Beside a shell a thicker wall will do, such as a rib.
+pub const STOUT: f64 = 0.2;
 /// At least this part of a shell's volume is in thin walls.
 pub const WALLS: f64 = 0.5;
 
@@ -65,8 +67,8 @@ impl Shape {
         self.member.as_ref().map_or(0.0, |member| member.length / member.width)
     }
 
-    fn thin_part(&self) -> f64 {
-        self.walls.as_ref().map_or(0.0, |walls| walls.thin_part(THIN))
+    fn thin_part(&self, limit: f64) -> f64 {
+        self.walls.as_ref().map_or(0.0, |walls| walls.thin_part(limit))
     }
 
     /// As a beam
@@ -77,16 +79,21 @@ impl Shape {
 
     /// Without beams: shells or solid elements, and the reason
     pub(crate) fn less_than_beam(&self) -> (Method, String) {
-        let part = 100.0 * self.thin_part();
+        let part = 100.0 * self.thin_part(THIN);
         match &self.walls {
-            Ok(walls) if self.thin_part() >= WALLS => {
-                let [low, high] = walls.walls.iter().fold([f64::INFINITY, 0.0], |all, wall| [all[0].min(wall.thickness), all[1].max(wall.thickness)]);
-                let thick = if high - low <= 1e-6 * high { format!("{:.4}", high) } else { format!("{:.4} to {:.4}", low, high) };
-                (Method::Shell, format!("its walls are {} thick, and {:.0}% of its volume is in walls no thicker than a tenth of their span", thick, part))
-            }
+            Ok(_) if self.thin_part(THIN) >= WALLS => (Method::Shell, self.shell(THIN)),
             Ok(_) => (Method::Solid, format!("only {:.0}% of its volume is in walls no thicker than a tenth of their span{}", part, self.no_beam())),
             Err(why) => (Method::Solid, format!("it isn't all walls ({}){}", why, self.no_beam())),
         }
+    }
+
+    /// As a shell whose walls are no thicker than this part of their span
+    fn shell(&self, limit: f64) -> String {
+        let walls = self.walls.as_ref().map_or(&[][..], |walls| &walls.walls);
+        let [low, high] = walls.iter().fold([f64::INFINITY, 0.0], |all, wall| [all[0].min(wall.thickness), all[1].max(wall.thickness)]);
+        let thick = if high - low <= 1e-6 * high { format!("{:.4}", high) } else { format!("{:.4} to {:.4}", low, high) };
+        let part = 100.0 * self.thin_part(limit);
+        format!("its walls are {} thick, and {:.0}% of its volume is in walls no thicker than a {} of their span", thick, part, if limit == THIN { "tenth" } else { "fifth" })
     }
 
     fn no_beam(&self) -> String {
@@ -139,6 +146,15 @@ pub(crate) fn choose(model: &Model, bodies: &[usize], shapes: &[Shape], touching
                 methods[other].0 == Method::Shell && goes_on(&draft, [bodies[one], bodies[other]], [own, &walls.ends], tolerance)
             })?;
             Some((one, (Method::Shell, format!("its end goes on into a wall of {}, which a beam would meet at one point at most", draft.bodies[bodies[shell]].name))))
+        });
+        let Some((one, choice)) = more else { break };
+        methods[one] = choice;
+    }
+    loop {
+        let more = (0..bodies.len()).find_map(|one| {
+            let is_stout = methods[one].0 == Method::Solid && shapes[one].thin_part(STOUT) >= WALLS;
+            let shell = others(one).find(|&other| is_stout && methods[other].0 == Method::Shell)?;
+            Some((one, (Method::Shell, format!("{}, and it touches the shell {}", shapes[one].shell(STOUT), draft.bodies[bodies[shell]].name))))
         });
         let Some((one, choice)) = more else { break };
         methods[one] = choice;

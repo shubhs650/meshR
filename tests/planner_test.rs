@@ -1,4 +1,4 @@
-//! crates: arena assembly fault geom_api geom_model geom_shape model_samples pipeline planner prep survey
+//! crates: arena assembly fault idealise geom_api geom_model geom_shape model_samples pipeline planner prep survey
 //! build: release
 //! What the planner chooses for each body, why, and what it does when that doesn't work out
 
@@ -91,6 +91,11 @@ fn shapes() -> usize {
         ("a short bar on a thin floor", vec![floor(0.0), block("short", [0.0; 3], [0.5, 0.5, 3.0])], vec![Solid, Solid], vec![Action::Share(vec![0, 1])], false),
         ("a bar on a long one that is too short", vec![block("long", [0.0; 3], [1.0, 1.0, 12.0]), block("short", [1.0, 0.0, 0.0], [4.9, 1.0, 1.0])], vec![Solid, Solid], vec![Action::Share(vec![0, 1])], false),
         ("a bar that lies on a thin floor", vec![floor(0.0), block("bar", [-4.0, 0.0, 0.0], [8.0, 0.5, 0.5])], vec![Solid, Solid], vec![Action::Share(vec![0, 1])], false),
+        // As a beam nothing would join it to the floor, and as a wall it is one shell with it. The floor stays what it is.
+        ("a long rib on a thin floor", vec![block("floor", [-7.0, -7.0, -0.5], [14.0, 14.0, 0.5]), block("rib", [-6.0, 0.0, 0.0], [12.0, 0.1, 1.1])], vec![Shell, Shell], vec![Action::Unite(vec![0, 1]), Action::Shells(vec![0])], false),
+        ("a short rib on a thin floor", vec![floor(0.0), block("rib", [0.0; 3], [2.0, 0.19, 1.0])], vec![Shell, Shell], vec![Action::Unite(vec![0, 1]), Action::Shells(vec![0])], false),
+        ("a rib that is too stout", vec![floor(0.0), block("rib", [0.0; 3], [2.0, 0.21, 1.0])], vec![Solid, Solid], vec![Action::Share(vec![0, 1])], false),
+        ("a short rib on a block", vec![block("foot", [-5.0; 3], [10.0, 10.0, 5.0]), block("rib", [0.0; 3], [2.0, 0.19, 1.0])], vec![Solid, Solid], vec![Action::Share(vec![0, 1])], false),
         ("a wall and a post on a block", vec![block("foot", [-5.0; 3], [10.0, 10.0, 5.0]), block("wall", [-4.0, 0.0, 0.0], [8.0, 0.2, 4.0]), block("post", [2.0, 3.0, 0.0], [0.2, 0.2, 4.0])],
             vec![Solid, Shell, Beam], vec![Action::Shells(vec![1]), Action::Beams(vec![1])], true),
         ("blocks apart", vec![block("one", [0.0; 3], [1.0; 3]), block("two", [2.0; 3], [1.0; 3])], vec![Solid, Solid], vec![], false),
@@ -139,6 +144,18 @@ fn shared_before() {
     let plan = plan_bodies(&work, &[0, 1], None).unwrap_or_else(|fault| panic!("{}", fault));
     assert_eq!(plan.actions, [Action::Unite(vec![0, 1]), Action::Shells(vec![0])], "{:?}", plan.choices);
     assert!(plan.choices[1].why.contains("goes on into a wall of cup"), "{}", plan.choices[1]);
+    // The post stands on the foot and beside a block that is tied to it. So it hangs together with both.
+    let models = [block("foot", [0.0; 3], [10.0, 10.0, 5.0]), block("beside", [10.0, 0.0, 0.0], [10.0, 10.0, 10.0]), block("post", [9.5, 5.0, 5.0], [0.5, 0.5, 5.5])];
+    let mut work = Work::new(together(&models), Vec::new());
+    let of = |body: usize| assembly::Side { bodies: vec![body], faces: Vec::new() };
+    assembly::tie(&mut work, [&of(0), &of(1)], tolerance).unwrap_or_else(|fault| panic!("{}", fault));
+    let plan = plan_bodies(&work, &[2], None).unwrap_or_else(|fault| panic!("{}", fault));
+    assert!(plan.choices[0].method == Beam && plan.has_ends, "{}", plan.choices[0]);
+    // The sheet comes last now. A tube that goes on from what is a shell already can't be one with it any more, and as solid elements it holds the shell's edge.
+    let mut work = Work::new(together(&[round("can", 0.0, 4.0, 1.0, 0.05, false), round("tube", 4.0, 4.0, 1.0, 0.05, false)]), Vec::new());
+    idealise::shells(&mut work, &[0], &idealise::Limits::default()).unwrap_or_else(|fault| panic!("{}", fault));
+    let plan = plan_bodies(&work, &[0], None).unwrap_or_else(|fault| panic!("{}", fault));
+    assert!(plan.choices[0].method == Solid && plan.has_ends && plan.choices[0].why.contains("goes on along another body"), "{}", plan.choices[0]);
     // Nothing is left to do for blocks.
     let mut work = Work::new(together(&[block("one", [0.0; 3], [1.0; 3]), block("two", [1.0, 0.0, 0.0], [1.0; 3])]), Vec::new());
     assembly::share(&mut work, &[0, 1], tolerance).unwrap();
@@ -200,6 +217,10 @@ fn fillings() {
     let ball = Work::new(model_samples::whole_ball("ball", [0.0; 3], 1.0), Vec::new());
     let filled = fill(ball.model(), &mut request(Order::Second)).unwrap();
     assert!(!hexes(&filled)[0] && filled[0].why.contains("can't be swept: not-sweepable"), "{:?}", filled);
+    // A ring whose outside has its edges higher than its inside can be swept, but its elements would lean by atan(1.2 / 0.2), and 50 degrees are the limit.
+    let ring = alone("ring", &|maker: &mut Maker| maker.hoop("ring", &[[1.0, 0.0], [1.2, 0.0], [1.2, 1.6], [1.2, 2.0], [1.0, 2.0], [1.0, 0.4]]));
+    let filled = fill(&ring, &mut request(Order::Second)).unwrap();
+    assert!(!hexes(&filled)[0] && filled[0].why.contains("would lean too much, 1.6 times"), "{:?}", filled);
     // Nor is it the planner's choice if there are too many.
     let mut small = Request { limit: 10, ..request(Order::Second) };
     assert_eq!(fill(work.model(), &mut small).unwrap_err().reason.0, "too-many-elements");

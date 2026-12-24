@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use assembly::{Sections, TOUCHING_BODIES, contacts, ends, tolerance_of, touching};
-use fault::{Fault, Subject};
+use fault::{Fault, NOT_SUPPORTED, Subject};
 use geom_api::Geometry;
 use idealise::Limits;
 use mesh_core::Entity;
@@ -101,6 +101,12 @@ fn check(work: &Work, chosen: &[usize]) -> Result<bool, Failed> {
     let sections = Sections { of_face: &|face| work.section_of_face(face).cloned(), of_edge: &|edge| work.section_of_edge(edge).cloned() };
     let found = ends(&model.draft(), &sections, tolerance_of(model), None, &|_, _| true, &|_, _| true)
         .map_err(|fault| Failed { bodies: owners(work, &fault.subject), fault })?;
+    if let Some(end) = found.iter().find(|end| end.is_flat) {
+        let fault = Fault::new(NOT_SUPPORTED, end.end.clone(), String::from("a wall goes on along another body here, and a link can't hold it")).at(end.at);
+        // Either of both may be the planner's to change.
+        let bodies = end.faces.iter().flat_map(|&face| owners(work, &Subject::Face(face as u32))).chain(owners(work, &fault.subject)).collect();
+        return Err(Failed { bodies, fault });
+    }
     let mut joined: Vec<[Entity; 2]> = Vec::new();
     for end in &found {
         let own = match end.end {

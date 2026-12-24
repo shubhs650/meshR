@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fault::{Fault, Subject};
 use geom_api::BodyKind;
-use geom_api::vector::{Vector, add, cross, distance, scale, sub, unit};
+use geom_api::vector::{Vector, add, cross, distance, dot, scale, sub, unit};
 use geom_model::Draft;
 use section::Section;
 use virtual_topo::Region;
@@ -24,6 +24,8 @@ pub struct End {
     pub at: Vector,
     /// Whether what it covers goes from one edge of the faces to another
     pub is_flush: bool,
+    /// Whether a wall goes on along a face here, or lies on it, and doesn't stand on it
+    pub is_flat: bool,
 }
 
 /// What faces of sheets and edges of wires stand for
@@ -38,6 +40,9 @@ const PLACES: usize = 9;
 /// What is covered may end this part of its width beside an edge that it is said to reach.
 const FLUSH: f64 = 0.05;
 
+/// A wall stands on a face up to this cosine of the angle between their normals, which is that of 45 degrees. More than that, and what it covers of the face is too narrow.
+const STANDS: f64 = 0.7072;
+
 /// A place on an end, and some on the outline of what is covered there
 struct Print {
     at: Vector,
@@ -50,6 +55,14 @@ impl Print {
         let sum = self.around.iter().fold([0.0; 3], |sum, &at| add(sum, at));
         let middle = scale(sum, 1.0 / self.around.len().max(1) as f64);
         (middle, self.around.iter().map(|&at| distance(at, middle)).fold(0.0, f64::max))
+    }
+
+    /// Whether the end of a wall stands on a face here
+    fn stands_on(&self, draft: &Draft, face: usize) -> bool {
+        let [from, to] = self.around[..] else { return true };
+        let surface = &draft.faces[face].surface;
+        let normal = surface.at(surface.project(self.at).uv).normal;
+        unit(sub(to, from)).is_none_or(|across| dot(across, normal).abs() <= STANDS)
     }
 }
 
@@ -202,7 +215,11 @@ pub fn ends(
             let wide = print.middle().1;
             !print.around.is_empty() && print.around.iter().all(|&point| near.iter().any(|floor| faces.contains(&floor.face) && floor.rim(point) <= away + FLUSH * wide))
         });
-        found.push(End { end, faces: faces.into_iter().collect(), away, at, is_flush });
+        let is_flat = prints.iter().any(|print| {
+            let mut under = near.iter().filter(|floor| faces.contains(&floor.face) && floor.distance(draft, print.at, floor.reach).is_some()).peekable();
+            under.peek().is_some() && under.all(|floor| !print.stands_on(draft, floor.face))
+        });
+        found.push(End { end, faces: faces.into_iter().collect(), away, at, is_flush, is_flat });
     }
     Ok(found)
 }

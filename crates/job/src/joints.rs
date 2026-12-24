@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use assembly::{End, NOTHING_TOUCHES, Sections, TOUCHING_BODIES, tolerance_of};
-use fault::{BAD_REQUEST, Fault, Subject};
+use fault::{BAD_REQUEST, Fault, NOT_SUPPORTED, Subject};
 use geom_api::{BodyKind, Geometry};
 use mesh_core::Entity;
 use prep::Touched;
@@ -48,6 +48,13 @@ pub fn give_joints(job: &Job, prepared: &Prepared, request: &mut Request) -> Res
         if all.is_empty() {
             let detail = format!("line {} of the job: no free edge of a shell and no free end of a beam rests on a face there. A distance after `within` closes gaps", line);
             return Err(Fault::new(NOTHING_TOUCHES, Subject::Line(*line), detail));
+        }
+        if let Some(end) = all.iter().find(|end| end.is_flat) {
+            let detail = format!(
+                "line {} of the job: this wall goes on along another body and doesn't stand on it, and a link can't hold it there. `unite` before `idealise` makes one shell of two walls that go on into each other",
+                line
+            );
+            return Err(Fault::new(NOT_SUPPORTED, end.end.clone(), detail).at(end.at));
         }
         for end in all {
             let entity = match end.end {

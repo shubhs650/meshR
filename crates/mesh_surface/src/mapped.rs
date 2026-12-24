@@ -113,24 +113,16 @@ pub fn outline(geometry: &dyn Geometry, face: Id<Face>) -> Option<Outline> {
     }
 }
 
-/// A class for each edge. All edges of a class should have as many segments as the one that needs the most, so that the faces between them
-/// can be mapped. Only faces of sheets count.
-pub fn alike(geometry: &dyn Geometry) -> Vec<usize> {
+/// Pairs of edges that should have the same number of segments, so that the face between them can be mapped. Only faces of sheets count.
+pub fn alike(geometry: &dyn Geometry) -> Vec<[Id<Edge>; 2]> {
     let topology = geometry.topology();
-    let mut class: Vec<usize> = (0..topology.edges.len()).collect();
-    fn first(class: &mut [usize], mut edge: usize) -> usize {
-        while class[edge] != edge {
-            class[edge] = class[class[edge]];
-            edge = class[edge];
-        }
-        edge
-    }
     let sheets = topology.bodies.ids().filter(|&body| topology.bodies[body].kind == BodyKind::Sheet);
     let faces: Vec<Id<Face>> = sheets
         .flat_map(|body| &topology.bodies[body].shells)
         .flat_map(|&shell| &topology.shells[shell].faces)
         .map(|side| side.face)
         .collect();
+    let mut found = Vec::new();
     for face in faces {
         let pairs = match outline(geometry, face) {
             Some(Outline::Corners([a, b, c, d])) => vec![[a, c], [b, d]],
@@ -141,12 +133,11 @@ pub fn alike(geometry: &dyn Geometry) -> Vec<usize> {
             let ([(one, _)], [(other, _)]) = (&one[..], &other[..]) else { continue };
             let [a, b] = [one, other].map(|&edge| geometry.length(edge).value);
             if a <= ALIKE * b && b <= ALIKE * a {
-                let (a, b) = (first(&mut class, one.index()), first(&mut class, other.index()));
-                class[a.max(b)] = a.min(b);
+                found.push([*one, *other]);
             }
         }
     }
-    (0..class.len()).map(|edge| first(&mut class, edge)).collect()
+    found
 }
 
 /// The nodes along a side, both ends included

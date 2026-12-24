@@ -49,6 +49,7 @@ fn find() -> usize {
             let faces: BTreeSet<usize> = ends.iter().flat_map(|end| end.faces.iter().copied()).collect();
             let away = ends.iter().map(|end| end.away).fold(0.0, f64::max);
             assert_eq!([ends.len(), ends.iter().filter(|end| end.is_flush).count(), faces.len()], [sample.ends, sample.flush, sample.floors], "{}: {:?}", what, ends);
+            assert!(ends.iter().all(|end| !end.is_flat), "{}: {:?}", what, ends);
             assert!((away - sample.away).abs() < 1e-6 * size, "{}: {} away and not {}", what, away, sample.away);
             count += ends.len();
         }
@@ -151,6 +152,18 @@ fn others() {
     assert!(near.len() == 1 && (near[0].away - 0.02).abs() < 1e-9, "{:?}", near);
     // Beside the block, in the same plane as its top
     assert_eq!(on([3.0, 4.0], 1.0, None), Ok(Vec::new()));
+
+    // A plate that goes on from another one at a small angle doesn't stand on it, and neither does one that lies on a block.
+    let first = flat("first", &[[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0]]);
+    for (angle, is_flat) in [(0.0f64, true), (30.0, true), (44.0, true), (46.0, false), (90.0, false), (120.0, false)] {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let next = flat("next", &[[1.0, 0.0, 1.0], [1.0 + cos, 0.0, 1.0 + sin], [1.0 + cos, 1.0, 1.0 + sin], [1.0, 1.0, 1.0]]);
+        let both = found(&together(&[first.clone(), next]), &[("first", wall(0.08)), ("next", wall(0.08))], None).unwrap();
+        assert!(both.len() == 2 && both.iter().all(|end| end.is_flat == is_flat), "{} degrees: {:?}", angle, both);
+    }
+    let within = flat("first", &[[0.3, 0.3, 1.0], [1.2, 0.3, 1.0], [1.2, 1.2, 1.0], [0.3, 1.2, 1.0]]);
+    let lying = found(&together(&[block.clone(), within]), &[("first", wall(0.08))], None).unwrap();
+    assert!(lying.len() == 4 && lying.iter().all(|end| end.is_flat), "{:?}", lying);
 
     // What isn't asked for isn't found.
     let model = together(&[block.clone(), plate([0.4, 1.5], 1.0)]);

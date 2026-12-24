@@ -149,7 +149,7 @@ class Judge:
         if curved:
             return self.bent
         size = float(np.linalg.norm(np.ptp(self.mesh.points, axis=0)))
-        return 1e-9 + self.truth["area"] * size * 2.0 ** -39 / self.truth["volume"] if self.truth.get("volume") else 1e-9
+        return 1e-9 + self.truth.get("area", 0.0) * size * 2.0 ** -39 / self.truth["volume"] if self.truth.get("volume") else 1e-9
 
     def solids(self):
         mesh, truth = self.mesh, self.truth
@@ -189,9 +189,10 @@ class Judge:
             area += sum(float(sf.areas(mesh.points, nodes).sum()) for nodes in sf.outer(full))
             sides_of_faces += sum(map(len, sides))
             outside += sides
-        if not self.is_linked:
-            self.same("the number of bodies", len(bodies), truth["bodies"])
-        self.same("the number of parts that hang together", connected, truth["bodies"])
+        if "bodies" in truth:
+            if not self.is_linked:
+                self.same("the number of bodies", len(bodies), truth["bodies"])
+            self.same("the number of parts that hang together", connected, truth["bodies"])
         for name, found in (("pieces", closed_pieces), ("euler", euler)):
             if name in truth:
                 self.same({"pieces": "the number of closed surfaces", "euler": "vertices less edges plus sides"}[name], found, truth[name])
@@ -281,6 +282,8 @@ class Judge:
             # Where walls meet, three elements or more have a side in common.
             self.is_shell = True
             self.flat({"curved": self.truth["curved"]})
+        if "joined" in self.truth:
+            self.together({"joined": self.truth["joined"]})
 
     def together(self, truth):
         """How many parts there are if ties and links count, and how many of those there are"""
@@ -448,12 +451,16 @@ def left_to_the_planner(case):
     if plain is None or "volume" not in {**case["truth"], **plain.get("truth", {})}:
         return None
     lines = [line for line in plain["job"] if not line.startswith("elements")]
+    joins = {line.split()[0] for line in lines} & {"share", "unite", "tie", "idealise", "link"}
+    truth = {**case["truth"], **plain.get("truth", {}), **({"volume": case["truth"]["whole"]} if "whole" in case["truth"] else {})}
+    runs = [(lines, truth)] if "idealise" not in joins else []
     # What joins the bodies there, and then what the planner has to find by itself
-    own = [line for line in lines if line.split()[0] not in ("share", "unite", "tie", "idealise", "link")]
-    jobs = [[*own, "auto"]] if any(line.startswith("idealise") for line in lines) else [lines, [*own, "auto"]]
-    truth = {**plain.get("truth", {}), **({"volume": case["truth"]["whole"]} if "whole" in case["truth"] else {})}
-    joined = {key: value for key, value in truth.items() if key != "joined"} | ({"joined": 1} if "joined" in {**case["truth"], **truth} else {})
-    return {**case, "runs": [{**plain, "truth": joined, "job": [*job, f"elements auto{order}"]} for job in jobs for order in ("", " first-order")]}
+    own = truth if not joins else {**case["truth"], "joined": 1}
+    if "unite" in joins:
+        # The case tells of one solid, and the planner may leave several with common faces.
+        own = {key: value for key, value in own.items() if key not in ("bodies", "pieces", "euler", "area")}
+    runs.append(([line for line in lines if line.split()[0] not in joins] + ["auto"], own))
+    return {**case, "truth": {}, "runs": [{**plain, "truth": known, "job": [*job, f"elements auto{order}"]} for job, known in runs for order in ("", " first-order")]}
 
 
 def main():

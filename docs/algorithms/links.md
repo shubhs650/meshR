@@ -14,6 +14,9 @@ one. Crates `assembly` (`ends.rs`) and `mesh_mixed` (`links.rs`).
 
 An edge is looked at in 9 places, and each has to be on the faces within their outlines. If only some are, that is `touch-unclear`, since one can't know what is meant.
 
+**A wall stands on a face** if their normals are at least 45 degrees apart. If not, it goes on along the face or lies on it, as two courses of a shell do that were made into sheets one by one.
+What it covers there is too narrow to hold it, so `link` refuses that with `not-supported`. Two walls that go on into each other become one shell if `unite` comes before `idealise`.
+
 An end that rests on something and that no link names is refused as `touching-bodies`, like solids that touch.
 
 ## 2. The footprint
@@ -55,7 +58,7 @@ A plate 15 times as high as thick, pushed across, with 6 meshes for each choice 
 | 3/4 | 1.01 to 1.13 | 0.99 to 1.06 | 0.98 to 1.04 |
 | 1/2 | 0.99 to 1.02 | 0.98 to 1.01 | 0.97 to 1.00 |
 
-So half of an element and one thickness are within 5%, and smaller elements get nearer. A bar that goes on as a beam or shell is 0.3% to 1.7% off in bending ([PLAN-5.md](../PLAN-5.md)).
+So half of an element and one thickness are within 5%, and smaller elements get nearer. A bar that goes on as a beam or shell into a solid is 0.3% to 1.7% off in bending ([PLAN-5.md](../PLAN-5.md)).
 Within about one wall thickness of the joint, stresses are wrong in any case: a solid's section doesn't stay plane under pressure or shear, and a stiff one does.
 
 ## What it can't do
