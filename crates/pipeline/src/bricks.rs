@@ -2,7 +2,7 @@
 
 use arena::Id;
 use fault::{Fault, NOT_SUPPORTED, Subject};
-use geom_api::{Body, BodyKind, Geometry};
+use geom_api::{Body, BodyKind, Geometry, located};
 use mesh_hex::{Options, Sweep};
 use mesh_tet::TOO_MANY;
 use survey::{Survey, Wishes};
@@ -33,7 +33,7 @@ pub fn ways(geometry: &dyn Geometry, size: f64) -> Vec<Way> {
 
 /// Why a solid can't be swept, or how badly its elements would be shaped, if they have about some size: up to 1 is good enough
 pub fn strain(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<f64, Fault> {
-    mesh_hex::sweep(geometry, body, size).map(|sweep| sweep.strain)
+    mesh_hex::sweep(geometry, body, size).map(|sweep| sweep.strain).map_err(|fault| located(geometry, fault))
 }
 
 fn options(request: &Request) -> Options {

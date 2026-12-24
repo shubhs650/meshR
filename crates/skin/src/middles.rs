@@ -5,30 +5,52 @@ use std::collections::HashMap;
 use arena::Id;
 use fault::Fault;
 use geom_api::vector::{Vector, add, between, cross, distance, dot, length, scale, sub, unit};
-use geom_api::{BodyKind, Face, Geometry};
+use geom_api::{BodyKind, Edge, Face, Geometry};
 use mesh_core::{Entity, Measure};
 
 use crate::Skin;
 
 /// The middle of each side of the triangles, on the true curve or surface, or somewhat beside it
 #[derive(Clone)]
-pub struct Middles(HashMap<[u32; 2], Vector>);
+pub struct Middles {
+    places: HashMap<[u32; 2], Vector>,
+    /// How far an edge is from the parabola through the ends and the middle of a side on it
+    strays: HashMap<[u32; 2], f64>,
+}
 
 impl Middles {
     /// None for two nodes that no side of a triangle has
     pub fn find(&self, a: u32, b: u32) -> Option<Vector> {
-        self.0.get(&[a.min(b), a.max(b)]).copied()
+        self.places.get(&[a.min(b), a.max(b)]).copied()
     }
 
     /// The side has to be one of a triangle.
     pub fn get(&self, a: u32, b: u32) -> Vector {
-        self.0[&[a.min(b), a.max(b)]]
+        self.places[&[a.min(b), a.max(b)]]
     }
 
     /// Moves the middle of a side.
     pub fn set(&mut self, a: u32, b: u32, place: Vector) {
-        self.0.insert([a.min(b), a.max(b)], place);
+        self.places.insert([a.min(b), a.max(b)], place);
     }
+
+    /// For a side on an edge. Nothing is known of the others.
+    pub(crate) fn stray(&self, a: u32, b: u32) -> f64 {
+        self.strays.get(&[a.min(b), a.max(b)]).copied().unwrap_or(0.0)
+    }
+}
+
+/// How far a curve is from the parabola through two of its points and the one halfway, seen in the middle of both halves
+fn stray(geometry: &dyn Geometry, edge: Id<Edge>, [low, high]: [f64; 2], middle: f64, [a, b]: [Vector; 2]) -> f64 {
+    let chord = sub(b, a);
+    let bulge = sub(geometry.on_edge(edge, middle).point, between(a, b, 0.5));
+    let off = |t: f64| {
+        let point = geometry.on_edge(edge, t).point;
+        let part = dot(sub(point, a), chord) / dot(chord, chord);
+        distance(point, add(between(a, b, part), scale(bulge, 4.0 * part * (1.0 - part))))
+    };
+    let off = off((low + middle) / 2.0).max(off((middle + high) / 2.0));
+    if off.is_finite() { off } else { 0.0 }
 }
 
 /// How far the volume or area that three middles add may be from the truth, as a part of it: this, then times the square of the
@@ -96,13 +118,14 @@ fn missing([a, b, c]: [Vector; 3], [ab, bc, ca]: [Vector; 3], off: f64) -> Missi
 impl Skin {
     pub fn middles(&self, geometry: &dyn Geometry) -> Result<Middles, Fault> {
         let mut middles = HashMap::new();
+        let mut strays = HashMap::new();
         for &segment in &self.segments {
             let [a, b] = segment.nodes;
             let range = self.ends(geometry, segment)?;
-            middles.insert([a.min(b), a.max(b)], {
-                let t = halfway(geometry, segment.edge, range, [self.position(a), self.position(b)]);
-                geometry.on_edge(segment.edge, t).point
-            });
+            let places = [self.position(a), self.position(b)];
+            let t = halfway(geometry, segment.edge, range, places);
+            middles.insert([a.min(b), a.max(b)], geometry.on_edge(segment.edge, t).point);
+            strays.insert([a.min(b), a.max(b)], stray(geometry, segment.edge, range, t, places));
         }
         self.follow_strips(geometry, &mut middles);
         let mut add = |nodes: &[u32], face: Id<Face>| {
@@ -114,7 +137,7 @@ impl Skin {
         };
         self.triangles.iter().for_each(|triangle| add(&triangle.nodes, triangle.face));
         self.quads.iter().for_each(|quad| add(&quad.nodes, quad.face));
-        Ok(Middles(middles))
+        Ok(Middles { places: middles, strays })
     }
 
     /// Puts the middles of sides inside of faces where the ends of their strip of quadrilaterals ask for them. A side with a curved edge a layer
@@ -199,7 +222,13 @@ impl Skin {
             let corners = triangle.nodes.map(|node| self.position(node));
             let sides = [middles.get(a, b), middles.get(b, c), middles.get(c, a)];
             let off = geometry.project_to_face(triangle.face, centre(corners, sides)).distance;
-            let more = missing(corners, sides, off);
+            let mut more = missing(corners, sides, off);
+            // An edge that isn't as its sides promise. The face ends there, and a curved one goes on with it.
+            for (from, to) in [(a, b), (b, c), (c, a)] {
+                let stray = middles.stray(from, to);
+                more.area_doubt += stray * distance(self.position(from), self.position(to));
+                more.volume_doubt += 0.5 * stray * length(cross(sub(corners[1], corners[0]), sub(corners[2], corners[0]))) / 2.0;
+            }
             let own = nodes.map_or([None; 3], |nodes| [nodes.find(a, b), nodes.find(b, c), nodes.find(c, a)]);
             let has = match own {
                 [Some(ab), Some(bc), Some(ca)] if [ab, bc, ca] == sides => [more.volume, more.area],
@@ -250,7 +279,7 @@ impl Skin {
 }
 
 /// Where the curve is as far from one end as from the other
-pub(crate) fn halfway(geometry: &dyn Geometry, edge: arena::Id<geom_api::Edge>, [mut low, mut high]: [f64; 2], [a, b]: [Vector; 2]) -> f64 {
+pub(crate) fn halfway(geometry: &dyn Geometry, edge: Id<Edge>, [mut low, mut high]: [f64; 2], [a, b]: [Vector; 2]) -> f64 {
     let at = |t: f64| geometry.on_edge(edge, t).point;
     // The curve starts nearer to `a` and ends nearer to `b`.
     for _ in 0..60 {

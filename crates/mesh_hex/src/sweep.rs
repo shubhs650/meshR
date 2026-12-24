@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use arena::Id;
 use fault::{Fault, NOT_SUPPORTED, Reason, Subject};
-use geom_api::{Body, Edge, EdgeUse, Face, Geometry};
+use geom_api::{Body, Edge, EdgeUse, Face, Geometry, place_of};
 use mesh_surface::Outline;
 
 use crate::strain::strain;
@@ -225,9 +225,11 @@ fn refusal(view: &View, furthest: Option<Stuck>) -> Fault {
     let topology = view.geometry.topology();
     let name = &topology.bodies[view.body].name;
     let inner: Vec<Id<Edge>> = topology.edges.ids().filter(|&edge| view.beside(edge).is_some_and(|beside| beside.angles.most > INNER)).collect();
+    let place = furthest.as_ref().and_then(|stuck| place_of(view.geometry, &stuck.fault.subject));
     let why = furthest.map_or(String::from("no two of its sides can be the ends"), |stuck| format!("the best try ended at {}: {}", stuck.fault.subject, stuck.fault.detail));
     let Some(&edge) = inner.first() else {
-        return Fault::new(NOT_SWEPT, Subject::Body(view.body.number()), format!("{} isn't a stack of equal layers in any direction; {}", name, why));
+        let detail = format!("{} isn't a stack of equal layers in any direction; {}", name, why);
+        return Fault { place, ..Fault::new(NOT_SWEPT, Subject::Body(view.body.number()), detail) };
     };
     let range = view.geometry.edge_range(edge);
     let detail = format!(

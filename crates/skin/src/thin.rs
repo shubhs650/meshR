@@ -18,8 +18,9 @@ const GAUSS: [[f64; 2]; 5] = [
     [0.953_089_922_969_332, 0.118_463_442_528_094_5],
 ];
 
-/// What may be wrong with a volume where the centre isn't where the sides promise, as a part of the prism over it
-const OFF: f64 = 0.1;
+/// What may be wrong with a volume where the centre isn't where the sides promise, and where the face isn't on the surface through both, as parts of
+/// the prisms that high
+const OFF: [f64; 2] = [0.1, 0.5];
 
 /// Weights of three points at 0, 1/2 and 1 for the parabola through them, and for its slope
 fn parabola(t: f64) -> [[f64; 3]; 2] {
@@ -39,6 +40,12 @@ fn area(points: &[[Vector; 3]; 3]) -> f64 {
         }
     }
     total
+}
+
+/// Where such a surface is, relative to the first corner
+fn place(points: &[[Vector; 3]; 3], [s, t]: [f64; 2]) -> Vector {
+    let [along, across] = [parabola(s)[0], parabola(t)[0]];
+    (0..3).flat_map(|j| (0..3).map(move |k| (j, k))).fold([0.0; 3], |sum, (j, k)| add(sum, scale(points[j][k], across[j] * along[k])))
 }
 
 /// How much the space under such a surface counts, seen from the origin: the volume of a closed one is the sum over its parts
@@ -97,12 +104,17 @@ impl Skin {
         let sides = of(middles);
         let guess = centre(corners, sides);
         let on = geometry.project_to_face(quad.face, guess);
-        let truth = area(&points(corners, sides, on.point));
+        let patch = points(corners, sides, on.point);
+        let truth = area(&patch);
         let middle = centre(corners, straight);
         let flat = area(&points(corners, straight, middle));
-        // Where the surface inside isn't what the sides promise, as beside the tip of a cone
+        // Where the surface inside isn't what the sides promise, as beside the tip of a cone, or where it bends one way and then the other
+        let off = [[0.25, 0.5], [0.5, 0.25]].map(|at| geometry.project_to_face(quad.face, add(corners[0], place(&patch, at))).distance);
+        let off = off[0].max(off[1]);
         let bulge = distance(guess, middle);
-        let part = if bulge > 0.0 { on.distance / bulge } else { 0.0 };
+        let part = if bulge > 0.0 { on.distance.max(off) / bulge } else { 0.0 };
+        // And where an edge isn't, so that the face ends elsewhere
+        let ends: f64 = (0..4).map(|k| middles.stray(quad.nodes[k], quad.nodes[(k + 1) % 4]) * distance(corners[k], corners[(k + 1) % 4])).sum();
         let turns = doubt((0..4).map(|k| (corners[k], corners[(k + 1) % 4], sides[k])));
         let volume = between(corners, straight, sides, [middle, on.point]);
         // Eight nodes on a ball put the centre below it.
@@ -112,9 +124,9 @@ impl Skin {
         });
         Missing {
             area: truth - has,
-            area_doubt: (part * (2.0 + part) + turns) * (truth - flat).abs(),
+            area_doubt: (part * (2.0 + part) + turns) * (truth - flat).abs() + ends,
             volume: volume - has_volume,
-            volume_doubt: turns * volume.abs() + OFF * on.distance * truth,
+            volume_doubt: turns * volume.abs() + (OFF[0] * on.distance + OFF[1] * off) * truth,
         }
     }
 

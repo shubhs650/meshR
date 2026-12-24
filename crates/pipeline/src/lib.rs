@@ -12,7 +12,7 @@ use std::time::Instant;
 use arena::Id;
 use fault::{BAD_REQUEST, Fault, NOT_SUPPORTED, Subject};
 use fit::Furthest;
-use geom_api::{Body, BodyKind, Edge, Face, Geometry};
+use geom_api::{Body, BodyKind, Edge, Face, Geometry, located};
 use mesh_core::{Frame, Group, MATERIAL, Mesh, Section};
 use mesh_tet::{Options, TOO_MANY};
 use survey::{Survey, Thinnest, Wishes};
@@ -162,6 +162,10 @@ pub struct Plan {
 
 /// Finds out what `mesh` would do, as far as that is known without doing it.
 pub fn plan(geometry: &dyn Geometry, request: &Request) -> Result<Plan, Fault> {
+    planned(geometry, request).map_err(|fault| located(geometry, fault))
+}
+
+fn planned(geometry: &dyn Geometry, request: &Request) -> Result<Plan, Fault> {
     let makeup = makeup(geometry)?;
     let (sizes, estimate) = match makeup {
         Makeup::Thin => sheets::sized(geometry, request)?,
@@ -180,11 +184,12 @@ pub fn plan(geometry: &dyn Geometry, request: &Request) -> Result<Plan, Fault> {
 
 /// Meshes solids with tetrahedra or hexahedra, or sheets and wires with shells and beams. The same model and request give the same mesh.
 pub fn mesh(geometry: &dyn Geometry, request: &Request) -> Result<Made, Fault> {
-    match makeup(geometry)? {
+    let made = makeup(geometry).and_then(|makeup| match makeup {
         Makeup::Thin => mesh_sheets(geometry, request),
         Makeup::Solids if request.filling != Filling::Tets => mesh_bricks(geometry, request),
         Makeup::Solids => mesh_solids(geometry, request),
-    }
+    });
+    made.map_err(|fault| located(geometry, fault))
 }
 
 /// An estimate is right within this factor, so only one that is further above the limit is refused before meshing.
