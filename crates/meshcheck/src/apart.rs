@@ -91,7 +91,7 @@ impl<const T: usize, const N: usize> Bezier<T, N> {
         [mix(&mut points.iter().map(|&point| float(point)), keys(N)), way(1), way(2)]
     }
 
-    /// The least distance of a point from the last one, in units of its control points: of what is near 16 places on it, so it may be a bit
+    /// The least distance of a point from the last one, in units of its control points: of what is near ten places on it, so it may be a bit
     /// too much and never too little.
     pub fn distance(&self, point: Steps) -> f64 {
         let point = float(point);

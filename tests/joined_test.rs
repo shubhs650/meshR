@@ -280,6 +280,32 @@ fn broken_ties() -> usize {
                 mesh
             };
             add("a third block that goes through both", "facets-not-shown-apart", &through);
+            // One beside the tie, low enough to be within the quarter of the wall that may touch the other side of the tie
+            let beside = {
+                let mut mesh = both(&good, &{
+                    let one = block(fills[1], is_second_order, [1, 1, 1], [0.45, -0.05, 1.03], [0.7, 0.05, 1.1], &same);
+                    let mut renamed = Mesh::new(one.frame);
+                    renamed.append(&one, &moved);
+                    renamed
+                });
+                mesh.ties = good.ties.clone();
+                mesh.parts = None;
+                mesh
+            };
+            add("a third block that goes into the wall just above the tie", "facets-not-shown-apart", &beside);
+            // The upper one has a second body beside the tie that bends down into the lower one, between the nodes of that.
+            let bent = {
+                let lower = block(fills[0], is_second_order, [1, 1, 1], [-1.0, -1.0, 0.0], [1.0, 1.0, 1.0], &same);
+                let place = |[x, y, z]: Vector| [0.4 * x - 0.4, 0.6 * y - 0.3, 1.0 + 0.5 * z - 0.2 * (x - 1.0).max(0.0)].map(|x| x * SIZE);
+                let upper = Mixture { cells: [2, 1, 1], fill: &|[i, _, _]| Some((fills[1], i as u32)), is_second_order, place: &place }.draft();
+                let upper = upper.mesh_in(lower.frame, 1.0 / SIZE);
+                let mut mesh = both(&lower, &upper);
+                let first = faces_where(&upper, &|at| near(at[2], 1.0) && at[0] < 0.01).into_iter().map(|face| face + NEXT).collect();
+                mesh.ties.push(Tie { first, second: faces_where(&lower, &|at| near(at[2], 1.0)), tolerance: 1e-3 });
+                mesh.parts = Some(1);
+                mesh
+            };
+            add("a body beside the tie that bends into the other side", "facets-not-shown-apart", &bent);
         }
     }
     let mut wrong = 0;

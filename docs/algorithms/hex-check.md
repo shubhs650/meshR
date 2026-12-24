@@ -1,7 +1,7 @@
 # Checking hexahedra and wedges
 
 Code: `crates/meshcheck/src/{bricks,whole,apart}.rs`. This page is about files whose solid elements are hexahedra (8 or 20 nodes) and wedges (6 or
-15). Tetrahedra go through [tet-check.md](tet-check.md). A file with both, or with pyramids, is `not-supported` until phase 5.
+15). Tetrahedra go through [tet-check.md](tet-check.md). A file with several shapes, pyramids or ties goes through the rules here and those in [joined-check.md](joined-check.md).
 
 The faces of these elements bend: four corners seldom lie in one plane. So even a first-order mesh is a curved one, and what follows is the
 argument of [curved-tets.md](curved-tets.md) with other shapes.

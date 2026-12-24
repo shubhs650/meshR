@@ -20,7 +20,7 @@ Newest last. Each says what was chosen, why, and what would make us think again.
    phase 1, and the checker will have to read `.inp` for "reads the written file" to hold for solver input as well.
 8. **The checker works on facets with bodies on both sides**, not on closed surfaces for each body. An interface is stated
    once, and a cavity filled by mistake shows up as `facet-inside`.
-9. **Coincident nodes and touching bodies are refused** until the format can state ties, in phase 5.
+9. **Coincident nodes and touching bodies are refused** unless a tie says that they belong together. Ties came in phase 5.
 10. **Allowances come from the engine and are printed.** The checker can't know how coarse a mesh was meant to be. For thin
     walls an allowance made of distance times area can exceed the wall's whole volume (187% for a 1% wall with 24
     elements around), so the engine should state the expected difference with its sign. Phase 1.
@@ -116,6 +116,12 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 59. **An element flatter than a millionth is refused**, although the exact signs say that it has a volume. That is the only figure of quality that decides. The synthetic
     collection had a needle whose elements nobody could have used.
 60. **`hex20` is written as C3D20R.** With full integration thin walls lock. `writers.md` has the comparison in CalculiX.
-61. **No mixing and no pyramids before phase 5.** Asking for hexahedra where a body can't be swept is refused, with a hint what would work.
+61. **No silent mixing.** Asking for hexahedra where a body can't be swept is refused, with a hint what would work.
 62. **Folds inside a body are opened by moving all nodes together.** Two rounds with one node at a time got stuck in the same groove, so the method was changed for one with a
     published proof that it ends without folds under stated conditions. The checker still decides.
+63. **Joints are data of the mesh and of its file**, and not something that a writer adds. So the checker judges them, and both solvers get the same ones.
+64. **A link becomes stiff beams in CalculiX.** All of its own ways left a hinge at the joint without a warning. The price is a material that the user has to define.
+65. **A pyramid becomes a folded C3D8 in CalculiX**, which passes the patch test. Refusing it would leave the program that we can test with without mixed meshes.
+66. **Shells and beams share no nodes with solids.** It would be a hinge in every solver. Links are the only way.
+67. **Solvers may move tied nodes**, as they do by default. Holding them off the surface strains a part that turns, and nothing would say so.
+68. **The file says how many parts the model has.** A gap between bodies is a valid mesh, and only the geometry knows that it shouldn't be there.

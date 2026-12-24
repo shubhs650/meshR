@@ -1,6 +1,6 @@
 # Files
 
-## The native mesh file, version 4
+## The native mesh file, version 5
 
 Text in ASCII, except that names may be any UTF-8. It is what `meshcheck` reads, so it holds all that a check needs:
 the mesh, its tags, its surface, and what the geometry says of volumes and areas.
@@ -11,7 +11,7 @@ a writer has no choice in how it writes a number: integers have no leading zero 
 shortest text that reads back as the same `f64`, with an exponent, as in `1.5e0`.
 
 ```
-meshr-mesh 4
+meshr-mesh 5
 frame OX OY OZ STEP             node (i, j, k) is at (OX, OY, OZ) + STEP * (i, j, k); STEP is a power of two
 nodes COUNT
 I J K                           integers from -2^40 to 2^40
@@ -22,7 +22,7 @@ solid | shell THICKNESS OFFSET | plane-stress THICKNESS | plane-strain THICKNESS
       | beam DX DY DZ O1 O2 PROFILE COUNT SIZE...
 regions COUNT
 BODY KIND ENTITY MATERIAL SECTION      KIND is body for solids, face for shells and 2D elements, edge for beams
-elements SHAPE COUNT            once for each shape that the mesh has
+elements SHAPE COUNT            once for each shape that the mesh has: tetrahedra first, then other solids, then shells, 2D elements and beams
 REGION NODE...                  in the order that crates/mesh_core/src/shape.rs defines
 facets COUNT
 FACE FRONT BACK CORNERS NODE... FRONT and BACK are bodies or `-`; the nodes turn counterclockwise seen from the front
@@ -34,6 +34,15 @@ VERTEX NODE                     the node at a CAD vertex
 joints COUNT                    for shells, 2D elements and beams: what the geometry has at each edge that has segments
 EDGE COUNT (FACE +|-)...        the faces that meet there, and whether their elements run along the edge; a face that goes on behind
                                 the edge is there twice
+ties COUNT
+TOLERANCE COUNT FACE... COUNT FACE...      nodes on the first faces follow the second ones, from which they are no further than the tolerance
+links COUNT
+rigid|distributing NODE nodes|faces COUNT ID...     the node holds these, or all nodes on these faces. If it is in no element, it is a point for loads
+springs COUNT
+NODE NODE|- KX KY KZ            to another node or the ground, with a stiffness in each direction, or 0 for none
+masses COUNT
+NODE MASS
+parts N|-                       how many parts there should be that nothing joins, if the geometry says so
 measures COUNT
 KIND ENTITY VALUE DIFFERENCE ALLOWANCE     a volume, area or length by the geometry, what the mesh should have more
                                 because its elements are flat, and how far it may be from the sum of both
@@ -63,8 +72,11 @@ are how far the middle of the section lies from the nodes, along these axes. Siz
 | i | height along axis 2, widths of the lower and the upper flange, their thicknesses, web |
 | path | an open strip such as an angle or a channel: the first point, and then for each wall its end and its thickness |
 
-Version 1 had no DIFFERENCE, version 2 no segments and points, and version 3 no materials, joints and sizes of beams. Nothing reads them any
-more.
+All elements are of one order. `pyramid5` goes with the first one only. Shells and beams have no nodes, faces or bodies in common with solids; links join
+them. [joined-check.md](algorithms/joined-check.md) has the rules.
+
+Version 1 had no DIFFERENCE, version 2 no segments and points, version 3 no materials, joints and sizes of beams, and version 4 no ties, links, springs, masses and
+parts. Nothing reads them any more.
 
 ## The job file, version 1
 

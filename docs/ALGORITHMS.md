@@ -25,6 +25,7 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Cutting solids, and where to cut them | [cut.md](algorithms/cut.md) | `crates/partition`, `crates/virtual_topo/src/cells.rs` | Barnhill and Kersey 1990; Lu, Gadh and Tautges 2001 |
 | What that makes of vessel parts, and in which ranges | [recipes.md](algorithms/recipes.md) | `tests/recipes_test.rs` | our own |
 | Check of hexahedra and wedges | [hex-check.md](algorithms/hex-check.md) | `crates/meshcheck/src/{bricks,whole,apart}.rs` | Johnen, Weill and Remacle 2017 |
+| Check of mixed solids, pyramids, ties, links, springs and masses | [joined-check.md](algorithms/joined-check.md) | `crates/meshcheck/src/{joined,ties,around}.rs` | our own argument |
 | What flat elements make of volumes and areas | [measures.md](algorithms/measures.md) | `crates/skin/src/middles.rs` | Richardson 1910 |
 | Curved tetrahedra, for the checker and the engine | [curved-tets.md](algorithms/curved-tets.md) | `crates/meshcheck/src/{curved,apart}.rs`, `crates/high_order`, `crates/checked` | George and Borouchaki 2012; Johnen, Remacle and Geuzaine 2013; Gilbert, Johnson and Keerthi 1988 |
 | Tetrahedra inside a skin | [tet-mesh.md](algorithms/tet-mesh.md) | `crates/mesh_tet` | Bowyer 1981; Watson 1981; George, Hecht and Saltel 1991; Shewchuk 1998 |
