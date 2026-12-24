@@ -1,6 +1,6 @@
 //! The loops of a face in the parameters of its surface
 
-use geom_api::vector::{Vector, dot, length};
+use geom_api::vector::{Vector, add, dot, length, scale};
 use geom_api::{Range, SurfacePoint};
 use geom_shape::Surface;
 
@@ -9,7 +9,8 @@ use crate::model::EdgeShape;
 /// A stretch of a loop
 #[derive(Clone, Debug)]
 pub(crate) struct Stretch {
-    /// The edge's place in the model. None for a step around a pole, where all values of u mean one point.
+    /// The edge's place in the model. None for a step around a pole, where all values of u mean one point, and for one between the ends
+    /// of two edges that don't quite meet
     pub edge: Option<usize>,
     /// Parameters of the edge in the loop's direction, and u and v there, which don't jump at the ends of a period
     pub samples: Vec<(f64, [f64; 2])>,
@@ -41,6 +42,8 @@ pub(crate) fn trace(surface: &Surface, edges: &[EdgeShape], loops: &[Vec<(usize,
     let mut trace = Trace::default();
     for ring in loops {
         let mut stretches: Vec<Stretch> = Vec::new();
+        let long = ring.iter().map(|&(edge, _)| edges[edge].length.value).sum::<f64>();
+        let near = 1e-11 * long;
         for &(edge, is_forward) in ring {
             let path = &edges[edge].path;
             let mut parameters = path.parameters();
@@ -70,7 +73,7 @@ pub(crate) fn trace(surface: &Surface, edges: &[EdgeShape], loops: &[Vec<(usize,
             }
             let before = stretches.last().and_then(|stretch| stretch.samples.last()).map(|sample| sample.1);
             if let Some(before) = before {
-                let step = around_pole(surface, before, &mut samples);
+                let step = joint(surface, before, &mut samples, near);
                 stretches.extend(step);
             }
             stretches.push(Stretch { edge: Some(edge), samples });
@@ -79,7 +82,7 @@ pub(crate) fn trace(surface: &Surface, edges: &[EdgeShape], loops: &[Vec<(usize,
         if let (Some(end), Some(start)) = (stretches.last().and_then(|stretch| stretch.samples.last()), stretches.first()) {
             let mut first = vec![start.samples[0]];
             first[0].1 = [0, 1].map(|k| unwrapped(first[0].1[k], end.1[k], ranges[k]));
-            let step = around_pole(surface, end.1, &mut first);
+            let step = joint(surface, end.1, &mut first, near);
             stretches.extend(step);
         }
         trace.loops.push(stretches);
@@ -88,13 +91,17 @@ pub(crate) fn trace(surface: &Surface, edges: &[EdgeShape], loops: &[Vec<(usize,
 }
 
 /// The step that leads around a pole from the end of one edge to the start of the next one, if they meet at one. The face is on its
-/// left, so it goes up in u at the lower end of v, and down at the upper one.
-fn around_pole(surface: &Surface, end: [f64; 2], next: &mut [(f64, [f64; 2])]) -> Option<Stretch> {
+/// left, so it goes up in u at the lower end of v, and down at the upper one. Elsewhere, the step that joins them if they aren't
+/// `near`.
+fn joint(surface: &Surface, end: [f64; 2], next: &mut [(f64, [f64; 2])], near: f64) -> Option<Stretch> {
     let ranges = surface.range();
     let start = next[0].1;
     let width = ranges[0].period.unwrap_or(1.0);
-    if (start[0] - end[0]).abs() < 1e-6 * width || !is_pole(&surface.at(start), width) {
-        return None;
+    let at = surface.at(start);
+    if (start[0] - end[0]).abs() < 1e-6 * width || !is_pole(&at, width) {
+        // An open loop would make the area depend on where the surface has its origin.
+        let gap = length(add(scale(at.du, start[0] - end[0]), scale(at.dv, start[1] - end[1])));
+        return (gap > near).then(|| Stretch { edge: None, samples: vec![(0.0, end), (1.0, start)] });
     }
     if let Some(period) = ranges[0].period {
         let is_low = (start[1] - ranges[1].low).abs() < (start[1] - ranges[1].high).abs();

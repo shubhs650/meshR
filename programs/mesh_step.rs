@@ -1,7 +1,7 @@
 //! crates: arena exact geom_api geom_shape geom_source size_field mesh_core survey pipeline io fault
 //! build: release
-//! Meshes the solids of a STEP file and writes them for solvers: `mesh_step FILE SIZE TURN ORDER OUTPUT`. SIZE is a length in the file's
-//! unit, or a part of the diagonal of the model's box, such as `1/20`. ORDER is 1 or 2. It writes OUTPUT.mesh, OUTPUT.inp and
+//! Meshes the solids of a STEP file and writes them for solvers: `mesh_step FILE SIZE SMALLEST TURN ORDER OUTPUT`. SIZE and SMALLEST are
+//! lengths in the file's unit, or parts of the diagonal of the model's box, such as `1/20`. ORDER is 1 or 2. It writes OUTPUT.mesh, OUTPUT.inp and
 //! OUTPUT.vtk, or nothing for `-`. The line it prints says what came of it.
 use std::process::ExitCode;
 use std::time::Instant;
@@ -15,8 +15,8 @@ use survey::Wishes;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
-    let [_, file, size, turn, order, output] = &args[..] else {
-        eprintln!("usage: mesh_step FILE SIZE TURN ORDER OUTPUT");
+    let [_, file, size, smallest, turn, order, output] = &args[..] else {
+        eprintln!("usage: mesh_step FILE SIZE SMALLEST TURN ORDER OUTPUT");
         return ExitCode::from(2);
     };
     let name = file.rsplit('/').next().unwrap_or(file);
@@ -37,11 +37,12 @@ fn main() -> ExitCode {
         Err(fault) => return refused("import", fault),
     };
     let [low, high] = import.model.bounds();
-    let size: f64 = match size.strip_prefix("1/") {
-        Some(part) => distance(low, high) / part.parse::<f64>().expect("SIZE is a length or a part"),
-        None => size.parse().expect("SIZE is a length or a part"),
-    };
+    let [size, smallest] = [size, smallest].map(|size| match size.strip_prefix("1/") {
+        Some(part) => distance(low, high) / part.parse::<f64>().expect("a size is a length or a part"),
+        None => size.parse().expect("a size is a length or a part"),
+    });
     let mut wishes = Wishes::new(size);
+    wishes.smallest = smallest;
     wishes.turn = turn.parse::<f64>().expect("TURN is a number");
     let order = if order == "2" { Order::Second } else { Order::First };
     let made = match mesh_solids(&import.model, &Request { wishes, order, limit: 5_000_000 }) {

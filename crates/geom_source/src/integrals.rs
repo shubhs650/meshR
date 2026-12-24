@@ -232,7 +232,11 @@ pub(crate) fn enclosed(
         };
         let mut cuts = match &path {
             Some(path) => path.breaks(),
-            None => (0..=8).map(|k| k as f64 / 8.0).collect(),
+            // A step around a pole may be long.
+            None => {
+                let count = if (samples[1].1[0] - samples[0].1[0]).abs() > 1e-3 * (other.high - other.low) { 8 } else { 1 };
+                (0..=count).map(|k| k as f64 / count as f64).collect()
+            }
         };
         if samples[0].0 > samples[samples.len() - 1].0 {
             cuts.reverse();

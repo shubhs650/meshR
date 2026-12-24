@@ -21,7 +21,7 @@ pub const BAD_WISH: Reason = Reason("bad-wish");
 pub struct Wishes {
     /// The largest edge
     pub size: f64,
-    /// Rules never ask for less than this.
+    /// Rules ask for less than this only where the mesh wouldn't be a valid one otherwise.
     pub smallest: f64,
     /// How much the size may grow for each unit of distance
     pub growth: f64,
@@ -96,15 +96,21 @@ struct Rules {
     floors: Vec<f64>,
 }
 
+/// The most that a curve or a surface may turn along an edge, in radians: 60 degrees
+const MOST_TURN: f64 = 1.047_197_551_196_597_6;
+
 impl Rules {
+    fn on_bend(&self, bend: f64) -> f64 {
+        (self.turn / bend).max(self.smallest.min(MOST_TURN / bend))
+    }
+
     fn on_edge(&self, edge: Id<Edge>, at: &CurvePoint) -> f64 {
-        let own = self.edges[edge.index()];
-        own.unwrap_or_else(|| (self.turn / bend_of_curve(at)).max(self.smallest)).min(self.size)
+        self.edges[edge.index()].unwrap_or_else(|| self.on_bend(bend_of_curve(at))).min(self.size)
     }
 
     fn on_face(&self, face: Id<Face>, at: &SurfacePoint) -> f64 {
-        let floor = self.smallest.max(self.floors[face.index()]);
-        self.faces[face.index()].unwrap_or_else(|| (self.turn / bend_of_surface(at)).max(floor)).min(self.size)
+        let own = self.faces[face.index()];
+        own.unwrap_or_else(|| self.on_bend(bend_of_surface(at)).max(self.floors[face.index()])).min(self.size)
     }
 }
 
@@ -176,7 +182,7 @@ pub fn survey(geometry: &dyn Geometry, wishes: &Wishes) -> Result<Survey, Fault>
     let rough_rules = Rules {
         size: rough_size, faces: vec![None; topology.faces.len()], edges: vec![None; topology.edges.len()], ..rules.clone()
     };
-    let field = |sources: Vec<Source>, size: f64| Field::new(sources, wishes.growth, wishes.smallest, size);
+    let field = |sources: Vec<Source>, size: f64| Field::new(sources, wishes.growth, 0.0, size);
     let mut gaps = gaps::find(geometry, wishes, &rough_rules)?;
     gaps.append(&mut beside::find(geometry, &rough_rules));
     let rough_field = field(gaps.iter().map(|gap| Source { size: gap.rough, ..gap.source }).collect(), rough_size);
