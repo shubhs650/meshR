@@ -46,7 +46,7 @@ impl Maker {
     }
 
     /// A tube between two closed curves around its axis, the lower one first. Its normal looks away from the axis.
-    fn tube(&mut self, name: &str, origin: Vector, z: Vector, radius: f64, ends: [Step; 2], holes: Vec<Vec<Step>>) -> usize {
+    pub fn tube(&mut self, name: &str, origin: Vector, z: Vector, radius: f64, ends: [Step; 2], holes: Vec<Vec<Step>>) -> usize {
         let mut loops = vec![vec![ends[0]], reversed(&[ends[1]])];
         loops.extend(holes);
         self.face(name, cylinder(origin, z, radius), loops)

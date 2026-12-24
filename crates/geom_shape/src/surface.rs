@@ -149,11 +149,11 @@ impl Turned {
         let (first, second) = (axes(on.first), axes(on.second));
         let [du, duu, duv] = [ahead(at), ahead(ahead(at)), ahead(first)].map(|way| place.direction(way));
         let (dv, dvv) = (place.direction(first), place.direction(second));
-        let normal = normal_at([du, dv], || {
-            // At a pole, that of a point beside it
+        let normal = normal_at([du, dv], |far| {
+            // At a pole, those of points beside it
             let range = self.profile.range();
             let middle = (range.low + range.high) / 2.0;
-            let beside = self.profile.at(v + if v < middle { 1e-6 } else { -1e-6 } * (range.high - range.low));
+            let beside = self.profile.at(v + if v < middle { far } else { -far } * (range.high - range.low));
             [ahead(turned(place.local(beside.point))), axes(beside.first)].map(|way| place.direction(way))
         });
         SurfacePoint { point: place.point(at), du, dv, duu, duv, dvv, normal }
@@ -262,16 +262,17 @@ impl Raised {
     }
 }
 
-/// `du × dv`, or that of a place nearby where one of them is almost 0
-fn normal_at([du, dv]: [Vector; 2], nearby: impl Fn() -> [Vector; 2]) -> Vector {
+/// `du × dv`. Where one of them is almost 0, it comes from two places at small parts of the range away, `nearby` one of which it asks for: as far
+/// as the normal changes between those, it changes before.
+fn normal_at([du, dv]: [Vector; 2], nearby: impl Fn(f64) -> [Vector; 2]) -> Vector {
     let normal = cross(du, dv);
     // Rounding leaves about this much of a zero.
     let is_good = |a: Vector, b: Vector| length(a) > 1e-9 * length(b);
     if is_good(normal, scale(du, length(du))) && is_good(normal, scale(dv, length(dv))) {
         return unit(normal).unwrap_or([0.0; 3]);
     }
-    let [du, dv] = nearby();
-    unit(cross(du, dv)).unwrap_or([0.0; 3])
+    let [near, far] = [1e-6, 2e-6].map(nearby).map(|[du, dv]| unit(cross(du, dv)).unwrap_or([0.0; 3]));
+    unit(sub(scale(near, 2.0), far)).unwrap_or(near)
 }
 
 /// How many of the samples that are nearer than those around them a search starts from
@@ -348,10 +349,10 @@ impl Free {
         let inside = self.within(uv);
         let [point, du, dv, duu, duv, dvv] = self.spline.at(inside);
         let point = add(point, add(scale(du, uv[0] - inside[0]), scale(dv, uv[1] - inside[1])));
-        let normal = normal_at([du, dv], || {
+        let normal = normal_at([du, dv], |far| {
             let beside = [0, 1].map(|k| {
                 let Range { low, high, .. } = self.range[k];
-                inside[k] + if inside[k] < (low + high) / 2.0 { 1e-6 } else { -1e-6 } * (high - low)
+                inside[k] + if inside[k] < (low + high) / 2.0 { far } else { -far } * (high - low)
             });
             let at = self.spline.at(beside);
             [at[1], at[2]]

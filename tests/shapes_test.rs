@@ -441,7 +441,7 @@ fn twins(random: &mut Random) {
             let at = surface.at([random.within([u.low, u.high]), [v.low, v.high, random.within([v.low, v.high])][k % 3]]);
             let out = scale(sub(at.point, place.origin), 0.5);
             assert!((length(out) - 1.0).abs() < 1e-12);
-            is_near(name, at.normal, out, 1e-5);
+            is_near(name, at.normal, out, 1e-9);
             let from = add(place.point([0.0, 0.0, if k % 2 == 0 { 2.0 } else { -2.0 }]), random.vector(if k % 5 == 0 { 0.0 } else { 0.1 }));
             let on = surface.project(from);
             assert!((on.distance - (distance(from, place.origin) - 2.0).abs()).abs() < 1e-12, "{}: {} away", name, on.distance);

@@ -1,0 +1,312 @@
+//! Solids with thin walls: unions of boxes, hoops around an axis, and a nozzle through a shell
+
+use std::collections::BTreeMap;
+
+use geom_api::BodyKind;
+use geom_api::vector::Vector;
+use geom_model::Model;
+use geom_shape::{Basic, Kind, Place, Surface};
+
+use crate::{Maker, Step, X, Z, cylinder, plane, reversed, scaled};
+
+/// What should come of a thin solid
+pub struct ThinSample {
+    pub name: &'static str,
+    pub model: Model,
+    /// The thickness, the offset without its sign, and the area of each face of the sheet, in any order
+    pub plates: Vec<[f64; 3]>,
+    /// Free edges, and edges where three or more sides of faces meet
+    pub counts: [usize; 2],
+    /// Whether all faces go around the middle and have to look away from it
+    pub is_around: bool,
+}
+
+type Cell = [usize; 3];
+
+impl Maker {
+    /// One solid of boxes that touch or overlap, each by two corners
+    pub fn boxes(&mut self, name: &str, boxes: &[[Vector; 2]]) {
+        let lines = [0, 1, 2].map(|k| {
+            let mut all: Vec<f64> = boxes.iter().flatten().map(|corner| corner[k]).collect();
+            all.sort_by(f64::total_cmp);
+            all.dedup();
+            all
+        });
+        let is_full = |cell: [isize; 3]| {
+            if (0..3).any(|k| cell[k] < 0 || cell[k] as usize + 1 >= lines[k].len()) {
+                return false;
+            }
+            let middle = [0, 1, 2].map(|k| (lines[k][cell[k] as usize] + lines[k][cell[k] as usize + 1]) / 2.0);
+            boxes.iter().any(|[low, high]| (0..3).all(|k| low[k] < middle[k] && middle[k] < high[k]))
+        };
+        let point = |at: Cell| [0, 1, 2].map(|k| lines[k][at[k]]);
+        // The squares of the surface by plane and side, each with its lowest corner
+        let mut squares: BTreeMap<(usize, usize, bool), Vec<Cell>> = BTreeMap::new();
+        for x in 0..lines[0].len() {
+            for y in 0..lines[1].len() {
+                for z in 0..lines[2].len() {
+                    let at = [x, y, z];
+                    for k in 0..3 {
+                        let cell = at.map(|i| i as isize);
+                        let mut before = cell;
+                        before[k] -= 1;
+                        match (is_full(before), is_full(cell)) {
+                            (true, false) => squares.entry((k, at[k], true)).or_default().push(at),
+                            (false, true) => squares.entry((k, at[k], false)).or_default().push(at),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        // Faces are squares that hang together, and their loops are the sides that only one square has.
+        let mut faces: Vec<(usize, bool, Vec<Vec<Cell>>)> = Vec::new();
+        for (&(k, _, is_up), all) in &squares {
+            let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+            let mut left = all.clone();
+            while let Some(first) = left.pop() {
+                let mut group = vec![first];
+                let mut place = 0;
+                while place < group.len() {
+                    let at = group[place];
+                    place += 1;
+                    left.retain(|other| {
+                        let is_beside = other[i] == at[i] && other[j].abs_diff(at[j]) == 1 || other[j] == at[j] && other[i].abs_diff(at[i]) == 1;
+                        if is_beside {
+                            group.push(*other);
+                        }
+                        !is_beside
+                    });
+                }
+                let mut sides: Vec<[Cell; 2]> = Vec::new();
+                for &at in &group {
+                    let corner = |a: usize, b: usize| {
+                        let mut to = at;
+                        to[i] += a;
+                        to[j] += b;
+                        to
+                    };
+                    // Counterclockwise from above
+                    let ring = [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)];
+                    for n in 0..4 {
+                        let side = if is_up { [ring[n], ring[(n + 1) % 4]] } else { [ring[(n + 1) % 4], ring[n]] };
+                        match sides.iter().position(|other| *other == [side[1], side[0]]) {
+                            Some(place) => {
+                                sides.remove(place);
+                            }
+                            None => sides.push(side),
+                        }
+                    }
+                }
+                let mut loops = Vec::new();
+                while let Some([start, mut end]) = sides.pop() {
+                    let mut ring = vec![start];
+                    while end != start {
+                        ring.push(end);
+                        let place = sides.iter().position(|side| side[0] == end).expect("the outline goes on");
+                        end = sides.remove(place)[1];
+                    }
+                    loops.push(ring);
+                }
+                faces.push((k, is_up, loops));
+            }
+        }
+        // A corner is where the outline of some face turns.
+        let mut corners: Vec<Cell> = Vec::new();
+        for ring in faces.iter().flat_map(|face| &face.2) {
+            for n in 0..ring.len() {
+                let (a, b, c) = (ring[(n + ring.len() - 1) % ring.len()], ring[n], ring[(n + 1) % ring.len()]);
+                let is_straight = (0..3).any(|k| a[k] != b[k] && b[k] != c[k]);
+                if !is_straight && !corners.contains(&b) {
+                    corners.push(b);
+                }
+            }
+        }
+        for (k, is_up, loops) in faces {
+            let rings: Vec<Vec<Step>> = loops.iter().map(|ring| {
+                let own: Vec<Vector> = ring.iter().filter(|at| corners.contains(at)).map(|&at| point(at)).collect();
+                (0..own.len()).map(|n| self.line(own[n], own[(n + 1) % own.len()])).collect()
+            }).collect();
+            let mut normal = [0.0; 3];
+            normal[k] = if is_up { 1.0 } else { -1.0 };
+            let number = self.draft.faces.len();
+            self.face(&format!("flat {}", number), plane(point(loops[0][0]), normal), rings);
+        }
+        self.body(name, BodyKind::Solid, &[]);
+    }
+
+    /// A solid that turns around z. The profile is a polygon with the radius and the height of each corner, which goes around the material
+    /// counterclockwise with the radius to the right.
+    pub fn hoop(&mut self, name: &str, profile: &[[f64; 2]]) {
+        let at = |z: f64| [0.0, 0.0, z];
+        let mut inwards = Vec::new();
+        for k in 0..profile.len() {
+            let ([a, y], [b, z]) = (profile[k], profile[(k + 1) % profile.len()]);
+            let rings = [self.circle(at(y), Z, a), self.circle(at(z), Z, b)];
+            let number = self.draft.faces.len();
+            let label = format!("ring {}", k);
+            if y == z {
+                // Outwards it looks down, and inwards up.
+                let (outer, inner) = if b > a { (rings[1], rings[0]) } else { (rings[0], rings[1]) };
+                let normal = if b > a { scaled(Z, -1.0) } else { Z };
+                let loops = if b > a { vec![reversed(&[outer]), vec![inner]] } else { vec![vec![outer], reversed(&[inner])] };
+                self.face(&label, plane(at(y), normal), loops);
+                continue;
+            }
+            // The normal points away from the axis, which is out of the material on the way up.
+            let (low, high) = if z > y { (rings[0], rings[1]) } else { (rings[1], rings[0]) };
+            let surface = if a == b { cylinder(at(y), Z, a) } else {
+                Surface::Basic(Basic { place: Place::at(at(y)), kind: Kind::Cone { radius: a, slope: (b - a) / (z - y) } })
+            };
+            self.face(&label, surface, vec![vec![low], reversed(&[high])]);
+            if z < y {
+                inwards.push(number);
+            }
+        }
+        self.body(name, BodyKind::Solid, &inwards);
+    }
+
+    /// A tube with a smaller one through its wall, which goes on inside: the solid around the middle of `nozzle through` among the sheets
+    fn pierced(&mut self, thick: [f64; 2]) {
+        let [shell, neck] = thick.map(|thick| thick / 2.0);
+        let start = self.draft.faces.len();
+        let at = [0.0, 0.0, 0.1];
+        for sign in [1.0, -1.0] {
+            let radius = 1.0 + sign * shell;
+            let rims = [-1.0, 1.2].map(|z| self.circle([0.0, 0.0, z], Z, radius));
+            let mouth = self.mouth([radius, 0.35 + neck], 0.1);
+            self.tube(if sign > 0.0 { "shell outside" } else { "shell inside" }, [0.0; 3], Z, radius, rims, vec![reversed(&[mouth])]);
+        }
+        for (z, normal) in [(-1.0, scaled(Z, -1.0)), (1.2, Z)] {
+            let [outer, inner] = [1.0 + shell, 1.0 - shell].map(|radius| self.circle([0.0, 0.0, z], Z, radius));
+            let loops = if z > 0.0 { vec![vec![outer], reversed(&[inner])] } else { vec![reversed(&[outer]), vec![inner]] };
+            self.face("rim", plane([0.0, 0.0, z], normal), loops);
+        }
+        let [end, shoulder] = [0.7, 1.7].map(|x| [0.35 + neck, 0.35 - neck].map(|radius| self.circle([x, 0.0, 0.1], X, radius)));
+        let mouths = [1.0 + shell, 1.0 - shell].map(|radius| self.mouth([radius, 0.35 + neck], 0.1));
+        self.tube("neck outside", at, X, 0.35 + neck, [mouths[0], shoulder[0]], Vec::new());
+        self.tube("neck within", at, X, 0.35 + neck, [end[0], mouths[1]], Vec::new());
+        self.tube("bore", at, X, 0.35 - neck, [end[1], shoulder[1]], Vec::new());
+        self.face("shoulder", plane([1.7, 0.0, 0.1], X), vec![vec![shoulder[0]], reversed(&[shoulder[1]])]);
+        self.face("end", plane([0.7, 0.0, 0.1], scaled(X, -1.0)), vec![reversed(&[end[0]]), vec![end[1]]]);
+        self.body("pierced", BodyKind::Solid, &[start + 1, start + 6]);
+    }
+
+    fn thin(self, name: &'static str, plates: Vec<[f64; 3]>, counts: [usize; 2]) -> ThinSample {
+        let finished = self.draft.finish().unwrap_or_else(|fault| panic!("{} can't be finished: {}", name, fault));
+        assert!(finished.open.is_empty(), "{} is open: {}", name, finished.open[0]);
+        ThinSample { name, model: finished.model, plates, counts, is_around: ["closed box", "tube", "cone"].contains(&name) }
+    }
+}
+
+fn of_boxes(name: &'static str, boxes: &[[Vector; 2]], plates: &[[f64; 3]], counts: [usize; 2]) -> ThinSample {
+    let mut maker = Maker::default();
+    maker.boxes(name, boxes);
+    maker.thin(name, plates.to_vec(), counts)
+}
+
+fn of_hoop(name: &'static str, profile: &[[f64; 2]], plates: &[[f64; 3]], counts: [usize; 2]) -> ThinSample {
+    let mut maker = Maker::default();
+    maker.hoop(name, profile);
+    maker.thin(name, plates.to_vec(), counts)
+}
+
+/// Solids whose sheets are known
+pub fn thin_solids() -> Vec<ThinSample> {
+    use std::f64::consts::TAU;
+    let plate = [[0.0, 0.0, -0.01], [2.0, 1.0, 0.01]];
+    let band = |radius: f64, long: f64| TAU * radius * long;
+    let disc = |outer: f64, inner: f64| TAU / 2.0 * (outer * outer - inner * inner);
+    let mut all = vec![
+        of_boxes("plate", &[plate], &[[0.02, 0.0, 2.0]], [4, 0]),
+        // Its foot is a slit in the plate.
+        of_boxes("rib within", &[plate, [[0.5, 0.49, 0.0], [1.5, 0.505, 0.3]]], &[[0.02, 0.0, 2.0], [0.015, 0.0, 0.3]], [7, 1]),
+        // Nothing but the middle of the plate knows that the ribs cross.
+        of_boxes(
+            "ribs on both sides", &[plate, [[0.0, 0.49, 0.0], [2.0, 0.51, 0.3]], [[0.8, 0.0, -0.4], [0.815, 1.0, 0.0]]],
+            &[[0.02, 0.0, 0.8075 * 0.5], [0.02, 0.0, 0.8075 * 0.5], [0.02, 0.0, 1.1925 * 0.5], [0.02, 0.0, 1.1925 * 0.5], [0.02, 0.0, 0.6], [0.015, 0.0, 0.4]], [14, 4],
+        ),
+        of_boxes(
+            "closed box", &[
+                [[0.0, 0.0, 0.0], [1.0, 0.8, 0.02]], [[0.0, 0.0, 0.58], [1.0, 0.8, 0.6]], [[0.0, 0.0, 0.0], [1.0, 0.02, 0.6]], [[0.0, 0.78, 0.0], [1.0, 0.8, 0.6]],
+                [[0.0, 0.0, 0.0], [0.03, 0.8, 0.6]], [[0.96, 0.0, 0.0], [1.0, 0.8, 0.6]],
+            ], &[
+                [0.02, 0.0, 0.965 * 0.78], [0.02, 0.0, 0.965 * 0.78], [0.02, 0.0, 0.965 * 0.58], [0.02, 0.0, 0.965 * 0.58],
+                [0.03, 0.0, 0.78 * 0.58], [0.04, 0.0, 0.78 * 0.58],
+            ], [0, 0],
+        ),
+        // The larger part has its middle, and the other one goes on from there.
+        of_boxes("flush step", &[plate, [[2.0, 0.0, -0.01], [2.5, 1.0, 0.02]]], &[[0.02, 0.0, 2.0], [0.03, 0.5 / 3.0, 0.5]], [6, 0]),
+        of_boxes("step on both sides", &[plate, [[2.0, 0.0, -0.02], [2.5, 1.0, 0.02]]], &[[0.02, 0.0, 2.0], [0.04, 0.0, 0.5]], [6, 0]),
+        // The middle of the larger one would be outside of the smaller one.
+        of_boxes("large step", &[plate, [[2.0, 0.0, -0.01], [5.0, 1.0, 0.09]]], &[[0.02, 0.5, 2.0], [0.1, 0.3, 3.0]], [6, 0]),
+        // Neither has its middle, but they share the surface in the part that both have.
+        of_boxes("plates that overlap a little", &[plate, [[2.0, 0.0, 0.006], [5.0, 1.0, 0.026]]], &[[0.02, 0.5, 2.0], [0.02, 0.3, 3.0]], [6, 0]),
+        of_boxes("doubler", &[plate, [[0.5, 0.2, 0.0], [1.0, 0.8, 0.03]]], &[[0.02, 0.0, 1.7], [0.04, 0.25, 0.3]], [4, 0]),
+        of_boxes(
+            "beam of plates", &[[[-0.1, 0.0, 0.0], [0.1, 2.0, 0.01]], [[-0.1, 0.0, 0.29], [0.1, 2.0, 0.3]], [[-0.004, 0.0, 0.0], [0.004, 2.0, 0.3]]],
+            &[[0.01, 0.0, 0.2], [0.01, 0.0, 0.2], [0.01, 0.0, 0.2], [0.01, 0.0, 0.2], [0.008, 0.0, 0.58]], [14, 2],
+        ),
+        // A foot that ends where the plate does, on one side
+        of_boxes("rib at an edge", &[plate, [[0.0, 0.49, 0.0], [1.5, 0.51, 0.3]]], &[[0.02, 0.0, 2.0], [0.02, 0.0, 0.45]], [8, 1]),
+        of_hoop("tube", &[[0.5, 0.0], [0.51, 0.0], [0.51, 1.0], [0.5, 1.0]], &[[0.01, 0.0, band(0.505, 1.0)]], [2, 0]),
+        // A ring inside at one height and a collar outside at another one
+        of_hoop(
+            "rings on both sides", &[
+                [0.5, 0.0], [0.51, 0.0], [0.51, 0.6], [0.6, 0.6], [0.6, 0.62], [0.51, 0.62], [0.51, 1.0], [0.5, 1.0], [0.5, 0.315], [0.45, 0.315], [0.45, 0.305], [0.5, 0.305],
+            ], &[
+                [0.01, 0.0, band(0.505, 0.31)], [0.01, 0.0, band(0.505, 0.3)], [0.01, 0.0, band(0.505, 0.39)], [0.02, 0.0, disc(0.6, 0.505)], [0.01, 0.0, disc(0.505, 0.45)],
+            ], [4, 2],
+        ),
+        // A cone between two tubes, whose walls meet at their middles
+        of_hoop(
+            "cone", &[[1.0, 0.0], [1.02, 0.0], [1.02, 1.0], [0.52, 2.0], [0.52, 2.5], [0.5, 2.5], [0.5, 2.0 - CONE], [1.0, 1.0 - CONE]],
+            &[
+                [0.02, 0.0, band(1.01, 1.0 - CONE / 2.0)], [0.02, 0.0, TAU * 0.76 * 1.25f64.sqrt()], [0.02, 0.0, band(0.51, 0.5 + CONE / 2.0)],
+            ], [2, 0],
+        ),
+    ];
+    let mut maker = Maker::default();
+    maker.pierced([0.02, 0.015]);
+    // The areas are those of the sheet with the same middle.
+    let middle = crate::sheets().into_iter().find(|sample| sample.name == "nozzle through").expect("a sheet").model;
+    use geom_api::Geometry;
+    let area = |face: u32| middle.area(arena::Id::new(face as usize)).value;
+    all.push(maker.thin("nozzle through", vec![[0.02, 0.0, area(0)], [0.015, 0.0, area(1)], [0.015, 0.0, area(2)]], [4, 1]));
+    all
+}
+
+/// How much lower the inside of a cone is than its outside, if both sides of the wall are 0.02 apart and it narrows by 1 in 2
+const CONE: f64 = 0.02 * (1.118_033_988_749_895 - 1.0) / 0.5;
+
+/// Solids that are no sheet, with the name of the reason
+pub fn thick_solids() -> Vec<(&'static str, Model, &'static str)> {
+    let plate = [[0.0, 0.0, -0.01], [2.0, 1.0, 0.01]];
+    let of_boxes = |name: &'static str, boxes: &[[Vector; 2]], reason: &'static str| {
+        let mut maker = Maker::default();
+        maker.boxes(name, boxes);
+        (name, maker.thin(name, Vec::new(), [0; 2]).model, reason)
+    };
+    let of_hoop = |name: &'static str, profile: &[[f64; 2]], reason: &'static str| {
+        let mut maker = Maker::default();
+        maker.hoop(name, profile);
+        (name, maker.thin(name, Vec::new(), [0; 2]).model, reason)
+    };
+    vec![
+        of_boxes("cube", &[[[0.0; 3], [1.0; 3]]], "not-thin"),
+        of_boxes("bar", &[[[0.0; 3], [0.1, 0.1, 2.0]]], "not-thin"),
+        of_boxes("lug on a plate", &[plate, [[0.9, 0.4, 0.0], [1.1, 0.6, 0.2]]], "not-thin"),
+of_boxes(
+            "three plates without a common part", &[[[0.0, 0.0, 0.0], [2.0, 1.0, 0.02]], [[2.0, 0.0, 0.015], [4.0, 1.0, 0.035]], [[4.0, 0.0, 0.03], [6.0, 1.0, 0.05]]],
+            "no-common-surface",
+        ),
+        // The ribs are so low that much of them is counted within the plate, too.
+        of_boxes(
+            "low ribs", &[
+                [[0.0, 0.0, 0.0], [1.0, 1.0, 0.1]], [[0.1, 0.0, 0.1], [0.2, 1.0, 0.22]], [[0.4, 0.0, 0.1], [0.5, 1.0, 0.22]], [[0.7, 0.0, 0.1], [0.8, 1.0, 0.22]],
+            ], "other-volume",
+        ),
+        of_hoop("tapered tube", &[[0.5, 0.0], [0.53, 0.0], [0.51, 1.0], [0.5, 1.0]], "tapered"),
+        of_hoop("tube with a bevel", &[[0.5, 0.0], [0.505, 0.0], [0.51, 0.003], [0.51, 1.0], [0.5, 1.0]], "not-supported"),
+    ]
+}

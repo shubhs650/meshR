@@ -1,8 +1,10 @@
 //! Models for tests of whatever changes them, built face by face, with or without gaps between the faces. Only tests use it.
 
 mod sheets;
+mod thin;
 
 pub use sheets::{SheetSample, sheets};
+pub use thin::{ThinSample, thick_solids, thin_solids};
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 

@@ -4,9 +4,9 @@ use std::f64::consts::TAU;
 
 use geom_api::vector::{Vector, add, cross, dot, length, scale, sub};
 use geom_api::{Extent, Range};
-use geom_shape::{Basic, Kind, Path, Surface};
+use geom_shape::{Basic, Kind, Path, Surface, speed};
 
-use crate::trace::{Stretch, Trace, speed, unwrapped};
+use crate::trace::{Stretch, Trace, unwrapped};
 
 /// Places and weights of the rule with eight points, for a stretch from -1 to 1. Both are for one half.
 const GAUSS: [(f64, f64); 4] = [
