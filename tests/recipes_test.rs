@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use checked::mesh_checked;
+use checked::{Trouble, mesh_checked};
 use geom_api::Geometry;
 use geom_model::Model;
 use model_samples::{Flange, Maker, Neck, flange, head_solid, head_with_neck, head_with_skirt, shell_with_neck};
@@ -96,7 +96,8 @@ fn head_neck(dice: &mut Dice) -> (String, Model) {
     // How far the crown reaches from the axis
     let wide = (inner - knuckle) * crown / (crown - knuckle);
     let bore = dice.times(0.03, 0.6 * wide);
-    let thin = wall * dice.from(0.5, 2.0);
+    // The pipe has to stand on the crown.
+    let thin = (wall * dice.from(0.5, 2.0)).min(0.9 * wide - bore);
     let outer = bore + thin;
     let aside = if dice.is_one_in(2) { 0.0 } else { dice.from(0.0, 0.9 * wide - outer).max(0.0) };
     let pad = pad(dice, wall, 0.9 * wide - outer - aside);
@@ -151,13 +152,87 @@ const KINDS: [Kind; 7] = [
     ("flat flange", flat_flange), ("skirt", skirt),
 ];
 
+fn other_tube(dice: &mut Dice) -> (String, Model) {
+    let (wall, length) = (dice.times(0.5, 5.0), if dice.is_one_in(2) { dice.times(0.005, 0.1) } else { dice.times(10.0, 100.0) });
+    let mut maker = Maker::default();
+    maker.hoop("shell", &[[1.0, 0.0], [1.0 + wall, 0.0], [1.0 + wall, length], [1.0, length]]);
+    (format!("wall {}, length {}", wall, length), maker.finished("shell"))
+}
+
+/// With a sharper knuckle, a flatter or a thicker wall
+fn other_head(dice: &mut Dice) -> (String, Model) {
+    let part @ [inner, wall, crown, knuckle, flange] = [1.0, dice.times(0.1, 0.5), dice.from(1.0, 5.0), dice.times(0.01, 0.12), dice.times(0.001, 0.02)];
+    (format!("{:?}", part), head_solid(inner, wall, crown, knuckle, flange))
+}
+
+/// Wider than the range, up to nearly tangential, or leaning more
+fn other_shell_neck(dice: &mut Dice) -> (String, Model) {
+    let wall = dice.times(0.005, 0.1);
+    let (bore, thin) = (dice.times(0.1, 0.9), wall * dice.from(0.2, 1.0));
+    let outer = bore + thin;
+    let is_leaning = bore < 0.5 && dice.is_one_in(2);
+    let tilt = if is_leaning { dice.from(45.0, 70.0) } else { 0.0 };
+    let aside = if is_leaning { 0.0 } else { dice.from((0.75 - outer).max(0.0), 0.98 - outer).max(0.0) };
+    let (slope, long) = (outer * tilt.to_radians().tan(), outer / tilt.to_radians().cos());
+    let out = levels(1.0 + wall, aside, outer)[0] + slope + dice.from(0.1, 1.0);
+    let neck = Neck { bore, wall: thin, out, aside, tilt, within: None, pad: None };
+    (format!("wall {}, {:?}", wall, neck), shell_with_neck([1.0, wall, 2.0 + 4.0 * long], &neck))
+}
+
+/// With bolt holes that nearly touch something, and other thicknesses
+fn other_flange(dice: &mut Dice) -> (String, Model) {
+    let bore = dice.from(0.05, 0.9);
+    let room = 1.0 - bore;
+    let count = 4 * dice.from(1.0, 12.0).round() as usize;
+    let hole = (dice.from(0.2, 0.48) * room).min(0.95 * std::f64::consts::PI / count as f64 * (bore + 0.5 * room));
+    let part = Flange { bore, radius: 1.0, thick: dice.times(0.005, 3.0), face: None, hub: None, bolts: (count, bore + 0.5 * room, hole) };
+    (format!("{:?}", part), flange(&part))
+}
+
+/// So thick that it reaches the crown
+fn other_skirt(dice: &mut Dice) -> (String, Model) {
+    let part = head(dice, [0.005, 0.05]);
+    let [inner, wall, crown, knuckle, _] = part;
+    let least = (inner - knuckle) * (crown + wall) / (crown - knuckle);
+    let thin = (inner + wall - least) * dice.from(1.02, 1.5);
+    let length = crown + wall - ((crown - knuckle).powi(2) - (inner - knuckle).powi(2)).sqrt() + dice.from(0.05, 1.5);
+    (format!("head {:?}, skirt {} by {}", part, thin, length), head_with_skirt(part, [thin, length], None))
+}
+
+/// Parts outside of the ranges. They may be meshed or refused, but what comes out has to be one or the other.
+const OTHERS: [Kind; 5] = [
+    ("other shell", other_tube), ("other head", other_head), ("other neck on a shell", other_shell_neck), ("other flat flange", other_flange),
+    ("other skirt", other_skirt),
+];
+
 /// What came out of all parts of one kind
 struct Tally {
     elements: usize,
     /// The least and the greatest share of the estimated number of elements
     shares: [f64; 2],
     quality: f64,
+    /// Whether the parts are within the ranges
+    is_within: bool,
+    refused: usize,
+    /// Meshes that only the checker refused
+    stopped: usize,
     failed: usize,
+}
+
+impl Tally {
+    /// A refusal is wrong within the ranges, and outside if it doesn't say where.
+    fn refuse(&mut self, what: &str, trouble: &Trouble, is_told: bool) {
+        let is_stopped = matches!(trouble, Trouble::Refused(_));
+        let is_right = !self.is_within && (is_stopped || matches!(trouble, Trouble::Fault(fault) if fault.place.is_some()));
+        if !is_right || is_told {
+            println!("{}\n  {}", what, trouble);
+        }
+        match (is_right, is_stopped) {
+            (false, _) => self.failed += 1,
+            (true, true) => self.stopped += 1,
+            (true, false) => self.refused += 1,
+        }
+    }
 }
 
 /// Cuts a part and meshes it in both orders.
@@ -166,11 +241,7 @@ fn try_part(what: &str, model: Model, size: f64, is_told: bool, tally: &mut Tall
     let clock = Instant::now();
     let cuts = match decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, size)) {
         Ok(cuts) => cuts,
-        Err(fault) => {
-            println!("{}\n  {}", what, fault);
-            tally.failed += 1;
-            return;
-        }
+        Err(fault) => return tally.refuse(what, &Trouble::Fault(fault), is_told),
     };
     let search = clock.elapsed().as_secs_f64();
     let pieces = work.model().topology().bodies.len();
@@ -187,7 +258,7 @@ fn try_part(what: &str, model: Model, size: f64, is_told: bool, tally: &mut Tall
             Ok(checked) => {
                 let own = checked.made.mesh.element_count();
                 let worst = checked.accepted.solid.expect("it is solid").quality.scaled_jacobian.value;
-                if is_told || worst < POOR || search > SLOW {
+                if is_told || tally.is_within && (worst < POOR || search > SLOW) {
                     println!(
                         "{}\n  {} pieces after {:.1} s, {:?}: {} elements after {:.1} s, the worst one has {:.4}", what, pieces, search, order, own,
                         clock.elapsed().as_secs_f64(), worst
@@ -198,10 +269,7 @@ fn try_part(what: &str, model: Model, size: f64, is_told: bool, tally: &mut Tall
                 tally.shares = [tally.shares[0].min(share), tally.shares[1].max(share)];
                 tally.quality = tally.quality.min(worst);
             }
-            Err(trouble) => {
-                println!("{}\n  {} pieces, {:?}: {}", what, pieces, order, trouble);
-                tally.failed += 1;
-            }
+            Err(trouble) => tally.refuse(&format!("{}: {} pieces, {:?}", what, pieces, order), &trouble, is_told),
         }
     }
 }
@@ -215,11 +283,12 @@ fn main() {
     let number = |k: usize| arguments.get(k).map(|text| text.parse::<u64>().expect("a number"));
     let (count, seed, only) = (number(1).unwrap_or(6), number(2).unwrap_or(1), number(3));
     let mut failed = 0;
-    for (name, make) in KINDS.iter().filter(|kind| arguments.first().is_none_or(|wanted| kind.0 == wanted)) {
+    let all = KINDS.iter().map(|kind| (kind, true)).chain(OTHERS.iter().map(|kind| (kind, false)));
+    for ((name, make), is_within) in all.filter(|own| arguments.first().is_none_or(|wanted| own.0.0 == wanted)) {
         let start = Instant::now();
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         (0..10).for_each(|_| drop(dice.part()));
-        let mut tally = Tally { elements: 0, shares: [f64::INFINITY, 0.0], quality: f64::INFINITY, failed: 0 };
+        let mut tally = Tally { elements: 0, shares: [f64::INFINITY, 0.0], quality: f64::INFINITY, is_within, refused: 0, stopped: 0, failed: 0 };
         for case in 0..count {
             let size = dice.from(0.1, 0.35);
             let (what, model) = make(&mut dice);
@@ -228,8 +297,8 @@ fn main() {
             }
         }
         println!(
-            "{}: {} parts, {} elements, {:.2} to {:.2} of the estimates, scaled Jacobians from {:.3}, {:.1} s", name, count, tally.elements, tally.shares[0],
-            tally.shares[1], tally.quality, start.elapsed().as_secs_f64()
+            "{}: {} parts, {} refused, {} meshes stopped by the checker, {} elements, {:.2} to {:.2} of the estimates, scaled Jacobians from {:.3}, {:.1} s",
+            name, count, tally.refused, tally.stopped, tally.elements, tally.shares[0], tally.shares[1], tally.quality, start.elapsed().as_secs_f64()
         );
         failed += tally.failed;
     }

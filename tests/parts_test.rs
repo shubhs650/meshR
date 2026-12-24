@@ -51,12 +51,16 @@ const REFUSED: [(&str, u32, &str, &str); 5] = [
     ("turned/torus_fat", 10, "segments-too-long", ""),
 ];
 
-fn meshed(file: &str, size: u32, elements: &str) -> Result<(usize, meshcheck::Accepted), Trouble> {
+/// How many times as many elements there may be as the plan says, and the other way round
+const ABOUT: f64 = 1.6;
+
+/// The number of pieces, the number of elements that the plan says, and what the checker found
+fn meshed(file: &str, size: u32, elements: &str) -> Result<(usize, f64, meshcheck::Accepted), Trouble> {
     let text = std::fs::read(&format!("tests/corpus/parts/{}.step", file)).expect("the tests run in the repository");
     let job = read(&format!("meshr-job 1\ngeometry part.step\nsize 1/{}\ncut corners\nelements {}\n", size, elements)).expect("a good job");
     let ready = prepare(&job, &text).map_err(Trouble::Fault)?;
     let checked = mesh(&job, &ready)?;
-    Ok((ready.model().topology().bodies.ids().count(), checked.accepted))
+    Ok((ready.model().topology().bodies.ids().count(), checked.made.estimate, checked.accepted))
 }
 
 fn main() {
@@ -64,7 +68,7 @@ fn main() {
     let mut all = 0;
     for part in &PARTS {
         for (order, elements) in ["hex8", "hex20"].iter().enumerate() {
-            let (pieces, accepted) = match meshed(part.file, part.size, elements) {
+            let (pieces, estimate, accepted) = match meshed(part.file, part.size, elements) {
                 Ok(made) => made,
                 Err(trouble) => {
                     println!("{} {}: {}", part.file, elements, trouble);
@@ -74,9 +78,14 @@ fn main() {
             };
             let worst = accepted.solid.expect("it has solids").quality.scaled_jacobian;
             let [few, many] = part.elements;
-            let is_right = pieces == part.pieces && few <= accepted.elements && accepted.elements <= many && worst.value >= part.worst[order];
+            let share = accepted.elements as f64 / estimate;
+            let is_right = pieces == part.pieces && few <= accepted.elements && accepted.elements <= many && worst.value >= part.worst[order]
+                && 1.0 / ABOUT < share && share < ABOUT;
             if !is_right {
-                println!("{} {}: {} pieces, {} elements, worst {:.4} in {}", part.file, elements, pieces, accepted.elements, worst.value, worst.element);
+                println!(
+                    "{} {}: {} pieces, {} elements, {:.2} of the estimate, worst {:.4} in {}", part.file, elements, pieces, accepted.elements, share,
+                    worst.value, worst.element
+                );
                 wrong += 1;
             }
             all += accepted.elements;
@@ -89,7 +98,7 @@ fn main() {
                 println!("{}: {}", file, trouble);
                 wrong += 1;
             }
-            Ok((pieces, accepted)) => {
+            Ok((pieces, _, accepted)) => {
                 println!("{}: {} pieces and {} elements, where it was refused", file, pieces, accepted.elements);
                 wrong += 1;
             }

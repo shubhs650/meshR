@@ -151,7 +151,14 @@ pub fn sweep(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<Sweep
         match Attempt::new(&view, source, target).run() {
             Ok(mut sweep) => {
                 let slant = slant(&view, source).max(slant(&view, target));
-                sweep.strain = strain(&view, &sweep, slant, size);
+                match strain(&view, &sweep, slant, size) {
+                    Ok(strain) => sweep.strain = strain,
+                    Err((edge, by)) => {
+                        let detail = format!("the way from here to the edge across leaves the body: it is {:.0} degrees off the way straight in", by);
+                        furthest = Some(Stuck { done: usize::MAX, fault: Fault::new(NOT_SWEPT, Subject::Edge(edge.number()), detail) });
+                        continue;
+                    }
+                }
                 let steps = || sweep.rims.iter().map(|rim| rim.steps.len());
                 let worth = Worth {
                     strain: sweep.strain,

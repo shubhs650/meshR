@@ -194,6 +194,11 @@ pub fn estimate(
     let long = |side: &Side| side.iter().map(|step| counts.segments(step.0)).sum::<usize>() as f64;
     let on_face = |face: Id<Face>| {
         let free = PER_TRIANGLE * triangles[face.index()];
+        // Quadrilaterals alone come from a net with half of the segments, whose triangles pair up to be cut in four. Without a node inside it has two
+        // triangles less than segments, and four more for each hole.
+        let loops = &geometry.topology().faces[face].loops;
+        let around: usize = loops.iter().flat_map(|ring| &ring.edges).map(|step| counts.segments(step.edge)).sum();
+        let filled = if has_wedges { free } else { free.max((around + 4 * loops.len()) as f64 - 8.0) };
         match mesh_surface::outline(geometry, face) {
             Some(Outline::Corners([a, b, c, d])) => long(&a).max(long(&c)) * long(&b).max(long(&d)),
             Some(Outline::Rings([one, other])) => {
@@ -204,9 +209,9 @@ pub fn estimate(
                 long(&one).max(long(&other)) * (wide / (area / free).sqrt()).max(1.0)
             }
             None if let Some(side) = mesh_surface::disc(geometry, face) => {
-                on_disc(long(&side), free).unwrap_or(free)
+                on_disc(long(&side), free).unwrap_or(filled)
             }
-            _ => free,
+            _ => filled,
         }
     };
     Ok(sweeps.iter().zip(&counts.layers).map(|(sweep, &layers)| {

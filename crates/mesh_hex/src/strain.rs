@@ -20,8 +20,9 @@ const UNEVEN: f64 = 5.0;
 const PINCH: f64 = 2.2;
 
 /// How badly the elements of a sweep will be shaped, with elements of about some size: up to 1 is good enough. `slant` is by how many degrees the
-/// ends are off a right angle with the sides.
-pub fn strain(view: &View, sweep: &Sweep, slant: f64, size: f64) -> f64 {
+/// ends are off a right angle with the sides. An error is an edge where the elements would have to be on the wrong side of a face, and by how many
+/// degrees their sides are off the way into it.
+pub fn strain(view: &View, sweep: &Sweep, slant: f64, size: f64) -> Result<f64, (Id<Edge>, f64)> {
     let geometry = view.geometry;
     let rims: Vec<(Vec<f64>, Vec<Id<Edge>>)> = sweep.rims.iter().map(|rim| steps(geometry, rim)).collect();
     // The way through the middle of the body, and those along its rims
@@ -38,9 +39,14 @@ pub fn strain(view: &View, sweep: &Sweep, slant: f64, size: f64) -> f64 {
     let mut slant = slant.max(tilt);
     // A way that is short for how wide the body is goes straight.
     if ways[ways.len() - 1] < area.sqrt() {
-        slant = slant.max(skew(view, sweep));
+        let (own, edge) = skew(view, sweep);
+        if let Some(edge) = edge.filter(|_| own >= 90.0) {
+            return Err((edge, own));
+        }
+        slant = slant.max(own);
     }
-    (lean(geometry, &rims, size) / LEAN).max(slant / SLANT).max((most / least - 1.0) / (UNEVEN - 1.0)).max((pinch(&climbs).max(narrow) - 1.0) / (PINCH - 1.0))
+    let pinch = pinch(&climbs).max(narrow);
+    Ok((lean(geometry, &rims, size) / LEAN).max(slant / SLANT).max((most / least - 1.0) / (UNEVEN - 1.0)).max((pinch - 1.0) / (PINCH - 1.0)))
 }
 
 /// How many times as far apart two rims are at one end of the sweep as at the other, at most, where they are the closest to each other
@@ -98,10 +104,11 @@ fn off(view: &View, face: Id<Face>, at: Vector, way: Vector) -> f64 {
     (-dot(view.normal(face, at), way) / length(way)).clamp(-1.0, 1.0).acos().to_degrees()
 }
 
-/// By how many degrees the straight ways between edges inside the source and those inside the target are off right angles with these ends, at most
-fn skew(view: &View, sweep: &Sweep) -> f64 {
+/// By how many degrees the straight ways between edges inside the source and those inside the target are off right angles with these ends, at most, and
+/// at which edge
+fn skew(view: &View, sweep: &Sweep) -> (f64, Option<Id<Edge>>) {
     let ends = [0, 1].map(|end| sweep.caps.iter().map(|cap| cap[end]).collect::<BTreeSet<Id<Face>>>());
-    let mut most = 0.0f64;
+    let mut most = (0.0f64, None);
     for pair in &sweep.pairs {
         let [Some(from), Some(to)] = pair.edges.map(|edge| view.beside(edge).map(|beside| beside.faces.map(|side| side.0))) else { continue };
         if !from.iter().all(|face| ends[0].contains(face)) {
@@ -111,7 +118,8 @@ fn skew(view: &View, sweep: &Sweep) -> f64 {
             let part = (place as f64 + OFF) / PLACES as f64;
             let (one, other) = (view.strand(pair.edges[0]).point(part), view.strand(pair.edges[1]).point(pair.turn.of(part)));
             let (up, down) = (sub(other, one), sub(one, other));
-            most = from.iter().map(|&face| off(view, face, one, up)).chain(to.iter().map(|&face| off(view, face, other, down))).fold(most, f64::max);
+            let own = from.iter().map(|&face| (off(view, face, one, up), Some(pair.edges[0]))).chain(to.iter().map(|&face| (off(view, face, other, down), Some(pair.edges[1]))));
+            most = own.fold(most, |most, own| if own.0 > most.0 { own } else { most });
         }
     }
     most
