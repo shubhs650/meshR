@@ -20,7 +20,7 @@ pub struct Furthest {
 }
 
 /// Looks at all corners of facets, and the nodes in the middle of their sides if there are any. Refuses if one is further than
-/// `tolerance` from the surface of its face.
+/// `tolerance`, and what the geometry itself is off by there, from the surface of its face.
 pub fn check(geometry: &dyn Geometry, mesh: &Mesh, tolerance: f64) -> Result<Option<Furthest>, Fault> {
     let mut middles: HashMap<[u32; 2], u32> = HashMap::new();
     for block in mesh.blocks().iter().filter(|block| block.shape().is_second_order()) {
@@ -62,9 +62,10 @@ pub fn check(geometry: &dyn Geometry, mesh: &Mesh, tolerance: f64) -> Result<Opt
     for (face, node) in pairs {
         let at = mesh.position(node);
         let distance = geometry.project_to_face(faces[face as usize], at).distance;
+        let allowed = tolerance + geometry.looseness(faces[face as usize]);
         // A distance that isn't a number is no good either.
-        if !(distance <= tolerance) {
-            let detail = format!("node {} is {:e} away from the face, and {:e} is allowed", node, distance, tolerance);
+        if !(distance <= allowed) {
+            let detail = format!("node {} is {:e} away from the face, and {:e} is allowed", node, distance, allowed);
             return Err(Fault::new(OFF_SURFACE, Subject::Face(face), detail).at(at));
         }
         if worst.is_none_or(|worst| distance > worst.distance) {

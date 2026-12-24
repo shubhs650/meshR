@@ -1,0 +1,432 @@
+//! Curves and surfaces from their entities
+
+use std::f64::consts::TAU;
+
+use fault::Fault;
+use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
+use geom_shape::{Basic, Curve, Kind, Piece, Place, SplineCurve, SplineSurface};
+use step_file::{Entity, File, Value};
+
+use crate::entities::{Part, content, expect, get, not_supported, part, reference};
+
+/// Reads the shapes of one body. All lengths are scaled and all placements are applied.
+pub(crate) struct Shapes<'a> {
+    pub file: &'a File,
+    /// Of the file's unit of length
+    pub size: f64,
+    pub radians: f64,
+    pub place: Place,
+}
+
+/// A curve, the part of it that is meant, if the file says so, and whether it is to be run through backwards
+pub(crate) struct Traced {
+    pub curve: Curve,
+    pub ends: Option<[f64; 2]>,
+    pub is_reversed: bool,
+}
+
+/// A surface that isn't fitted to its face yet
+pub(crate) enum Raw {
+    Basic(Basic),
+    Spline(SplineSurface),
+    Turned { place: Place, curve: Curve, range: [f64; 2] },
+    Swept { curve: Curve, direction: Vector, range: [f64; 2] },
+}
+
+impl Shapes<'_> {
+    pub fn point(&self, id: u64) -> Result<Vector, Fault> {
+        Ok(self.place.point(self.local_point(id)?))
+    }
+
+    fn local_point(&self, id: u64) -> Result<Vector, Fault> {
+        let point = expect(self.file, id, "CARTESIAN_POINT")?;
+        let at = point.reals(1)?;
+        match at[..] {
+            [x, y, z] => Ok([x, y, z].map(|value| value * self.size)),
+            _ => Err(content(point.entity, String::from("a point in space has three coordinates"))),
+        }
+    }
+
+    pub fn vertex(&self, id: u64) -> Result<Vector, Fault> {
+        self.point(expect(self.file, id, "VERTEX_POINT")?.reference(1)?)
+    }
+
+    /// Of length 1
+    fn direction(&self, id: u64) -> Result<Vector, Fault> {
+        let direction = expect(self.file, id, "DIRECTION")?;
+        match direction.reals(1)?[..] {
+            [x, y, z] => unit([x, y, z]).map(|way| self.place.direction(way)),
+            _ => None,
+        }
+        .ok_or_else(|| content(direction.entity, String::from("it is no direction in space")))
+    }
+
+    fn vector(&self, id: u64) -> Result<Vector, Fault> {
+        let vector = expect(self.file, id, "VECTOR")?;
+        let size = vector.real(2)? * self.size;
+        if !(size > 0.0) {
+            return Err(content(vector.entity, String::from("its length isn't positive")));
+        }
+        Ok(scale(self.direction(vector.reference(1)?)?, size))
+    }
+
+    /// Of an `AXIS2_PLACEMENT_3D` or an `AXIS1_PLACEMENT`
+    pub fn placement(&self, id: u64) -> Result<Place, Fault> {
+        let entity = get(self.file, id)?;
+        let Some(placement) = part(entity, &["AXIS2_PLACEMENT_3D", "AXIS1_PLACEMENT"]) else {
+            return Err(content(entity, format!("a {} is no placement in space", entity.parts[0].name)));
+        };
+        let origin = self.point(placement.reference(1)?)?;
+        let way = |place: usize| if placement.is_missing(place) { Ok(None) } else { self.direction(placement.reference(place)?).map(Some) };
+        let z = way(2)?.unwrap_or(self.place.z);
+        let x = way(3)?.unwrap_or(self.place.x);
+        // Any axis across z will do if x is along it, and the standard names these.
+        let others = [x, self.place.x, self.place.y];
+        others.iter().find_map(|&x| Place::along(origin, z, x).filter(|_| length(cross(x, z)) > 1e-9)).ok_or_else(|| {
+            content(entity, String::from("its axes don't span space"))
+        })
+    }
+
+    pub fn curve(&self, id: u64) -> Result<Traced, Fault> {
+        self.curve_at(id, 0)
+    }
+
+    fn curve_at(&self, id: u64, depth: u32) -> Result<Traced, Fault> {
+        let entity = get(self.file, id)?;
+        if depth > 8 {
+            return Err(content(entity, String::from("curves refer to each other without an end")));
+        }
+        let whole = |curve: Curve| Traced { curve, ends: None, is_reversed: false };
+        if let Some(spline) = self.spline_curve(entity)? {
+            // A straight one with two points is a line that ends, with the same parameter.
+            let [low, high] = spline.range();
+            if let Some([start, end]) = spline.straight() {
+                let direction = scale(sub(end, start), 1.0 / (high - low));
+                let line = Curve::Line { start: sub(start, scale(direction, low)), direction };
+                return Ok(Traced { ends: Some([low, high]), ..whole(line) });
+            }
+            return Ok(whole(Curve::Spline(spline)));
+        }
+        let only = Part::of(entity)?;
+        match only.name {
+            "LINE" => Ok(whole(Curve::Line { start: self.point(only.reference(1)?)?, direction: self.vector(only.reference(2)?)? })),
+            "CIRCLE" => {
+                let radius = self.radius(&only, 2)?;
+                Ok(whole(Curve::Ellipse { place: self.placement(only.reference(1)?)?, radii: [radius; 2] }))
+            }
+            "ELLIPSE" | "HYPERBOLA" => {
+                let (place, radii) = (self.placement(only.reference(1)?)?, [self.radius(&only, 2)?, self.radius(&only, 3)?]);
+                Ok(whole(if only.name == "ELLIPSE" { Curve::Ellipse { place, radii } } else { Curve::Hyperbola { place, radii } }))
+            }
+            "PARABOLA" => Ok(whole(Curve::Parabola { place: self.placement(only.reference(1)?)?, focal: self.radius(&only, 2)? })),
+            "POLYLINE" => {
+                let points: Result<Vec<Vector>, Fault> = only.references(1)?.into_iter().map(|id| self.point(id)).collect();
+                let mut points = points?;
+                points.dedup();
+                let spline = SplineCurve::through(&points).ok_or_else(|| content(entity, String::from("it needs two points")))?;
+                Ok(whole(Curve::Spline(spline)))
+            }
+            "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE" => self.curve_at(only.reference(1)?, depth + 1),
+            "TRIMMED_CURVE" => {
+                let mut basis = self.curve_at(only.reference(1)?, depth + 1)?;
+                if basis.is_reversed {
+                    return Err(not_supported(entity, "a part of a part of a curve"));
+                }
+                let is_forward = only.flag(4)?;
+                let [from, to] = [self.trim(&only, 2, &basis.curve)?, self.trim(&only, 3, &basis.curve)?];
+                let [mut low, high] = if is_forward { [from, to] } else { [to, from] };
+                if low >= high {
+                    let [start, end] = basis.curve.range();
+                    if !matches!(basis.curve, Curve::Ellipse { .. }) {
+                        return Err(content(entity, format!("it runs from {} to {} within {} to {}", from, to, start, end)));
+                    }
+                    low -= TAU * ((low - high) / TAU).floor() + TAU;
+                }
+                basis.ends = Some([low, high]);
+                basis.is_reversed = !is_forward;
+                Ok(basis)
+            }
+            "COMPOSITE_CURVE" => {
+                let mut pieces = Vec::new();
+                for id in only.references(1)? {
+                    let segment = expect(self.file, id, "COMPOSITE_CURVE_SEGMENT")?;
+                    let Traced { curve, ends, is_reversed } = self.curve_at(segment.reference(2)?, depth + 1)?;
+                    let [low, high] = ends.unwrap_or(curve.range());
+                    if !(low.is_finite() && high.is_finite()) {
+                        return Err(content(segment.entity, String::from("its curve has no ends")));
+                    }
+                    let ends = if segment.flag(1)? != is_reversed { [low, high] } else { [high, low] };
+                    pieces.push(Piece { curve, ends });
+                }
+                let reach = |piece: &Piece, end: usize| piece.curve.at(piece.ends[end]).point;
+                for pair in pieces.windows(2) {
+                    let gap = distance(reach(&pair[0], 1), reach(&pair[1], 0));
+                    if gap > 1e-3 * distance(reach(&pair[0], 0), reach(&pair[0], 1)) {
+                        return Err(content(entity, format!("its pieces are {:e} apart", gap)));
+                    }
+                }
+                if pieces.is_empty() {
+                    return Err(content(entity, String::from("it has no pieces")));
+                }
+                Ok(whole(Curve::Chain(pieces)))
+            }
+            name => Err(not_supported(entity, &format!("a curve of the kind {}", name))),
+        }
+    }
+
+    fn radius(&self, part: &Part, place: usize) -> Result<f64, Fault> {
+        let radius = part.real(place)? * self.size;
+        if radius > 0.0 { Ok(radius) } else { Err(content(part.entity, String::from("a radius isn't positive"))) }
+    }
+
+    /// The parameter where a trimmed curve starts or ends. The file gives it, a point, or both, and the point is the safer one.
+    fn trim(&self, trimmed: &Part, place: usize, curve: &Curve) -> Result<f64, Fault> {
+        let values = trimmed.list(place)?;
+        let is_by_parameter = matches!(trimmed.value(5), Ok(Value::Name(name)) if name == "PARAMETER");
+        let parameter = values.iter().find_map(|value| match value {
+            Value::Typed(part) if part.name == "PARAMETER_VALUE" => part.values.first().and_then(crate::entities::real),
+            _ => None,
+        });
+        let point = values.iter().find_map(reference);
+        match (parameter, point) {
+            (Some(t), None) => Ok(self.from_file(curve, t)),
+            (Some(t), Some(_)) if is_by_parameter => Ok(self.from_file(curve, t)),
+            (_, Some(point)) => {
+                let point = self.point(point)?;
+                Ok(match curve {
+                    Curve::Line { start, direction } => dot(sub(point, *start), *direction) / dot(*direction, *direction),
+                    Curve::Hyperbola { .. } | Curve::Parabola { .. } => {
+                        return Err(not_supported(trimmed.entity, "a parabola or hyperbola that is cut at points"));
+                    }
+                    _ => geom_shape::Path::new(curve.clone(), curve.range(), false).project(point).t,
+                })
+            }
+            _ => Err(content(trimmed.entity, String::from("it doesn't say where it is cut"))),
+        }
+    }
+
+    /// An angle is in the file's unit. Our other parameters are those of the standard.
+    fn from_file(&self, curve: &Curve, t: f64) -> f64 {
+        if let Curve::Ellipse { .. } = curve { t * self.radians } else { t }
+    }
+
+    fn spline_curve(&self, entity: &Entity) -> Result<Option<SplineCurve>, Fault> {
+        const KINDS: [&str; 5] =
+            ["B_SPLINE_CURVE", "UNIFORM_CURVE", "QUASI_UNIFORM_CURVE", "BEZIER_CURVE", "B_SPLINE_CURVE_WITH_KNOTS"];
+        let Some(own) = part(entity, &KINDS) else { return Ok(None) };
+        let is_complex = entity.parts.len() > 1;
+        // A complex entity has the common values in a part of their own, without the name.
+        let common = if is_complex { part(entity, &KINDS[..1]).ok_or_else(|| content(entity, String::from("it has no points")))? } else { own };
+        let first = if is_complex { 0 } else { 1 };
+        let degree = self.degree(&common, first)?;
+        let points: Result<Vec<Vector>, Fault> = common.references(first + 1)?.into_iter().map(|id| self.point(id)).collect();
+        let points = points?;
+        let after = if is_complex { 0 } else { first + 5 };
+        let knots = match own.name {
+            "B_SPLINE_CURVE_WITH_KNOTS" => repeated(&own, after, after + 1)?,
+            name => implied(name, degree, points.len()).ok_or_else(|| not_supported(entity, "a B-spline curve without knots"))?,
+        };
+        let weights = match entity.part("RATIONAL_B_SPLINE_CURVE") {
+            Some(_) => Some(expect(self.file, entity.id, "RATIONAL_B_SPLINE_CURVE")?.reals(0)?),
+            None => None,
+        };
+        let spline = SplineCurve::new(degree, knots, &points, weights.as_deref());
+        spline.map(Some).ok_or_else(|| content(entity, String::from("its knots, points and weights don't fit each other")))
+    }
+
+    fn degree(&self, part: &Part, place: usize) -> Result<usize, Fault> {
+        match part.integer(place)? {
+            degree @ 1..=30 => Ok(degree as usize),
+            degree => Err(content(part.entity, format!("its degree is {}", degree))),
+        }
+    }
+
+    fn spline_surface(&self, entity: &Entity) -> Result<Option<SplineSurface>, Fault> {
+        const KINDS: [&str; 5] =
+            ["B_SPLINE_SURFACE", "UNIFORM_SURFACE", "QUASI_UNIFORM_SURFACE", "BEZIER_SURFACE", "B_SPLINE_SURFACE_WITH_KNOTS"];
+        let Some(own) = part(entity, &KINDS) else { return Ok(None) };
+        let is_complex = entity.parts.len() > 1;
+        let common = if is_complex { part(entity, &KINDS[..1]).ok_or_else(|| content(entity, String::from("it has no points")))? } else { own };
+        let first = if is_complex { 0 } else { 1 };
+        let degrees = [self.degree(&common, first)?, self.degree(&common, first + 1)?];
+        let ids = common.rows(first + 2, "rows of points", reference)?;
+        let points: Result<Vec<Vec<Vector>>, Fault> = ids.iter().map(|row| row.iter().map(|&id| self.point(id)).collect()).collect();
+        let points = points?;
+        let counts = [points.len(), points.first().map_or(0, Vec::len)];
+        let after = if is_complex { 0 } else { first + 7 };
+        let knots = |k: usize| match own.name {
+            "B_SPLINE_SURFACE_WITH_KNOTS" => repeated(&own, after + k, after + 2 + k),
+            name => implied(name, degrees[k], counts[k]).ok_or_else(|| not_supported(entity, "a B-spline surface without knots")),
+        };
+        let knots = [knots(0)?, knots(1)?];
+        let weights = match entity.part("RATIONAL_B_SPLINE_SURFACE") {
+            Some(_) => Some(expect(self.file, entity.id, "RATIONAL_B_SPLINE_SURFACE")?.rows(0, "rows of weights", crate::entities::real)?),
+            None => None,
+        };
+        let spline = SplineSurface::new(degrees, knots, &points, weights.as_deref());
+        spline.map(Some).ok_or_else(|| content(entity, String::from("its knots, points and weights don't fit each other")))
+    }
+
+    /// A surface, and whether its normal points against that of the file's
+    pub fn surface(&self, id: u64) -> Result<(Raw, bool), Fault> {
+        let entity = get(self.file, id)?;
+        if let Some(spline) = self.spline_surface(entity)? {
+            return Ok((Raw::Spline(spline), false));
+        }
+        let only = Part::of(entity)?;
+        let basic = |kind: Kind| Ok((Raw::Basic(Basic { place: self.placement(only.reference(1)?)?, kind }), false));
+        match only.name {
+            "PLANE" => basic(Kind::Plane),
+            "CYLINDRICAL_SURFACE" => basic(Kind::Cylinder { radius: self.radius(&only, 2)? }),
+            "SPHERICAL_SURFACE" => basic(Kind::Sphere { radius: self.radius(&only, 2)? }),
+            "CONICAL_SURFACE" => {
+                // The radius may be 0, at the tip.
+                let (radius, angle) = (only.real(2)? * self.size, only.real(3)? * self.radians);
+                if !(radius >= 0.0 && angle.abs() > 1e-9 && angle.abs() < TAU / 4.0 - 1e-9) {
+                    return Err(content(entity, format!("no cone has a radius of {} and an angle of {} rad", radius, angle)));
+                }
+                basic(Kind::Cone { radius, slope: angle.tan() })
+            }
+            "TOROIDAL_SURFACE" => {
+                let [major, minor] = [self.radius(&only, 2)?, self.radius(&only, 3)?];
+                if major <= minor {
+                    return Err(not_supported(entity, "a torus that crosses itself"));
+                }
+                basic(Kind::Torus { major, minor })
+            }
+            "SURFACE_OF_REVOLUTION" => {
+                let Traced { curve, ends, is_reversed } = self.curve(only.reference(1)?)?;
+                let place = self.placement(only.reference(2)?)?;
+                let range = ends.unwrap_or(curve.range());
+                Ok((Raw::Turned { place, curve, range }, is_reversed))
+            }
+            "SURFACE_OF_LINEAR_EXTRUSION" => {
+                let Traced { curve, ends, is_reversed } = self.curve(only.reference(1)?)?;
+                let direction = self.vector(only.reference(2)?)?;
+                let range = ends.unwrap_or(curve.range());
+                let (raw, is_flipped) = swept(curve, direction, range);
+                Ok((raw, is_flipped != is_reversed))
+            }
+            name => Err(not_supported(entity, &format!("a surface of the kind {}", name))),
+        }
+    }
+
+}
+
+impl<'a> Part<'a> {
+    /// The part of an entity that has only one
+    pub fn of(entity: &'a Entity) -> Result<Part<'a>, Fault> {
+        match &entity.parts[..] {
+            [only] => Ok(part(entity, &[&only.name]).expect("it has this part")),
+            _ => {
+                let names: Vec<&str> = entity.parts.iter().map(|part| part.name.as_str()).collect();
+                Err(not_supported(entity, &format!("an entity that is all of {}", names.join(", "))))
+            }
+        }
+    }
+}
+
+/// Each knot as often as it counts
+fn repeated(part: &Part, counts: usize, knots: usize) -> Result<Vec<f64>, Fault> {
+    let (counts, knots) = (part.counts(counts)?, part.reals(knots)?);
+    if counts.len() != knots.len() {
+        return Err(content(part.entity, String::from("it has more or fewer knots than counts of them")));
+    }
+    Ok(knots.iter().zip(&counts).flat_map(|(&knot, &count)| std::iter::repeat_n(knot, count.min(64))).collect())
+}
+
+/// The knots of a B-spline whose kind says what they are
+fn implied(kind: &str, degree: usize, points: usize) -> Option<Vec<f64>> {
+    let count = points + degree + 1;
+    let knot = |k: usize| match kind {
+        "UNIFORM_CURVE" | "UNIFORM_SURFACE" => Some(k as f64 - degree as f64),
+        "QUASI_UNIFORM_CURVE" | "QUASI_UNIFORM_SURFACE" => Some((k.clamp(degree, points) - degree) as f64),
+        // Pieces of `degree` points and one that they share
+        "BEZIER_CURVE" | "BEZIER_SURFACE" if k <= degree => Some(0.0),
+        "BEZIER_CURVE" | "BEZIER_SURFACE" => Some(((k - 1).min(points - 1) / degree) as f64),
+        _ => None,
+    };
+    (points > degree).then(|| (0..count).map(knot).collect::<Option<Vec<f64>>>()).flatten()
+}
+
+/// A line gives a plane, and a circle across the direction a cylinder.
+fn swept(curve: Curve, direction: Vector, range: [f64; 2]) -> (Raw, bool) {
+    let is_near = |a: f64, b: f64| (a - b).abs() <= 1e-12;
+    match &curve {
+        Curve::Line { start, direction: along } => {
+            if let Some(place) = unit(cross(*along, direction)).and_then(|normal| Place::along(*start, normal, *along)) {
+                return (Raw::Basic(Basic { place, kind: Kind::Plane }), false);
+            }
+        }
+        Curve::Ellipse { place, radii: [a, b] } if is_near(a / b, 1.0) => {
+            let way = dot(place.z, direction) / length(direction);
+            // The normal of a cylinder points out, as does that of a circle that is swept along its axis.
+            if is_near(way.abs(), 1.0) {
+                return (Raw::Basic(Basic { place: *place, kind: Kind::Cylinder { radius: *a } }), way < 0.0);
+            }
+        }
+        _ => {}
+    }
+    (Raw::Swept { curve, direction, range }, false)
+}
+
+/// The half of an ellipse whose centre is on the axis around which it turns. Either half makes the whole surface, but with opposite
+/// normals, and the standard doesn't say which one counts. Files put edges on the curve as it is drawn, so that is the half that has
+/// most of `points` on it. None if there is no such half.
+pub(crate) fn half_of(place: &Place, curve: &Curve, points: &[Vector]) -> Option<[f64; 2]> {
+    let Curve::Ellipse { place: own, radii } = curve else { return None };
+    let size = radii[0].max(radii[1]);
+    let centre = place.local(own.origin);
+    let is_flat = dot(own.z, place.z).abs() < 1e-9 && (centre[0] * centre[0] + centre[1] * centre[1]).sqrt() <= 1e-9 * size;
+    let low = (dot(place.z, own.y) / radii[1]).atan2(dot(place.z, own.x) / radii[0]);
+    let half = |low: f64| {
+        let path = geom_shape::Path::new(curve.clone(), [low, low + TAU / 2.0], false);
+        let is_on = |point: &&Vector| {
+            // Both halves have what is on the axis.
+            let at = place.local(**point);
+            (at[0] * at[0] + at[1] * at[1]).sqrt() > 1e-3 * size && path.project(**point).distance < 1e-4 * size
+        };
+        points.iter().filter(is_on).count()
+    };
+    let counts = [half(low), half(low + TAU / 2.0)];
+    if !is_flat || counts[0] == counts[1] {
+        return None;
+    }
+    let low = if counts[0] > counts[1] { low } else { low + TAU / 2.0 };
+    Some([low, low + TAU / 2.0])
+}
+
+/// The surface that a line makes when it turns, if it has a common plane with the axis, and whether its normal points against that of
+/// the turned line. `near` is a place on the wanted side of a cone's tip.
+pub(crate) fn turned_line(place: &Place, start: Vector, direction: Vector, near: Vector) -> Option<(Basic, bool)> {
+    let at = place.local(start);
+    let way = [dot(direction, place.x), dot(direction, place.y), dot(direction, place.z)];
+    let size = length(way);
+    let sideways = (way[0] * way[0] + way[1] * way[1]).sqrt();
+    let around = (at[0] * at[0] + at[1] * at[1]).sqrt();
+    // The normal of the turned line at one of its points
+    let normal = |t: f64| {
+        let point = add(start, scale(direction, t));
+        cross(cross(place.z, sub(point, place.origin)), direction)
+    };
+    if sideways <= 1e-12 * size {
+        let basic = Basic { place: *place, kind: Kind::Cylinder { radius: around } };
+        return (around > 0.0).then(|| (basic, dot(normal(0.0), basic.at(basic.project(start).uv).normal) < 0.0));
+    }
+    let off = (at[0] * way[1] - at[1] * way[0]).abs();
+    if off > 1e-9 * sideways * around.max(size) {
+        return None;
+    }
+    // Where the line meets the axis
+    let tip = -(at[0] * way[0] + at[1] * way[1]) / (sideways * sideways);
+    let origin = add(place.origin, scale(place.z, at[2] + tip * way[2]));
+    if way[2].abs() <= 1e-12 * size {
+        return Some((Basic { place: Place { origin, ..*place }, kind: Kind::Plane }, dot(normal(tip + 1.0), place.z) < 0.0));
+    }
+    let is_above = dot(sub(near, origin), place.z) > 0.0;
+    let place = if is_above { Place { origin, ..*place } } else { Place { origin, x: place.x, y: scale(place.y, -1.0), z: scale(place.z, -1.0) } };
+    let basic = Basic { place, kind: Kind::Cone { radius: 0.0, slope: sideways / way[2].abs() } };
+    let t = tip + if dot(direction, place.z) > 0.0 { 1.0 } else { -1.0 };
+    let normal_there = basic.at(basic.project(add(start, scale(direction, t))).uv).normal;
+    Some((basic, dot(normal(t), normal_there) < 0.0))
+}

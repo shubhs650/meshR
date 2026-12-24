@@ -147,6 +147,12 @@ impl SplineCurve {
         [point, first, second]
     }
 
+    /// The two ends, if it is a straight line on which the parameter grows evenly
+    pub fn straight(&self) -> Option<[Vector; 2]> {
+        let [[ax, ay, az, a], [bx, by, bz, b]] = self.points[..] else { return None };
+        (a == b).then(|| [[ax / a, ay / a, az / a], [bx / b, by / b, bz / b]])
+    }
+
     pub fn map(&self, change: impl Fn(Vector) -> Vector) -> SplineCurve {
         SplineCurve { knots: self.knots.clone(), points: mapped(&self.points, change) }
     }

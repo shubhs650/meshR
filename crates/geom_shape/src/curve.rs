@@ -262,6 +262,21 @@ impl Path {
         self.range
     }
 
+    /// From one end to the other, close enough to draw it with straight lines
+    pub fn parameters(&self) -> Vec<f64> {
+        let Range { low, high, period } = self.range;
+        let mut parameters: Vec<f64> = self.samples.iter().map(|sample| sample.0).collect();
+        if parameters.is_empty() {
+            // A line needs few, and an arc one for every sixteenth of a turn.
+            let count = if let Curve::Line { .. } = self.curve { 4 } else { ((high - low) / (TAU / 16.0)).ceil().max(4.0) as usize };
+            return (0..=count).map(|k| if k == count { high } else { low + (high - low) * k as f64 / count as f64 }).collect();
+        }
+        if period.is_some() {
+            parameters.push(high);
+        }
+        parameters
+    }
+
     /// Parameters between which it is smooth, with the ends
     pub fn breaks(&self) -> Vec<f64> {
         self.curve.breaks([self.range.low, self.range.high])

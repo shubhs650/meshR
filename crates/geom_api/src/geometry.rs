@@ -95,6 +95,12 @@ pub trait Geometry {
     /// The nearest point of the face's surface, whose loops this ignores. A periodic parameter is in its range.
     fn project_to_face(&self, face: Id<Face>, point: Vector) -> OnSurface;
 
+    /// How far the edges and vertices of a face may be from its surface, beside rounding. Shapes that a file only gives nearly don't fit
+    /// together better than that, and nodes on edges are off the surface as far.
+    fn looseness(&self, _face: Id<Face>) -> f64 {
+        0.0
+    }
+
     fn edge_range(&self, edge: Id<Edge>) -> Range;
 
     fn on_edge(&self, edge: Id<Edge>, t: f64) -> CurvePoint;

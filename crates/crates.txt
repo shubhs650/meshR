@@ -24,4 +24,5 @@ io exact fault mesh_core
 tet_rules exact
 meshcheck exact tet_rules
 # Not part of the engine: only tests use it.
+geom_source fault arena geom_api geom_shape step_file
 samples arena geom_api geom_analytic mesh_core skin io

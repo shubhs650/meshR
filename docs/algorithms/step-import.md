@@ -1,0 +1,60 @@
+# From STEP entities to a model
+
+Code: `crates/geom_source`. It takes the entities of `step_file` and builds a model that answers as `geom_api` asks.
+
+1. **Units.** Each representation has a context with units of length and angle. Lengths come out in the unit of the first solid's
+   context. Other contexts are converted to it, and the report names it.
+2. **Bodies.** The walk starts at representations that nothing else places. It follows assembly links and mapped items, and
+   multiplies their placements. A part that is used twice becomes two bodies. If there are solids, loose surfaces and wires are left out,
+   and the report says so.
+3. **Edges.** An edge's parameters come from the nearest points of its vertices. They always grow along our edge. A file's edge against its
+   curve is turned around, and with it all its uses.
+4. **Faces.** Loops are turned until they keep the face on their left, as seen with the surface's own normal, whatever flags say it.
+5. **Seams.** An edge that one face uses twice, in opposite directions, on a surface that closes smoothly there is only a cut of the
+   file. It is taken out: what came before one use now leads to what came after the other. That turns the one loop of a cylinder's
+   side into two circles. A vertex that is left alone becomes an inner point of the face if the surface has a tip there, and disappears
+   if not. So does a vertex at which only one closed edge starts and ends.
+6. **Parameters without bad places.** A sphere is turned until its poles are far from all loops. A cone with a loop through its tip is
+   unrolled. A B-spline surface that closes only along v gets u and v in each other's place.
+7. **Integrals** for areas, volumes and lengths, and the checks below.
+
+## Areas and volumes
+
+By Green's theorem, the integral of f over the inside of loops in the plane of u and v is minus the integral of F du along them, where F
+is the integral of f along v from a fixed line up to the loop. With `|Su × Sv|` as f, that is the area, and with `S · (Su × Sv) / 3` it
+is the face's share of the volume (Gauss). Both integrals use Gauss's rule with eight points on pieces that end where the surface or the
+curve isn't smooth, and pieces are halved until halves and whole agree.
+
+Loops may run around a surface that closes. Then the result holds up to a multiple of the integral over the whole surface, because
+the loops look the same from both sides. The face's area lies between 0 and that of the whole surface, and that settles it. On a
+torus, loops that run around the tube need u and v in each other's place.
+
+The error says how much the last halving changed, plus the strips between edges and surfaces that don't meet exactly in the file.
+
+## Refusals
+
+| Reason | When |
+|---|---|
+| `step-content` | an entity is missing, or has other values than its place asks for |
+| `not-supported` | a kind of curve, surface or solid that nobody has written |
+| `no-bodies` | the file has no solid and no sheet |
+| `edge-off-curve` | a vertex is far from the curve of its edge |
+| `edge-off-surface` | an edge is far from the surface of its face |
+| `open-face` | loops run around a surface but bound nothing |
+| `loops-reversed` | the loops say that the face is everything but its inside |
+| `open-shell` | the faces of a solid don't close |
+
+"Far" is more than a hundred times what the file promises (its uncertainty), and more than a thousandth of the entity's size.
+Smaller gaps are kept, measured and reported: nodes on an edge then lie off the surface by that much.
+
+## What this doesn't see
+
+A file that was written wrong but fits together, such as one with the wrong unit. The report has the size of the model, its volume and its
+unit for the user to compare.
+
+## Sources
+
+- ISO 10303-42 for geometry and topology, and ISO 10303-41 and -43 for units and representations.
+- D. Gunderman, K. Weiss and J. A. Evans, "High-accuracy mesh-free quadrature for trimmed parametric surfaces and volumes", 2021.
+  [arXiv:2101.06497](https://arxiv.org/pdf/2101.06497). It has the integrals along loops with the inner one found by Gauss's rule. What to do on closed
+  surfaces is ours.

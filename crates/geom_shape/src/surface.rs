@@ -248,10 +248,15 @@ impl Free {
         })
     }
 
+    fn within(&self, uv: [f64; 2]) -> [f64; 2] {
+        let uv = self.wrapped(uv);
+        [0, 1].map(|k| uv[k].max(self.range[k].low).min(self.range[k].high))
+    }
+
     /// Beyond the ends of its ranges, the surface goes on along its tangents.
     fn at(&self, uv: [f64; 2]) -> SurfacePoint {
         let uv = self.wrapped(uv);
-        let inside = [0, 1].map(|k| uv[k].max(self.range[k].low).min(self.range[k].high));
+        let inside = self.within(uv);
         let [point, du, dv, duu, duv, dvv] = self.spline.at(inside);
         let point = add(point, add(scale(du, uv[0] - inside[0]), scale(dv, uv[1] - inside[1])));
         let normal = normal_at([du, dv], || {
@@ -397,6 +402,18 @@ impl Surface {
         };
         let at = self.at(uv).point;
         OnSurface { uv, point: at, distance: distance(at, point) }
+    }
+
+    /// The nearest point to one that is about `close` away from the surface, near parameters that are known. This is much faster for a
+    /// B-spline surface.
+    pub fn project_near(&self, point: Vector, uv: [f64; 2], close: f64) -> OnSurface {
+        if let Surface::Free(free) = self {
+            let on = free.descend(point, free.within(uv));
+            if on.distance <= close {
+                return on;
+            }
+        }
+        self.project(point)
     }
 
     /// Where the parameters run. Planes, cylinders, cones and swept surfaces never end, and a cone ends at its tip.

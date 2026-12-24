@@ -1,0 +1,78 @@
+//! Reads solids and sheets from STEP files into a model that answers as `geom_api` asks. `docs/algorithms/step-import.md` has the
+//! steps, and what is refused.
+
+mod bodies;
+mod build;
+mod entities;
+mod integrals;
+mod model;
+mod shapes;
+mod trace;
+mod units;
+
+use fault::{Fault, Reason, Subject};
+use geom_api::Geometry;
+use geom_api::vector::scale;
+use geom_shape::Place;
+use step_file::File;
+
+pub use bodies::NO_BODIES;
+pub use build::{EDGE_OFF_CURVE, EDGE_OFF_SURFACE, LOOPS_REVERSED, OPEN_FACE, SENSE_IGNORED};
+pub use entities::CONTENT;
+pub use model::Model;
+
+/// A note: the file has surfaces or wires beside its solids, which aren't read.
+pub const LEFT_OUT: Reason = Reason("left-out");
+
+/// A model and what its numbers mean
+#[derive(Clone, Debug)]
+pub struct Import {
+    pub model: Model,
+    /// The name of the unit of length, such as `mm`, and its size
+    pub unit: String,
+    pub metres: f64,
+    /// How exact the file says it is, in the model's unit
+    pub uncertainty: f64,
+    /// What was changed or left out
+    pub notes: Vec<Fault>,
+}
+
+/// If a file doesn't say how exact it is, this part of a unit counts.
+const UNCERTAINTY: f64 = 1e-6;
+
+/// Reads the text of a STEP file.
+pub fn read(text: &[u8]) -> Result<Import, Fault> {
+    let file = File::read(text)?;
+    let bodies = bodies::bodies(&file)?;
+    let first = bodies.found[0].units.clone();
+    let mut notes = Vec::new();
+    if bodies.loose_sheets > 0 {
+        let detail = format!("{} surfaces beside the solids aren't read", bodies.loose_sheets);
+        notes.push(Fault::new(LEFT_OUT, Subject::Request, detail));
+    }
+    let mut model = Model::default();
+    let uncertainty = first.uncertainty.filter(|given| *given > 0.0 && given.is_finite()).unwrap_or(UNCERTAINTY);
+    let mut names: Vec<String> = Vec::new();
+    for found in &bodies.found {
+        let own = entities::part(found.item, &["MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS", "SHELL_BASED_SURFACE_MODEL"]);
+        let own = own.map_or("", |part| part.text(0));
+        let name = [own, found.product].into_iter().find(|name| !name.is_empty() && *name != "NONE").unwrap_or("body");
+        let mut full = String::from(name);
+        let mut count = 1;
+        while names.contains(&full) {
+            count += 1;
+            full = format!("{}:{}", name, count);
+        }
+        names.push(full.clone());
+        let place = Place { origin: scale(found.place.origin, 1.0 / first.metres), ..found.place };
+        let shapes = shapes::Shapes { file: &file, size: found.units.metres / first.metres, radians: found.units.radians, place };
+        let mut builder = build::Builder { shapes, uncertainty, notes: Vec::new() };
+        builder.add_body(found, full, &mut model)?;
+        notes.append(&mut builder.notes);
+    }
+    model.find_bounds();
+    if let Some(fault) = model.topology().faults().into_iter().next() {
+        return Err(fault);
+    }
+    Ok(Import { model, unit: first.name, metres: first.metres, uncertainty, notes })
+}

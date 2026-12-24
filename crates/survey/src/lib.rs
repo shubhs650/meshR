@@ -1,5 +1,6 @@
 //! Finds out where elements have to be small. `docs/algorithms/sizes.md` has the rules.
 
+mod beside;
 mod gaps;
 mod rays;
 mod walls;
@@ -159,7 +160,12 @@ pub fn survey(geometry: &dyn Geometry, wishes: &Wishes) -> Result<Survey, Fault>
         rules.edges[edge.index()] = Some(size);
     }
     for face in topology.faces.ids() {
-        if !topology.faces[face].points.is_empty() {
+        let has_no_normal = |vertex: Id<Vertex>| {
+            let on = geometry.on_face(face, geometry.project_to_face(face, topology.vertices[vertex].point).uv);
+            dot(on.normal, on.normal) < 0.5
+        };
+        let mut ends = topology.faces[face].loops.iter().flat_map(|ring| &ring.edges).filter_map(|step| topology.edges[step.edge].ends);
+        if !topology.faces[face].points.is_empty() || ends.any(|ends| has_no_normal(ends[0])) {
             rules.floors[face.index()] = floor_at_tip(geometry, face, &rules);
         }
     }
@@ -171,7 +177,8 @@ pub fn survey(geometry: &dyn Geometry, wishes: &Wishes) -> Result<Survey, Fault>
         size: rough_size, faces: vec![None; topology.faces.len()], edges: vec![None; topology.edges.len()], ..rules.clone()
     };
     let field = |sources: Vec<Source>, size: f64| Field::new(sources, wishes.growth, wishes.smallest, size);
-    let gaps = gaps::find(geometry, wishes, &rough_rules)?;
+    let mut gaps = gaps::find(geometry, wishes, &rough_rules)?;
+    gaps.append(&mut beside::find(geometry, &rough_rules));
     let rough_field = field(gaps.iter().map(|gap| Source { size: gap.rough, ..gap.source }).collect(), rough_size);
     let rough = Survey { field: rough_field, rules: rough_rules, estimate: 0.0, thinnest: None };
     let mut skin = Skin::new(Frame::around(low, high)?);
