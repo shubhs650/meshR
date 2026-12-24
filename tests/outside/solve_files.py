@@ -61,10 +61,10 @@ def meshed(folder, source, steps, solver="calculix"):
     return nodes, {**sets, **faces}
 
 
-def solved(folder, nodes, fixed, loads, elements=()):
-    """Each node's displacements, and the mean of the stresses at all integration points of each of the elements"""
+def solved(folder, nodes, fixed, loads, elements=(), materials="", more=""):
+    """Each node's displacements, and the mean of the stresses at all integration points of each of the elements. `materials` adds to steel's lines, and `more` to the model."""
     sets = lambda name, kind, numbers: f"*{kind}, {kind}={name}\n" + "".join(f"{number}\n" for number in numbers)
-    text = f"*MATERIAL, NAME=MATERIAL\n*ELASTIC\n{STEEL[0]}, {STEEL[1]}\n*INCLUDE, INPUT=part.inp\n" + sets("EVERY", "NSET", nodes)
+    text = f"*MATERIAL, NAME=MATERIAL\n*ELASTIC\n{STEEL[0]}, {STEEL[1]}\n{materials}*INCLUDE, INPUT=part.inp\n" + more + sets("EVERY", "NSET", nodes)
     text += (sets("ASKED", "ELSET", elements) if elements else "") + "*BOUNDARY\n" + "".join(f"{node}, {first}, {last}\n" for node, first, last in fixed)
     text += f"*STEP\n*STATIC\n{loads}*NODE PRINT, NSET=EVERY\nU\n" + ("*EL PRINT, ELSET=ASKED, GLOBAL=YES\nS\n" if elements else "") + "*END STEP\n"
     (folder / "solve.inp").write_text(text)
@@ -100,11 +100,9 @@ def middle_of(nodes, element):
     return a * sum(nodes[n] for n in corners) + b * sum(nodes[n] for n in sides)
 
 
-def pressed(folder, nodes, sets, walls, inside, fixed, bores, asked):
-    """Puts a pressure of 1 on the inner side of all walls, and the pull of its lid on each open end. `walls` has the wall and the offset of
-    each element."""
-    faces = {name: found for name, found in sets.items() if name.startswith("E_FACE_")}
-    loads, wet = "*DSLOAD\n", 0
+def on_walls(nodes, faces, walls, inside, beyond=0.05):
+    """The sides of shells that have the inside next to them, which is this many thicknesses beyond the wall. `walls` has the wall and the offset of each element."""
+    wet = []
     for name, elements in faces.items():
         sides = set()
         for element in elements:
@@ -114,13 +112,17 @@ def pressed(folder, nodes, sets, walls, inside, fixed, bores, asked):
             normal /= numpy.linalg.norm(normal)
             # A little beyond both sides of the wall
             middle, (thick, offset) = middle_of(nodes, element), walls[element[0]]
-            sides.add(tuple(inside(middle + sign * (0.55 - sign * offset) * thick * normal) for sign in (1, -1)))
+            sides.add(tuple(inside(middle + sign * (0.5 + beyond - sign * offset) * thick * normal) for sign in (1, -1)))
         assert len(sides) == 1 and sides != {(True, True)}, f"{name}: which side is inside? {sides}"
-        for is_wet, side in zip(sides.pop(), ("S_FACE_", "S_BACK_")):
-            if is_wet:
-                loads += f"{side}{name[7:]}, P, 1.\n"
-                wet += 1
+        wet += [side + name[7:] for is_wet, side in zip(sides.pop(), ("S_FACE_", "S_BACK_")) if is_wet]
     assert wet, "no wall is wet"
+    return wet
+
+
+def pressed(folder, nodes, sets, walls, inside, fixed, bores, asked):
+    """Puts a pressure of 1 on the inner side of all walls, and the pull of its lid on each open end."""
+    faces = {name: found for name, found in sets.items() if name.startswith("E_FACE_")}
+    loads = "*DSLOAD\n" + "".join(f"{side}, P, 1.\n" for side in on_walls(nodes, faces, walls, inside))
     # Sides of one element only are open ends. Those at a bore's end get what presses on its lid, as Simpson's rule has it for each side.
     seen = collections.defaultdict(list)
     for element in itertools.chain(*faces.values()):

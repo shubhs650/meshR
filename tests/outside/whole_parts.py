@@ -2,7 +2,10 @@
 """Makes whole vessels on their supports as STEP files, drawn piece by piece as a workshop builds them, with the CAD kernel of Gmsh as a separate program.
 
 usage: whole_parts.py FOLDER [NAME...]. The folder can't be in the repository. For each vessel it writes NAME.step, and list.json with what is known: how many solids
-there are and their volume as the kernel sees it, what the planner has to find, and whether nobody may tune the code to it. Lengths are in millimetres.
+there are and their volume as the kernel sees it, how many of them the planner has to take for shells, beams and solid elements, and whether nobody may tune the
+code to it. `down` is the way of the weight if that isn't -z. `pressure` has the inside of a standing vessel from 0 up to `long` with 2:1 heads on both ends, the
+`nozzles` with their height, bore and end, and a `zone` of heights where nothing disturbs the wall. If it `is_open`, there are neither heads nor covers. `job` has the lines for a
+vessel that the planner can't divide. Lengths are in millimetres.
 
 All pieces are solids of their own that touch where they are welded or bolted, and nothing in the file says so.
 """
@@ -66,7 +69,7 @@ def on_legs():
     nozzle_neck(part, r, t, 1450, 100, 8, 700)
     part.flange((700, 0, 1450), 40, 100, 200, 8, 160, 11)
     part.flange((740, 0, 1450), 45, 0, 200, 8, 160, 11)
-    return part, {"solids": 13, "shell": 6, "beam": 4, "solid": 3, "held": -2230.0, "pressure": {"radius": r, "wall": t, "zone": [300, 700]}}
+    return part, {"solids": 13, "shell": 6, "beam": 4, "solid": 3, "pressure": {"radius": r, "wall": t, "long": 2000, "zone": [300, 700], "nozzles": [[1450, 100, 740]]}}
 
 
 def on_saddles():
@@ -87,7 +90,7 @@ def on_saddles():
             for low, deep in ((z - 60, 60 - plate / 2), (z + plate / 2, 60 - plate / 2)):
                 part.cut(part.box((-high, y - plate / 2, low), (high, plate, deep)), under())
         part.box((-high - 15, -wide / 2 - 30, z - 90), (15, wide + 60, 180))
-    return part, {"solids": 22, "shell": 22, "beam": 0, "solid": 0}
+    return part, {"solids": 22, "shell": 22, "beam": 0, "solid": 0, "down": [-1, 0, 0]}
 
 
 def with_zone():
@@ -96,7 +99,8 @@ def with_zone():
     r, t = 300.0, 12.0
     whole = part.join(part.cylinder((0, 0, 0), (0, 0, 1500), r + t), part.cylinder((0, 0, 750), (480, 0, 0), 90))
     part.cut(whole, part.cylinder((0, 0, 0), (0, 0, 1500), r), part.cylinder((0, 0, 750), (481, 0, 0), 80))
-    return part, {"solids": 1}
+    zone = ["cut plane 0 0 450  0 0 1", "cut plane 0 0 1050  0 0 1", "idealise shells bodies 1-2", "link", "elements auto"]
+    return part, {"solids": 1, "job": zone, "pressure": {"radius": r, "wall": t, "long": 1500, "zone": [180, 270], "nozzles": [[750, 80, 480]], "is_open": True}}
 
 
 def on_lugs():
@@ -113,7 +117,7 @@ def on_lugs():
         corners = [sorted((0, 560 * x)) if x else [-60, 60], sorted((0, 560 * y)) if y else [-60, 60], [180, 220]]
         part.cut(part.block(*zip(*corners)), part.cylinder((0, 0, 100), (0, 0, 200), r + t))
         part.bar(box_section(80, 80, 6, 0), (500 * x, 500 * y, -1200), (500 * x, 500 * y, 180), (y, x, 0))
-    return part, {"solids": 12, "beam": 4, "held": -1200.0, "pressure": {"radius": r, "wall": t, "zone": [750, 1050]}}
+    return part, {"solids": 12, "beam": 4, "pressure": {"radius": r, "wall": t, "long": 1400, "zone": [750, 1050], "nozzles": []}}
 
 
 def exchanger():
@@ -150,7 +154,7 @@ def on_leaning_legs():
         way = tuple(q - p for p, q in zip(a, b))
         pipe = part.cut(part.cylinder(a, way, 21.2), part.cylinder(a, way, 18.2))
         part.cut(pipe, leg(*ways[k], 30.15), leg(*ways[(k + 1) % 4], 30.15))
-    return part, {"solids": 11, "beam": 8, "shell": 3, "solid": 0, "held": -900.0, "pressure": {"radius": r, "wall": t, "zone": [250, 450]}}
+    return part, {"solids": 11, "beam": 8, "shell": 3, "solid": 0, "pressure": {"radius": r, "wall": t, "long": 700, "zone": [250, 450], "nozzles": []}}
 
 
 PARTS = {"w01_on_legs": on_legs, "w02_on_saddles": on_saddles, "w03_with_zone": with_zone, "w04_on_lugs": on_lugs, "w05_exchanger": exchanger, "w06_leaning_legs": on_leaning_legs}
