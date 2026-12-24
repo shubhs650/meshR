@@ -296,6 +296,157 @@ def ball_with_stubs(radius, wall, bore, neck, out):
     return part, None
 
 
+def rings(profile):
+    """The volume of a profile of straight lines that turns around the z axis"""
+    total = 0.0
+    for (a, low), (b, high) in zip(profile, profile[1:] + profile[:1]):
+        total += (high - low) * (a * a + a * b + b * b) / 3
+    return abs(math.pi * total)
+
+
+def turned_part(profile):
+    """A part of straight lines alone, turned"""
+    part = Part()
+    part.turned(profile)
+    return part, rings(profile)
+
+
+def reducer(large, small, wall, height, knuckle, flare, ends):
+    """A reducer with a knuckle at its large end and a flare at the small one"""
+    # The inside goes down the cone at an angle for which knuckle, cone and flare fit into the height
+    low, high = 0.0, math.radians(80)
+    for _ in range(80):
+        middle = (low + high) / 2
+        turn = (knuckle + flare + wall) * math.sin(middle)
+        width = large - small - (knuckle + flare + wall) * (1 - math.cos(middle))
+        low, high = (middle, high) if turn + width / math.tan(max(middle, 1e-9)) > height else (low, middle)
+    way = (math.cos(low), math.sin(low))
+    under, over = (large - knuckle, 0.0), (small + wall + flare, height)
+    at = lambda centre, radius, sign: (centre[0] + sign * radius * way[0], centre[1] + sign * radius * way[1])
+    part = Part()
+    part.turned([(large, -ends), (large + wall, -ends), (large + wall, 0), ("arc", under), at(under, knuckle + wall, 1),
+                 at(over, flare, -1), ("arc", over), (small + wall, height), (small + wall, height + ends), (small, height + ends), (small, height),
+                 ("arc", over), at(over, flare + wall, -1), at(under, knuckle, 1), ("arc", under), (large, 0)])
+    return part, None
+
+
+def tube_sheet(radius, thick, hole, pitch, rows, rim):
+    """A plate with holes for tubes in triangles, and a thinner rim to bolt it"""
+    part = Part()
+    plate = part.join(part.cylinder((0, 0, 0), (0, 0, thick), radius), part.cylinder((0, 0, 0), (0, 0, rim[1]), radius + rim[0]))
+    places = [(pitch * (i + j / 2), pitch * j * math.sqrt(3) / 2) for i in range(-rows, rows + 1) for j in range(-rows, rows + 1) if abs(i + j) <= rows]
+    part.cut(plate, *(part.cylinder((x, y, -1), (0, 0, thick + 2), hole) for x, y in places))
+    return part, math.pi * (radius ** 2 * thick + ((radius + rim[0]) ** 2 - radius ** 2) * rim[1] - len(places) * hole ** 2 * thick)
+
+
+def channel(radius, wall, length, plate):
+    """The channel of a heat exchanger, with a plate across its middle"""
+    part = Part()
+    pipe = part.cut(part.cylinder((0, 0, 0), (0, 0, length), radius + wall), part.cylinder((0, 0, 0), (0, 0, length), radius))
+    across = part.common(part.box((-radius - wall / 2, -plate / 2, 0), (2 * radius + wall, plate, length)), part.cylinder((0, 0, 0), (0, 0, length), radius + wall / 2))
+    part.join(pipe, across)
+    h = plate / 2
+    return part, tube_volume(radius, wall, length) + length * 2 * (h * math.sqrt(radius ** 2 - h * h) + radius ** 2 * math.asin(h / radius))
+
+
+def welded_nozzle(radius, wall, length, bore, neck, out, inwards, weld):
+    """A nozzle that reaches into the shell, with a weld as wide as high at the outside"""
+    part = Part()
+    outside = part.cylinder((0, 0, 0), (0, 0, length), radius + wall)
+    pipe = part.cylinder((radius - inwards, 0, length / 2), (out - radius + inwards, 0, 0), bore + neck)
+    # The weld is what a cone around the pipe has outside of the shell
+    cone = part.solid("Cone({{}})={{{{{}}}}};".format(",".join(map(repr, (radius - 20, 0, length / 2, wall + weld + 20, 0, 0, bore + neck + weld + wall + 20, bore + neck)))))
+    shell = part.cut(outside, part.cylinder((0, 0, 0), (0, 0, length), radius))
+    cone = part.cut(cone, part.cylinder((0, 0, 0), (0, 0, length), radius + wall / 2))
+    whole = part.join(shell, pipe, cone)
+    part.cut(whole, part.cylinder((radius - inwards - 1, 0, length / 2), (out, 0, 0), bore))
+    return part, None
+
+
+def head_nozzles(diameter, wall, skirt, crown, knuckle, pipes):
+    """A torispherical head with pipes along its axis: the place, bore, wall and end of each"""
+    x = diameter / 2 - wall - knuckle
+    inner = crown - knuckle
+    z = -math.sqrt(inner ** 2 - x ** 2)
+    way = (x / inner, -z / inner)
+    at = lambda radius: (radius * way[0], z + radius * way[1])
+    part = Part()
+    head = part.turned([(x + knuckle, -skirt), (x + knuckle + wall, -skirt), (x + knuckle + wall, 0), ("arc", (x, 0)), at(crown + wall),
+                        ("arc", (0, z)), (0, z + crown + wall), (0, z + crown), ("arc", (0, z)), at(crown), ("arc", (x, 0)), (x + knuckle, 0)])
+    outside = [head]
+    for aside, bore, neck, out in pipes:
+        pipe = part.cylinder((aside, 0, 0), (0, 0, out), bore + neck)
+        outside.append(part.cut(pipe, part.ball((0, 0, z), crown + wall / 2)))
+    whole = part.join(*outside)
+    part.cut(whole, *(part.cylinder((aside, 0, 0), (0, 0, out + 1), bore) for aside, bore, _, out in pipes))
+    return part, None
+
+
+def elbow(bore, wall, bend, ends, plate, thick, count, circle, hole):
+    """A quarter bend between two straight pipes, one with a flat flange"""
+    part = Part()
+    def solid(radius, far):
+        down = part.cylinder((0, 0, -ends - far), (0, 0, ends + far), radius)
+        number = part.solid("Torus({{}})={{{{{}}}}};".format(",".join(map(repr, (0, 0, 0, bend, radius, math.pi / 2)))))
+        part.lines.append(f"Rotate{{{{1,0,0}},{{0,0,0}},Pi/2}}{{Volume{{{number}}};}}")
+        part.moved(number, (-bend, 0, 0))
+        across = part.cylinder((-bend, 0, bend), (-ends - far, 0, 0), radius)
+        return part.join(down, number, across)
+    outside = solid(bore + wall, 0)
+    disc = part.cylinder((0, 0, -ends), (0, 0, thick), plate)
+    whole = part.join(outside, disc)
+    part.cut(whole, solid(bore, 1), *bolts(part, count, circle, hole, -ends - 1, -ends + thick + 1))
+    area = lambda radius: math.pi * radius ** 2
+    return part, (area(bore + wall) - area(bore)) * (2 * ends + bend * math.pi / 2) + (area(plate) - area(bore + wall)) * thick - count * area(hole) * thick
+
+
+def forged_nozzle(radius, wall, length, bore, hub, neck, out):
+    """A nozzle whose thick hub narrows to the pipe, on a shell"""
+    part = Part()
+    shell = part.cylinder((0, 0, 0), (0, 0, length), radius + wall)
+    start = (radius / 2, 0, length / 2)
+    thick = part.cylinder(start, (radius / 2 + wall + hub[1], 0, 0), bore + hub[0])
+    cone = part.solid("Cone({{}})={{{{{}}}}};".format(",".join(map(repr, (radius + wall + hub[1], 0, length / 2, hub[2], 0, 0, bore + hub[0], bore + neck)))))
+    pipe = part.cylinder((radius + wall + hub[1] + hub[2], 0, length / 2), (out - radius - wall - hub[1] - hub[2], 0, 0), bore + neck)
+    whole = part.join(shell, thick, cone, pipe)
+    part.cut(whole, part.cylinder((0, 0, 0), (0, 0, length), radius), part.cylinder(start, (out, 0, 0), bore))
+    return part, None
+
+
+def bracket(radius, wall, length, plate, wide, high, deep):
+    """A support bracket on a shell: a base plate and two ribs"""
+    part = Part()
+    shell = part.cylinder((0, 0, 0), (0, 0, length), radius + wall)
+    low = length / 2 - high / 2
+    base = part.box((radius / 2, -wide / 2, low), (radius / 2 + wall + deep, wide, plate))
+    ribs = [part.box((radius / 2, y - plate / 2, low + plate), (radius / 2 + wall + deep - 10, plate, high)) for y in (-wide / 3, wide / 3)]
+    whole = part.join(shell, base, *ribs)
+    part.cut(whole, part.cylinder((0, 0, 0), (0, 0, length), radius), part.cylinder((radius + wall + 0.6 * deep, 0, low - 1), (0, 0, plate + 2), wide / 12))
+    return part, None
+
+
+def jacket(radius, wall, length, low, high, gap, cover):
+    """A shell with a jacket around it that slopes to it at both ends. What is between them is a cavity."""
+    r = radius + wall
+    outside = [(radius, 0), (r, 0), (r, low), (r + gap + cover, low + gap + cover), (r + gap + cover, high - gap - cover), (r, high), (r, length), (radius, length)]
+    # As far from the slope as the cover is thick
+    by = cover * math.sqrt(2)
+    inside = [(r, low + by), (r + gap, low + by + gap), (r + gap, high - by - gap), (r, high - by)]
+    part = Part()
+    part.cut(part.turned(outside), part.turned(inside))
+    return part, rings(outside) - rings(inside)
+
+
+def weld_on(bore, wall, length, plate, thick, weld, count, circle, hole):
+    """A flat flange on a pipe that ends within it, with a weld on either side"""
+    part = Part()
+    r, low = bore + wall, 12
+    profile = [(bore, low), (r, low), (r + weld, low - weld), (r + weld, 0), (plate, 0), (plate, thick), (r + weld, thick), (r, thick + weld), (r, length), (bore, length)]
+    body = part.turned(profile)
+    part.cut(body, *bolts(part, count, circle, hole, -1, thick + 1))
+    return part, rings(profile) - count * math.pi * hole ** 2 * thick
+
+
 def saddle(radius, wall, length, height, plate):
     """A lying shell on one saddle: a wear plate, a web, two ribs and a base plate"""
     part = Part()
@@ -334,9 +485,27 @@ PARTS = {
     "v18_vessel": lambda: vessel(400, 10, 1200, [(100, 10, 550, 300, 0.0), (50, 6, 520, 700, 2.0), (40, 5, 500, 1000, 4.0)]),
     "v19_ball_stubs": lambda: ball_with_stubs(500, 14, 60, 9, 620),
     "v20_saddle": lambda: saddle(400, 10, 900, 600, 12),
+    "v21_shell_rings": lambda: turned_part([(500, 0), (512, 0), (512, 300), (572, 300), (572, 316), (512, 316), (512, 900), (572, 900), (572, 916), (512, 916),
+                                            (512, 1200), (500, 1200)]),
+    "v22_shell_taper": lambda: turned_part([(500, 0), (530, 0), (530, 300), (512, 354), (512, 800), (500, 800)]),
+    "v23_reducer": lambda: reducer(400, 200, 10, 350, 60, 40, 100),
+    "v24_tube_sheet": lambda: tube_sheet(200, 60, 9.6, 32, 4, (70, 30)),
+    "v25_channel": lambda: channel(250, 10, 400, 12),
+    "v26_nozzle_welded": lambda: welded_nozzle(300, 12, 700, 70, 9, 460, 40, 10),
+    "v27_head_two_nozzles": lambda: head_nozzles(1000, 14, 40, 1000, 100, [(0, 90, 10, 280), (260, 40, 6, 240)]),
+    "v28_elbow_flange": lambda: elbow(100, 8, 300, 150, 170, 22, 8, 140, 11),
+    "v29_nozzle_forged": lambda: forged_nozzle(500, 25, 900, 80, (45, 60, 60), 12, 760),
+    "v30_flat_end": lambda: turned_part([(40, 0), (330, 0), (330, 200), (290, 260), (290, 500), (250, 500), (250, 80), (40, 80)]),
+    "v31_jacket": lambda: jacket(400, 10, 760, 100, 640, 40, 8),
+    "v32_support_bracket": lambda: bracket(400, 12, 700, 16, 200, 220, 160),
+    "v33_two_close_nozzles": lambda: vessel(300, 12, 900, [(60, 8, 460, 380, 0.0), (60, 8, 460, 560, 0.0)]),
+    "v34_slip_on_flange": lambda: weld_on(100, 8, 300, 170, 24, 9, 8, 140, 11),
+    "v35_trunnion": lambda: nozzle(400, 12, 900, 90, 12, 700, pad=(60, 12), turn=0.4),
+    "v36_thick_cylinder": lambda: turned_part([(300, 0), (450, 0), (450, 120), (420, 150), (420, 800), (300, 800), (300, 420), (290, 410), (290, 300), (300, 290)]),
 }
 # Nobody may tune the code to these. They are run at a phase's gate and not in between.
-HELD_OUT = {"v08_nozzle_hillside", "v12_cone_knuckle", "v16_head_nozzle", "v17_manway"}
+HELD_OUT = {"v08_nozzle_hillside", "v12_cone_knuckle", "v16_head_nozzle", "v17_manway",
+            "v23_reducer", "v26_nozzle_welded", "v29_nozzle_forged", "v32_support_bracket", "v35_trunnion"}
 
 
 def main():

@@ -23,7 +23,7 @@ const fn part(file: &'static str, size: u32, pieces: usize, elements: [usize; 2]
     Part { file, size, pieces, elements, worst }
 }
 
-const PARTS: [Part; 11] = [
+const PARTS: [Part; 12] = [
     // Five ridges that turn by 54 degrees: layers follow the ridges, and the ends are no discs.
     part("freeform/star_column", 10, 1, [8937, 10923], [0.66, 0.66]),
     // A steep move of the hole from one end to the other
@@ -35,6 +35,8 @@ const PARTS: [Part; 11] = [
     // No edge says where to cut a ring. It takes a plane through its axis.
     part("turned/torus", 5, 2, [907, 1109], [0.76, 0.76]),
     part("turned/napkin_ring", 10, 2, [178, 218], [0.32, 0.32]),
+    // Segments beside its narrow hole are 146 times shorter than those far from it, so its discs get no net, and the plan has to know that.
+    part("turned/torus_fat", 10, 2, [39040, 47720], [0.63, 0.68]),
     // Only the inside of a face bends, not its edges.
     part("freeform/bump", 10, 1, [130, 158], [0.64, 0.64]),
     part("freeform/rod_bent", 10, 1, [2016, 2464], [0.54, 0.54]),

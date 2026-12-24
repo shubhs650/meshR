@@ -62,6 +62,7 @@ each piece and 1 behind it. Every place where W changes is on some piece.
 Those of tet-check.md, and:
 
 - `element-not-shown-valid`: nothing was decided after three cuts.
+- `flat-element`: the height of an element at one of its corners is less than a millionth of its longest side, as for tetrahedra.
 - `faces-disagree`: the same nodes in another order.
 - `facets-not-shown-apart`: two facets cross, or nearly do. There is no `boundary-crosses` here.
 - `cover-not-shown`: every node of a piece belongs to other pieces as well, or lies between a flat facet and the curved one, or the piece doesn't close by itself. The last happens

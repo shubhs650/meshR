@@ -104,3 +104,18 @@ Newest last. Each says what was chosen, why, and what would make us think again.
     took four fifths of the time.
 53. **`plan` advises and never acts.** It tries `idealise` on a thin solid and says how many elements would be left. The user decides, since a shell isn't always
     what one wants.
+54. **One generator for all hexahedra: the sweep.** Mapped and revolved bodies, walls, elbows and flanges are cases of it. So recipes are cuts and not meshers,
+    and a part that nobody named gets the same treatment as a nozzle.
+55. **Recipes are what the search finds, and their ranges are tested.** A rule for each kind of part would have to recognise the part first, and fails without a word on
+    the next one. The search judges by what the sweep can do, and `recipes.md` states for which dimensions it has been tried. Outside of these a part is
+    judged and not refused outright, which is more than the gate asks: what comes out is a checked mesh or a refusal with a place.
+56. **The search has a fixed amount of work and no clock**, so that the same job gives the same mesh on a slow machine.
+57. **Counts fit over the whole model at once and only ever grow.** Integer programs give fewer elements, and need a solver that we would have to write and trust.
+58. **The least determinant decides on validity and the scaled Jacobian on quality.** The first is bounded in the whole element, the second is measured at corners. A thin
+    wall has a good scaled Jacobian and a bad aspect ratio, so the report gives both.
+59. **An element flatter than a millionth is refused**, although the exact signs say that it has a volume. That is the only figure of quality that decides. The synthetic
+    collection had a needle whose elements nobody could have used.
+60. **`hex20` is written as C3D20R.** With full integration thin walls lock. `writers.md` has the comparison in CalculiX.
+61. **No mixing and no pyramids before phase 5.** Asking for hexahedra where a body can't be swept is refused, with a hint what would work.
+62. **Folds inside a body are opened by moving all nodes together.** Two rounds with one node at a time got stuck in the same groove, so the method was changed for one with a
+    published proof that it ends without folds under stated conditions. The checker still decides.

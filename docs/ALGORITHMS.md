@@ -21,6 +21,10 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Mid-surfaces of thin solids | [mid-surface.md](algorithms/mid-surface.md) | `crates/idealise` | Rezayat 1996 |
 | Centrelines and sections of members | [centreline.md](algorithms/centreline.md) | `crates/idealise` | our own; Gottschalk, Lin and Manocha 1996 |
 | Check of shells, 2D elements and beams | [shell-check.md](algorithms/shell-check.md) | `crates/meshcheck/src/thin.rs` | Farin's book; Johnen, Remacle and Geuzaine 2013 |
+| Which bodies can be swept, counts that fit, and hexahedra in layers | [sweep.md](algorithms/sweep.md) | `crates/mesh_hex`, `crates/mesh_surface/src/{mapped,way,even}.rs` | White and Tautges 2000; Mitchell 2000; Roca and Sarrate 2010; Garanzha et al. 2021 |
+| Cutting solids, and where to cut them | [cut.md](algorithms/cut.md) | `crates/partition`, `crates/virtual_topo/src/cells.rs` | Barnhill and Kersey 1990; Lu, Gadh and Tautges 2001 |
+| What that makes of vessel parts, and in which ranges | [recipes.md](algorithms/recipes.md) | `tests/recipes_test.rs` | our own |
+| Check of hexahedra and wedges | [hex-check.md](algorithms/hex-check.md) | `crates/meshcheck/src/{bricks,whole,apart}.rs` | Johnen, Weill and Remacle 2017 |
 | What flat elements make of volumes and areas | [measures.md](algorithms/measures.md) | `crates/skin/src/middles.rs` | Richardson 1910 |
 | Curved tetrahedra, for the checker and the engine | [curved-tets.md](algorithms/curved-tets.md) | `crates/meshcheck/src/{curved,apart}.rs`, `crates/high_order`, `crates/checked` | George and Borouchaki 2012; Johnen, Remacle and Geuzaine 2013; Gilbert, Johnson and Keerthi 1988 |
 | Tetrahedra inside a skin | [tet-mesh.md](algorithms/tet-mesh.md) | `crates/mesh_tet` | Bowyer 1981; Watson 1981; George, Hecht and Saltel 1991; Shewchuk 1998 |

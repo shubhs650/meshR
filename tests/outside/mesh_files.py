@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Meshes every STEP file of the test sets, and says what came of each. This is the gate of phase 2, on files that aren't in the repository.
 
-usage: mesh_files.py [--order 1|2|both] [--only TEXT] [--held-out] [--report FILE]. `tools/fetch-benchmarks.sh` and `vessel_parts.py` get
+usage: mesh_files.py [--order 1|2|both] [--only TEXT] [--held-out] [--hex] [--report FILE]. `tools/fetch-benchmarks.sh` and `vessel_parts.py` get
 the files. Each one gets a job that asks for an Abaqus file in millimetres, with a size of 1/20 of the model's diagonal, not below 1/400 of it,
 and sides that turn by up to 30 degrees.
 
@@ -9,6 +9,8 @@ A file passes if the checker accepted its mesh, and the volume that the importer
 in REFUSED. The true volume is step-conformance's own for its made parts, to a part in 10^9, and that of `vessel_parts.py` for vessels, to a
 part in 10^6 where a formula gives it. For all others it is what Gmsh's CAD kernel finds, to a part in 10^4: many files have gaps, and each
 kernel bridges them in its own way. Gmsh is asked once, and volumes.txt keeps what it said. It says nothing about a file that it can't read.
+
+With --hex the vessel parts are cut and filled with hexahedra, with a size of 1/30, and HEX_REFUSED has those that can't be. This is the gate of phase 4.
 
 Everything else fails: another refusal, a refusal by the checker, a crash, a run of more than two minutes, and also a mesh where a refusal is
 right.
@@ -36,11 +38,13 @@ REFUSED = {
     "nist_ftc_08_asme1_ap242-e1-tg.stp": ("no-bodies", "it holds triangles and no surfaces"),
     "freeform_panel.step": ("creased-surface", "its surface folds back over itself"),
 }
+# The vessel parts that can't be cut into sweeps
+HEX_REFUSED = {}
 SETS = {"step-conformance": "step-conformance", "nist": "NIST", "mambo": "MAMBO", "vessels": "pressure-vessel parts"}
 
 
-def files(held_out):
-    found = [DATA / line for line in (DATA / "list.txt").read_text().splitlines()]
+def files(held_out, is_hex):
+    found = [] if is_hex else [DATA / line for line in (DATA / "list.txt").read_text().splitlines()]
     for line in (DATA / "vessels" / "list.txt").read_text().splitlines():
         name, _, _, kind = line.split()
         if held_out or kind != "held-out":
@@ -122,14 +126,24 @@ turn 30
 elements {}
 output mesh.inp
 """
+HEX_JOB = """meshr-job 1
+geometry "{}"
+unit mm
+size 1/30
+turn 30
+cut corners
+elements {}
+output mesh.inp
+"""
 
 
-def run(file, order):
+def run(file, order, is_hex):
     """What came of it, the line that says so, all that was printed, and the time it took"""
     start = time.time()
     with tempfile.TemporaryDirectory() as folder:
         job = pathlib.Path(folder) / "a.job"
-        job.write_text(JOB.format(file, "tet4" if order == 1 else "tet10"))
+        elements = [["tet4", "tet10"], ["hex8", "hex20"]][is_hex][order - 1]
+        job.write_text((HEX_JOB if is_hex else JOB).format(file, elements))
         command = 'ulimit -v 11000000; exec build/meshr mesh "$1"'
         try:
             done = subprocess.run(["bash", "-c", command, "bash", str(job)], capture_output=True, text=True, timeout=120, cwd=HERE)
@@ -151,21 +165,22 @@ def main():
     options.add_argument("--order", default="both")
     options.add_argument("--only", default="")
     options.add_argument("--held-out", action="store_true")
+    options.add_argument("--hex", action="store_true")
     options.add_argument("--report")
     options = options.parse_args()
     subprocess.run([HERE / "tools/rt", "build", "meshr"], check=True)
     orders = [1, 2] if options.order == "both" else [int(options.order)]
     # The largest files first, so that no long run is left at the end
-    todo = [file for file in files(options.held_out) if options.only in str(file)]
+    todo = [file for file in files(options.held_out, options.hex) if options.only in str(file)]
     todo.sort(key=lambda file: -file.stat().st_size)
     lines, failed, alone, table, meshes = [], 0, 0, collections.Counter(), collections.defaultdict(list)
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         true = volumes(todo, pool)
-        jobs = {pool.submit(run, file, order): (file, order) for order in orders for file in todo}
+        jobs = {pool.submit(run, file, order, options.hex): (file, order) for order in orders for file in todo}
         for job in concurrent.futures.as_completed(jobs):
             file, order = jobs[job]
             outcome, line, text, seconds = job.result()
-            expected = REFUSED.get(file.name)
+            expected = (HEX_REFUSED if options.hex else REFUSED).get(file.name)
             if expected:
                 good = outcome == "refused" and line.startswith(f"refused: {expected[0]}: ")
             else:

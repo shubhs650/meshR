@@ -81,10 +81,22 @@ walls between two surfaces with one centre.
 Middle nodes of second-order elements come the same way, from the true middles on the surfaces. So the layers inside of a thin curved wall
 bend as much as its faces.
 
-**Moving nodes inside.** Where layers run into a side at a small angle, elements may still be bad. Nodes inside of the body with a corner whose scaled
-Jacobian is below 0.2 are moved, one after another, in 14 directions and by ever smaller steps, if that makes the sum of the squares of what is missing
-smaller. A sum gets better with every node that moves the right way, also where a whole row has to move before the worst corner does. Knupp (2000)
-untangles hexahedra with such a sum over their corners. Nodes on faces stay.
+**Moving nodes inside.** Where layers run into a side at a small angle, or around a groove, elements may fold or be bad. Around each corner whose scaled
+Jacobian is below 0.3, the nodes inside of the body move, up to four elements further. Nodes on faces stay.
+
+They move together, by the method of Garanzha, Kaporin, Kudryavtseva, Protais, Ray and Sokolov (2021). Moving one after another, which was our first version, gets stuck:
+in a groove a whole row has to give way before anything gets better. Each corner of an element has a map from the shape that it should have, with matrix J, and the
+sum over all corners of `|J|^2 / det(J)^(2/3)` is made least. It is 3 for the right shape and has no end where the corner gets flat, so no node goes there. As elements are
+folded at first, the determinant D is replaced by `(D + sqrt(D^2 + e^2)) / 2`, which stays above 0. The softness e shrinks by their rule from round to round, until
+all determinants are positive and nothing gets better.
+
+- **The shape that a corner should have** is square, or 60 degrees between the sides of a wedge's triangle. Its sides are as long as those across from them in the same
+  row, on average. So layers in a thin wall stay thin, and a row that is squeezed at one place gets its usual height there.
+- **Second order:** sides bend towards their middle nodes, and it is the directions at their ends that count.
+- Each round goes downhill by the method of Broyden, Fletcher, Goldfarb and Shanno with a memory of 8 steps (Nocedal 1980), up to 40 steps.
+- If the worst corner isn't better afterwards, nothing is moved.
+
+In the pulley of the collection, whose round groove takes half of the height, the least determinant of a quadratic element rose from below 0 to 0.60 of the mean.
 
 ## 5. How good it will be, before meshing
 
@@ -116,7 +128,10 @@ counts where the size asks for less.
 - X. Roca, J. Sarrate, *An automatic and general least-squares projection procedure for sweep meshing*, Engineering with Computers 26 (2010).
   [doi:10.1007/s00366-009-0172-z](https://doi.org/10.1007/s00366-009-0172-z)
 - D. Adil, R. Peng, S. Sachdeva, *Fast, provably convergent IRLS algorithm for p-norm linear regression*, 2019, [arXiv:1907.07167](https://arxiv.org/abs/1907.07167)
-- P. M. Knupp, *Hexahedral mesh untangling*, Sandia National Laboratories, [OSTI 771515](https://www.osti.gov/servlets/purl/771515)
+- V. Garanzha, I. Kaporin, L. Kudryavtseva, F. Protais, N. Ray, D. Sokolov, *Foldover-free maps in 50 lines of code*, ACM Transactions on Graphics 40 (2021),
+  [arXiv:2102.03069](https://arxiv.org/abs/2102.03069). The formulas were read, and the code wasn't.
+- J. Nocedal, *Updating quasi-Newton matrices with limited storage*, Mathematics of Computation 35 (1980), 773-782,
+  [AMS](https://www.ams.org/mcom/1980-35-151/S0025-5718-1980-0572855-7/)
 - S. A. Mitchell, *High fidelity interval assignment*, International Journal of Computational Geometry and Applications 10 (2000).
   [doi:10.1142/S0218195900000231](https://doi.org/10.1142/S0218195900000231)
 - W. J. Gordon, C. A. Hall 1973, as in [quad-mesh.md](quad-mesh.md)

@@ -182,6 +182,8 @@ const ON_DISC: f64 = 0.14;
 
 /// Where a face wants this many times fewer cells than a net on a disc has, it gets none.
 const TOO_MANY: f64 = 5.0;
+/// So does one with a segment along its loop that is this many times as long as another one. The net has the same differences inside.
+const TOO_UNEVEN: f64 = 4.0;
 /// A cell may be worth this part of the one across from it before its nodes are moved.
 const KEPT: f64 = 0.8;
 
@@ -209,7 +211,7 @@ pub fn estimate(
                 long(&one).max(long(&other)) * (wide / (area / free).sqrt()).max(1.0)
             }
             None if let Some(side) = mesh_surface::disc(geometry, face) => {
-                on_disc(long(&side), free).unwrap_or(filled)
+                on_disc(geometry, &counts, &side, free).unwrap_or(filled)
             }
             _ => filled,
         }
@@ -219,10 +221,18 @@ pub fn estimate(
     }).sum())
 }
 
-/// How many cells a net on a disc with so many segments around it has, unless that is far more than the face wants
-fn on_disc(around: f64, free: f64) -> Option<f64> {
-    let net = ON_DISC * around.powi(2);
-    (net <= TOO_MANY * free).then_some(net)
+/// How many cells a net on a disc has, unless that is far more than the face wants, or they would be too uneven. `side` is what goes around it.
+fn on_disc(geometry: &dyn Geometry, counts: &Counts, side: &Side, free: f64) -> Option<f64> {
+    let (mut around, mut least, mut most) = (0, f64::INFINITY, 0.0f64);
+    for &(edge, _) in side {
+        let long = geometry.length(edge).value;
+        for pair in counts.places(edge).windows(2) {
+            let own = (pair[1] - pair[0]).abs() * long;
+            (around, least, most) = (around + 1, least.min(own), most.max(own));
+        }
+    }
+    let net = ON_DISC * (around as f64).powi(2);
+    (net <= TOO_MANY * free && most <= TOO_UNEVEN * least).then_some(net)
 }
 
 /// Meshes all edges and faces. `has_wedges` lets triangles stay on faces that can't be mapped. `triangles` is how many each face would have.
@@ -243,8 +253,8 @@ pub fn mesh(
             let cells = match method {
                 Method::Net(_) => mesh_surface::map(geometry, sizes, &mut faces.skin, face, &by_edge),
                 Method::Disc => {
-                    let around: usize = topology.faces[face].loops.iter().flat_map(|ring| &ring.edges).map(|step| by_edge[step.edge.index()].len()).sum();
-                    on_disc(around as f64, PER_TRIANGLE * triangles[face.index()])
+                    mesh_surface::disc(geometry, face)
+                        .and_then(|side| on_disc(geometry, &faces.counts, &side, PER_TRIANGLE * triangles[face.index()]))
                         .and_then(|_| mesh_surface::map_disc(geometry, sizes, &mut faces.skin, face, &by_edge))
                 }
                 Method::Free => continue,
