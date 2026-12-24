@@ -297,6 +297,19 @@ fn gaps() {
     }
 }
 
+/// A corner that points at an edge from a little further away than the tolerance stays apart from it. One that is nearer is on it.
+fn corners() {
+    // Edges and vertices: the block's edge has the corner on it, or two cuts.
+    for (away, count) in [(5e-3, [24, 16]), (0.5e-3, [25, 16]), (-5e-3, [28, 18])] {
+        // The square stands on its corner at x = 2 - away, beside the edge of the block's top.
+        let half = 0.5f64.sqrt() / 2.0;
+        let square = changed(&boxed("square", &[[[-0.25; 3], [0.25; 3]]]), &Place::along([2.0 - away - half, 1.0, 1.25], Z, [1.0, 1.0, 0.0]).expect("a place"), 1.0, 0);
+        let mut work = Work::new(together(&[boxed("block", &[[[0.0; 3], [2.0, 2.0, 1.0]]]), square]), Vec::new());
+        share(&mut work, &[0, 1], 1e-3).unwrap_or_else(|fault| panic!("{} away: {}", away, fault));
+        assert_eq!(counts(work.model())[1..], count, "{} away", away);
+    }
+}
+
 fn refusals() -> usize {
     let cube = |at: Vector, size: Vector| boxed("cube", &[[at, [at[0] + size[0], at[1] + size[1], at[2] + size[2]]]]);
     let unit = cube([0.0; 3], [1.0; 3]);
@@ -328,6 +341,11 @@ fn refusals() -> usize {
             assert!(state(&work) == before, "{}: something changed", what);
         }
     }
+    // Two bodies in one place, of which only the contact with a third one is asked for
+    let doubled = together(&[cube([0.0; 3], [2.0, 1.0, 1.0]), cube([0.0, 0.0, 1.0], [1.0; 3]), cube([0.0, 0.0, 1.0], [1.0; 3])]);
+    let mut work = Work::new(doubled, Vec::new());
+    let fault = tie(&mut work, [&side(&[1, 2]), &side(&[0])], tolerance_of(&unit)).expect_err("two are in one place");
+    assert_eq!(fault.reason, BODIES_OVERLAP);
     // Bodies that hang together through a third one
     let three = together(&[cube([0.0; 3], [2.0, 1.0, 1.0]), cube([0.0, 0.0, 1.0], [1.0; 3]), cube([1.0, 0.0, 1.0], [1.0; 3])]);
     let mut work = Work::new(three, Vec::new());
@@ -346,7 +364,7 @@ fn refusals() -> usize {
     tie(&mut work, [&side(&[1, 2]), &side(&[0])], tolerance).expect("they touch the slab");
     assert!(work.ties().len() == 1 && work.ties()[0].sides.iter().all(|side| side.len() == 2), "{:?}", work.ties());
     check_joined(&work).expect("all are joined");
-    count + 1
+    count + 2
 }
 
 /// The pieces of a cut are apart after a tie, and one again once they share.
@@ -388,6 +406,7 @@ fn main() {
     let tied = ties();
     groups();
     gaps();
+    corners();
     let refused = refusals();
     let cut = round_trip();
     let united = unions();

@@ -2,18 +2,21 @@
 //! build: release
 //! Bodies of several families in one mesh: groups, views, pyramids, and ties that the mesh gets.
 
+use std::collections::BTreeSet;
+
 use arena::Id;
 use assembly::{Side, share, tie, tolerance_of};
 use checked::{Checked, Trouble, mesh_checked};
 use fault::{Fault, NOT_SUPPORTED, Subject};
-use geom_api::vector::{Vector, add, distance, scale};
+use geom_api::vector::{Vector, add, cross, distance, dot, scale, sub};
 use geom_api::{Body, Geometry, View};
 use geom_model::Model;
-use mesh_core::{Entity, Mesh, Shape};
-use mesh_mixed::{Near, Parts, Tied, groups};
-use model_samples::{boxed, together, touching};
+use mesh_core::{Entity, Facet, Frame, Measure, Mesh, Region, Shape};
+use mesh_mixed::{Near, Parts, Taken, Tied, groups};
+use model_samples::{alone, boxed, hollowed, together, touching};
 use pipeline::{Filling, Order, Request};
 use prep::Work;
+use skin::Skin;
 
 struct Random(u64);
 
@@ -166,9 +169,109 @@ fn grouping() {
     assert_eq!(Parts::new(work.model(), 2, &[&joined[..], &[[one, joined[0][0]]]].concat()).count(), 3);
     assert_eq!(Parts::new(work.model(), 2, &[&joined[..], &[[one, joined[0][0]], [one, other]]].concat()).count(), 2);
 
+    // Two that have nothing but a corner in common are meshed together, since they need the same node there.
+    let cube_at = |name: &str, at: Vector| boxed(name, &[[at, at.map(|x| x + 1.0)]]);
+    let around = shared(&together(&[boxed("middle", &[[[0.0; 3], [2.0, 2.0, 2.0]]]), cube_at("a", [1.0, 1.0, 2.0]), cube_at("b", [2.0, 0.0, 1.0])]));
+    let own = [1, 2].map(|one| View::new(&around, &[body(one)]));
+    let has = |view: &View, vertex| view.own_vertex(vertex).is_some();
+    assert!(around.topology().vertices.ids().any(|vertex| own.iter().all(|view| has(view, vertex))), "they have a corner in common");
+    assert!(!around.topology().edges.ids().any(|edge| own.iter().all(|view| view.own_edge(edge).is_some())), "they have no edge in common");
+    assert_eq!(list(groups(&around, &[2, 0, 0], &[])), [(0, vec![1, 2]), (2, vec![0])]);
+
+    // A sheet of two faces that have nothing in common falls apart, and a solid doesn't: its cavity belongs to it.
+    let two = alone("two", &|maker| {
+        for z in [0.0, 1.0] {
+            maker.flat("plate", &[[0.0, 0.0, z], [1.0, 0.0, z], [1.0, 1.0, z], [0.0, 1.0, z]], Vec::new());
+        }
+        maker.body("two", geom_api::BodyKind::Sheet, &[]);
+    });
+    assert_eq!(Parts::new(&two, 0, &[]).count(), 2);
+    assert_eq!(Parts::new(&hollowed("block", [2.0; 3], [1.0; 3], 0.5), 0, &[]).count(), 1);
+
     // The last two share a face, so they stay together, and the first one is tied to one of them.
     let (model, ties) = tied(&together(&[cube("a", 0.0), cube("b", 1.0), cube("c", 2.0)])).unwrap();
     assert_eq!(list(groups(&model, &[0; 3], &ties)), [(0, vec![0]), (0, vec![1, 2])]);
+}
+
+/// What a mesh of one body leaves for the next one, and that a loss of it is noticed
+fn taken() {
+    let model = shared(&together(&[boxed("a", &[[[0.0; 3], [1.0; 3]]]), boxed("b", &[[[0.0, 0.0, 1.0], [1.0, 1.0, 2.0]]])]));
+    for (filling, pairs) in [(Filling::Tets, false), (Filling::Hexes, true)] {
+        let mesh = accepted("two cubes", &model, &Request { filling, ..Request::new(0.4) }).made.mesh;
+        let view = View::new(&model, &[body(1)]);
+        let mut skin = Skin::new(mesh.frame.clone());
+        let taken = Taken::from(&mesh, &view, &mut skin);
+        assert!(!skin.triangles.is_empty() && skin.pairs.is_empty() != pairs, "{:?}: {} triangles, {} pairs", filling, skin.triangles.len(), skin.pairs.len());
+        assert_eq!(taken.lost(&skin), None);
+        for place in 0..skin.triangles.len() {
+            let mut other = skin.clone();
+            let gone = other.triangles.remove(place);
+            let mut gone = gone.nodes;
+            gone.sort_unstable();
+            assert_eq!(taken.lost(&other), Some(gone), "{:?}: triangle {}", filling, place);
+        }
+    }
+}
+
+/// What follows something already can't be on the first side of a tie, even if it has more nodes.
+fn held_sides() {
+    let (model, ties) = tied(&together(&[boxed("a", &[[[0.0; 3], [1.0; 3]]]), boxed("b", &[[[0.0, 0.0, 1.0], [1.0, 1.0, 2.0]]])])).unwrap();
+    let mut wish = Request { ties: ties.clone(), ..Request::new(0.5) };
+    let fine = Id::new(ties[0].sides[0][0] as usize);
+    wish.wishes.faces.push((fine, 0.1));
+    let mesh = accepted("two cubes", &model, &wish).made.mesh;
+    assert_eq!(mesh.ties[0].first, [fine.number()], "the finer side follows");
+    let nodes = |face: u32| mesh.facets.iter().filter(|facet| facet.face == face).flat_map(|facet| facet.corners().iter().copied()).collect::<BTreeSet<u32>>();
+    let [one, other] = [mesh.ties[0].first[0], mesh.ties[0].second[0]];
+    for (held, first) in [(BTreeSet::new(), one), (nodes(one), other), (nodes(other), one)] {
+        let mut again = mesh.clone();
+        again.ties.clear();
+        mesh_mixed::tie(&mut again, &ties, &held);
+        assert_eq!(again.ties[0].first, [first], "with {} nodes that follow something", held.len());
+    }
+}
+
+/// Six times the volume of all elements
+fn volume_of(mesh: &Mesh) -> f64 {
+    let tet = |[a, b, c, d]: [Vector; 4]| {
+        let [x, y, z] = [b, c, d].map(|at| sub(at, a));
+        dot(cross(x, y), z)
+    };
+    let of = |nodes: &[u32]| match nodes.iter().map(|&node| mesh.position(node)).collect::<Vec<Vector>>()[..] {
+        [a, b, c, d] => tet([a, b, c, d]),
+        // The mean of both ways to divide the base
+        [a, b, c, d, top] => 0.5 * (tet([a, b, c, top]) + tet([a, c, d, top]) + tet([b, c, d, top]) + tet([b, d, a, top])),
+        _ => panic!("{:?} is another element", nodes),
+    };
+    mesh.blocks().iter().flat_map(|block| (0..block.len()).map(|element| of(block.nodes(element)))).sum()
+}
+
+/// Pyramids on a bent quadrilateral, with an edge along its ridge or along its valley. In the first case a tetrahedron of its four corners lies on it.
+fn bent() {
+    let frame = Frame::around([-2.0; 3], [2.0; 3]).unwrap();
+    for bend in [0.1, 0.02, -0.1] {
+        let mut mesh = Mesh::new(frame.clone());
+        let places = [[-1.0, -1.0, bend], [1.0, -1.0, -bend], [1.0, 1.0, bend], [-1.0, 1.0, -bend], [0.1, 0.2, -1.0]];
+        let [p, q, r, s, tip] = places.map(|at| mesh.add_node(frame.snap(at).unwrap()));
+        let region = mesh.add_region(Region { entity: Entity::Body(0), body: 0, material: 0, section: 0 });
+        let tets = if bend > 0.0 { vec![[p, q, r, s], [q, tip, r, s], [q, p, tip, s]] } else { vec![[p, q, r, tip], [p, r, s, tip]] };
+        for mut tet in tets {
+            let at = tet.map(|node| mesh.nodes()[node as usize]);
+            if exact::orient(at[0], at[1], at[2], at[3]) < 0 {
+                tet.swap(0, 1);
+            }
+            mesh.add_element(Shape::Tet4, &tet, region);
+        }
+        let mut facets = vec![[p, q, r], [p, r, s]];
+        facets.extend([[p, q], [q, r], [r, s], [s, p]].map(|[a, b]| [b, a, tip]));
+        mesh.facets = facets.into_iter().enumerate().map(|(face, nodes)| Facet::triangle(nodes, face.max(1) as u32, None, Some(0))).collect();
+        mesh.measures = vec![Measure { entity: Entity::Body(0), value: 1.0, difference: 0.25, allowance: 0.0 }];
+        let made = mesh_mixed::pyramids(&mesh, &[[p, q, r, s]]).unwrap_or_else(|fault| panic!("bent by {}: {}", bend, fault));
+        assert_eq!([count(&made, Shape::Pyramid5), count(&made, Shape::Tet4)], [1, 4], "bent by {}", bend);
+        assert!(made.facets.len() == 5 && made.facets[0].corners() == [p, q, r, s], "{:?}", made.facets);
+        let more = (volume_of(&made) - volume_of(&mesh)) / 6.0;
+        assert!((made.measures[0].difference - 0.25 - more).abs() < 1e-9 && more.abs() > 0.01 * bend.abs(), "bent by {}: {} and {}", bend, made.measures[0].difference, more);
+    }
 }
 
 fn count(mesh: &Mesh, shape: Shape) -> usize {
@@ -252,7 +355,7 @@ fn check_ties(what: &str, mesh: &Mesh, long: f64) {
     for tie in &mesh.ties {
         let on = |faces: &[u32]| {
             let faces = faces.iter().copied().collect();
-            let mut nodes: Vec<u32> = mesh.facets.iter().filter(|facet| std::collections::BTreeSet::contains(&faces, &facet.face)).flat_map(|facet| facet.corners().iter().copied()).collect();
+            let mut nodes: Vec<u32> = mesh.facets.iter().filter(|facet| BTreeSet::contains(&faces, &facet.face)).flat_map(|facet| facet.corners().iter().copied()).collect();
             nodes.extend(mesh_mixed::middles(mesh, &faces).into_values());
             nodes.sort_unstable();
             nodes.dedup();
@@ -290,6 +393,9 @@ fn main() {
     near();
     views();
     grouping();
+    taken();
+    held_sides();
+    bent();
     let mut tally = Tally { worst: 1.0, ..Tally::default() };
     mixes(&mut tally);
     assert!(tally.pyramids > 1000 && tally.worst > 0.1, "{} pyramids, the worst scaled Jacobian is {}", tally.pyramids, tally.worst);

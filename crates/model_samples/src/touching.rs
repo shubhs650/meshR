@@ -5,9 +5,9 @@ use std::f64::consts::PI;
 use geom_api::BodyKind;
 use geom_api::vector::{Vector, add};
 use geom_model::{Draft, Model};
-use geom_shape::Place;
+use geom_shape::{Basic, Kind, Place, Surface};
 
-use crate::{Maker, Side, Z, ball, changed, cylinder, place, plane, reversed};
+use crate::{Maker, Side, Z, ball, changed, cylinder, place, plane, reversed, scaled};
 
 /// All bodies of some models as they are, with nothing in common
 pub fn together(models: &[Model]) -> Model {
@@ -101,6 +101,32 @@ pub fn hollowed(name: &str, size: Vector, centre: Vector, radius: f64) -> Model 
     })
 }
 
+/// The face of a cone that stands on its tip on the z axis, up to a circle
+fn funnel(maker: &mut Maker, top: f64, radius: f64, deep: f64) -> usize {
+    let rim = maker.circle([0.0, 0.0, top], Z, radius);
+    let surface = Surface::Basic(Basic { place: Place::at([0.0, 0.0, top]), kind: Kind::Cone { radius, slope: radius / deep } });
+    maker.face("cone", surface, vec![reversed(&[rim])])
+}
+
+/// A round block with a pit whose bottom is the tip of a cone, and a plug that fills it
+pub fn plugged() -> [Model; 2] {
+    let block = alone("block", &|maker| {
+        let [foot, top, rim] = [(0.0, 1.0), (1.0, 1.0), (1.0, 0.5)].map(|(z, radius)| maker.circle([0.0, 0.0, z], Z, radius));
+        maker.face("foot", plane([0.0; 3], scaled(Z, -1.0)), vec![reversed(&[foot])]);
+        maker.tube("side", [0.0; 3], Z, 1.0, [foot, top], Vec::new());
+        maker.face("top", plane([0.0, 0.0, 1.0], Z), vec![vec![top], reversed(&[rim])]);
+        let pit = funnel(maker, 1.0, 0.5, 0.6);
+        maker.body("block", BodyKind::Solid, &[pit]);
+    });
+    let plug = alone("plug", &|maker| {
+        funnel(maker, 1.0, 0.5, 0.6);
+        let rim = maker.circle([0.0, 0.0, 1.0], Z, 0.5);
+        maker.face("lid", plane([0.0, 0.0, 1.0], Z), vec![vec![rim]]);
+        maker.body("plug", BodyKind::Solid, &[]);
+    });
+    [block, plug]
+}
+
 /// Bodies that touch, and what comes of it when they share faces
 pub struct Touching {
     pub name: &'static str,
@@ -162,6 +188,8 @@ pub fn touching() -> Vec<Touching> {
         alone("gasket", &|maker| maker.hoop("gasket", &[[0.6, 0.2], [1.2, 0.2], [1.2, 0.3], [0.6, 0.3]])),
     ], 1, PI * (1.0 - 0.36), [9, 8, 0]);
     add("a ball in a hollow", &[hollowed("block", [2.0, 2.0, 2.0], [1.0, 1.1, 0.9], 0.5), whole_ball("ball", [1.0, 1.1, 0.9], 0.5)], 1, PI, [7, 12, 8]);
+    let slant = (0.25f64 + 0.36).sqrt();
+    add("a cone in its pit", &plugged(), 1, PI * 0.5 * slant, [5, 3, 1]);
     add("a block in a corner", &[
         boxed("corner", &[[[0.0; 3], [2.0, 1.0, 0.2]], [[0.0, 0.0, 0.2], [0.2, 1.0, 1.0]]]),
         cube("block", [0.2, 0.0, 0.2], [0.5, 1.0, 0.5]),
@@ -170,6 +198,8 @@ pub fn touching() -> Vec<Touching> {
     add("two blocks on a slab that touch each other", &[slab.clone(), cube("b", [0.0, 0.0, 1.0], [1.0; 3]), cube("c", [1.0, 0.0, 1.0], [1.0; 3])], 3, 3.0, [16, 28, 16]);
     add("two blocks apart on a slab", &[slab.clone(), cube("b", [0.0, 0.0, 1.0], [0.5, 1.0, 1.0]), cube("c", [1.2, 0.0, 1.0], [0.8, 1.0, 1.0])], 2, 1.3, [18, 34, 20]);
     add("a slab between two blocks", &[slab.clone(), cube("b", [0.0, 0.0, 1.0], [2.0, 1.0, 1.0]), cube("c", [0.5, 0.2, -1.0], [1.0, 0.6, 1.0])], 2, 2.6, [17, 32, 20]);
+    // The line between the upper ones crosses the slab's edge, where none of the three has a corner.
+    add("two blocks that go over the edge of a slab", &[slab.clone(), cube("b", [0.0, 0.0, 1.0], [1.0, 2.0, 1.0]), cube("c", [1.0, 0.0, 1.0], [1.0, 2.0, 1.0])], 3, 4.0, [18, 33, 19]);
     add("four blocks around an edge", &[cube("a", [0.0; 3], [1.0; 3]), cube("b", [1.0, 0.0, 0.0], [1.0; 3]), cube("c", [0.0, 1.0, 0.0], [1.0; 3]), cube("d", [1.0, 1.0, 0.0], [1.0; 3])], 4, 4.0, [20, 33, 18]);
     all
 }
