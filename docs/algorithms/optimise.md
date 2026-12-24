@@ -29,9 +29,14 @@ accept smaller gains and may do more:
 6. **Add a node** inside the ring of an edge, already smoothed. As this makes more elements, it has to be twice as good or 3
    degrees better.
 7. **Fill the space around the element anew**, in the same way as in 5.
+8. **Dig.** A node goes into the element, or into the middle of what is around it. The space that will be filled from the node starts as that one
+   element. Again and again the neighbour behind the face that looks worst from the node joins it, and the node climbs to where it sees all
+   faces best (Klingner and Shewchuk insert nodes in a similar way). The best of these spaces counts if it is a quarter as good as the goal.
+   In thin places nothing is, and more nodes there gain little. This helps where all corners of a flat element are on the skin. In a cylinder
+   of 6 by 6 by 6 squares it takes the smallest angle from 2.6 to 9.2 degrees.
 
 The search in 5 and 7 is slow, up to 0.5 microseconds for each tetrahedron looked at, so it gets a fixed number of these:
-500,000 and 50 for each element. The worst elements come first.
+500,000 and 50 for each element. Step 8 may look at 100,000 faces and 5 for each element. The worst elements come first.
 
 A step counts only if the worst quality among the elements that it replaces rises, so the worst of all never falls and the
 work ends. Exact `orient` has to be positive for every new element. Nodes stay on the grid.

@@ -128,7 +128,7 @@ impl Work<'_> {
     }
 
     /// Adds the neighbours of the space that no wall keeps away.
-    fn enlarge(&self, space: &mut Vec<u32>) {
+    pub(crate) fn enlarge(&self, space: &mut Vec<u32>) {
         for place in 0..space.len() {
             for corner in 0..4 {
                 let tet = space[place];
@@ -141,7 +141,7 @@ impl Work<'_> {
     }
 
     /// Whether there is a wall between the tetrahedron and the space. Walls stay, so they can only be on a border.
-    fn has_wall_to(&self, tet: u32, space: &[u32]) -> bool {
+    pub(crate) fn has_wall_to(&self, tet: u32, space: &[u32]) -> bool {
         (0..4).any(|corner| self.tets.is_wall(tet, corner) && space.contains(&(self.tets.near(tet, corner) / 4)))
     }
 

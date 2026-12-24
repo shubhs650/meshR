@@ -363,6 +363,10 @@ fn broken_meshes_are_refused(random: &mut Random) -> usize {
         }));
         add("a mirrored mesh", "inverted-element", damaged(&block, &|d| for node in d.nodes.iter_mut() { node[0] = -node[0] }));
         add("a node pulled through a face", "inverted-element", damaged(&block, &|d| d.nodes[middle as usize] = [-unit / 4, unit, unit]));
+        // The determinants are positive, which is all that the exact signs ask for.
+        if !is_second_order {
+            add("an element a step high", "flat-element", damaged(&block, &|d| d.nodes[middle as usize] = [1, unit, unit]));
+        }
         add("a node pulled onto a face", "inverted-element", damaged(&block, &|d| d.nodes[middle as usize] = [0, unit, unit]));
         add("a node in no element", "unused-node", damaged(&block, &|d| d.nodes.push([5, 6, 7])));
         add("two nodes in one place", "coincident-nodes", damaged(&block, &|d| {

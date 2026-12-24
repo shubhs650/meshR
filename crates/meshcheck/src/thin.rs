@@ -62,7 +62,7 @@ pub(crate) fn judge(file: &File) -> Result<(Thin, Vec<Compared>), Refusals> {
         junctions,
         free_ends: free_ends(file),
         parts: parts(file),
-        figures: flatness::measure(file),
+        figures: flatness::measure(file)?,
     };
     Ok((thin, compared))
 }

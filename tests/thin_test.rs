@@ -303,6 +303,11 @@ fn broken_meshes_are_refused() -> usize {
     // 2D
     add("a node out of the plane", "off-plane", damaged(&plane, &|d| d.nodes[middle][2] += 1));
     add("a plane mesh seen from behind", "inverted-element", damaged(&plane, &|d| d.nodes.iter_mut().for_each(|node| node[1] = -node[1])));
+    add("a corner a step beside a side", "flat-element", damaged(&plane, &|d| {
+        let [x, y, z] = d.nodes[middle];
+        let left = d.nodes.iter().filter(|node| node[1] == y && node[0] < x).map(|node| node[0]).max().unwrap();
+        d.nodes[middle] = [left + 1, y, z];
+    }));
     add("a node behind the axis", "behind-axis", damaged(&around, &|d| {
         let left = d.nodes.iter().map(|node| node[0]).min().unwrap();
         d.nodes.iter_mut().filter(|node| node[0] == left).for_each(|node| node[0] -= 1000);

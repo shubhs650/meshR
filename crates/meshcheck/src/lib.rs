@@ -169,7 +169,7 @@ fn judge(file: &File) -> Result<Accepted, Refusals> {
         None
     };
     let measures = measures::check_measures(file, curved.as_ref())?;
-    let mut quality = quality::measure(file);
+    let mut quality = quality::measure(file)?;
     quality.evenness = curved.map(|(elements, _)| elements.evenness);
     Ok(accepted(measures, Some(Solid { facets: file.facets.len(), pieces: pieces.len(), quality }), None))
 }

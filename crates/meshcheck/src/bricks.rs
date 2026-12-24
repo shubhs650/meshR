@@ -8,7 +8,7 @@ use crate::faces::{self, Owner};
 use crate::file::{Brick, File, NONE, Outline};
 use crate::lines;
 use crate::measures::{self, Compared};
-use crate::quality::{Extreme, Quality, cross, dot, length, sub};
+use crate::quality::{Extreme, FLAT, Quality, add_flat, cross, dot, length, sub};
 use crate::refusal::Refusals;
 use crate::tree::{Bounds, Tree};
 use crate::whole::{Form, HEX_EDGES, Sign, WEDGE_EDGES};
@@ -48,7 +48,7 @@ pub(crate) fn judge(file: &File) -> Result<(usize, Quality, Vec<Compared>), Refu
     } else {
         check_surface(file, &pieces, &piece_of, 2, &|outline| square(file, outline))?
     };
-    let mut quality = measure(file);
+    let mut quality = measure(file)?;
     quality.evenness = Some(evenness);
     let cube = file.step * file.step * file.step;
     let bodies = file.bodies();
@@ -366,7 +366,8 @@ fn cubic(file: &File, middles: &Middles, outline: &Outline) -> Vec<([u32; 3], Be
     }).collect()
 }
 
-fn measure(file: &File) -> Quality {
+fn measure(file: &File) -> Result<Quality, Refusals> {
+    let mut flat = Refusals::new();
     let none = |value| Extreme { value, element: 0 };
     let mut quality = Quality {
         smallest_angle: none(f64::INFINITY), largest_angle: none(0.0), radius_ratio: None, scaled_jacobian: none(f64::INFINITY), aspect: none(0.0),
@@ -382,13 +383,16 @@ fn measure(file: &File) -> Quality {
         let (short, long) = lengths.fold((f64::INFINITY, 0.0f64), |(short, long), edge| (short.min(edge), long.max(edge)));
         most(&mut quality.aspect, long / short);
         let is_hex = corners.len() == 8;
+        let mut height = f64::INFINITY;
         for k in 0..corners.len() {
             // The three edges at a corner
             let mut ways = edges.iter().filter(|edge| edge.contains(&k)).map(|&[a, b]| sub(corners[a + b - k], corners[k]));
             let ways = [0, 1, 2].map(|_| ways.next().expect("three edges meet at each corner"));
             let size = ways.iter().map(|&way| length(way)).product::<f64>();
             let regular = if is_hex { 1.0 } else { 0.75f64.sqrt() };
-            least(&mut quality.scaled_jacobian, dot(cross(ways[0], ways[1]), ways[2]).abs() / (size * regular));
+            let volume = dot(cross(ways[0], ways[1]), ways[2]).abs();
+            least(&mut quality.scaled_jacobian, volume / (size * regular));
+            height = (0..3).map(|m| volume / length(cross(ways[m], ways[(m + 1) % 3]))).fold(height, f64::min);
             for m in 0..3 {
                 // Around one edge, from the face with the second to that with the third
                 let (one, other) = (cross(ways[m], ways[(m + 1) % 3]), cross(ways[m], ways[(m + 2) % 3]));
@@ -407,6 +411,10 @@ fn measure(file: &File) -> Quality {
                 }
             }
         }
+        if !(height >= FLAT * long) {
+            add_flat(&mut flat, element, file.middle(brick.corners()), height / long);
+        }
     }
-    quality
+    flat.finish()?;
+    Ok(quality)
 }

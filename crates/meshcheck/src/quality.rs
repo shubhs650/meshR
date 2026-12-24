@@ -1,7 +1,8 @@
-//! Figures about the shapes of elements. They never decide whether a mesh is valid.
+//! Figures about the shapes of elements. They decide whether a mesh is valid only for elements that are all but flat.
 
 use crate::faces::FACES;
 use crate::file::File;
+use crate::refusal::Refusals;
 
 /// The most extreme value and the element that has it
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,6 +35,15 @@ pub struct Quality {
 
 pub(crate) type Vector = [f64; 3];
 
+/// An element that is lower than this part of its longest edge has a volume by the exact signs, and no solver can use it. Walls are thinner than a
+/// thousandth of the elements in them only by mistake, so nothing useful comes near.
+pub(crate) const FLAT: f64 = 1e-6;
+
+pub(crate) fn add_flat(found: &mut Refusals, number: u32, place: Vector, part: f64) {
+    let detail = || format!("element {} has a height of {:.1e} times its longest edge", number, part);
+    found.add("flat-element", Some(place), detail);
+}
+
 pub(crate) fn sub(a: Vector, b: Vector) -> Vector {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
@@ -50,7 +60,8 @@ pub(crate) fn length(a: Vector) -> f64 {
     dot(a, a).sqrt()
 }
 
-pub(crate) fn measure(file: &File) -> Quality {
+pub(crate) fn measure(file: &File) -> Result<Quality, Refusals> {
+    let mut flat = Refusals::new();
     let none = |value| Extreme { value, element: 0 };
     let mut quality = Quality {
         smallest_angle: none(f64::INFINITY),
@@ -109,7 +120,12 @@ pub(crate) fn measure(file: &File) -> Quality {
         let longest = edges.iter().flatten().fold(0.0f64, |most, &edge| most.max(edge));
         let largest = doubled.iter().fold(0.0f64, |most, &area| most.max(area));
         most(&mut quality.aspect, (2.0f64 / 3.0).sqrt() * longest * largest / six_volumes);
+        let part = six_volumes / largest / longest;
+        if part < FLAT {
+            add_flat(&mut flat, element, file.middle(tet), part);
+        }
     }
+    flat.finish()?;
     quality.radius_ratio = Some(radius_ratio);
-    quality
+    Ok(quality)
 }

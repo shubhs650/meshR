@@ -178,6 +178,8 @@ fn broken_meshes_are_refused() -> usize {
     add("a mirrored mesh", "inverted-element", damaged(&block, &|d| for node in d.nodes.iter_mut() { node[0] = -node[0] }));
     // The middle node moves within a layer of nodes until some elements are flat, and then further.
     add("a flat element", "flat-element", damaged(&block, &|d| d.nodes[middle] = [0, half, half]));
+    // It has a volume, which is all that the exact signs ask for.
+    add("an element a step high", "flat-element", damaged(&block, &|d| d.nodes[middle] = [1, half, half]));
     add("a node pulled through a face", "inverted-element", damaged(&block, &|d| d.nodes[middle] = [-half / 2, half, half]));
     add("a node in no element", "unused-node", damaged(&block, &|d| d.nodes.push([5, 6, 7])));
     // Element 0 gets its own copy of a node, which opens a crack of no width.
