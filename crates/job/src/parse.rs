@@ -35,6 +35,8 @@ pub enum Step {
     RemoveStrips(Selection),
     /// Sheets for thin solids, whose walls may taper by a part of their thickness. All solids if there is no selection
     Shells { taper: Option<f64>, selection: Option<Selection> },
+    /// Wires for straight members of a frame
+    Beams { selection: Option<Selection> },
 }
 
 /// A file to write
@@ -402,19 +404,20 @@ pub fn read(text: &str) -> Result<Job, Fault> {
                 }
             }
             "idealise" => {
-                match line.word("`shells`")? {
-                    "shells" => {}
+                let is_beams = match line.word("`shells` or `beams`")? {
+                    "shells" => false,
+                    "beams" => true,
                     other => {
-                        let detail = format!("`{}` is where `shells` should be", other);
+                        let detail = format!("`{}` is where `shells` or `beams` should be", other);
                         return Err(line.wrong(detail));
                     }
-                }
-                let taper = if line.has("taper") { Some(line.positive("a part of the thickness")?) } else { None };
+                };
+                let taper = if !is_beams && line.has("taper") { Some(line.positive("a part of the thickness")?) } else { None };
                 let selection = if line.at < line.words.len() { Some(line.selection()?) } else { None };
                 if selection.as_ref().is_some_and(|selection| selection.kind != Kind::Body) {
                     return Err(line.wrong(String::from("`idealise` needs bodies")));
                 }
-                step = Some(Step::Shells { taper, selection });
+                step = Some(if is_beams { Step::Beams { selection } } else { Step::Shells { taper, selection } });
             }
             "limit" => {
                 let limit = line.number("a number of elements")?;

@@ -3,12 +3,16 @@
 use std::collections::BTreeMap;
 
 use fault::{BAD_REQUEST, Fault, Subject};
+use geom_api::vector::{distance, dot, length, sub};
 use geom_api::{BodyKind, Geometry};
-use geom_model::{Draft, Model};
+use geom_model::{Draft, DraftBody, DraftEdge, DraftVertex, Model};
+use geom_shape::{Curve, Path};
 use prep::{Change, Standing, Work};
 use section::Section;
 use virtual_topo::Deviation;
 
+use crate::joints::join;
+use crate::members::{Member, member};
 use crate::{Limits, Thinned, thin};
 
 /// Collects what is left of a model and what stands for the rest.
@@ -137,4 +141,77 @@ pub fn shells<'a>(work: &'a mut Work, bodies: &[usize], limits: &Limits) -> Resu
         }
     }
     work.stand_in("idealise shells", all.finish())
+}
+
+/// Makes wires of straight members that are one solid each, with a profile, its direction and an offset for each edge. They share a vertex
+/// where members meet. All members of a frame have to come in one step, since only those of one step are joined.
+pub fn beams<'a>(work: &'a mut Work, bodies: &[usize], limits: &Limits) -> Result<&'a Change, Fault> {
+    let model = work.model();
+    solids(model, bodies)?;
+    let draft = model.draft();
+    let members = bodies.iter().map(|&body| member(model, &draft, body, limits)).collect::<Result<Vec<Member>, Fault>>()?;
+    let frame = join(&members, limits)?;
+    let mut all = Gathered::without(work, bodies);
+    let first = all.draft.vertices.len();
+    for (number, &point) in frame.points.iter().enumerate() {
+        all.draft.vertices.push(DraftVertex { name: format!("joint {}", number), point, from: Vec::new() });
+    }
+    for (one, line) in members.iter().zip(&frame.lines) {
+        let offset = one.axes().map(|axis| -dot(line.shift, axis));
+        // Rounding is no offset.
+        let size = one.around[1][0] - one.around[0][0] + one.around[1][1] - one.around[0][1];
+        let offset = offset.map(|offset| if offset.abs() <= 1e-9 * size { 0.0 } else { offset });
+        let section = Section::Beam { profile: one.profile.clone(), direction: one.axis, offset };
+        let mut edges = Vec::new();
+        for pair in line.points.windows(2) {
+            let [start, end] = [pair[0], pair[1]].map(|point| frame.points[point]);
+            let path = Path::new(Curve::Line { start, direction: sub(end, start) }, [0.0, 1.0], false);
+            let name = format!("{} {}", one.name, edges.len());
+            edges.push(all.draft.edges.len());
+            all.edges.insert(all.draft.edges.len(), section.clone());
+            all.draft.edges.push(DraftEdge { name, ends: [first + pair[0], first + pair[1]], path, off: 0.0, from: Vec::new(), length: None });
+        }
+        all.draft.bodies.push(DraftBody { name: one.name.clone(), kind: BodyKind::Wire, shells: Vec::new(), edges: edges.clone(), from: Vec::new() });
+        all.pairs.push((Subject::Body(number(one.body)), Subject::Body(number(all.draft.bodies.len() - 1))));
+
+        // How far the ends and the line itself have moved
+        let ends = [line.points[0], line.points[line.points.len() - 1]];
+        for (end, t) in ends.into_iter().zip(one.range) {
+            all.deviation = all.deviation.or(Deviation { distance: distance(frame.points[end], one.at(t)), at: one.at(t) });
+        }
+        all.deviation = all.deviation.or(Deviation { distance: length(line.shift), at: one.at((one.range[0] + one.range[1]) / 2.0) });
+
+        // Everything around the member goes to its edges, and everything at an end to the vertex there.
+        let middle = (one.extent[0] + one.extent[1]) / 2.0;
+        let mut to_edges: Vec<Subject> = one.sides.iter().map(|&face| Subject::Face(number(face))).collect();
+        to_edges.extend(one.edges.iter().map(|&edge| Subject::Edge(number(edge))));
+        for old in to_edges {
+            all.pairs.extend(edges.iter().map(|&edge| (old.clone(), Subject::Edge(number(edge)))));
+        }
+        let mut at_ends: Vec<(Subject, f64)> = Vec::new();
+        for &(face, _) in draft.bodies[one.body].shells.iter().flatten() {
+            let mut heights = Vec::new();
+            for &(edge, _) in draft.faces[face].loops.iter().flatten() {
+                let path = &draft.edges[edge].path;
+                let t = dot(sub(path.at((path.range().low + path.range().high) / 2.0).point, one.start), one.along);
+                heights.push(t);
+                if !one.edges.contains(&edge) {
+                    at_ends.push((Subject::Edge(number(edge)), t));
+                }
+                for vertex in draft.edges[edge].ends.into_iter().filter(|&vertex| !draft.vertices[vertex].from.is_empty()) {
+                    at_ends.push((Subject::Vertex(number(vertex)), dot(sub(draft.vertices[vertex].point, one.start), one.along)));
+                }
+            }
+            if !one.sides.contains(&face) {
+                at_ends.push((Subject::Face(number(face)), heights.iter().sum::<f64>() / heights.len().max(1) as f64));
+            }
+        }
+        for (old, t) in at_ends {
+            let pair = (old, Subject::Vertex(number(first + ends[(t > middle) as usize])));
+            if !all.pairs.contains(&pair) {
+                all.pairs.push(pair);
+            }
+        }
+    }
+    work.stand_in("idealise beams", all.finish())
 }

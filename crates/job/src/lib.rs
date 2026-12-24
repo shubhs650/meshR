@@ -63,6 +63,21 @@ fn faults<T>(failed: Vec<(T, Fault)>) -> Vec<Fault> {
     failed.into_iter().map(|(_, fault)| fault).collect()
 }
 
+/// The bodies that a step means, or all solids
+fn solids(work: &Work, selection: Option<&Selection>) -> Result<Vec<usize>, Fault> {
+    let bodies: Vec<u32> = match selection {
+        Some(selection) => select(work.model(), work.groups(), selection)?,
+        None => {
+            let all = &work.model().topology().bodies;
+            all.ids().filter(|&body| all[body].kind == BodyKind::Solid).map(|body| body.number()).collect()
+        }
+    };
+    if bodies.is_empty() {
+        return Err(Fault::new(NOTHING_SELECTED, Subject::Request, String::from("there is no solid")));
+    }
+    Ok(bodies.into_iter().map(|body| body as usize).collect())
+}
+
 /// Does one step, and says what came of it.
 fn act(work: &mut Work, step: &Step) -> Result<(String, Vec<Fault>), Fault> {
     let before = work.changes().len();
@@ -105,20 +120,15 @@ fn act(work: &mut Work, step: &Step) -> Result<(String, Vec<Fault>), Fault> {
             Vec::new()
         }
         Step::Shells { taper, selection } => {
-            let bodies = match selection {
-                Some(selection) => select(work.model(), work.groups(), selection)?,
-                None => {
-                    let all = &work.model().topology().bodies;
-                    all.ids().filter(|&body| all[body].kind == BodyKind::Solid).map(|body| body.number()).collect()
-                }
-            };
-            if bodies.is_empty() {
-                return Err(Fault::new(NOTHING_SELECTED, Subject::Request, String::from("there is no solid")));
-            }
             let mut limits = idealise::Limits::default();
             limits.taper = taper.unwrap_or(limits.taper);
-            let bodies: Vec<usize> = bodies.into_iter().map(|body| body as usize).collect();
+            let bodies = solids(work, selection.as_ref())?;
             idealise::shells(work, &bodies, &limits)?;
+            Vec::new()
+        }
+        Step::Beams { selection } => {
+            let bodies = solids(work, selection.as_ref())?;
+            idealise::beams(work, &bodies, &idealise::Limits::default())?;
             Vec::new()
         }
     };

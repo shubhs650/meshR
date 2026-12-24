@@ -1,7 +1,10 @@
 //! Makes sheets with a thickness of thin solids. `docs/algorithms/mid-surface.md` has the method.
 
 mod cells;
+mod joints;
 mod lines;
+mod members;
+mod outline;
 mod region;
 mod step;
 mod walls;
@@ -14,7 +17,7 @@ use geom_api::{BodyKind, Geometry};
 use geom_model::{Draft, DraftBody, DraftFace, Model};
 
 pub use crate::region::Region;
-pub use crate::step::shells;
+pub use crate::step::{beams, shells};
 
 use crate::lines::Lines;
 use crate::walls::{Wall, Walls};
@@ -29,8 +32,10 @@ pub const NO_COMMON_SURFACE: Reason = Reason("no-common-surface");
 pub const NO_JOINT: Reason = Reason("no-joint");
 /// The sheet with its thickness has another volume than the solid.
 pub const OTHER_VOLUME: Reason = Reason("other-volume");
+/// The solid isn't a straight member of a frame.
+pub const NOT_A_MEMBER: Reason = Reason("not-a-member");
 
-/// What counts as thin
+/// What counts as thin or slender
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limits {
     /// How much the thickness of one wall may vary, as a part of it
@@ -39,11 +44,15 @@ pub struct Limits {
     pub ratio: f64,
     /// How far the volume may be from the solid's, as a part of it
     pub volume: f64,
+    /// How often the width of a member has to go into its length
+    pub slender: f64,
+    /// Members that are this far apart still touch, as a part of the smaller one's width
+    pub gap: f64,
 }
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { taper: 0.1, ratio: 1.0, volume: 0.1 }
+        Limits { taper: 0.1, ratio: 1.0, volume: 0.1, slender: 2.0, gap: 0.02 }
     }
 }
 
