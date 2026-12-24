@@ -6,7 +6,7 @@
 use std::f64::consts::TAU;
 
 use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub};
-use geom_shape::{Basic, Curve, Fan, Free, Kind, Path, Piece, Place, SplineCurve, SplineSurface, Surface, Swept, Turned};
+use geom_shape::{Basic, Crossing, Curve, Fan, Free, Kind, Onto, Path, Piece, Place, SplineCurve, SplineSurface, Surface, Swept, Turned};
 
 struct Random(u64);
 
@@ -110,6 +110,78 @@ fn curves(random: &mut Random) -> Vec<(&'static str, Path)> {
     all
 }
 
+/// Curves on surfaces that are nearest to others
+fn projected(random: &mut Random) -> Vec<(&'static str, Path)> {
+    let surfaces = surfaces(random);
+    surfaces.into_iter().map(|(name, surface, range)| {
+        let ends = [0.35, 0.45].map(|part| {
+            let uv = range.map(|[low, high]| low + part * (high - low));
+            add(surface.at(uv).point, random.vector(0.05))
+        });
+        let curve = Curve::Line { start: ends[0], direction: sub(ends[1], ends[0]) };
+        (name, Path::new(Curve::Onto(Box::new(Onto { curve, surface })), [0.0, 1.0], false))
+    }).collect()
+}
+
+/// What lies beside a surface has its normals, and leads back to the same parameters.
+fn raised(random: &mut Random) {
+    let mut count = 0;
+    for (name, surface, range) in surfaces(random) {
+        for by in [0.03, -0.02] {
+            let raised = surface.raised(by);
+            for _ in 0..100 {
+                let uv = range.map(|range| random.within(range));
+                let at = surface.at(uv);
+                let point = add(at.point, scale(at.normal, by));
+                // Steep hills fold when they are raised, and then another part of them is nearer.
+                if at.bends().is_none_or(|bends| bends.iter().any(|bend| bend.abs() * 0.03 > 0.5)) || surface.project(point).distance < by.abs() - 1e-9 {
+                    continue;
+                }
+                count += 1;
+                let on = raised.project(point);
+                assert!(on.distance < 1e-11, "{} beside by {}: {} away", name, by, on.distance);
+                is_near(name, raised.at(on.uv).normal, at.normal, 1e-9);
+                let back = raised.raised(-by).project(at.point).distance;
+                assert!(back < 1e-12, "{}: {} away after both ways", name, back);
+            }
+        }
+    }
+    assert!(count > 9000, "only {} places", count);
+}
+
+/// Lines and circles are found in curves of other kinds, and nothing else is taken for one.
+fn plain(random: &mut Random) {
+    for _ in 0..20 {
+        let place = random.place();
+        let of = |place: Place, kind: Kind| Surface::Basic(Basic { place, kind });
+        let radius = random.within([1.0, 2.0]);
+        let pipe = of(place, Kind::Cylinder { radius });
+        let angles = [random.within([0.0, 2.0]), random.within([0.5, 4.0])];
+        let guide = Curve::Ellipse { place, radii: [radius + 0.1; 2] };
+        let crossing = |other: Surface, guide: Curve, range: [f64; 2], closes: bool| {
+            Path::new(Curve::Crossing(Box::new(Crossing { surfaces: [pipe.clone(), other], guide, range })), range, closes)
+        };
+        let flat = of(place.moved([0.0, 0.0, 0.05]), Kind::Plane);
+        for (range, closes) in [([0.0, TAU], true), ([angles[0], angles[0] + angles[1]], false)] {
+            let path = crossing(flat.clone(), guide.clone(), range, closes);
+            let found = path.plain(1e-10).expect("a circle");
+            let Curve::Ellipse { place: own, radii } = found.curve() else { panic!("{:?} isn't a circle", found.curve()) };
+            assert!((radii[0] - radius).abs() < 1e-11 && distance(own.origin, flat.at([0.0; 2]).point) < 1e-11);
+            for part in [0.0, 0.3, 0.9, 1.0] {
+                let at = |path: &Path| path.at(path.range().low + part * (path.range().high - path.range().low)).point;
+                is_near("a circle", at(&found), at(&path), 1e-10);
+            }
+        }
+        // Across the axis and slanted, it is a line and an ellipse.
+        let along = Place { x: place.y, y: place.z, z: place.x, ..place };
+        let line = Curve::Line { start: place.point([0.4, (radius * radius - 0.25).sqrt(), 0.0]), direction: place.z };
+        let found = crossing(of(along.moved([0.0, 0.0, 0.5]), Kind::Plane), line, [-1.0, 2.0], false).plain(1e-10).expect("a line");
+        assert!(matches!(found.curve(), Curve::Line { .. }) && (length(found.at(0.5).first) - 3.0).abs() < 1e-9);
+        let slanted = Place::along(place.origin, add(place.z, scale(place.x, 0.01)), place.x).expect("a place");
+        assert!(crossing(of(slanted, Kind::Plane), guide.clone(), [0.0, TAU], true).plain(1e-6).is_none(), "an ellipse isn't a circle");
+    }
+}
+
 fn free(spline: SplineSurface, closes: [bool; 2]) -> Surface {
     Surface::Free(Box::new(Free::new(spline, closes)))
 }
@@ -194,11 +266,28 @@ fn derivatives(random: &mut Random) {
             is_near(name, scale(sub(after.first, before.first), 0.5 / h), at.second, 1e-5 * size);
         }
     }
-    for (name, surface, range) in surfaces(random) {
+    // Nearest points are only good to the root of rounding along a surface, so this takes longer steps.
+    // The bends of random splines jump at their knots, and the way along them does so with these.
+    for (name, path) in projected(random).into_iter().filter(|(name, _)| !["hills", "turned", "swept"].contains(name)) {
+        for _ in 0..20 {
+            let (t, h) = (random.within([0.1, 0.9]), 1e-3);
+            let [before, at, after] = [path.at(t - h), path.at(t), path.at(t + h)];
+            is_near(name, scale(sub(after.point, before.point), 0.5 / h), at.first, 1e-4 * length(at.first));
+        }
+    }
+    let mut all = surfaces(random);
+    let first_raised = all.len();
+    all.extend(all.clone().into_iter().map(|(name, surface, range)| (name, surface.raised(0.03), range)));
+    let is_steep = |surface: &Surface, uv: [f64; 2]| surface.raised(-0.03).at(uv).bends().is_none_or(|bends| bends.iter().any(|bend| bend.abs() * 0.03 > 0.5));
+    for (number, (name, surface, range)) in all.into_iter().enumerate() {
         let breaks = surface.breaks();
         for _ in 0..200 {
             let uv = range.map(|range| random.within(range));
             if (0..2).any(|k| breaks[k].iter().any(|&b| (b - uv[k]).abs() < 2.0 * h)) {
+                continue;
+            }
+            // A surface that bends more than it is raised folds.
+            if number >= first_raised && is_steep(&surface, uv) {
                 continue;
             }
             let at = surface.at(uv);
@@ -390,6 +479,8 @@ fn main() {
     known_splines(&mut random);
     derivatives(&mut random);
     twins(&mut random);
+    raised(&mut random);
+    plain(&mut random);
     let worst = nearest(&mut random);
     println!("ok: no sample is nearer than the nearest point by more than {:.1e}", worst.max(0.0));
 }

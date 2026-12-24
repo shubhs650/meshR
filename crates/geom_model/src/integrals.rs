@@ -254,7 +254,7 @@ pub(crate) fn enclosed<'a>(
     let mut column = Column { surface, density, along, base, breaks: breaks_of(surface, along, low, high), period: ranges[along].period };
 
     let mut total = [[0.0; 2]; 2];
-    if let (Density::Volume(_), Surface::Turned(_) | Surface::Swept(_) | Surface::Free(_)) = (density, surface) {
+    if let (Density::Volume(_), Surface::Turned(_) | Surface::Swept(_) | Surface::Free(_) | Surface::Raised(_)) = (density, surface) {
         total[1] = column.refine([low, high], other, size);
     }
     // All lines of a cone meet at its tip, and the normal changes there at once. But along each line, `S · n` is the same as at the tip.

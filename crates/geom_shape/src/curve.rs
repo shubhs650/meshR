@@ -7,7 +7,7 @@ use geom_api::{CurvePoint, OnCurve, Range};
 
 use crate::Place;
 use crate::basic::angle_of;
-use crate::crossing::{Crossing, Straight};
+use crate::crossing::{Crossing, Onto, Straight};
 use crate::spline::SplineCurve;
 
 #[derive(Clone, Debug)]
@@ -27,6 +27,8 @@ pub enum Curve {
     Crossing(Box<Crossing>),
     /// Straight in the parameters of a surface
     Straight(Box<Straight>),
+    /// The points of a surface nearest to another curve
+    Onto(Box<Onto>),
 }
 
 /// A part of a curve, from one parameter to the other, which may be the lesser one
@@ -86,6 +88,7 @@ impl Curve {
             Curve::Chain(pieces) => [0.0, pieces.len() as f64],
             Curve::Crossing(crossing) => crossing.range,
             Curve::Straight(_) => [0.0, 1.0],
+            Curve::Onto(onto) => onto.curve.range(),
         }
     }
 
@@ -105,6 +108,7 @@ impl Curve {
                 all
             }
             Curve::Crossing(crossing) => crossing.guide.breaks(range),
+            Curve::Onto(onto) => onto.curve.breaks(range),
             _ => Vec::new(),
         };
         let [low, high] = range;
@@ -152,6 +156,7 @@ impl Curve {
             }
             Curve::Crossing(crossing) => crossing.at(t),
             Curve::Straight(straight) => straight.at(t),
+            Curve::Onto(onto) => onto.at(t),
         }
     }
 
@@ -176,7 +181,7 @@ impl Curve {
                 let piece = |piece: &Piece| Piece { curve: piece.curve.moved(to, size), ends: piece.ends };
                 Curve::Chain(pieces.iter().map(piece).collect())
             }
-            Curve::Crossing(_) | Curve::Straight(_) => unreachable!("no file holds such a curve"),
+            Curve::Crossing(_) | Curve::Straight(_) | Curve::Onto(_) => unreachable!("no file holds such a curve"),
         }
     }
 }
@@ -368,6 +373,46 @@ impl Path {
 
     pub fn range(&self) -> Range {
         self.range
+    }
+
+    /// The same points as a line or a circle, if it is one up to a distance. The parameter is another one, and the way stays.
+    pub fn plain(&self, near: f64) -> Option<Path> {
+        if matches!(self.curve, Curve::Line { .. }) || self.is_circle() {
+            return Some(self.clone());
+        }
+        let Range { low, high, period } = self.range;
+        let place = |k: usize| self.at(low + (high - low) * k as f64 / 24.0).point;
+        let points: Vec<Vector> = (0..=24).map(place).collect();
+        let (start, end) = (points[0], points[24]);
+        let fits = |path: &Path| points.iter().all(|&point| path.project(point).distance <= near);
+        if period.is_none() {
+            let line = Path::new(Curve::Line { start, direction: sub(end, start) }, [0.0, 1.0], false);
+            if fits(&line) {
+                return (distance(start, end) > near).then_some(line);
+            }
+        }
+        // The circle through three of them: from the first, the centre is at the same distance as from the two others.
+        let (a, b) = (sub(points[8], start), sub(points[16], start));
+        let z = cross(a, b);
+        let size = 2.0 * dot(z, z);
+        if !(size > 0.0) {
+            return None;
+        }
+        let to_centre = scale(add(scale(cross(b, z), dot(a, a)), scale(cross(z, a), dot(b, b))), 1.0 / size);
+        let centre = add(start, to_centre);
+        let place = Place::along(centre, z, sub(start, centre))?;
+        let turned = |point: Vector| {
+            let [x, y, _] = place.local(point);
+            y.atan2(x).rem_euclid(TAU)
+        };
+        let turn = if period.is_some() { TAU } else { turned(end) };
+        // It has to go on from each point to the next.
+        let turns: Vec<f64> = points[1..24].iter().map(|&point| turned(point)).collect();
+        if !turns.windows(2).all(|pair| pair[0] < pair[1]) || turns[22] > turn {
+            return None;
+        }
+        let circle = Path::new(Curve::Ellipse { place, radii: [length(to_centre); 2] }, [0.0, turn], period.is_some());
+        fits(&circle).then_some(circle)
     }
 
     /// From one end to the other, close enough to draw it with straight lines

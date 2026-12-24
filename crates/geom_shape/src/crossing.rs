@@ -1,6 +1,6 @@
 //! Curves that surfaces define: where two of them meet, and lines that are straight in the parameters of one
 
-use geom_api::CurvePoint;
+use geom_api::{CurvePoint, SurfacePoint};
 use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
 
 use crate::{Curve, Surface};
@@ -94,6 +94,66 @@ impl Straight {
         let bends = add(add(scale(on.duu, du * du), scale(on.duv, 2.0 * du * dv)), scale(on.dvv, dv * dv));
         CurvePoint { point: on.point, first: add(scale(on.du, du), scale(on.dv, dv)), second: bends }
     }
+}
+
+/// The points of a surface that are nearest to those of a curve, with the curve's parameter
+#[derive(Clone, Debug)]
+pub struct Onto {
+    pub curve: Curve,
+    pub surface: Surface,
+}
+
+impl Onto {
+    fn first(&self, t: f64) -> (Vector, Vector) {
+        let from = self.curve.at(t);
+        let on = self.surface.project(from.point);
+        let at = self.surface.at(on.uv);
+        let [u, v] = speed(&at, from.first, sub(from.point, on.point));
+        let first = add(scale(at.du, u), scale(at.dv, v));
+        (on.point, if first.iter().all(|part| part.is_finite()) { first } else { from.first })
+    }
+
+    pub fn at(&self, t: f64) -> CurvePoint {
+        let (point, first) = self.first(t);
+        let [low, high] = self.curve.range();
+        let step = 1e-5 * if (high - low).is_finite() { high - low } else { 1.0 };
+        let second = scale(sub(self.first(t + step).1, self.first(t - step).1), 0.5 / step);
+        CurvePoint { point, first, second }
+    }
+}
+
+/// How u and v of the nearest point of a surface change along a curve that moves by `first` and is `away` from that point: the way there
+/// stays square to the surface.
+pub fn speed(at: &SurfacePoint, first: Vector, away: Vector) -> [f64; 2] {
+    let (e, f, g) = (dot(at.du, at.du) - dot(away, at.duu), dot(at.du, at.dv) - dot(away, at.duv), dot(at.dv, at.dv) - dot(away, at.dvv));
+    let (p, q) = (dot(first, at.du), dot(first, at.dv));
+    let size = e * g - f * f;
+    [(g * p - f * q) / size, (e * q - f * p) / size]
+}
+
+/// The parameter at which the plane across a curve passes a point, near another parameter. The way there along the curve is up to twice as
+/// long as the straight one, and so never goes around a circle.
+pub fn across(curve: &Curve, near: f64, point: Vector) -> Option<f64> {
+    let mut t = near;
+    let start = curve.at(near).point;
+    let far = 2.0 * distance(start, point);
+    for _ in 0..60 {
+        let at = curve.at(t);
+        let gap = sub(at.point, point);
+        let slope = dot(at.first, at.first) + dot(gap, at.second);
+        if !(slope > 0.0) {
+            return None;
+        }
+        let step = dot(gap, at.first) / slope;
+        t -= step;
+        if (t - near).abs() * length(at.first) > far {
+            return None;
+        }
+        if step.abs() <= 1e-15 * (1.0 + t.abs()) {
+            break;
+        }
+    }
+    Some(t)
 }
 
 /// The point where a curve that goes on beyond its end meets a surface, near a parameter, and the parameter there

@@ -28,6 +28,7 @@ fn surface(shape: &Surface) -> String {
         Surface::Turned(_) => String::from("turned surface"),
         Surface::Swept(_) => String::from("swept surface"),
         Surface::Free(_) => String::from("free surface"),
+        Surface::Raised(raised) => format!("{:.6} beside: {}", raised.by(), surface(raised.base())),
     }
 }
 
@@ -41,7 +42,7 @@ fn curve(curve: &Curve) -> String {
         Curve::Spline(_) => String::from("free curve"),
         Curve::Chain(_) => String::from("chain of curves"),
         Curve::Crossing(_) => String::from("curve where two surfaces meet"),
-        Curve::Straight(_) => String::from("curve on a surface"),
+        Curve::Straight(_) | Curve::Onto(_) => String::from("curve on a surface"),
     }
 }
 

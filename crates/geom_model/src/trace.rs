@@ -226,12 +226,3 @@ impl Trace {
         votes > 0
     }
 }
-
-/// How u and v of the nearest point of a surface change along a curve that moves by `first` and is `away` from that point: the way there
-/// stays square to the surface.
-pub(crate) fn speed(at: &SurfacePoint, first: Vector, away: Vector) -> [f64; 2] {
-    let (e, f, g) = (dot(at.du, at.du) - dot(away, at.duu), dot(at.du, at.dv) - dot(away, at.duv), dot(at.dv, at.dv) - dot(away, at.dvv));
-    let (p, q) = (dot(first, at.du), dot(first, at.dv));
-    let size = e * g - f * f;
-    [(g * p - f * q) / size, (e * q - f * p) / size]
-}
