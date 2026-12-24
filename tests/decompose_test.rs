@@ -31,7 +31,7 @@ fn main() {
         cases.push((name, model, 0.1));
     }
     for (name, model, size) in &cases {
-        let judge = |model: &Model, body: Id<Body>| -> Result<f64, Fault> { mesh_hex::sweep(model, body).map(|sweep| mesh_hex::strain(model, &sweep, *size)) };
+        let judge = |model: &Model, body: Id<Body>| -> Result<f64, Fault> { pipeline::strain(model, body, *size) };
         let start = Instant::now();
         let mut work = Work::new(model.clone(), Vec::new());
         match decompose(&mut work, &[0], &judge) {

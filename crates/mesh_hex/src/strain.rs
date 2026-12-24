@@ -1,21 +1,26 @@
 //! How far a sweep is from one with layers of one thickness, square to the sides around them
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use arena::Id;
-use geom_api::vector::{Vector, distance};
-use geom_api::{Edge, Geometry};
+use geom_api::vector::{Vector, between, distance, dot, length, sub};
+use geom_api::{Edge, Face, Geometry};
 use mesh_surface::Outline;
 
-use crate::sweep::{Rim, Sweep};
+use crate::sweep::{Pair, Rim, Sweep};
+use crate::view::View;
 
 /// The strain is 1 if layers lean by this, as the tangent of an angle: 20 degrees,
 const LEAN: f64 = 0.36;
-/// or if the ends are off a right angle with the sides by this many degrees,
+/// or if the ends or the layers are off a right angle with the sides by this many degrees,
 const SLANT: f64 = 50.0;
 /// or if the body is this many times as thick at one place as at another.
 const UNEVEN: f64 = 3.0;
 
-/// How badly the elements of a sweep will be shaped, with elements of about some size: up to 1 is good enough
-pub fn strain(geometry: &dyn Geometry, sweep: &Sweep, size: f64) -> f64 {
+/// How badly the elements of a sweep will be shaped, with elements of about some size: up to 1 is good enough. `slant` is by how many degrees the
+/// ends are off a right angle with the sides.
+pub fn strain(view: &View, sweep: &Sweep, slant: f64, size: f64) -> f64 {
+    let geometry = view.geometry;
     let rims: Vec<(Vec<f64>, Vec<Id<Edge>>)> = sweep.rims.iter().map(|rim| steps(geometry, rim)).collect();
     // The way through the middle of the body, and those along its rims
     let area = sweep.caps.iter().flatten().map(|&face| geometry.area(face).value).sum::<f64>() / 2.0;
@@ -23,7 +28,123 @@ pub fn strain(geometry: &dyn Geometry, sweep: &Sweep, size: f64) -> f64 {
     ways.push(geometry.volume(sweep.body).value / area);
     let most = ways.iter().fold(0.0f64, |most, &way| most.max(way));
     let least = ways.iter().fold(f64::INFINITY, |least, &way| least.min(way));
-    (lean(geometry, &rims, size) / LEAN).max(sweep.slant / SLANT).max((most / least - 1.0) / (UNEVEN - 1.0))
+    let mut slant = slant.max(tilt(view, sweep, &rims, size));
+    // A way that is short for how wide the body is goes straight.
+    if ways[ways.len() - 1] < area.sqrt() {
+        slant = slant.max(skew(view, sweep));
+    }
+    (lean(geometry, &rims, size) / LEAN).max(slant / SLANT).max((most / least - 1.0) / (UNEVEN - 1.0))
+}
+
+/// By how many degrees a way is off the one that leads from a face straight into the material
+fn off(view: &View, face: Id<Face>, at: Vector, way: Vector) -> f64 {
+    (-dot(view.normal(face, at), way) / length(way)).clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+/// By how many degrees the straight ways between edges inside the source and those inside the target are off right angles with these ends, at most
+fn skew(view: &View, sweep: &Sweep) -> f64 {
+    let ends = [0, 1].map(|end| sweep.caps.iter().map(|cap| cap[end]).collect::<BTreeSet<Id<Face>>>());
+    let mut most = 0.0f64;
+    for pair in &sweep.pairs {
+        let [Some(from), Some(to)] = pair.edges.map(|edge| view.beside(edge).map(|beside| beside.faces.map(|side| side.0))) else { continue };
+        if !from.iter().all(|face| ends[0].contains(face)) {
+            continue;
+        }
+        for place in 0..PLACES {
+            let part = (place as f64 + 0.5) / PLACES as f64;
+            let (one, other) = (view.strand(pair.edges[0]).point(part), view.strand(pair.edges[1]).point(pair.turn.of(part)));
+            let (up, down) = (sub(other, one), sub(one, other));
+            most = from.iter().map(|&face| off(view, face, one, up)).chain(to.iter().map(|&face| off(view, face, other, down))).fold(most, f64::max);
+        }
+    }
+    most
+}
+
+/// How many places of each edge are looked at
+const PLACES: usize = 4;
+
+/// A way up along a rim: the points where its steps end, and the faces between them
+struct Rail {
+    points: Vec<Vector>,
+    faces: Vec<Id<Face>>,
+}
+
+fn rails(view: &View, rim: &Rim, above: &BTreeMap<Id<Edge>, Pair>) -> Vec<Rail> {
+    // The face above each edge
+    let mut beyond: BTreeMap<Id<Edge>, Id<Face>> = BTreeMap::new();
+    let low = |outline: &Outline| match outline {
+        Outline::Corners([low, ..]) | Outline::Rings([low, _]) => low.iter().map(|step| step.0).collect::<Vec<_>>(),
+    };
+    for band in rim.steps.iter().flatten() {
+        low(&band.outline).into_iter().for_each(|edge| drop(beyond.insert(edge, band.face)));
+    }
+    let mut rails = Vec::new();
+    for edge in rim.steps[0].iter().flat_map(|band| low(&band.outline)) {
+        for place in 0..PLACES {
+            let (mut edge, mut part) = (edge, (place as f64 + 0.5) / PLACES as f64);
+            let mut rail = Rail { points: vec![view.strand(edge).point(part)], faces: Vec::new() };
+            while let (Some(&face), Some(pair)) = (beyond.get(&edge), above.get(&edge)) {
+                (edge, part) = (pair.edges[1], pair.turn.of(part));
+                rail.points.push(view.strand(edge).point(part));
+                rail.faces.push(face);
+            }
+            rails.push(rail);
+        }
+    }
+    rails
+}
+
+/// By how many degrees the layers between two rims are off right angles with the sides, at most, where a step of one of them ends
+fn tilt(view: &View, sweep: &Sweep, rims: &[(Vec<f64>, Vec<Id<Edge>>)], size: f64) -> f64 {
+    if rims.len() < 2 || rims.iter().all(|rim| rim.0.len() < 2) {
+        return 0.0;
+    }
+    let above: BTreeMap<Id<Edge>, Pair> = sweep.rungs.iter().map(|pair| (pair.edges[0], *pair)).collect();
+    let rails: Vec<Vec<Rail>> = sweep.rims.iter().map(|rim| rails(view, rim, &above)).collect();
+    let mut most = 0.0f64;
+    for (i, (steps, _)) in rims.iter().enumerate() {
+        let ends = heights(steps, size);
+        for (level, end) in ends.iter().enumerate().take(steps.len()).skip(1) {
+            for rail in rails[i].iter().filter(|rail| rail.faces.len() == steps.len()) {
+                let from = rail.points[level];
+                // The nearest place of another rim at the same layer
+                let mut best: Option<(f64, Vector, Vec<Id<Face>>)> = None;
+                for (j, (others, _)) in rims.iter().enumerate().filter(|(j, _)| *j != i) {
+                    // A side with one step follows the others.
+                    let part = if others.len() == 1 { end[1] } else { at(&heights(others, size), end[0]) };
+                    let whole: f64 = others.iter().sum();
+                    let mut below = 0.0;
+                    let step = others.iter().position(|step| {
+                        below += step / whole;
+                        part <= below + 1e-9
+                    }).unwrap_or(others.len() - 1);
+                    let own = 1.0 - (below - part) * whole / others[step];
+                    for other in rails[j].iter().filter(|other| other.faces.len() == others.len()) {
+                        let chord = between(other.points[step], other.points[step + 1], own);
+                        if best.as_ref().is_some_and(|best| distance(chord, from) > 1.5 * best.0 + distance(other.points[step], other.points[step + 1])) {
+                            continue;
+                        }
+                        let to = view.geometry.project_to_face(other.faces[step], chord).point;
+                        let far = distance(from, to);
+                        if best.as_ref().is_none_or(|best| far < best.0) {
+                            // At the end of a step it touches the next face too.
+                            let next = (own > 0.99 && step + 1 < others.len()).then(|| other.faces[step + 1]);
+                            best = Some((far, to, std::iter::once(other.faces[step]).chain(next).collect()));
+                        }
+                    }
+                }
+                let Some((_, to, faces)) = best else { continue };
+                let way = sub(to, from);
+                for face in [rail.faces[level - 1], rail.faces[level]] {
+                    most = most.max(off(view, face, from, way));
+                }
+                for face in faces {
+                    most = most.max(off(view, face, to, sub(from, to)));
+                }
+            }
+        }
+    }
+    most
 }
 
 /// How long each step of a rim is on the way from source to target, and points along the rim's lowest side

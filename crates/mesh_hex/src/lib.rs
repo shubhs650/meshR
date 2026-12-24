@@ -12,7 +12,6 @@ mod view;
 
 pub use counts::{COUNTS_DISAGREE, VERTICES_DISAGREE};
 pub use layers::ENDS_DISAGREE;
-pub use strain::strain;
 pub use sweep::{Band, NOT_SWEPT, Pair, Rim, Sweep, sweep};
 pub use turn::Turn;
 
@@ -48,13 +47,14 @@ pub struct Swept {
     pub skin: Skin,
 }
 
-/// Finds a way to sweep each body, or says which one has none.
-pub fn sweeps(geometry: &dyn Geometry) -> Result<Vec<Sweep>, Fault> {
-    geometry.topology().bodies.ids().map(|body| sweep(geometry, body)).collect()
+/// Finds a way to sweep each body into elements of about some size, or says which one has none.
+pub fn sweeps(geometry: &dyn Geometry, size: f64) -> Result<Vec<Sweep>, Fault> {
+    geometry.topology().bodies.ids().map(|body| sweep(geometry, body, size)).collect()
 }
 
-/// The faces and edges that lie between the ends of sweeps and are nobody's end, for the sizes: how narrow they are doesn't matter.
-pub fn layered(sweeps: &[Sweep]) -> (Vec<Id<Face>>, Vec<Id<Edge>>) {
+/// The faces and edges whose numbers of cells don't depend on how narrow they are, for the sizes: those between the ends of sweeps, and ends that get
+/// a net.
+pub fn layered(geometry: &dyn Geometry, sweeps: &[Sweep]) -> (Vec<Id<Face>>, Vec<Id<Edge>>) {
     let bands = || sweeps.iter().flat_map(|sweep| &sweep.rims).flat_map(|rim| rim.steps.iter().flatten());
     let mut faces: Vec<Id<Face>> = bands().map(|band| band.face).collect();
     let mut edges: Vec<Id<Edge>> = bands().filter_map(|band| match &band.outline {
@@ -63,6 +63,9 @@ pub fn layered(sweeps: &[Sweep]) -> (Vec<Id<Face>>, Vec<Id<Edge>>) {
     }).flatten().collect();
     let ends: BTreeSet<Id<Edge>> = sweeps.iter().flat_map(|sweep| &sweep.pairs).flat_map(|pair| pair.edges).collect();
     edges.retain(|edge| !ends.contains(edge));
+    let nets = faces::nets(geometry, sweeps);
+    edges.extend(nets.iter().flat_map(|&face| &geometry.topology().faces[face].loops).flat_map(|ring| &ring.edges).map(|step| step.edge));
+    faces.extend(nets);
     faces.sort_unstable();
     faces.dedup();
     edges.sort_unstable();

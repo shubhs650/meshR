@@ -285,6 +285,46 @@ pub struct Rule {
     pub least: usize,
 }
 
+/// Sides without an upright edge that are across from each other for a body between them have the same rows. `shared` are the sides that were counted,
+/// each with an edge of its lower loop.
+fn join_rows_across(geometry: &dyn Geometry, sweeps: &[Sweep], classes: &mut Classes, shared: &BTreeMap<Id<Face>, (usize, Id<Edge>)>) {
+    let topology = geometry.topology();
+    let is_one_loop = |face: Id<Face>, one: Id<Edge>, other: Id<Edge>| {
+        topology.faces[face].loops.iter().any(|ring| [one, other].iter().all(|edge| ring.edges.iter().any(|step| step.edge == *edge)))
+    };
+    let mut across: BTreeMap<Id<Face>, Vec<(Id<Face>, usize, usize)>> = BTreeMap::new();
+    for (number, sweep) in sweeps.iter().enumerate() {
+        for &[from, to] in &sweep.caps {
+            across.entry(from).or_default().push((to, number, 0));
+            across.entry(to).or_default().push((from, number, 1));
+        }
+    }
+    // They may be several bodies apart.
+    let mut known: BTreeMap<Id<Face>, (usize, Id<Edge>)> = BTreeMap::new();
+    for (&start, &place) in shared {
+        if known.contains_key(&start) {
+            continue;
+        }
+        known.insert(start, place);
+        let mut queue = vec![start];
+        while let Some(face) = queue.pop() {
+            let (item, low) = known[&face];
+            for &(to, number, end) in across.get(&face).into_iter().flatten() {
+                let Some(pair) = sweeps[number].pairs.iter().find(|pair| pair.edges[end] == low) else { continue };
+                let beyond = pair.edges[1 - end];
+                if known.contains_key(&to) {
+                    continue;
+                }
+                if let Some(&(own, edge)) = shared.get(&to) {
+                    classes.join(item, own, Turn::plain(is_one_loop(to, edge, beyond)));
+                }
+                known.insert(to, (item, beyond));
+                queue.push(to);
+            }
+        }
+    }
+}
+
 /// Finds numbers that fit all sweeps. `across` are pairs of edges on both sides of mapped sources, `rules` the edges whose number has to
 /// be a multiple of 2 or 4 and at least another one, and `through` the least number of layers.
 pub fn count(
@@ -362,6 +402,7 @@ pub fn count(
         }
         rows.push(of_rims);
     }
+    join_rows_across(geometry, sweeps, &mut classes, &shared);
 
     let mut members: Vec<Vec<Member>> = vec![Vec::new(); wishes.len()];
     let mut least = vec![1usize; wishes.len()];

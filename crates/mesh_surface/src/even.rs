@@ -1,0 +1,126 @@
+//! Moves the inner nodes of finished cells so that their worst corners get better. Along the edges of the face, the angles are those with the true curve,
+//! since a side of a second-order element bends with it.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::f64::consts::TAU;
+
+use arena::Id;
+use fault::Fault;
+use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
+use geom_api::{Edge, Face, Geometry};
+use skin::{Skin, Spot};
+
+/// Corners this good are left alone: the sine of their angle.
+const GOOD: f64 = 0.75;
+/// Up to this many times as long as wide, a cell loses nothing.
+const LONG: f64 = 4.0;
+const ROUNDS: usize = 30;
+/// How far a node may move at once, as parts of its shortest side
+const STEPS: [f64; 4] = [0.4, 0.15, 0.05, 0.015];
+const WAYS: usize = 8;
+
+struct Net<'a> {
+    cells: &'a [Vec<u32>],
+    points: HashMap<u32, Vector>,
+    normals: HashMap<u32, Vector>,
+    /// The direction of an edge at the first of two nodes, towards the second one
+    along: BTreeMap<[u32; 2], Vector>,
+}
+
+impl Net<'_> {
+    fn way(&self, from: u32, to: u32) -> Vector {
+        self.along.get(&[from, to]).copied().unwrap_or_else(|| sub(self.points[&to], self.points[&from]))
+    }
+
+    /// The least sine of the angles of a cell, less if one side is far shorter than another. A triangle with equal sides has 1.
+    fn worth(&self, cell: usize) -> f64 {
+        let nodes = &self.cells[cell];
+        let count = nodes.len();
+        let most = if count == 3 { 0.75f64.sqrt() } else { 1.0 };
+        let sides = (0..count).map(|k| distance(self.points[&nodes[k]], self.points[&nodes[(k + 1) % count]]));
+        let [short, long] = sides.fold([f64::INFINITY, 0.0], |[short, long], side| [side.min(short), side.max(long)]);
+        let sine = (0..count).map(|k| {
+            let (at, next, last) = (nodes[k], nodes[(k + 1) % count], nodes[(k + count - 1) % count]);
+            let (a, b) = (self.way(at, next), self.way(at, last));
+            dot(cross(a, b), self.normals[&at]) / (length(a) * length(b)).max(f64::MIN_POSITIVE) / most
+        }).fold(1.0, f64::min);
+        // What is turned over stays the worst.
+        if sine > 0.0 { sine * (LONG * short / long).min(1.0) } else { sine }
+    }
+}
+
+/// Improves the cells of a face, which turn counterclockwise as seen with its normal towards the eye. `by_edge` has the segments of each edge.
+pub fn even(geometry: &dyn Geometry, skin: &mut Skin, face: Id<Face>, cells: &[Vec<u32>], by_edge: &[Vec<[u32; 2]>]) -> Result<(), Fault> {
+    let normal = |point: Vector| {
+        let on = geometry.project_to_face(face, point);
+        geometry.on_face(face, on.uv).normal
+    };
+    let nodes: BTreeSet<u32> = cells.iter().flatten().copied().collect();
+    let points: HashMap<u32, Vector> = nodes.iter().map(|&node| (node, skin.position(node))).collect();
+    let normals = points.iter().map(|(&node, &point)| (node, normal(point))).collect();
+    let mut net = Net { cells, points, normals, along: BTreeMap::new() };
+    let edges: BTreeSet<Id<Edge>> = geometry.topology().faces[face].loops.iter().flat_map(|ring| &ring.edges).map(|step| step.edge).collect();
+    for edge in edges {
+        for &[a, b] in &by_edge[edge.index()] {
+            for [from, to] in [[a, b], [b, a]] {
+                if let (Some(&start), Some(&end)) = (net.points.get(&from), net.points.get(&to)) {
+                    let first = geometry.on_edge(edge, geometry.project_to_edge(edge, start).t).first;
+                    net.along.insert([from, to], if dot(first, sub(end, start)) < 0.0 { scale(first, -1.0) } else { first });
+                }
+            }
+        }
+    }
+    let mut around: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    for (number, cell) in cells.iter().enumerate() {
+        for &node in cell {
+            if matches!(skin.spots[node as usize], Spot::Face(..)) {
+                around.entry(node).or_default().push(number);
+            }
+        }
+    }
+    for _ in 0..ROUNDS {
+        let mut is_done = true;
+        for (&node, own) in &around {
+            let worst = |net: &Net| own.iter().map(|&cell| net.worth(cell)).fold(1.0, f64::min);
+            let now = worst(&net);
+            if now >= GOOD {
+                continue;
+            }
+            let (at, up) = (net.points[&node], net.normals[&node]);
+            let beside: Vec<Vector> = own.iter().flat_map(|&cell| {
+                let nodes = &cells[cell];
+                let place = nodes.iter().position(|&other| other == node).expect("it is a corner of its cells");
+                [1, nodes.len() - 1].map(|step| nodes[(place + step) % nodes.len()])
+            }).map(|other| net.points[&other]).collect();
+            let near = beside.iter().map(|&other| distance(other, at)).fold(f64::INFINITY, f64::min);
+            let Some(x) = beside.iter().find_map(|&other| unit(cross(cross(up, sub(other, at)), up))) else { continue };
+            let y = cross(up, x);
+            let mean = scale(beside.iter().fold([0.0; 3], |sum, &other| add(sum, other)), 1.0 / beside.len() as f64);
+            let ways = STEPS.iter().flat_map(|step| (0..WAYS).map(move |k| (step * near, TAU * k as f64 / WAYS as f64)));
+            let goals: Vec<Vector> = std::iter::once(mean).chain(ways.map(|(far, turn)| add(at, add(scale(x, far * turn.cos()), scale(y, far * turn.sin()))))).collect();
+            let mut best = (now + 1e-4, None);
+            for goal in goals {
+                let on = geometry.project_to_face(face, goal);
+                net.points.insert(node, on.point);
+                net.normals.insert(node, geometry.on_face(face, on.uv).normal);
+                let worth = worst(&net);
+                if worth > best.0 {
+                    best = (worth, Some((on.point, net.normals[&node])));
+                }
+            }
+            let (point, normal) = best.1.unwrap_or((at, up));
+            is_done &= best.1.is_none();
+            net.points.insert(node, point);
+            net.normals.insert(node, normal);
+        }
+        if is_done {
+            break;
+        }
+    }
+    for &node in around.keys() {
+        let on = geometry.project_to_face(face, net.points[&node]);
+        skin.nodes[node as usize] = skin.frame.snap(on.point)?;
+        skin.spots[node as usize] = Spot::Face(face, on.uv);
+    }
+    Ok(())
+}

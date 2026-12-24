@@ -1,8 +1,16 @@
 //! One body as seen from outside, and the angles between its faces
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
 use arena::Id;
 use geom_api::vector::{Vector, cross, dot, scale, unit};
 use geom_api::{Body, Edge, EdgeUse, Face, Geometry};
+use mesh_surface::Side;
+
+use crate::sweep::Pair;
+use crate::turn::{Strand, matched, turned};
 
 /// At how many places of an edge its angle is looked at
 const PLACES: usize = 9;
@@ -37,7 +45,17 @@ pub struct View<'a> {
     outward: Vec<Option<bool>>,
     /// By the number of the edge
     beside: Vec<Option<Beside>>,
+    /// The edges whose points were asked for
+    strands: RefCell<BTreeMap<Id<Edge>, Rc<Strand<'a>>>>,
+    /// Pairs of loops that were looked for, since many ways to sweep ask for the same ones. By a face with two loops and the first edge of the lower
+    /// one,
+    turned: RefCell<BTreeMap<(Id<Face>, Id<Edge>), Option<Vec<Pair>>>>,
+    /// and by a loop at each end, with how far they are from each other
+    matched: RefCell<BTreeMap<[Ring; 2], Option<(f64, Vec<Pair>)>>>,
 }
+
+/// A loop of a face, by its number
+pub type Ring = (Id<Face>, usize);
 
 impl<'a> View<'a> {
     /// None if an edge doesn't have two different faces, or a face is on both sides of the body.
@@ -55,7 +73,10 @@ impl<'a> View<'a> {
             }
             shells.push(faces);
         }
-        let mut view = View { geometry, body, shells, outward, beside: vec![None; topology.edges.len()] };
+        let mut view = View {
+            geometry, body, shells, outward, beside: vec![None; topology.edges.len()],
+            strands: RefCell::default(), turned: RefCell::default(), matched: RefCell::default(),
+        };
         let mut uses: Vec<Vec<(Id<Face>, bool)>> = vec![Vec::new(); topology.edges.len()];
         for &face in view.shells.iter().flatten() {
             for step in (0..topology.faces[face].loops.len()).flat_map(|ring| view.ring(face, ring)) {
@@ -72,6 +93,37 @@ impl<'a> View<'a> {
             };
         }
         Some(view)
+    }
+
+    /// An edge with its points
+    pub fn strand(&self, edge: Id<Edge>) -> Rc<Strand<'a>> {
+        if let Some(known) = self.strands.borrow().get(&edge) {
+            return known.clone();
+        }
+        let strand = Rc::new(Strand::new(self.geometry, edge));
+        self.strands.borrow_mut().insert(edge, strand.clone());
+        strand
+    }
+
+    /// The pairs between the two loops of a face
+    pub fn turned(&self, face: Id<Face>, low: &Side, high: &Side) -> Option<Vec<Pair>> {
+        let key = (face, low[0].0);
+        if let Some(known) = self.turned.borrow().get(&key) {
+            return known.clone();
+        }
+        let found = turned(self.geometry, face, low, high, &|edge| self.strand(edge));
+        self.turned.borrow_mut().insert(key, found.clone());
+        found
+    }
+
+    /// The pairs between two loops at different ends, with how far these are from each other
+    pub fn matched(&self, one: Ring, other: Ring) -> Option<(f64, Vec<Pair>)> {
+        if let Some(known) = self.matched.borrow().get(&[one, other]) {
+            return known.clone();
+        }
+        let found = matched(self, one, other);
+        self.matched.borrow_mut().insert([one, other], found.clone());
+        found
     }
 
     pub fn faces(&self) -> impl Iterator<Item = Id<Face>> + '_ {
@@ -107,9 +159,14 @@ impl<'a> View<'a> {
     pub fn inward(&self, face: Id<Face>, edge: Id<Edge>, is_forward: bool, t: f64) -> Option<(Vector, Vector)> {
         let on = self.geometry.on_edge(edge, t);
         let along = scale(unit(on.first)?, if is_forward { 1.0 } else { -1.0 });
-        let normal = self.geometry.on_face(face, self.geometry.project_to_face(face, on.point).uv).normal;
-        let normal = if self.is_outward(face) { normal } else { scale(normal, -1.0) };
+        let normal = self.normal(face, on.point);
         Some((unit(cross(normal, along))?, normal))
+    }
+
+    /// The direction out of the body near a point of a face
+    pub fn normal(&self, face: Id<Face>, point: Vector) -> Vector {
+        let normal = self.geometry.on_face(face, self.geometry.project_to_face(face, point).uv).normal;
+        if self.is_outward(face) { normal } else { scale(normal, -1.0) }
     }
 
     fn angles_at(&self, edge: Id<Edge>, faces: [(Id<Face>, bool); 2]) -> Option<Angles> {

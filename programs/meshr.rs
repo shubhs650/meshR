@@ -125,7 +125,7 @@ fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Stop> {
 fn plan(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
     let request = job::request(job, prepared)?;
     if request.filling != Filling::Tets {
-        for way in pipeline::ways(prepared.model()) {
+        for way in pipeline::ways(prepared.model(), request.wishes.size) {
             println!("body {}: {}", way.body.number(), way.what.unwrap_or_else(|fault| format!("can't be swept: {}", fault)));
         }
     }

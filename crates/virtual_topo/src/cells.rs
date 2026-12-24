@@ -31,15 +31,18 @@ fn cells_of(rings: &[Vec<Step>], turns: &[i64], period: Option<f64>) -> Vec<usiz
     }
     let ends = rings.iter().flatten().flat_map(|step| step.ends).fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], [u, _]| [low.min(u), high.max(u)]);
     let tiny = 1e-9 * (ends[1] - ends[0]);
+    let tall = rings.iter().flatten().flat_map(|step| step.ends).fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], [_, v]| [low.min(v), high.max(v)]);
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() <= tiny && (a[1] - b[1]).abs() <= 1e-9 * (tall[1] - tall[0]);
     for (number, ring) in rings.iter().enumerate() {
-        let mut starts: Vec<[f64; 2]> = ring.iter().filter(|step| step.ends[1][0] < step.ends[0][0] - tiny)
-            .map(|Step { ends: [a, b], .. }| [0, 1].map(|k| 0.63 * a[k] + 0.37 * b[k])).collect();
+        // With the step itself, whose other way is in the ring on its other side and is as high but for rounding
+        let mut starts: Vec<([f64; 2], [[f64; 2]; 2])> = ring.iter().filter(|step| step.ends[1][0] < step.ends[0][0] - tiny)
+            .map(|Step { ends: [a, b], .. }| ([0, 1].map(|k| 0.63 * a[k] + 0.37 * b[k]), [*a, *b])).collect();
         if starts.is_empty() && turns[number] == 0 {
             // Both sides of lines along v
             let lowest = ring.iter().map(|step| step.ends[0]).min_by(|a, b| a[1].total_cmp(&b[1]));
-            starts.extend(lowest.map(|[u, v]| [u + 3.0 * tiny, v]));
+            starts.extend(lowest.map(|[u, v]| ([u + 3.0 * tiny, v], [[f64::NAN; 2]; 2])));
         }
-        for [u, v] in starts {
+        for ([u, v], own) in starts {
             let mut best: Option<(f64, usize)> = None;
             for step in rings.iter().flatten() {
                 let [a, b] = step.ends;
@@ -48,8 +51,10 @@ fn cells_of(rings: &[Vec<Step>], turns: &[i64], period: Option<f64>) -> Vec<usiz
                 }
                 let shifts = if period.is_some() { -3..=3 } else { 0..=0 };
                 for k in shifts {
-                    let at = u + k as f64 * period.unwrap_or(0.0);
-                    if !(at >= a[0] && at <= b[0]) {
+                    let by = k as f64 * period.unwrap_or(0.0);
+                    let at = u + by;
+                    let is_itself = near([own[1][0] + by, own[1][1]], a) && near([own[0][0] + by, own[0][1]], b);
+                    if !(at >= a[0] && at <= b[0]) || is_itself {
                         continue;
                     }
                     let height = a[1] + (at - a[0]) / (b[0] - a[0]) * (b[1] - a[1]);

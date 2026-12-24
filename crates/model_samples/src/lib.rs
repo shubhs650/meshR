@@ -5,12 +5,14 @@ mod frames;
 mod sheets;
 mod sweeps;
 mod thin;
+mod vessels;
 
 pub use changed::changed;
 pub use frames::{Bar, Expected, FrameSample, Shape, frames, hollow, i_beam, other_solids, pipe, rectangle, round, strip};
 pub use sheets::{SheetSample, sheets};
 pub use sweeps::{Bend, SweepSample, head, head_solid, no_sweeps, sweeps};
 pub use thin::{ThinSample, thick_solids, thin_solids};
+pub use vessels::{Flange, Neck, flange, head_with_neck, head_with_skirt, shell_with_neck};
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 

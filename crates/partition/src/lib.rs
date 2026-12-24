@@ -27,12 +27,14 @@ pub struct Cut {
     /// Edges and vertices of the draft. Only the parts of the surface that touch some of them are used, or all if there are none.
     pub edges: Vec<usize>,
     pub vertices: Vec<usize>,
+    /// If there are any, a part has to touch one of these edges too, so that it leads from the first ones to them.
+    pub towards: Vec<usize>,
 }
 
 impl Cut {
     /// All through a solid
     pub fn through(surface: Surface) -> Cut {
-        Cut { surface, edges: Vec::new(), vertices: Vec::new() }
+        Cut { surface, edges: Vec::new(), vertices: Vec::new(), towards: Vec::new() }
     }
 
     fn is_everywhere(&self) -> bool {

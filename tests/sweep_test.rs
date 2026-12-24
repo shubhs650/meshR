@@ -16,7 +16,7 @@ use survey::Wishes;
 fn the_way_is_found(samples: &[SweepSample]) -> usize {
     for sample in samples {
         for body in sample.model.topology().bodies.ids() {
-            let found = match sweep(&sample.model, body) {
+            let found = match sweep(&sample.model, body, 0.2) {
                 Ok(found) => found,
                 Err(fault) => panic!("{}: {}", sample.name, fault),
             };
@@ -33,7 +33,7 @@ fn what_is_in_the_way_is_named() -> usize {
     let samples = model_samples::no_sweeps();
     for (name, model, word) in &samples {
         let body = model.topology().bodies.ids().next().expect("a body");
-        match sweep(model, body) {
+        match sweep(model, body, 0.2) {
             Ok(_) => panic!("{} can be swept", name),
             Err(fault) => {
                 assert!(fault.reason == NOT_SWEPT && fault.detail.contains(word), "{}: {}", name, fault);

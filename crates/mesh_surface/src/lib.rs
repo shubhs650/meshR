@@ -1,6 +1,7 @@
 //! Covers the faces of a model with triangles, or with quadrilaterals and as few triangles as it can. `docs/algorithms/surface-mesh.md` and
 //! `docs/algorithms/quad-mesh.md` describe the methods and their limits.
 
+mod even;
 mod flat;
 mod mapped;
 mod pairs;
@@ -9,6 +10,7 @@ mod rows;
 mod start;
 mod way;
 
+pub use even::even;
 pub use mapped::{Outline, Side, add_between_rings, add_between_sides, alike, disc, map, map_disc, outline};
 pub use start::{CREASED, LOOPS_CROSS, OPEN_FACE, TOO_LONG};
 pub use way::{Start, Way};

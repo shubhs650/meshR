@@ -1,6 +1,7 @@
 //! Meshes the edges and faces of a model so that both ends of every sweep have the same cells
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use arena::Id;
 use fault::{Fault, INTERNAL, Subject};
@@ -15,7 +16,7 @@ use crate::arc::Arc;
 use crate::counts::{Counts, Rule, count};
 use crate::spread::{Spread, sides_of};
 use crate::sweep::{Pair, Sweep};
-use crate::turn::{Turn, turned};
+use crate::turn::{Strand, Turn, turned};
 
 /// Opposite sides of a source are only paired if none is longer than the other by more than this factor.
 const ALIKE: f64 = 2.0;
@@ -112,7 +113,7 @@ fn across(geometry: &dyn Geometry, face: Id<Face>) -> Option<Vec<Pair>> {
             };
             Some(pairs(&a, &c).into_iter().chain(pairs(&b, &d)).collect())
         }
-        Outline::Rings([one, other]) => if are_alike(&one, &other) { turned(geometry, face, &one, &other) } else { None },
+        Outline::Rings([one, other]) => if are_alike(&one, &other) { turned(geometry, face, &one, &other, &|edge| Rc::new(Strand::new(geometry, edge))) } else { None },
     }
 }
 
@@ -142,6 +143,13 @@ fn leaders(geometry: &dyn Geometry, sweeps: &[Sweep], links: &Links) -> BTreeMap
         let leader = group.iter().copied().fold(group[0], |best, face| if area(face) > area(best) * (1.0 + 1e-9) { face } else { best });
         (leader, first_method(geometry, leader))
     }).collect()
+}
+
+/// The sources and targets that get nets, so that their numbers of cells are known like those of layers
+pub fn nets(geometry: &dyn Geometry, sweeps: &[Sweep]) -> Vec<Id<Face>> {
+    let links = links(geometry, sweeps);
+    let others: Vec<Id<Face>> = leaders(geometry, sweeps, &links).into_iter().filter(|(_, method)| !matches!(method, Method::Net(_))).map(|(face, _)| face).collect();
+    links.groups.iter().filter(|group| !group.iter().any(|face| others.contains(face))).flatten().copied().collect()
 }
 
 fn counts_for(
@@ -401,7 +409,7 @@ impl Faces {
         let cells = &mut self.cells[face.index()];
         cells.extend(self.skin.quads.drain(quads..).map(|quad| quad.nodes.to_vec()));
         cells.extend(self.skin.triangles.drain(triangles..).map(|triangle| triangle.nodes.to_vec()));
-        Ok(())
+        mesh_surface::even(geometry, &mut self.skin, face, cells, by_edge)
     }
 
     /// Gives the cells of faces that have some to those across from them, until all have cells.

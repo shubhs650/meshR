@@ -106,7 +106,8 @@ fn new_faces(cutter: &Cutter, meeting: &Meeting, cut: &Cut) -> Result<(Surface, 
     let mut found = Vec::new();
     for rings in parts {
         let is_wanted = |edge: usize| cut.edges.contains(&edge) || all.edges[edge].ends.iter().any(|end| cut.vertices.contains(end));
-        if !cut.is_everywhere() && !rings.iter().flatten().any(|step| is_wanted(step.0)) {
+        let is_there = cut.towards.is_empty() || rings.iter().flatten().any(|step| cut.towards.contains(&step.0));
+        if !cut.is_everywhere() && !(is_there && rings.iter().flatten().any(|step| is_wanted(step.0))) {
             continue;
         }
         let mut sides = [0, 0];

@@ -2,7 +2,7 @@
 
 use arena::Id;
 use fault::{Fault, Reason, Subject};
-use geom_api::vector::{Vector, distance, dot, scale, unit};
+use geom_api::vector::{Vector, cross, distance, dot, length, scale, sub, unit};
 use geom_api::{Body, BodyKind, Geometry};
 use geom_model::{Draft, Model};
 use geom_shape::{Basic, Curve, Kind, Path, Place, Surface};
@@ -39,10 +39,13 @@ const SMOOTH: f64 = 1.0;
 /// The most cuts of a model
 const MOST: usize = 200;
 
-/// A place to cut from: an edge that had an inner corner, and the surface of one of its faces or one that is square to it
+/// A place to cut from: an edge that had an inner corner, and the surface of one of its faces or one that is square to it, or two such edges with a
+/// cone between them
 struct Start {
     surface: Surface,
     paths: Vec<Path>,
+    /// The edge where the cut has to end, if it leads from one edge to another
+    towards: Option<Path>,
     /// What the surface is, for the report
     what: String,
 }
@@ -54,6 +57,8 @@ struct Rest {
     volume: f64,
     stuck: f64,
     corners: usize,
+    /// Of all faces. Short cuts across a wall are better than long ones along it.
+    area: f64,
 }
 
 impl Rest {
@@ -64,8 +69,17 @@ impl Rest {
                 return own < other;
             }
         }
-        self.corners < other.corners
+        if self.corners != other.corners { self.corners < other.corners } else { self.area < other.area * (1.0 - 1e-6) }
     }
+}
+
+/// A face's normal at a place of one of its edges, and the direction that leads from there into the face. The loop of the face has the edge as in `step`.
+fn beside(draft: &Draft, face: usize, (edge, is_forward): (usize, bool), t: f64) -> Option<(Vector, Vector)> {
+    let on = draft.edges[edge].path.at(t);
+    let surface = &draft.faces[face].surface;
+    let normal = unit(surface.at(surface.project(on.point).uv).normal)?;
+    let inward = unit(cross(normal, on.first))?;
+    Some((normal, if is_forward { inward } else { scale(inward, -1.0) }))
 }
 
 /// The greatest angle of material at an edge of a solid, at some places along it
@@ -79,14 +93,7 @@ pub(crate) fn angle_at(draft: &Draft, sides: &[(usize, bool)], edge: usize) -> O
     let range = path.range();
     let most = (0..5).filter_map(|k| {
         let t = range.low + (range.high - range.low) * (k as f64 + 0.5) / 5.0;
-        let beside = |(face, _, (_, is_forward)): (usize, bool, (usize, bool))| {
-            let on = path.at(t);
-            let surface = &draft.faces[face].surface;
-            let normal = unit(surface.at(surface.project(on.point).uv).normal)?;
-            let inward = unit(geom_api::vector::cross(normal, on.first))?;
-            Some((normal, if is_forward { inward } else { scale(inward, -1.0) }))
-        };
-        let ((normal, a), (_, b)) = (beside(one)?, beside(other)?);
+        let ((normal, a), (_, b)) = (beside(draft, one.0, one.2, t)?, beside(draft, other.0, other.2, t)?);
         let into = scale(normal, if one.1 { -1.0 } else { 1.0 });
         let angle = dot(b, into).atan2(dot(b, a)).to_degrees();
         Some(if angle < 0.0 { angle + 360.0 } else { angle })
@@ -100,7 +107,7 @@ fn square_to(normal: Vector, path: &Path) -> Option<Surface> {
     let at = plain.at(plain.range().low);
     match plain.curve() {
         Curve::Line { .. } => {
-            let z = geom_api::vector::cross(normal, at.first);
+            let z = cross(normal, at.first);
             Some(Surface::Basic(Basic { place: Place::along(at.point, z, at.first)?, kind: Kind::Plane }))
         }
         Curve::Ellipse { place, radii: [a, b] } if a == b && dot(place.z, normal).abs() > 0.999_999 => {
@@ -117,6 +124,31 @@ fn plane_of(path: &Path, normals: [Vector; 2]) -> Option<Surface> {
     let Curve::Ellipse { place, .. } = plain.curve() else { return None };
     let is_near = normals.iter().any(|&normal| dot(place.z, normal).abs() > ALONG);
     (!is_near).then(|| Surface::Basic(Basic { place: place.clone(), kind: Kind::Plane }))
+}
+
+/// The cone through two circles around one axis, unless it nearly touches a face. Each circle comes with the directions from its middle into the two
+/// faces there.
+fn cone_between([one, other]: [&(Path, [Vector; 2]); 2]) -> Option<Surface> {
+    let circle = |path: &Path| {
+        path.range().period?;
+        match path.plain(1e-6 * path_size(path))?.curve() {
+            Curve::Ellipse { place, radii: [a, b] } if (a - b).abs() <= 1e-9 * a.abs() => Some((place.clone(), *a)),
+            _ => None,
+        }
+    };
+    let ((place, radius), (top, wide)) = (circle(&one.0)?, circle(&other.0)?);
+    let way = sub(top.origin, place.origin);
+    let high = dot(way, place.z);
+    let aside = length(sub(way, scale(place.z, high)));
+    let near = 1e-6 * (radius + wide);
+    if dot(place.z, top.z).abs() < 0.999_999 || aside > near || high.abs() <= near || (radius - wide).abs() <= near {
+        return None;
+    }
+    let is_near = [(one, other), (other, one)].into_iter().any(|((path, ways), (beyond, _))| {
+        let at = path.at(middle(path)).point;
+        unit(sub(beyond.at(beyond.project(at).t).point, at)).is_none_or(|across| ways.iter().any(|&way| dot(across, way) > ALONG))
+    });
+    (!is_near).then(|| Surface::Basic(Basic { place, kind: Kind::Cone { radius, slope: (wide - radius) / high } }))
 }
 
 fn path_size(path: &Path) -> f64 {
@@ -139,6 +171,7 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
         // Any surface will do to learn about edges and sizes.
         let Some(first) = sides.first() else { continue };
         let cutter = Cutter::new(draft, body, &draft.faces[first.0].surface);
+        let mut inner: Vec<(usize, (Path, [Vector; 2]))> = Vec::new();
         for edge in cutter.edges() {
             let Some((angle, faces)) = angle_at(draft, &sides, edge) else { continue };
             // Where a head begins at a shell, nothing may be across from the edge.
@@ -149,6 +182,15 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
             let path = &draft.edges[edge].path;
             let at = path.at(middle(path)).point;
             let normals = faces.map(|face| unit(draft.faces[face].surface.at(draft.faces[face].surface.project(at).uv).normal).unwrap_or([0.0; 3]));
+            if !is_smooth {
+                let way = |face: usize| {
+                    let step = draft.faces[face].loops.iter().flatten().find(|step| step.0 == edge)?;
+                    beside(draft, face, *step, middle(path)).map(|found| found.1)
+                };
+                if let [Some(a), Some(b)] = faces.map(way) {
+                    inner.push((edge, (path.clone(), [a, b])));
+                }
+            }
             let is_square = dot(normals[0], normals[1]).abs() < SQUARE;
             let is_plane = |face: usize| matches!(&draft.faces[face].surface, Surface::Basic(Basic { kind: Kind::Plane, .. }));
             let mut found: Vec<(Surface, String)> = Vec::new();
@@ -169,7 +211,15 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
                 let is_known = |start: &&mut Start| is_same(&surface, &start.surface, std::slice::from_ref(path), cutter.near) && is_same(&start.surface, &surface, &start.paths[..1], cutter.near);
                 match starts.iter_mut().find(is_known) {
                     Some(start) => start.paths.push(path.clone()),
-                    None => starts.push(Start { surface, paths: vec![path.clone()], what }),
+                    None => starts.push(Start { surface, paths: vec![path.clone()], towards: None, what }),
+                }
+            }
+        }
+        for (k, (edge, one)) in inner.iter().enumerate() {
+            for (beyond, other) in &inner[k + 1..] {
+                if let Some(surface) = cone_between([one, other]) {
+                    let what = format!("on a cone from {} to {}", draft.edges[*edge].name, draft.edges[*beyond].name);
+                    starts.push(Start { surface, paths: vec![one.0.clone()], towards: Some(other.0.clone()), what });
                 }
             }
         }
@@ -194,8 +244,9 @@ fn judged(mut draft: Draft, bodies: &dyn Fn(&str) -> bool, judge: Judge) -> Opti
         return None;
     }
     let model = finished.model;
-    let mut all = Judged { draft, strain: Vec::new(), volumes: Vec::new(), rest: Rest { volume: 0.0, stuck: 0.0, corners: 0 } };
+    let mut all = Judged { draft, strain: Vec::new(), volumes: Vec::new(), rest: Rest { volume: 0.0, stuck: 0.0, corners: 0, area: 0.0 } };
     let topology = model.topology();
+    all.rest.area = topology.faces.ids().map(|face| model.area(face).value).sum();
     for body in topology.bodies.ids() {
         let volume = model.volume(body).value;
         let is_mine = topology.bodies[body].kind == BodyKind::Solid && bodies(&topology.bodies[body].name);
@@ -251,12 +302,16 @@ pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<
         let is_stuck = now.strain[body].is_none();
         for start in &starts {
             let cutter = Cutter::new(&now.draft, body, &start.surface);
-            let is_from = |edge: &usize| {
-                let path = &now.draft.edges[*edge].path;
+            let on = |from: &Path, edge: usize| {
+                let path = &now.draft.edges[edge].path;
                 let places = [0.2, 0.5, 0.8].map(|part| path.at(path.range().low + part * (path.range().high - path.range().low)).point);
-                start.paths.iter().any(|from| places.iter().all(|&at| from.project(at).distance <= cutter.near))
+                places.iter().all(|&at| from.project(at).distance <= cutter.near)
             };
-            let edges: Vec<usize> = cutter.edges().into_iter().filter(is_from).collect();
+            let edges: Vec<usize> = cutter.edges().into_iter().filter(|&edge| start.paths.iter().any(|from| on(from, edge))).collect();
+            let towards: Vec<usize> = start.towards.iter().flat_map(|to| cutter.edges().into_iter().filter(|&edge| on(to, edge))).collect();
+            if start.towards.is_some() && towards.is_empty() {
+                continue;
+            }
             // Or from where it ended, on what a cut before this one parted from it
             let is_end = |vertex: &usize| {
                 let at = now.draft.vertices[*vertex].point;
@@ -270,7 +325,7 @@ pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<
                 continue;
             }
             let mut draft = now.draft.clone();
-            if cut(&mut draft, body, &Cut { surface: start.surface.clone(), edges, vertices }).is_err() {
+            if cut(&mut draft, body, &Cut { surface: start.surface.clone(), edges, vertices, towards }).is_err() {
                 continue;
             }
             let Some(next) = judged(draft, &is_mine, judge) else { continue };

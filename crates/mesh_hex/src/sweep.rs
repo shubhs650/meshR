@@ -7,9 +7,9 @@ use fault::{Fault, NOT_SUPPORTED, Reason, Subject};
 use geom_api::{Body, Edge, EdgeUse, Face, Geometry};
 use mesh_surface::Outline;
 
-use crate::arc::Arc;
-use crate::turn::{Turn, matched, turned};
-use crate::view::View;
+use crate::strain::strain;
+use crate::turn::Turn;
+use crate::view::{Ring, View};
 
 /// A body isn't a stack of equal layers in any direction.
 pub const NOT_SWEPT: Reason = Reason("not-sweepable");
@@ -60,8 +60,8 @@ pub struct Sweep {
     pub rungs: Vec<Pair>,
     /// None if source and target are closed
     pub rims: Vec<Rim>,
-    /// By how many degrees the corners between the ends and the sides are off right ones, at most
-    pub slant: f64,
+    /// How badly its elements will be shaped: up to 1 is good enough
+    pub strain: f64,
 }
 
 /// How far one attempt came, and why it ended there
@@ -71,9 +71,10 @@ struct Stuck {
     fault: Fault,
 }
 
-/// How good a way is: first whether its source can be mapped, then how even the numbers of steps around it are, how close to right angles its corners
-/// are, and how large the source is
+/// How good a way is: first whether its elements will be shaped well enough and its source can be mapped, then how even the numbers of steps around it
+/// are, how close to right angles its corners are, and how large the source is
 struct Worth {
+    strain: f64,
     is_mapped: bool,
     uneven: usize,
     /// In degrees off a right angle, at most
@@ -83,6 +84,10 @@ struct Worth {
 
 impl Worth {
     fn is_above(&self, other: &Worth) -> bool {
+        let [own, others] = [self.strain, other.strain].map(|strain| strain.max(1.0));
+        if own != others {
+            return own < others;
+        }
         if self.is_mapped != other.is_mapped {
             return self.is_mapped;
         }
@@ -97,8 +102,8 @@ impl Worth {
     }
 }
 
-/// The best way to sweep a body
-pub fn sweep(geometry: &dyn Geometry, body: Id<Body>) -> Result<Sweep, Fault> {
+/// The best way to sweep a body into elements of about some size
+pub fn sweep(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<Sweep, Fault> {
     let name = &geometry.topology().bodies[body].name;
     let Some(view) = View::new(geometry, body) else {
         let detail = format!("{} has an edge that isn't between two different faces, and can't be swept", name);
@@ -129,12 +134,15 @@ pub fn sweep(geometry: &dyn Geometry, body: Id<Body>) -> Result<Sweep, Fault> {
     let mut furthest: Option<Stuck> = None;
     for [source, target] in &ends {
         match Attempt::new(&view, source, target).run() {
-            Ok(sweep) => {
+            Ok(mut sweep) => {
+                let slant = slant(&view, source).max(slant(&view, target));
+                sweep.strain = strain(&view, &sweep, slant, size);
                 let steps = || sweep.rims.iter().map(|rim| rim.steps.len());
                 let worth = Worth {
+                    strain: sweep.strain,
                     is_mapped: source.iter().all(|&face| mesh_surface::outline(geometry, face).is_some()),
                     uneven: steps().max().unwrap_or(0) - steps().min().unwrap_or(0),
-                    slant: sweep.slant,
+                    slant,
                     area: source.iter().map(|&face| geometry.area(face).value).sum(),
                 };
                 if best.as_ref().is_none_or(|last| worth.is_above(&last.0)) {
@@ -209,9 +217,6 @@ struct Attempt<'v, 'g> {
     pairs: BTreeMap<Id<Edge>, Pair>,
 }
 
-/// A loop of a face, by its number
-type Ring = (Id<Face>, usize);
-
 impl<'v, 'g> Attempt<'v, 'g> {
     fn new(view: &'v View<'g>, source: &'v [Id<Face>], target: &'v [Id<Face>]) -> Attempt<'v, 'g> {
         let roles = source.iter().map(|&face| (face, Role::Source)).chain(target.iter().map(|&face| (face, Role::Target)));
@@ -235,7 +240,7 @@ impl<'v, 'g> Attempt<'v, 'g> {
             rims: self.rims(bands),
             pairs: self.pairs.into_values().collect(),
             rungs: self.rungs,
-            slant: slant(self.view, self.source).max(slant(self.view, self.target)),
+            strain: 0.0,
         })
     }
 
@@ -378,7 +383,7 @@ impl<'v, 'g> Attempt<'v, 'g> {
                 across(low, high)
             }
             Outline::Rings([low, high]) => {
-                let Some(pairs) = turned(self.view.geometry, face, low, high) else {
+                let Some(pairs) = self.view.turned(face, low, high) else {
                     return wrong(self, "the two loops of a face at the side have vertices that aren't across from each other");
                 };
                 pairs
@@ -438,7 +443,7 @@ impl<'v, 'g> Attempt<'v, 'g> {
             }
             let mut best: Option<(f64, Id<Face>, Id<Face>, Vec<Pair>)> = None;
             for &((face, ring), (other, own)) in &open {
-                if let Some((far, pairs)) = matched(self.view, (face, ring), (other, own)) {
+                if let Some((far, pairs)) = self.view.matched((face, ring), (other, own)) {
                     if best.as_ref().is_none_or(|last| far < last.0) {
                         best = Some((far, face, other, pairs));
                     }

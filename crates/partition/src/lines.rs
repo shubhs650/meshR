@@ -64,6 +64,42 @@ enum Lie {
     Through(Vec<f64>),
 }
 
+/// A curve with points along it, by which places on it are found quickly
+struct Trail {
+    path: Path,
+    points: Vec<(f64, Vector)>,
+}
+
+impl Trail {
+    fn new(path: &Path) -> Trail {
+        const PIECES: usize = 512;
+        let range = path.range();
+        let at = |k: usize| range.low + (range.high - range.low) * k as f64 / PIECES as f64;
+        Trail { path: path.clone(), points: (0..=PIECES).map(|k| (at(k), path.at(at(k)).point)).collect() }
+    }
+
+    /// Whether the curve comes as near as this to a place
+    fn passes(&self, place: Vector, near: f64) -> bool {
+        // It may come as near between any two points that aren't farther away than from each other.
+        self.points.windows(2).any(|pair| {
+            let ([(low, a), (high, b)], long) = ([pair[0], pair[1]], distance(pair[0].1, pair[1].1));
+            if distance(a, place).min(distance(b, place)) > long + near {
+                return false;
+            }
+            let mut t = (low + high) / 2.0;
+            for _ in 0..4 {
+                let on = self.path.at(t);
+                let speed = dot(on.first, on.first);
+                if speed == 0.0 {
+                    break;
+                }
+                t = (t - dot(sub(on.point, place), on.first) / speed).clamp(low, high);
+            }
+            distance(self.path.at(t).point, place) <= near
+        })
+    }
+}
+
 /// Pieces of an edge get no shorter than this part of it.
 const FINE: f64 = 1.0 / 8192.0;
 
@@ -379,14 +415,25 @@ impl<'a> Cutter<'a> {
             }
         }
         // Lines that close within the face
-        let known: Vec<Path> = own.loops.iter().flatten().filter(|step| all.within.contains(&step.0)).map(|step| self.draft.edges[step.0].path.clone()).collect();
-        for at in self.crossings(&own.surface, &region) {
-            let is_on = |path: &Path| path.project(at).distance <= 100.0 * self.near;
-            if known.iter().any(is_on) || all.lines[first..].iter().any(|line| is_on(&line.path)) || !region.has(own.surface.project(at).uv) {
+        let within = own.loops.iter().flatten().filter(|step| all.within.contains(&step.0)).map(|step| &self.draft.edges[step.0].path);
+        let mut known: Vec<Trail> = within.chain(all.lines[first..].iter().map(|line| &line.path)).map(Trail::new).collect();
+        let (crossings, touches) = self.crossings(&own.surface, &region);
+        // The places of a touch are less certain than those of a crossing, since the surfaces are close all around it.
+        let vague = 2.0 * (self.near * self.size).sqrt();
+        for at in touches {
+            let is_known = known.iter().any(|trail| trail.passes(at, vague)) || goals.iter().any(|goal| distance(goal.1, at) <= vague);
+            if !is_known && region.has(own.surface.project(at).uv) {
+                return Err(self.fault(Subject::Face(face as u32), format!("the surface touches {} here without going through it", own.name), at));
+            }
+        }
+        for at in crossings {
+            if known.iter().any(|trail| trail.passes(at, 100.0 * self.near)) || !region.has(own.surface.project(at).uv) {
                 continue;
             }
             let Some(way) = way([self.surface, &own.surface], at) else { return Err(lost(at)) };
-            let (points, _) = follow.to_goal(Touch { at, way }, &[(0, at)]).map_err(lost)?;
+            // It has to start right on both surfaces, or its two ends differ by a little.
+            let from = follow.touch(at, way).ok_or_else(|| lost(at))?;
+            let (points, _) = follow.to_goal(Touch { at: from.at, way }, &[(0, from.at)]).map_err(lost)?;
             let path = follow.path(&points, true).ok_or_else(|| lost(at))?;
             let is_free = |part: f64| {
                 let range = path.range();
@@ -395,24 +442,27 @@ impl<'a> Cutter<'a> {
             if ![0.21, 0.43, 0.68, 0.9].into_iter().all(is_free) {
                 return Err(lost(at));
             }
+            known.push(Trail::new(&path));
             all.lines.push(Line { face, ends: None, path });
         }
         Ok(())
     }
 
-    /// Places where a face's surface goes through the cutting one, not too far from each other
-    fn crossings(&self, surface: &Surface, region: &Region) -> Vec<Vector> {
+    /// Places where a face's surface goes through the cutting one, not too far from each other, and places where it only touches it
+    fn crossings(&self, surface: &Surface, region: &Region) -> (Vec<Vector>, Vec<Vector>) {
         let extent = region.extent();
         let at = |u: f64, v: f64| {
             let point = surface.at([u, v]).point;
             (point, self.away(point))
         };
-        let mut found = Vec::new();
+        let (mut found, mut touches) = (Vec::new(), Vec::new());
         const START: usize = 4;
         let width = [0, 1].map(|k| (extent[k][1] - extent[k][0]) / START as f64);
         if !width.iter().all(|width| width.is_finite() && *width > 0.0) {
-            return found;
+            return (found, touches);
         }
+        // Cells without a crossing, but close to the surface
+        let mut close: Vec<[usize; 2]> = Vec::new();
         let mut corners: BTreeMap<[usize; 2], (Vector, f64)> = BTreeMap::new();
         let whole = START << DEPTH;
         let mut todo: Vec<([usize; 2], usize)> = (0..START).flat_map(|i| (0..START).map(move |j| ([i << DEPTH, j << DEPTH], 1 << DEPTH))).collect();
@@ -432,6 +482,9 @@ impl<'a> Cutter<'a> {
                         found.extend(self.root(surface, a.0, b.0));
                     }
                 }
+                if around.iter().all(|corner| (corner.1 < 0.0) == (around[0].1 < 0.0)) {
+                    close.push([i, j]);
+                }
                 continue;
             }
             let half = wide / 2;
@@ -443,7 +496,53 @@ impl<'a> Cutter<'a> {
             }
             todo.extend([[0, 0], [half, 0], [0, half], [half, half]].map(|[a, b]| ([i + a, j + b], half)));
         }
-        found
+        for [i, j] in close {
+            let own = corners[&[i, j]];
+            // Only where none beside it is closer
+            let beside = [[i + 1, j], [i, j + 1], [i.wrapping_sub(1), j], [i, j.wrapping_sub(1)]];
+            if beside.iter().filter_map(|other| corners.get(other)).any(|other| other.1.abs() < own.1.abs() * (1.0 - 1e-6)) {
+                continue;
+            }
+            let step = distance(own.0, corners[&[i + 1, j + 1]].0);
+            touches.extend(self.touch(surface, own.0, step));
+        }
+        (found, touches)
+    }
+
+    /// The place near another one where a surface comes closest to the cutting one, if it touches it there
+    fn touch(&self, surface: &Surface, from: Vector, step: f64) -> Option<Vector> {
+        let mut at = surface.project(from).point;
+        let sign = if self.away(at) < 0.0 { -1.0 } else { 1.0 };
+        let mut far = sign * self.away(at);
+        for _ in 0..30 {
+            // The way along the surface on which the distance falls the fastest
+            let normal = unit(surface.at(surface.project(at).uv).normal)?;
+            let away = unit(self.surface.at(self.surface.project(at).uv).normal)?;
+            let slope = sub(away, scale(normal, dot(away, normal)));
+            // Surfaces that aren't about parallel go through each other, or meet farther away.
+            if length(slope) > 0.3 {
+                return None;
+            }
+            let Some(way) = unit(slope) else { break };
+            let place = |by: f64| {
+                let place = surface.project(add(at, scale(way, by))).point;
+                (sign * self.away(place), place)
+            };
+            // The lowest place of a parabola through three places
+            let (low, high) = (place(-step).0, place(step).0);
+            let bend = low + high - 2.0 * far;
+            let by = if bend > 0.0 { (0.5 * step * (low - high) / bend).clamp(-2.0 * step, 2.0 * step) } else if low < high { -step } else { step };
+            let (next, there) = place(by);
+            if next >= far {
+                break;
+            }
+            let gain = far - next;
+            (far, at) = (next, there);
+            if gain < 0.01 * self.near {
+                break;
+            }
+        }
+        (far <= 4.0 * self.near).then_some(at)
     }
 
     /// Between two near places of a surface, the one where it goes through the cutting surface

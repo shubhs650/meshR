@@ -16,11 +16,11 @@ pub struct Way {
     pub what: Result<String, Fault>,
 }
 
-/// How each solid would be swept, or what is in the way
-pub fn ways(geometry: &dyn Geometry) -> Vec<Way> {
+/// How each solid would be swept into elements of about some size, or what is in the way
+pub fn ways(geometry: &dyn Geometry, size: f64) -> Vec<Way> {
     let all = geometry.topology();
     all.bodies.ids().filter(|&body| all.bodies[body].kind == BodyKind::Solid).map(|body| {
-        let what = mesh_hex::sweep(geometry, body).map(|sweep| {
+        let what = mesh_hex::sweep(geometry, body, size).map(|sweep| {
             let [from, to] = sweep.caps[0];
             let more = if sweep.caps.len() > 1 { format!(" and {} more", sweep.caps.len() - 1) } else { String::new() };
             format!(
@@ -33,7 +33,7 @@ pub fn ways(geometry: &dyn Geometry) -> Vec<Way> {
 
 /// Why a solid can't be swept, or how badly its elements would be shaped, if they have about some size: up to 1 is good enough
 pub fn strain(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<f64, Fault> {
-    Ok(mesh_hex::strain(geometry, &mesh_hex::sweep(geometry, body)?, size))
+    mesh_hex::sweep(geometry, body, size).map(|sweep| sweep.strain)
 }
 
 fn options(request: &Request) -> Options {
@@ -50,9 +50,9 @@ pub(crate) fn sized<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result
         let detail = String::from("only solids can be meshed with hexahedra, and this body is a sheet or a wire");
         return Err(Fault::new(NOT_SUPPORTED, Subject::Body(body.number()), detail));
     }
-    let sweeps = mesh_hex::sweeps(geometry)?;
+    let sweeps = mesh_hex::sweeps(geometry, request.wishes.size)?;
     // Layers have their own number, so walls don't make elements smaller.
-    let wishes = Wishes { through: 0.0, layered: mesh_hex::layered(&sweeps), ..request.wishes.clone() };
+    let wishes = Wishes { through: 0.0, layered: mesh_hex::layered(geometry, &sweeps), ..request.wishes.clone() };
     let sizes = look(geometry, &Request { wishes, limit: usize::MAX, ..request.clone() })?;
     let estimate = mesh_hex::estimate(geometry, &sizes, &sweeps, options(request), &sizes.on_faces)?;
     if estimate > SURELY * request.limit as f64 {
