@@ -1,4 +1,4 @@
-//! crates: section arena fault geom_api geom_model prep idealise partition pipeline io mesh_core survey meshcheck checked job step_samples
+//! crates: section arena fault geom_api geom_model prep idealise partition assembly mesh_hex pipeline io mesh_core survey meshcheck checked job step_samples
 //! build: release
 //! Job files: what they say, what they select, and that the mesh is the one that was asked for. The example in `docs/FORMAT.md` is read as well.
 
@@ -79,7 +79,7 @@ fn good_files() {
         assert!(fault.reason == BAD_JOB && !fault.detail.contains("is no statement"), "{}: {}", word, fault);
         statements += 1;
     }
-    assert_eq!(statements, 37);
+    assert_eq!(statements, 40);
 
     let all = job(
         "# nothing\n\n  \"unit\"   in # inches\nsmallest 1/400\nsize 1/20 # of the diagonal\ngrowth 0.5\nturn 20\nthrough 0\nacross 2.5\nelements tet4\n\
@@ -107,6 +107,20 @@ fn good_files() {
         Step::RemoveStrips(faces(Rule::Numbers(vec![[1, 1], [3, 5]]))),
     ]);
     thin_statements();
+    let joined = job(
+        "share\nshare within 0.1 bodies 1-2\ntie bodies 0 to body 1\ntie within 0.2 faces 3 4 to faces named \"to\"\nelements hex8 wedge6 body 1\n\
+         elements tet4 tri3\nelements hex8 bodies in group A\n",
+    );
+    let some = |kind: Kind, from: u32, to: u32| Selection { kind, rule: Rule::Numbers(vec![[from, to]]) };
+    let steps: Vec<Step> = joined.steps.into_iter().map(|step| step.1).collect();
+    assert_eq!(steps, [
+        Step::Share { within: None, selection: None }, Step::Share { within: Some(0.1), selection: Some(some(Kind::Body, 1, 2)) },
+        Step::Tie { within: None, sides: [some(Kind::Body, 0, 0), some(Kind::Body, 1, 1)] },
+        Step::Tie { within: Some(0.2), sides: [faces(Rule::Numbers(vec![[3, 3], [4, 4]])), faces(Rule::Named(String::from("to")))] },
+    ]);
+    assert_eq!((joined.order, joined.filling, joined.shaped), (Order::First, Filling::Tets, [true, true, false]));
+    let in_group = Selection { kind: Kind::Body, rule: Rule::Group(String::from("A")) };
+    assert_eq!(joined.fillings, [(7, Filling::HexesAndWedges, some(Kind::Body, 1, 1)), (9, Filling::Hexes, in_group)]);
     let cuts = job(
         "cut plane 1 2 3 0 0 2\ncut plane 0 0 0 1 0 0 bodies 1-2\ncut cylinder 1 2 3 0 1 0 4\ncut cylinder 0 0 0 0 0 1 5 body 7\ncut along faces 3\n\
          cut corners\ncut corners bodies 4\n",
@@ -230,6 +244,11 @@ fn bad_files() -> usize {
         ("cut", "bad-job"), ("cut cone 0 0 0 0 0 1 1", "bad-job"), ("cut plane 0 0 0", "bad-job"), ("cut plane 0 0 0 0 0 0", "bad-job"),
         ("cut plane 0 0 0 0 0 1 faces 1", "bad-job"), ("cut cylinder 0 0 0 0 0 1", "bad-job"), ("cut cylinder 0 0 0 0 0 1 0", "bad-job"),
         ("cut along", "bad-job"), ("cut along edges 1", "bad-job"), ("cut corners faces 1", "bad-job"), ("cut corners 1", "bad-job"),
+        ("share 0.1", "bad-job"), ("share faces 1", "bad-job"), ("share within bodies 1", "bad-job"), ("share within 0", "bad-job"),
+        ("tie", "bad-job"), ("tie bodies 0", "bad-job"), ("tie bodies 0 bodies 1", "bad-job"), ("tie bodies 0 to", "bad-job"),
+        ("tie edges 0 to faces 1", "bad-job"), ("tie faces 0 to vertices 1", "bad-job"), ("tie bodies 0 to bodies 1 2 x", "bad-job"),
+        ("elements hex8 bodies", "bad-job"), ("elements quad4 bodies 1", "bad-job"), ("elements hex8 quad4 bodies 1", "bad-job"),
+        ("elements tet4\nelements hex20 bodies 1", "bad-job"), ("elements hex8 bodies 1\nelements tet10", "bad-job"), ("elements hex8 faces 1", "bad-job"),
         ("material A vertices 1", "bad-job"), ("material A\nmaterial B", "bad-job"), ("material A faces", "bad-job"),
     ];
     let count = cases.len() + lines.len() + 1;
@@ -683,6 +702,66 @@ fn cuts() -> usize {
     elements
 }
 
+/// Bodies that touch, from the file to the mesh: without a word they are refused, and with one they are one part.
+fn joints() -> usize {
+    let text = |file: &str| std::fs::read(&format!("tests/corpus/parts/assemblies/{}.step", file)).expect("the tests run in the repository");
+    let meshed = |file: &str, lines: &str| {
+        let job = job(&format!("size 1/12\n{}", lines));
+        prepare(&job, &text(file)).map_err(Trouble::Fault).and_then(|ready| job::mesh(&job, &ready))
+    };
+    let accepted = |file: &str, lines: &str| meshed(file, lines).unwrap_or_else(|trouble| panic!("{}, {}: {}", file, lines, trouble));
+    let refused = |file: &str, lines: &str| match meshed(file, lines) {
+        Err(Trouble::Fault(fault)) => fault,
+        Err(trouble) => panic!("{}, {}: {}", file, lines, trouble),
+        Ok(_) => panic!("{}, {} was meshed", file, lines),
+    };
+    let count = |mesh: &Mesh, shape: Shape| mesh.blocks().iter().filter(|block| block.shape() == shape).map(|block| block.len()).sum::<usize>();
+    let mut elements = 0;
+    // The volumes are those of the shapes that the corpus states.
+    for (file, volume) in [("pin_in_hole", 24000.0), ("touch_part_of_face", 9000.0)] {
+        for lines in ["elements tet4", "elements hex8"] {
+            let fault = refused(file, lines);
+            assert!(fault.reason == assembly::TOUCHING_BODIES && fault.place.is_some(), "{}, {}: {}", file, lines, fault);
+        }
+        for (lines, ties) in [
+            ("share\nelements tet10", 0), ("share bodies all\nelements hex20 wedge15", 0), ("share within 0.001\nelements hex8 wedge6 bodies 1\nelements tet4", 0),
+            ("tie bodies 0 to bodies 1\nelements tet10", 1), ("tie bodies 1 to bodies 0\nelements hex20 wedge15 body 1\nelements tet10", 1),
+        ] {
+            if (file, lines) == ("touch_part_of_face", "share bodies all\nelements hex20 wedge15") {
+                // One end of the larger block has two faces now, and the other end has one.
+                assert_eq!(refused(file, lines).reason, mesh_hex::NOT_SWEPT);
+                continue;
+            }
+            let found = accepted(file, lines);
+            let mesh = &found.made.mesh;
+            assert!(mesh.ties.len() == ties && found.accepted.parts == 1, "{}, {}: {} ties, {} parts", file, lines, mesh.ties.len(), found.accepted.parts);
+            let sum: f64 = found.accepted.measures.iter().take(2).map(|measure| measure.of_geometry).sum();
+            is_close(lines, sum, volume);
+            let is_mixed = lines.contains("bodies 1\nelements") || lines.contains("body 1\nelements");
+            let solid = |shapes: [Shape; 3]| shapes.iter().map(|&shape| count(mesh, shape)).sum::<usize>();
+            let (tets, swept) = (solid([Shape::Tet4, Shape::Tet10, Shape::Pyramid5]), solid([Shape::Hex8, Shape::Hex20, Shape::Wedge6]) + count(mesh, Shape::Wedge15));
+            assert_eq!([tets > 0, swept > 0], [is_mixed || !lines.contains("hex"), lines.contains("hex")], "{}, {}", file, lines);
+            // One made by a job is written as it is by all.
+            for solver in [Solver::Abaqus, Solver::CalculiX] {
+                let input = found.abaqus(solver).unwrap_or_else(|trouble| panic!("{}, {}: {}", file, lines, trouble));
+                assert_eq!(input.matches("*TIE,").count(), ties);
+            }
+            elements += mesh.element_count();
+        }
+    }
+    let fault = refused("touch_whole_face", "share\nelements tet10\nelements hex20 bodies 1");
+    assert!(fault.reason == NOT_SUPPORTED && fault.detail.contains("`tie`"), "{}", fault);
+    let fault = refused("touch_whole_face", "tie faces 0 to faces 1\nelements tet4");
+    assert!(fault.reason == assembly::NOTHING_TOUCHES && fault.detail.starts_with("line 4 of the job: "), "{}", fault);
+    let fault = refused("touch_whole_face", "share bodies 0\nelements tet4");
+    assert!(fault.reason == assembly::NOTHING_TOUCHES && fault.detail.starts_with("line 4 of the job: "), "{}", fault);
+    let fault = refused("two_boxes", "share\nelements tet4");
+    assert!(fault.reason == assembly::NOTHING_TOUCHES, "{}", fault);
+    let fault = refused("touch_whole_face", "share\nelements tet4\nelements hex8 bodies 5");
+    assert!(fault.reason == NOTHING_SELECTED && fault.detail.starts_with("line 6 of the job: "), "{}", fault);
+    elements
+}
+
 fn main() {
     assert_eq!(NOT_SUPPORTED.0, "not-supported");
     good_files();
@@ -690,6 +769,6 @@ fn main() {
     let found = selections();
     steps();
     open_solids();
-    let elements = meshes() + thin_meshes() + cuts();
+    let elements = meshes() + thin_meshes() + cuts() + joints();
     println!("job: ok, {} wrong files refused, {} entities found by their places, {} elements", bad, found, elements);
 }

@@ -114,7 +114,8 @@ output vessel.vtk
 | `turn DEGREES` | how far a surface may turn along an edge, up to 60 | 30 |
 | `through N` | elements through a wall, or 0 to leave walls alone | 1 |
 | `across N` | elements across a gap between two loops of a face, or 0 | 1 |
-| `elements SHAPE...` | up to one shape for each kind of body, all with middle nodes or all without: `tet4`, `tet10`, `hex8` or `hex20` for solids, `tri3`, `tri6`, `quad4` or `quad8` for sheets, `line2` or `line3` for wires. A body whose kind has no shape in the line is refused. Quadrilaterals leave some triangles where none fit; `quad8 only` refuses instead. Hexahedra fill only solids that can be swept, and all others are refused with a reason. `wedge6` or `wedge15` beside them allows wedges where a net of the ends has triangles. `pyramid5` is `not-supported` until its phase | `tet10 quad8 line3` |
+| `elements SHAPE...` | up to one shape for each kind of body, all with middle nodes or all without: `tet4`, `tet10`, `hex8` or `hex20` for solids, `tri3`, `tri6`, `quad4` or `quad8` for sheets, `line2` or `line3` for wires. A body whose kind has no shape in the line is refused. Quadrilaterals leave some triangles where none fit; `quad8 only` refuses instead. Hexahedra fill only solids that can be swept, and all others are refused with a reason. `wedge6` or `wedge15` beside them allows wedges where a net of the ends has triangles. `pyramid5` can't be asked for: pyramids come where hexahedra and tetrahedra share a face | `tet10 quad8 line3` |
+| `elements SHAPE bodies ...` | other shapes for some solids, as often as needed. All lines have middle nodes, or none has. A solid of hexahedra may share faces with one of tetrahedra only without middle nodes, since no solver has a pyramid with them. Otherwise it has to be tied | |
 | `material NAME` | the name of the material of all that no other line names one for | `MATERIAL` |
 | `limit N` | the most elements | 5000000 |
 | `output PATH [SOLVER]` | a file to write, as often as there are files. The ending says what: `.inp`, `.vtk` or `.mesh`, the native one. For `.inp`, SOLVER is `abaqus` or `calculix`, which differ in some shells and beams | nothing is written, and for Abaqus |
@@ -153,6 +154,10 @@ counts. A body in a selection means its faces or edges.
 | `cut corners [SELECTION]` | find such cuts for each solid until all pieces can be swept with elements of the job's `size`, or refuse |
 | `idealise shells [taper T] [SELECTION]` | make sheets of thin solids, with thickness and offset. Walls may be thinner at one end by a part T of their thickness, or 0.1. Without a selection it means all solids |
 | `idealise beams [SELECTION]` | make wires of straight members, with profile, direction and offset, that share a point where they meet. All members of a frame have to come in one such step |
+| `share [within T] [SELECTION]` | solids that touch get common faces where they do, so that their elements share nodes there. Faces count as touching if they are up to T apart, or as far as the file is exact. Without a selection it means all solids |
+| `tie [within T] SELECTION to SELECTION` | solids that touch, or some of their faces, keep nodes of their own, and the outputs say that those of one side follow the other. Beside a tie, stresses are wrong by up to a half, and `share` is better where they matter |
+
+Solids that touch in any other way are refused, so that no gap or free face goes unnoticed. If they are meant to be apart, the geometry has to say so.
 
 After `idealise` no step but another `idealise` can follow, since changes would lose what it found.
 
