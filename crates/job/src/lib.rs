@@ -81,6 +81,9 @@ fn solids(work: &Work, selection: Option<&Selection>) -> Result<Vec<usize>, Faul
 /// Does one step, and says what came of it.
 fn act(work: &mut Work, step: &Step) -> Result<(String, Vec<Fault>), Fault> {
     let before = work.changes().len();
+    if !matches!(step, Step::Group { .. } | Step::Shells { .. } | Step::Beams { .. }) {
+        work.can_change()?;
+    }
     // The members of a group that a step takes away on purpose can't hold it up.
     let faces = |work: &mut Work, selection: &Selection| -> Result<Vec<usize>, Fault> {
         let faces = select(work.model(), work.groups(), selection)?;
@@ -226,6 +229,16 @@ fn give_sections(job: &Job, prepared: &Prepared, request: &mut Request) -> Resul
             request.materials.len() - 1
         }) as u32;
         for number in found(prepared, *line, selection)? {
+            // The material of a part of a solid would be lost without a word.
+            let has_section = match selection.kind {
+                Kind::Face => faces[number as usize].0.is_some(),
+                Kind::Edge => edges[number as usize].0.is_some(),
+                _ => true,
+            };
+            if !has_section {
+                let detail = format!("line {} of the job: it has no section, and so no material of its own", line);
+                return Err(Fault::new(BAD_REQUEST, selection.kind.subject(number), detail));
+            }
             if selection.kind == Kind::Body {
                 request.bodies.push((body(number), material));
             }

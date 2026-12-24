@@ -102,9 +102,23 @@ output vessel.vtk
 | `turn DEGREES` | how far a surface may turn along an edge, up to 60 | 30 |
 | `through N` | elements through a wall, or 0 to leave walls alone | 1 |
 | `across N` | elements across a gap between two loops of a face, or 0 | 1 |
-| `elements SHAPE` | `tet4` or `tet10`. The other shapes are `not-supported` until their phase | `tet10` |
+| `elements SHAPE...` | up to one shape for each kind of body, all with middle nodes or all without: `tet4` or `tet10` for solids, `tri3`, `tri6`, `quad4` or `quad8` for sheets, `line2` or `line3` for wires. Quadrilaterals leave some triangles where none fit; `quad8 only` refuses instead. The other shapes are `not-supported` until their phase | `tet10 quad8 line3` |
+| `material NAME` | the name of the material of all that no other line names one for | `MATERIAL` |
 | `limit N` | the most elements | 5000000 |
 | `output PATH [SOLVER]` | a file to write, as often as there are files. The ending says what: `.inp`, `.vtk` or `.mesh`, the native one. For `.inp`, SOLVER is `abaqus` or `calculix`, which differ in some shells and beams | nothing is written, and for Abaqus |
+
+**Sections** say what the faces of sheets and the edges of wires stand for. Each has to have one, from here or from `idealise`; what comes later
+counts. A body in a selection means its faces or edges.
+
+| Statement | Meaning |
+|---|---|
+| `shell T [offset X] SELECTION` | shells with the thickness T. The faces lie X thicknesses from the middle of the wall, along their normal: 0.5 if they are its outside, -0.5 if they are its inside |
+| `plane-stress T SELECTION` | elements in the plane z = 0 with the thickness T |
+| `plane-strain T SELECTION` | the same |
+| `axisymmetric SELECTION` | elements in the plane z = 0 that turn around the axis of y, with x as the radius |
+| `beam PROFILE SIZE... along X Y Z [offset A B] SELECTION` | beams whose first axis is the direction after `along`. The middle of the section is A and B from the edges along both axes. The profiles are `circle`, `pipe`, `rectangle`, `box` and `i`, with the sizes that the native file has below them. |
+| `truss AREA SELECTION` | bars that take no bending |
+| `material NAME SELECTION` | what the bodies, faces or edges are made of, by a name. Its values belong in the solver's input |
 
 **Steps** change the model, in their order. Each does all it says or as much as it reports, and never harms a group.
 
@@ -121,6 +135,10 @@ output vessel.vtk
 | `remove-chamfers WIDTH` | |
 | `remove-feature SELECTION` | the holes or bosses to which these faces belong, however large |
 | `remove-strips SELECTION` | these fillets or chamfers, all in one |
+| `idealise shells [taper T] [SELECTION]` | make sheets of thin solids, with thickness and offset. Walls may be thinner at one end by a part T of their thickness, or 0.1. Without a selection it means all solids |
+| `idealise beams [SELECTION]` | make wires of straight members, with profile, direction and offset, that share a point where they meet. All members of a frame have to come in one such step |
+
+After `idealise` no step but another `idealise` can follow, since changes would lose what it found.
 
 **Groups** give a name to entities, under which they are in the outputs. `group NAME SELECTION` adds to a group that is there already. A name
 starts with a letter and has up to 50 letters, digits, `_` and `-`. Capitals make no difference to a solver, so they can't tell two names apart.

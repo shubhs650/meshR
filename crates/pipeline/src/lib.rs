@@ -5,6 +5,7 @@
 mod sheets;
 mod solids;
 
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 use arena::Id;
@@ -113,6 +114,22 @@ pub fn makeup(geometry: &dyn Geometry) -> Result<Makeup, Fault> {
     }
 }
 
+/// Whether all that has a section is in a body that can have it. Otherwise the section would be lost without a word.
+fn check_sections(geometry: &dyn Geometry, request: &Request) -> Result<(), Fault> {
+    let all = geometry.topology();
+    let sheets = all.bodies.items().iter().filter(|body| body.kind == BodyKind::Sheet).flat_map(|body| &body.shells);
+    let faces: BTreeSet<Id<Face>> = sheets.flat_map(|&shell| &all.shells[shell].faces).map(|side| side.face).collect();
+    let edges: BTreeSet<Id<Edge>> = all.bodies.items().iter().filter(|body| body.kind == BodyKind::Wire).flat_map(|body| &body.edges).copied().collect();
+    let refuse = |subject: Subject, detail: &str| Err(Fault::new(BAD_REQUEST, subject, String::from(detail)));
+    if let Some(own) = request.faces.iter().find(|own| !faces.contains(&own.0)) {
+        return refuse(Subject::Face(own.0.number()), "it isn't a face of a sheet, so it can't have a section");
+    }
+    if let Some(own) = request.edges.iter().find(|own| !edges.contains(&own.0)) {
+        return refuse(Subject::Edge(own.0.number()), "it isn't an edge of a wire, so it can't have a section");
+    }
+    Ok(())
+}
+
 /// How a model would be meshed
 pub struct Plan {
     pub makeup: Makeup,
@@ -174,6 +191,7 @@ fn look<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result<Survey<'a>,
     if let Some(fault) = geometry.topology().faults().into_iter().next() {
         return Err(fault);
     }
+    check_sections(geometry, request)?;
     let count = request.materials.len();
     let numbers = request.bodies.iter().map(|one| one.1).chain(request.faces.iter().map(|one| one.2)).chain(request.edges.iter().map(|one| one.2));
     if let Some(number) = numbers.into_iter().find(|&number| number as usize >= count) {

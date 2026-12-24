@@ -120,7 +120,7 @@ impl Work {
     }
 
     /// Steps that change faces and edges don't know yet what becomes of sections.
-    pub(crate) fn can_change(&self) -> Result<(), Fault> {
+    pub fn can_change(&self) -> Result<(), Fault> {
         if self.state().faces.is_empty() && self.state().edges.is_empty() {
             return Ok(());
         }

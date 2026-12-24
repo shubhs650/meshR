@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use arena::Id;
 use fault::{Fault, Reason, Subject};
 use geom_api::vector::{Vector, add, distance, dot, scale};
-use geom_api::{Body, BodyKind, Edge, EdgeUse, Extent, Face, FaceUse, Loop, OPEN_SHELL, Range, Shell, Vertex};
+use geom_api::{Body, BodyKind, Edge, EdgeUse, Extent, Face, FaceUse, Loop, NORMALS_DISAGREE, OPEN_SHELL, Range, Shell, Vertex};
 use geom_shape::Surface;
 
 use crate::draft::{Draft, DraftEdge, DraftVertex};
@@ -175,8 +175,8 @@ impl Draft {
                 shells.push(model.topology.shells.push(Shell { faces }));
             }
             // An edge that one face uses twice is fine, and an edge with one face in a solid isn't.
-            if body.kind == BodyKind::Solid {
-                open.extend(check_closed(&model, &shells, &labels));
+            if body.kind != BodyKind::Wire {
+                open.extend(check_sides(&model, &shells, body.kind == BodyKind::Solid, &labels));
             }
             origins.bodies.push(body.from);
             let own = body.edges.iter().map(|&edge| Id::new(edges[edge].expect("it is needed"))).collect();
@@ -193,8 +193,8 @@ impl Draft {
     }
 }
 
-/// The first edge of each shell that isn't between two faces that see it in opposite directions
-fn check_closed(model: &Model, shells: &[Id<Shell>], labels: &[(Subject, String)]) -> Vec<Fault> {
+/// The first edge of each shell that isn't between two faces that see it in opposite directions. In a sheet, that is only wrong with two faces.
+fn check_sides(model: &Model, shells: &[Id<Shell>], is_solid: bool, labels: &[(Subject, String)]) -> Vec<Fault> {
     let mut faults = Vec::new();
     for &shell in shells {
         let mut sides: BTreeMap<usize, (i32, i32, usize)> = BTreeMap::new();
@@ -205,14 +205,21 @@ fn check_closed(model: &Model, shells: &[Id<Shell>], labels: &[(Subject, String)
                 side.1 += 1;
             }
         }
-        if let Some((&edge, &(_, count, face))) = sides.iter().find(|(_, side)| side.0 != 0 || side.1 % 2 != 0) {
+        let is_wrong = |side: &(i32, i32, usize)| side.0 != 0 && (is_solid || side.1 == 2) || is_solid && side.1 % 2 != 0;
+        if let Some((&edge, &(_, count, face))) = sides.iter().find(|(_, side)| is_wrong(side)) {
             let path = &model.edges[edge].path;
             let at = path.at((path.range().low + path.range().high) / 2.0).point;
             let (source, label) = &labels[face];
+            let name = &model.topology.edges[Id::new(edge)].name;
+            if !is_solid {
+                let detail = format!("the 2 faces at edge {} don't agree on which side is the front. `sew` turns those that have to be", name);
+                faults.push(Fault::new(NORMALS_DISAGREE, source.clone(), detail).at(at));
+                continue;
+            }
             let detail = if count == 1 {
-                format!("edge {} has only face {} beside it", model.topology.edges[Id::new(edge)].name, label)
+                format!("edge {} has only face {} beside it", name, label)
             } else {
-                format!("the {} faces at edge {} don't agree on which side is inside", count, model.topology.edges[Id::new(edge)].name)
+                format!("the {} faces at edge {} don't agree on which side is inside", count, name)
             };
             faults.push(Fault::new(OPEN_SHELL, source.clone(), detail).at(at));
         }

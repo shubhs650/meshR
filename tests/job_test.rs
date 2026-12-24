@@ -1,4 +1,4 @@
-//! crates: arena fault geom_api geom_model prep pipeline io mesh_core survey meshcheck checked job step_samples
+//! crates: section arena fault geom_api geom_model prep idealise pipeline io mesh_core survey meshcheck checked job step_samples
 //! build: release
 //! Job files: what they say, what they select, and that the mesh is the one that was asked for. The example in `docs/FORMAT.md` is read as well.
 
@@ -10,8 +10,9 @@ use geom_api::Geometry;
 use geom_api::vector::{Vector, distance};
 use job::{BAD_JOB, Job, Kind, Kinds, Length, NOT_CLEAR, NOTHING_SELECTED, Prepared, Rule, Selection, Step, place_of, prepare, read, select};
 use io::Solver;
-use mesh_core::Entity;
-use pipeline::Order;
+use mesh_core::{Entity, Mesh, Region, Shape};
+use pipeline::{Cells, Order};
+use section::{Profile, Section};
 use step_samples::{Step as Sample, plate};
 
 /// A plate of 40 by 30 by 10 with holes of radius 3 and 5
@@ -68,7 +69,8 @@ fn good_files() {
 
     // Each statement of the tables is there, and the tables have all that there is.
     let mut statements = 0;
-    for row in page.lines().filter(|line| line.starts_with("| `")) {
+    let tables = &page[page.find("**Settings**").expect("the statements start there")..];
+    for row in tables.lines().filter(|line| line.starts_with("| `")) {
         let word = row[3..].split(['`', ' ']).next().unwrap();
         if ["all", "3", "named", "at", "in", "on"].contains(&word) {
             continue;
@@ -77,7 +79,7 @@ fn good_files() {
         assert!(fault.reason == BAD_JOB && !fault.detail.contains("is no statement"), "{}: {}", word, fault);
         statements += 1;
     }
-    assert_eq!(statements, 23);
+    assert_eq!(statements, 33);
 
     let all = job(
         "# nothing\n\n  \"unit\"   in # inches\nsmallest 1/400\nsize 1/20 # of the diagonal\ngrowth 0.5\nturn 20\nthrough 0\nacross 2.5\nelements tet4\n\
@@ -104,6 +106,50 @@ fn good_files() {
         Step::RemoveChamfers(6.0), Step::RemoveFeature(faces(Rule::Numbers(vec![[1, 1]]))),
         Step::RemoveStrips(faces(Rule::Numbers(vec![[1, 1], [3, 5]]))),
     ]);
+    thin_statements();
+}
+
+/// What makes shells and beams, each as it is read
+fn thin_statements() {
+    let all = job(
+        "idealise shells\nidealise shells taper 0.3 body 2\nidealise beams bodies 3-4\nidealise beams\nmaterial STEEL\nmaterial ALU faces 1\n\
+         shell 5 faces 1\nshell 6 offset -0.5 bodies all\nplane-stress 2 faces 2\nplane-strain 3 faces 3\naxisymmetric faces 4\ntruss 7 edges 5\n\
+         beam circle 1 along 0 0 2 edges 1\nbeam pipe 2 0.1 along 1 0 0 offset 3 -4 edges 2\nbeam rectangle 1 2 along 0 1 0 edges 3\n\
+         beam box 3 4 0.5 along 0 1 0 edges 4\nbeam i 9 5 6 0.7 0.8 0.4 along 0 1 0 bodies 5\n",
+    );
+    let some = |kind: Kind, from: u32, to: u32| Selection { kind, rule: Rule::Numbers(vec![[from, to]]) };
+    let steps: Vec<Step> = all.steps.into_iter().map(|step| step.1).collect();
+    assert_eq!(steps, [
+        Step::Shells { taper: None, selection: None }, Step::Shells { taper: Some(0.3), selection: Some(some(Kind::Body, 2, 2)) },
+        Step::Beams { selection: Some(some(Kind::Body, 3, 4)) }, Step::Beams { selection: None },
+    ]);
+    assert_eq!((all.material.as_deref(), &all.materials[..]), (Some("STEEL"), &[(8, String::from("ALU"), some(Kind::Face, 1, 1))][..]));
+    let beam = |profile: Profile, direction: Vector, offset: [f64; 2]| Section::Beam { profile, direction, offset };
+    let (y, none) = ([0.0, 1.0, 0.0], [0.0; 2]);
+    let sections: Vec<(Section, Selection)> = all.sections.into_iter().map(|section| (section.1, section.2)).collect();
+    assert_eq!(sections, [
+        (Section::Shell { thickness: 5.0, offset: 0.0 }, some(Kind::Face, 1, 1)),
+        (Section::Shell { thickness: 6.0, offset: -0.5 }, Selection { kind: Kind::Body, rule: Rule::All }),
+        (Section::PlaneStress { thickness: 2.0 }, some(Kind::Face, 2, 2)),
+        (Section::PlaneStrain { thickness: 3.0 }, some(Kind::Face, 3, 3)),
+        (Section::Axisymmetric, some(Kind::Face, 4, 4)),
+        (Section::Truss { area: 7.0 }, some(Kind::Edge, 5, 5)),
+        (beam(Profile::Circle { radius: 1.0 }, [0.0, 0.0, 2.0], none), some(Kind::Edge, 1, 1)),
+        (beam(Profile::Pipe { radius: 2.0, wall: 0.1 }, [1.0, 0.0, 0.0], [3.0, -4.0]), some(Kind::Edge, 2, 2)),
+        (beam(Profile::Rectangle { width: 1.0, height: 2.0 }, y, none), some(Kind::Edge, 3, 3)),
+        (beam(Profile::Box { width: 3.0, height: 4.0, wall: 0.5 }, y, none), some(Kind::Edge, 4, 4)),
+        (beam(Profile::I { height: 9.0, widths: [5.0, 6.0], flanges: [0.7, 0.8], web: 0.4 }, y, none), some(Kind::Body, 5, 5)),
+    ]);
+    let shapes = |text: &str| {
+        let found = job(&format!("elements {}", text));
+        (found.order, found.cells)
+    };
+    assert_eq!(shapes("tet4 tri3 line2"), (Order::First, Cells::Triangles));
+    assert_eq!(shapes("line3 tri6"), (Order::Second, Cells::Triangles));
+    assert_eq!(shapes("quad4"), (Order::First, Cells::MostlyQuads));
+    assert_eq!(shapes("line2 quad4 only"), (Order::First, Cells::Quads));
+    assert_eq!(shapes("quad8 only"), (Order::Second, Cells::Quads));
+    assert_eq!(shapes("line3"), (Order::Second, Cells::MostlyQuads));
 }
 
 /// Each with the line and the reason
@@ -122,7 +168,7 @@ fn bad_files() -> usize {
         ("size -1", "bad-job"), ("size nan", "bad-job"), ("size inf", "bad-job"), ("size 1/0", "bad-job"), ("size 1/0.5", "bad-job"),
         ("size x", "bad-job"), ("size 1\nsize 2", "bad-job"), ("size 1/20 faces all", "bad-job"), ("size 1 bodies all", "bad-job"),
         ("size 1 faces", "bad-job"), ("size 1 2", "bad-job"), ("growth 0", "bad-job"), ("turn", "bad-job"), ("elements tet5", "bad-job"),
-        ("elements hex8", "not-supported"), ("elements tri3", "not-supported"), ("limit 0", "bad-job"), ("limit 1.5", "bad-job"),
+        ("elements hex8", "not-supported"), ("elements tri3 wedge6", "not-supported"), ("limit 0", "bad-job"), ("limit 1.5", "bad-job"),
         ("limit 1e10", "bad-job"), ("output a.txt", "not-supported"), ("output a.inp\noutput a.inp", "bad-job"), ("output a.inp b.inp", "bad-job"),
         ("output \"a.inp", "bad-job"), ("group", "bad-job"), ("group A", "bad-job"), ("group A faces", "bad-job"), ("group A tables all", "bad-job"),
         ("group 1st faces all", "bad-name"), ("group \"a b\" faces all", "bad-name"), ("group S_FACE_1 faces all", "bad-name"),
@@ -134,6 +180,19 @@ fn bad_files() -> usize {
         ("group A faces on sphere 0 0 0 -1", "bad-job"), ("sew", "bad-job"), ("sew 0", "bad-job"), ("merge-edges 61", "bad-job"),
         ("remove-feature edges 1", "bad-job"), ("remove-strips vertices 1", "bad-job"), ("remove-holes 5 faces all", "bad-job"),
         ("remove-hole 5", "bad-job"), ("Size 5", "bad-job"),
+        ("elements", "bad-job"), ("elements tri3 quad4", "bad-job"), ("elements tet10 tri3", "bad-job"), ("elements tri3 only", "bad-job"),
+        ("elements quad4 only line2", "bad-job"), ("elements quad4\nelements tri3", "bad-job"),
+        ("idealise", "bad-job"), ("idealise pipes", "bad-job"), ("idealise shells faces all", "bad-job"), ("idealise shells taper", "bad-job"),
+        ("idealise shells taper 0", "bad-job"), ("idealise beams taper 0.1", "bad-job"), ("idealise beams edges 1", "bad-job"),
+        ("shell 5", "bad-job"), ("shell faces all", "bad-job"), ("shell 0 faces all", "bad-job"), ("shell 5 edges all", "bad-job"),
+        ("shell 5 offset faces all", "bad-job"), ("plane-stress faces 1", "bad-job"), ("plane-strain -1 faces 1", "bad-job"),
+        ("axisymmetric 1 faces 1", "bad-job"), ("truss 5 faces 1", "bad-job"), ("truss edges 1", "bad-job"), ("beam", "bad-job"),
+        ("beam tube 1 1 along 0 0 1 edges 1", "bad-job"), ("beam circle 1 edges 1", "bad-job"), ("beam circle 1 along 0 0 edges 1", "bad-job"),
+        ("beam circle 1 along 0 0 0 edges 1", "bad-job"), ("beam circle 1 along 0 0 1 faces 1", "bad-job"),
+        ("beam circle 1 along 0 0 1 offset 1 edges 1", "bad-job"), ("beam pipe 1 1.5 along 0 0 1 edges 1", "bad-job"),
+        ("beam box 1 2 0.5 along 0 0 1 edges 1", "bad-job"), ("beam i 1 1 1 0.5 0.5 0.1 along 0 0 1 edges 1", "bad-job"),
+        ("beam i 5 1 1 0.5 0.5 1.1 along 0 0 1 edges 1", "bad-job"), ("material", "bad-job"), ("material 1st", "bad-name"),
+        ("material A vertices 1", "bad-job"), ("material A\nmaterial B", "bad-job"), ("material A faces", "bad-job"),
     ];
     let count = cases.len() + lines.len() + 1;
     let all = cases.map(|(text, line, reason)| (String::from(text), line, reason)).into_iter().chain(lines.map(|(line, reason)| {
@@ -287,6 +346,136 @@ fn open_solids() {
     assert!(fault.reason == prep::NOT_SEWN && fault.detail.starts_with("line 3 of the job: "), "{}", fault);
 }
 
+/// Two flat faces that share the edge from (0, 0, 0) to (0, 30, 0): one leads along x, and the other one up. If `is_turned`, they don't agree on
+/// which side is the front.
+fn corner(is_turned: bool) -> Vec<u8> {
+    let mut step = Sample::new(0, false);
+    let points = [[0.0; 3], [0.0, 30.0, 0.0], [40.0, 30.0, 0.0], [40.0, 0.0, 0.0], [0.0, 30.0, 20.0], [0.0, 0.0, 20.0]];
+    let ends = points.map(|point| step.vertex(point));
+    let mut lines = Vec::new();
+    for (a, b) in [(0, 1), (1, 2), (2, 3), (3, 0), (1, 4), (4, 5), (5, 0)] {
+        lines.push(step.line([ends[a], ends[b]], [points[a], points[b]]));
+    }
+    // Clockwise from above, and so counterclockwise from below
+    let flat = step.ring(&[0, 1, 2, 3].map(|line| (lines[line], true)));
+    let one = step.flat(&[flat], [0.0; 3], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
+    let along = [(lines[0], true), (lines[4], true), (lines[5], true), (lines[6], true)];
+    let two = if is_turned {
+        let ring = step.ring(&along);
+        step.flat(&[ring], [0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+    } else {
+        let ring = step.ring(&[3, 2, 1, 0].map(|k: usize| (along[k].0, false)));
+        step.flat(&[ring], [0.0; 3], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+    };
+    for (face, name) in [(one, "low"), (two, "upright")] {
+        step.name(face, name);
+    }
+    let shell = step.shell(&[one, two], "OPEN_SHELL");
+    let sheet = step.add(format!("SHELL_BASED_SURFACE_MODEL('',(#{}))", shell));
+    let context = step.metric();
+    step.representation(&[sheet], context);
+    step.text().into_bytes()
+}
+
+/// Sheets and members from a job file, with sections that it gives and that it finds
+fn thin_meshes() -> usize {
+    let mut elements = 0;
+    let mut made = |lines: &str, text: &[u8]| {
+        let job = job(lines);
+        let ready = prepare(&job, text).unwrap_or_else(|fault| panic!("{}: {}", lines, fault));
+        let checked = job::mesh(&job, &ready).unwrap_or_else(|trouble| panic!("{}: {}", lines, trouble));
+        elements += checked.made.mesh.element_count();
+        checked.made.mesh
+    };
+    let refused = |lines: &str, text: &[u8]| match prepare(&job(lines), text) {
+        Err(fault) => fault,
+        Ok(ready) => match job::mesh(&job(lines), &ready) {
+            Err(Trouble::Fault(fault)) => fault,
+            Err(trouble) => panic!("{}: {}", lines, trouble),
+            Ok(_) => panic!("{} was meshed", lines),
+        },
+    };
+    let sections = |mesh: &Mesh| -> Vec<(Entity, Section, String)> {
+        let own = |region: &Region| (region.entity, mesh.sections[region.section as usize].clone(), mesh.materials[region.material as usize].clone());
+        mesh.regions.iter().map(own).collect()
+    };
+    let shell = |thickness: f64, offset: f64| Section::Shell { thickness, offset };
+
+    // Sections from the job. The last one that names a face counts.
+    let text = corner(false);
+    let mesh = made("size 5\nshell 2 bodies all\nshell 3 offset 0.5 faces named upright\nmaterial STEEL\nmaterial ALU faces named low\nelements quad4 only", &text);
+    let ready = prepare(&job(""), &text).unwrap();
+    let face = |name: &str| ready.model().topology().faces.ids().find(|&face| ready.model().topology().faces[face].name == name).unwrap().number();
+    let mut wanted = [
+        (Entity::Face(face("low")), shell(2.0, 0.0), String::from("ALU")), (Entity::Face(face("upright")), shell(3.0, 0.5), String::from("STEEL")),
+    ];
+    wanted.sort_by_key(|own| if let Entity::Face(face) = own.0 { face } else { 0 });
+    let mut found = sections(&mesh);
+    found.sort_by_key(|own| if let Entity::Face(face) = own.0 { face } else { 0 });
+    assert_eq!(found, wanted);
+    assert!(mesh.blocks().iter().all(|block| block.shape() == Shape::Quad4));
+    assert_eq!(refused("size 5\nshell 2 faces named low", &text).reason.0, "no-section");
+    assert_eq!(refused("size 5", &text).reason.0, "no-section");
+    assert_eq!(refused("size 5\nshell 2 bodies all\ntruss 1 bodies all", &text).reason, fault::BAD_REQUEST, "a sheet has no edges for bars");
+    assert_eq!(refused("size 5\nshell 2 bodies all\ntruss 1 edges 0", &text).reason, fault::BAD_REQUEST);
+    assert_eq!(refused("idealise shells", &text).reason, NOTHING_SELECTED, "there is no solid");
+
+    // Faces that don't agree are refused until they are sewn, which turns one of them.
+    let turned = corner(true);
+    let fault = refused("size 5\nshell 2 bodies all", &turned);
+    assert_eq!(fault.reason, geom_api::NORMALS_DISAGREE, "{}", fault);
+    made("sew 0.001\nsize 5\nshell 2 bodies all", &turned);
+
+    // A solid has no faces for shells.
+    let solid = sample(0).1;
+    assert_eq!(refused("size 5\nshell 2 faces 0", &solid).reason, fault::BAD_REQUEST);
+    assert_eq!(refused("size 5\nshell 2 bodies all", &solid).reason, fault::BAD_REQUEST);
+    assert_eq!(refused("size 5\nmaterial STEEL faces 0", &solid).reason, fault::BAD_REQUEST);
+    assert_eq!(refused("size 5\nmaterial STEEL edges 0", &solid).reason, fault::BAD_REQUEST);
+
+    // A plate of 400 by 300 by 10 becomes a sheet, and one of 400 by 10 by 20 a member.
+    let plate_of = |size: Vector, holes: &[([f64; 2], f64)]| {
+        let mut step = Sample::new(0, false);
+        let solid = plate(&mut step, size, holes);
+        let context = step.metric();
+        step.representation(&[solid], context);
+        step.text().into_bytes()
+    };
+    let thin = plate_of([400.0, 300.0, 10.0], &[([100.0, 100.0], 30.0)]);
+    let mesh = made("group TOP faces named above\ngroup LOW faces named below\ngroup END faces named \"side 3\"\nidealise shells\nsize 25\nmaterial STEEL", &thin);
+    let found = sections(&mesh);
+    assert!(found.len() == 1 && found[0].2 == "STEEL" && matches!(found[0].1, Section::Shell { thickness, offset } if (thickness - 10.0).abs() < 1e-9 && offset.abs() < 1e-9), "{:?}", found);
+    let group = |name: &str| mesh.groups.iter().find(|group| group.name == name).unwrap().members.clone();
+    let mut sides = [group("TOP"), group("LOW")].concat();
+    sides.sort_by_key(|side| matches!(side, Entity::Back(_)));
+    assert_eq!(sides, [Entity::Face(0), Entity::Back(0)]);
+    assert!(matches!(group("END")[..], [Entity::Edge(_)]), "{:?}", group("END"));
+    let mesh = made("idealise shells\nshell 12 faces all\nsize 25\nelements tri3", &thin);
+    assert_eq!(sections(&mesh)[0].1, shell(12.0, 0.0), "the job knows better");
+    assert_eq!(refused("idealise shells\nidealise shells\nsize 25", &thin).reason, NOTHING_SELECTED);
+    assert_eq!(refused("idealise shells\nremove-holes 70\nsize 25", &thin).reason, NOT_SUPPORTED);
+    assert_eq!(refused("idealise beams\nsize 25", &thin).reason, idealise::NOT_A_MEMBER);
+
+    let long = plate_of([400.0, 10.0, 20.0], &[]);
+    let mesh = made("group FOOT faces named \"side 3\"\nidealise beams\nsize 25\nelements line2", &long);
+    let found = sections(&mesh);
+    let Section::Beam { profile, direction, offset } = &found[0].1 else { panic!("{:?}", found) };
+    let is_same = profile.name() == "rectangle" && profile.sizes().iter().zip([10.0, 20.0]).all(|(a, b)| (a - b).abs() < 1e-9);
+    assert!(found.len() == 1 && is_same && (direction[1].abs() - 1.0).abs() < 1e-9 && *offset == [0.0; 2], "{:?}", found);
+    let [Entity::Vertex(foot)] = mesh.groups[0].members[..] else { panic!("{:?}", mesh.groups[0].members) };
+    let node = mesh.corners.iter().find(|corner| corner.vertex == foot).unwrap().node;
+    assert!(distance(mesh.position(node), [0.0, 5.0, 10.0]) < 1e-6);
+    let mesh = made("idealise beams\nbeam pipe 5 1 along 0 1 0 bodies all\nsize 25", &long);
+    assert!(matches!(sections(&mesh)[0].1, Section::Beam { profile: Profile::Pipe { .. }, .. }));
+    assert_eq!(refused("idealise shells\nsize 25", &plate_of([400.0, 10.0, 10.0], &[])).reason.0, "not-thin");
+
+    // Elements around an axis and others can't be in one mesh.
+    let both = "size 5\naxisymmetric faces named low\nplane-stress 1 faces named upright";
+    let Err(trouble) = job::mesh(&job(both), &prepare(&job(both), &text).unwrap()) else { panic!("{} was meshed", both) };
+    assert!(trouble.to_string().starts_with("wrong-section: "), "{}", trouble);
+    elements
+}
+
 fn meshes() -> usize {
     let mut elements = 0;
     let base = "group FIX faces named \"side 3\"\ngroup HOLE faces named \"hole 1\"\ngroup CORNER vertices at 40 30 10\ngroup RIM edges in group HOLE\n\
@@ -368,6 +557,6 @@ fn main() {
     let found = selections();
     steps();
     open_solids();
-    let elements = meshes();
+    let elements = meshes() + thin_meshes();
     println!("job: ok, {} wrong files refused, {} entities found by their places, {} elements", bad, found, elements);
 }
