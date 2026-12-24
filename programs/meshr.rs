@@ -72,6 +72,13 @@ fn kinds(words: &[String]) -> Result<Vec<Kind>, Stop> {
     words.iter().map(kind).collect()
 }
 
+/// The model with the sections that it will have
+fn introduce(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
+    println!("{}", job::summary(prepared));
+    job::sections(job, prepared)?.iter().for_each(|section| println!("{}", section));
+    Ok(())
+}
+
 /// The model with its notes, lists and findings
 fn show(prepared: &Prepared, kinds: &[Kind], size: f64) {
     println!("{}", job::summary(prepared));
@@ -130,6 +137,9 @@ fn plan(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
     if let Some(thin) = plan.thinnest {
         println!("the thinnest wall that was found measures {:.6} {}, at ({:?}), face {}", thin.thickness, prepared.unit, thin.at, thin.face.number());
     }
+    for hint in job::hints(job, prepared, &plan) {
+        println!("hint: {}", hint);
+    }
     Ok(())
 }
 
@@ -180,17 +190,18 @@ fn run(words: &[String]) -> Result<(), Stop> {
             let prepared = prepare(&job, &geometry)?;
             let size = if job.size.is_some() { job::request(&job, &prepared)?.wishes.size } else { usual_size(&prepared) };
             show(&prepared, &kinds, size);
+            job::sections(&job, &prepared)?.iter().for_each(|section| println!("{}", section));
         }
         ("plan", [path]) => {
             let (job, geometry) = read_job(path)?;
             let prepared = prepare(&job, &geometry)?;
-            println!("{}", job::summary(&prepared));
+            introduce(&job, &prepared)?;
             plan(&job, &prepared)?;
         }
         ("mesh", [path]) => {
             let (job, geometry) = read_job(path)?;
             let prepared = prepare(&job, &geometry)?;
-            println!("{}", job::summary(&prepared));
+            introduce(&job, &prepared)?;
             mesh(path, &job, &prepared)?;
         }
         ("check", [path, input @ ..]) if input.len() < 2 => {

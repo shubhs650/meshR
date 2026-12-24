@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Meshes the vessels and frames of `thin_parts.py` and `vessel_parts.py` as shells and beams. This is the gate of phase 3, on files that aren't in
+"""Meshes the vessels and frames of `thin_parts.py` and `vessel_parts.py`, and a sheet of step-conformance, as shells and beams. This is the gate of phase 3, on files that aren't in
 the repository.
 
 usage: thin_files.py [--only TEXT] [--held-out] [--keep FOLDER]. Each file gets a job that turns its vessel into sheets and its members into
@@ -64,11 +64,13 @@ def job(name, known, shapes):
     lines = ["meshr-job 1", f'geometry "{DATA / known["folder"] / name}.step"', "unit mm"]
     if count:
         lines.append(f"group FRAME bodies 0-{count - 1}")
-    if "walls" in known:
+    if "given" in known:
+        lines.append(f"shell {known['given']} faces all")
+    elif "walls" in known:
         lines += [f"group VESSEL bodies {count}", "merge-faces 0.001"]
     if count:
         lines.append("idealise beams bodies in group FRAME")
-    if "walls" in known:
+    if "walls" in known and "given" not in known:
         lines.append("idealise shells bodies in group VESSEL")
     shapes = [shape for shape, is_there in zip(shapes.split(), ("walls" in known, count)) if is_there]
     return "\n".join(lines + ["size 1/40", "elements " + " ".join(shapes), f"output {name}.inp", f"output {name}.vtk", ""])
@@ -151,6 +153,8 @@ def main():
     for name, walls in VESSELS.items():
         found = {"reason": walls, "walls": []} if isinstance(walls, str) else {"walls": walls}
         listed[name] = {"folder": "vessels", "held_out": False, "members": [], **found}
+    # A sheet and no solid, so the job has to say how thick it is
+    listed["bowl_01"] = {"folder": "step-conformance/corpus", "held_out": False, "members": [], "walls": [2], "given": 2}
     todo = [(name, known, shapes) for name, known in listed.items() for shapes in SHAPES
             if given.only in name and (given.held_out or not known["held_out"]) and ("walls" in known or shapes.startswith("quad"))]
     failed = 0

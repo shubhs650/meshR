@@ -2,13 +2,16 @@
 
 use std::collections::BTreeMap;
 
+use fault::Fault;
 use geom_api::vector::Vector;
 use geom_api::{BodyKind, Geometry};
 use geom_shape::{Basic, Curve, Surface};
+use pipeline::Request;
 use section::Section;
+use survey::Wishes;
 
-use crate::Prepared;
 use crate::select::{Kind, body, edge, face, name_of, place_of, vertex};
+use crate::{Job, Prepared, give_sections};
 
 fn at(point: Vector) -> String {
     // Rounding leaves no zero with a sign.
@@ -108,28 +111,25 @@ pub fn words(section: &Section) -> String {
     }
 }
 
-/// A line for each section that faces or edges have, with how much of the model has it
-fn sections(prepared: &Prepared) -> Vec<String> {
+/// A line for each section and material that faces or edges will have in the mesh, with how much of the model has them
+pub fn sections(job: &Job, prepared: &Prepared) -> Result<Vec<String>, Fault> {
     let model = prepared.model();
-    let all = model.topology();
+    let mut request = Request::with(Wishes::new(1.0));
+    give_sections(job, prepared, &mut request)?;
+    let name = |material: u32| request.materials.get(material as usize).map_or(String::new(), |name| format!(", material {}", name));
     // How many, and their area or length
-    let mut found: BTreeMap<String, (usize, f64, &'static str)> = BTreeMap::new();
-    for face in all.faces.ids() {
-        if let Some(section) = prepared.work.section_of_face(face.index()) {
-            let own = found.entry(words(section)).or_insert((0, 0.0, "faces, area"));
-            (own.0, own.1) = (own.0 + 1, own.1 + model.area(face).value);
-        }
-    }
-    for edge in all.edges.ids() {
-        if let Some(section) = prepared.work.section_of_edge(edge.index()) {
-            let own = found.entry(words(section)).or_insert((0, 0.0, "edges, length"));
-            (own.0, own.1) = (own.0 + 1, own.1 + model.length(edge).value);
-        }
-    }
+    let mut found: BTreeMap<(String, String), (usize, f64, bool)> = BTreeMap::new();
+    let mut add = |section: &Section, material: u32, size: f64, is_face: bool| {
+        let own = found.entry((words(section), name(material))).or_insert((0, 0.0, is_face));
+        (own.0, own.1) = (own.0 + 1, own.1 + size);
+    };
+    request.faces.iter().for_each(|(face, section, material)| add(section, *material, model.area(*face).value, true));
+    request.edges.iter().for_each(|(edge, section, material)| add(section, *material, model.length(*edge).value, false));
     let unit = &prepared.unit;
-    found.into_iter().map(|(section, (count, size, what))| {
-        format!("section {}: {} {} {:.6e} {}{}", section, count, what, size, unit, if what.starts_with("faces") { "^2" } else { "" })
-    }).collect()
+    Ok(found.into_iter().map(|((section, material), (count, size, is_face))| {
+        let (what, power) = if is_face { ("faces, area", "^2") } else { ("edges, length", "") };
+        format!("section {}: {} {} {:.6e} {}{}{}", section, count, what, size, unit, power, material)
+    }).collect())
 }
 
 /// Counts, volume, area and box of the whole model
@@ -148,7 +148,6 @@ pub fn summary(prepared: &Prepared) -> String {
     lines.push(format!("area {:?} {}^2", area, unit));
     lines.push(format!("within {} and {}", at(low), at(high)));
     lines.push(format!("edges are up to {:.1e} {} away from their faces", gap, unit));
-    lines.extend(sections(prepared));
     for group in prepared.work.groups() {
         let members: Vec<String> = group.members.iter().map(|member| member.to_string()).collect();
         lines.push(format!("group {}: {}", group.name, members.join(", ")));

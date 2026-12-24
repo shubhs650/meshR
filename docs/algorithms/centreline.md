@@ -43,3 +43,9 @@ The faces around a member and the edges along it become its edges, and everythin
 - Joints of members with a gap between them, or of a member and a plate: phase 5 has rigid couplings.
 - Haunches, stiffeners and end plates are no members. Leave them out.
 - Whether a joint is stiff or hinged. All are stiff.
+
+## Sources
+
+- S. Gottschalk, M. C. Lin, D. Manocha, *OBBTree: a hierarchical structure for rapid interference detection*, SIGGRAPH 1996, for the 15 axes that
+  tell whether two boxes are apart. [The authors' copy](https://www.cs.unc.edu/~geom/OBB/paper.html)
+- Everything else is our own.

@@ -4,7 +4,7 @@ A geometry pre-processing and finite-element meshing engine in [Rattle](https://
 
 It is being built in phases. [STATUS.md](STATUS.md) says what works today, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) how it is put together, and [CLAUDE.md](CLAUDE.md) how to build and test it.
 
-Today it makes tetrahedral meshes, first or second order, of solids from STEP files, for Abaqus, CalculiX and VTK. It runs on x86-64 Linux.
+Today it reads STEP files and makes meshes of first or second order for Abaqus, CalculiX and VTK: tetrahedra in solids, shells on the middles of thin walls, and beams along the members of a frame. It runs on x86-64 Linux.
 
 ```
 tools/setup.sh                    # the toolchain, once

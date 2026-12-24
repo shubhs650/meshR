@@ -9,26 +9,27 @@ actual graph.
 
 | Layer | Crates | Role | State |
 |---|---|---|---|
-| 0 | `exact`, `arena`, `fault` | Exact sign tests, storage by index, named errors | built |
+| 0 | `exact`, `arena`, `fault`, `section` | Exact sign tests, storage by index, named errors, and sections of shells and beams | built |
 | 1 | `geom_api` | The only way to reach geometry: topology, evaluation, projection, classification | built |
 | 1 | `geom_analytic` | Backend for simple shapes | built |
 | 1 | `geom_shape` | Curves and surfaces with derivatives and nearest points | built |
 | 1 | `geom_model` | Backend for real parts: models that can be edited as drafts, measured by integrals along their loops | built |
 | 1 | `step_file`, `geom_source` | The text of a STEP file, and the reader that makes a `geom_model` of it | built |
 | 2 | `virtual_topo`, `prep` | Merge and split faces and edges; diagnosis, repair, removal of features, and groups, in steps that can be undone | built |
-| 2 | `idealise`, `assembly` | Pre-processing | phases 3, 5 |
+| 2 | `idealise` | Thin solids become sheets by the middles of their walls, and members become lines, with their sections | built |
+| 2 | `assembly` | Bodies that touch | phase 5 |
 | 3 | `size_field`, `survey` | The size at any point; and which sizes a model needs, from its curvature, walls and gaps | built, without directions |
 | 4 | `mesh_core`, `skin` | Mixed mesh, adjacency, tags, node order; and the triangles that surface meshing hands to volume meshing | built |
-| 5 | `mesh_line`, `mesh_surface`, `mesh_tet` | Generators of edges, triangles and tetrahedra | built |
+| 5 | `mesh_line`, `mesh_surface`, `mesh_tet` | Generators of edges, triangles, quadrilaterals and tetrahedra | built |
 | 5 | `mesh_hex`, `mesh_mixed` | Generators | phases 4, 5 |
-| 6 | `optimise`, `high_order` | Quality and curved elements | built for tetrahedra |
+| 6 | `optimise`, `high_order` | Quality and curved elements | built for tetrahedra, shells and beams |
 | 6 | `fit` | How far nodes are from the geometry | built |
-| 7 | `pipeline` | One call from a model to a mesh, with an estimate before any meshing | tetrahedra |
+| 7 | `pipeline` | One call from a model to a mesh, with an estimate before any meshing | tetrahedra, or shells and beams |
 | 7 | `planner` | Chooses a method for each body and records why | phase 5 |
 | 8 | `io` | Writers | the native, Abaqus and VTK formats |
-| apart | `meshcheck`, with its proved part `tet_rules` | Reads the written files and judges them | tetrahedra of both orders |
-| 8 | `checked` | Mesh, write, check, and mend what the checker names. The only crate that hands the engine's files to the checker | tetrahedra |
-| 8 | `job` | Reads a job file and does what it says, up to the text of the outputs. `programs/meshr.rs` is the command line on top of it | built for tetrahedra; `convert` is `not-supported` |
+| apart | `meshcheck`, with its proved part `tet_rules` | Reads the written files and judges them | tetrahedra, shells, 2D elements and beams of both orders |
+| 8 | `checked` | Mesh, write, check, and mend what the checker names. The only crate that hands the engine's files to the checker | built |
+| 8 | `job` | Reads a job file and does what it says, up to the text of the outputs. `programs/meshr.rs` is the command line on top of it | built; `convert` is `not-supported` |
 | tests | `samples`, `step_samples`, `model_samples` | Meshes from a bent lattice, and drafts that a test can damage; a writer of STEP files; and models built face by face, with or without gaps | built |
 
 Three rules keep the layers honest:
@@ -40,7 +41,7 @@ Three rules keep the layers honest:
 
 ## The path of a job
 
-geometry → groups and steps of preparation, as the job lists them → plan → sizes → edges → surfaces → volumes → optimisation →
+geometry → groups and steps of preparation, as the job lists them, with `idealise` last → plan → sizes → edges → surfaces → volumes → optimisation →
 second order → written file → `meshcheck` reads that file → report.
 
 `job` does all of it from one file (`docs/FORMAT.md`), and the commands of `meshr` stop at different places: `inspect` after the import, with a
@@ -92,6 +93,12 @@ and the checker can tell a broken edge.
 `Measure`s carry the geometry's volumes and areas into the file, so that the checker can compare without knowing the
 geometry. `docs/FORMAT.md` defines the file.
 
+A shell has free edges, so a gap in it looks like one more of them. That is why the file also has `Joint`s: for each CAD edge, the faces that
+meet there, taken from the topology before anything was meshed. The checker compares the elements with them (`docs/algorithms/shell-check.md`).
+
+Sections travel with the geometry. `idealise` gives each face a thickness and an offset and each line a profile with its direction, lines of
+the job may replace them, and each region of the mesh has one. A face or a line without a section is refused, never given a default.
+
 ## Errors
 
 `Fault { reason, subject, place, detail }` in the engine and `Refusal` in the checker. A reason is a fixed short name such
@@ -101,5 +108,5 @@ the process without writing a mesh.
 ## Extension points
 
 A new backend implements `Geometry`. A new format is a function from `&Mesh` in `io`. A new element family needs a row in
-`shape.rs`, a section in `meshcheck`, which refuses it as `not-supported` until then, and a mapping in each writer.
+`shape.rs`, rules in `meshcheck`, which refuses it as `not-supported` until then, and a mapping in each writer.
 Solvers, a graphical interface, boundary layers and adaptation are out of scope.

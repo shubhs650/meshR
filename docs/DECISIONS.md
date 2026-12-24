@@ -81,3 +81,26 @@ Newest last. Each says what was chosen, why, and what would make us think again.
     might use anyway.
 41. **A reason has to be the cause.** A surface that folds over itself made the mesher give up with another reason somewhere near. `job` looks for
     the fold when a mesh fails, and names it.
+42. **Mid-surfaces come from opposite faces and not from a medial axis.** So thickness and offset are known exactly wherever they are constant. A medial
+    axis has branches at every corner that somebody has to remove.
+43. **The offset is kept.** Where a plate goes on in a thicker one, both stay on one surface, and the thicker one says by how much its middle is
+    beside it. Moving the surface would bend a load path that is straight in the vessel, and hiding the step would lose its bending moment.
+44. **A wall may vary by 10 % and has its mean thickness.** Heads between two ellipses vary by about 6 %. What varies more, as the hub of a weld neck flange,
+    is refused as `tapered`, since S8R has one thickness in each element here.
+45. **A wall that varies is parallel to its surface on one side only**, the one from which the surface was reached. The other side is measured where the
+    next wall begins. A file that was held back showed this.
+46. **A member's line moves to the joint, and its section stays.** Beams have to share a node, but the middles of members that touch seldom cross. So the
+    lighter member's line moves sideways until it does, its offset says how far, and its ends go on to the joint. Members whose joints
+    contradict each other are refused as `no-joint`.
+47. **Quadrilaterals first by a map, then by rows and pairs**, and `quad` alone by halving every side. Halving is a sure way to all quadrilaterals, and it
+    settles the parity of edge counts for the whole model at once. The usual choice is mostly quadrilaterals with a few triangles.
+48. **The file states joints**, since a checker can't tell a free edge that was meant from a gap. Version 4 of the format has them.
+49. **CalculiX gets no I sections.** Version 2.21 has pipes and boxes for beams and nothing for an I. So its file is `not-supported`, and the Abaqus file has them.
+50. **Frames are judged with CalculiX's user element U1**, whose stiffness is that of beam theory. Its B32R is solid elements inside, and is itself up to a few
+    per cent off, which would hide mistakes of ours.
+51. **Walls are judged by forces for each width and not by stresses.** They have to balance the pressure whatever the thickness is, and a shell with a wrong offset
+    or a gap doesn't pass.
+52. **Lines where walls cross become splines** along their length, no further from the true line than 10^-8 of the thinnest wall. A search for each point
+    took four fifths of the time.
+53. **`plan` advises and never acts.** It tries `idealise` on a thin solid and says how many elements would be left. The user decides, since a shell isn't always
+    what one wants.

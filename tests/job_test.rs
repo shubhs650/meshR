@@ -448,8 +448,10 @@ fn thin_meshes() -> usize {
         step.text().into_bytes()
     };
     let thin = plate_of([400.0, 300.0, 10.0], &[([100.0, 100.0], 30.0)]);
-    let shown = job::summary(&prepare(&job("idealise shells"), &thin).unwrap());
-    assert!(shown.contains("\nsection shell 10: 1 faces, area 1.171726e5 mm^2"), "{}", shown);
+    // The report names the sections that the mesh will have, whether a step found them or a line gave them.
+    let shown = |lines: &str, text: &[u8]| job::sections(&job(lines), &prepare(&job(lines), text).unwrap()).unwrap();
+    assert_eq!(shown("idealise shells", &thin), ["section shell 10: 1 faces, area 1.171726e5 mm^2, material MATERIAL"]);
+    assert_eq!(shown("idealise shells\nshell 12 faces all\nmaterial STEEL", &thin), ["section shell 12: 1 faces, area 1.171726e5 mm^2, material STEEL"]);
     let mesh = made("group TOP faces named above\ngroup LOW faces named below\ngroup END faces named \"side 3\"\nidealise shells\nsize 25\nmaterial STEEL", &thin);
     let found = sections(&mesh);
     assert!(found.len() == 1 && found[0].2 == "STEEL" && matches!(found[0].1, Section::Shell { thickness, offset } if (thickness - 10.0).abs() < 1e-9 && offset.abs() < 1e-9), "{:?}", found);
@@ -461,13 +463,29 @@ fn thin_meshes() -> usize {
     let mesh = made("idealise shells\nshell 12 faces all\nsize 25\nelements tri3", &thin);
     assert_eq!(sections(&mesh)[0].1, shell(12.0, 0.0), "the job knows better");
     assert_eq!(refused("idealise shells\nidealise shells\nsize 25", &thin).reason, NOTHING_SELECTED);
+    // A plan tells how to get by with fewer elements, but only what works.
+    let hints = |lines: &str, text: &[u8]| {
+        let (job, ready) = (job(lines), prepare(&job(lines), text).unwrap());
+        job::hints(&job, &ready, &pipeline::plan(ready.model(), &job::request(&job, &ready).unwrap()).unwrap())
+    };
+    let hint = hints("size 25", &thin).pop().expect("a hint");
+    let count: f64 = hint.split_whitespace().find_map(|word| word.parse().ok()).expect("a number");
+    assert!(hint.contains("`idealise shells`") && count > 0.4 * mesh.element_count() as f64 && count < 2.5 * mesh.element_count() as f64, "{}", hint);
+    let hint = hints("size 25", &plate_of([400.0, 10.0, 11.0], &[]));
+    assert!(hint.iter().any(|hint| hint.contains("`idealise beams`, all solids would have about 16 ")), "{:?}", hint);
+    let hint = hints("size 25", &plate_of([400.0, 10.0, 10.0], &[]));
+    assert!(hint.len() == 1 && hint[0].contains("`idealise beams`"), "{:?}", hint);
+    for size in [[100.0; 3], [100.0, 100.0, 12.0]] {
+        assert!(hints("size 25", &plate_of(size, &[])).is_empty(), "{:?} is not thin", size);
+    }
+    assert!(hints("idealise shells\nsize 25\nelements quad4", &thin).is_empty());
+    assert!(hints("idealise shells\nsize 25\nelements tri3", &thin)[0].contains("too stiff"));
     assert_eq!(refused("idealise shells\nremove-holes 70\nsize 25", &thin).reason, NOT_SUPPORTED);
     assert_eq!(refused("idealise beams\nsize 25", &thin).reason, idealise::NOT_A_MEMBER);
 
     let long = plate_of([400.0, 10.0, 20.0], &[]);
     let ready = prepare(&job("idealise beams"), &long).unwrap();
-    let shown = job::summary(&ready);
-    assert!(shown.contains("\nsection beam rectangle 10 20: 1 edges, length 4.000000e2 mm"), "{}", shown);
+    assert_eq!(shown("idealise beams", &long), ["section beam rectangle 10 20: 1 edges, length 4.000000e2 mm, material MATERIAL"]);
     let shown = job::describe(&ready, Kind::Edge, 0);
     assert!(shown.contains("line, length 4.000000e2 mm, beam rectangle 10 20 along 0.000000 ") && shown.contains("1.000000 0.000000, at 200.0"), "{}", shown);
     // One end of a plate is thinner than the other one.

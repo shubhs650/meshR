@@ -26,6 +26,10 @@ Starting from the wall with the largest area, which gets its middle, the distanc
 2. over edges at which the sides go on smoothly, with a turn of up to 20 degrees,
 3. over steps, whose height adds to the distance.
 
+A wall whose thickness varies is parallel to its reference surface on one side only: the side by which the distance came. Its distance from the other
+side, where the next wall begins, is measured there and isn't taken from the mean thickness. For a head of 9 between two ellipses that is 0.25 of a
+difference at its rim.
+
 Two ways to a wall that lead to different distances are refused, and so is a reference surface outside of its wall. Walls that meet at a larger
 angle don't share anything but the line where their surfaces cross, so each starts again with its middle.
 
@@ -58,7 +62,12 @@ neither is there, as in a hole. Those two sides are its wall, and give thickness
 
 Lines are drawn in u and v in straight steps. Those of a large circle are further away from it than a thin wall is thick, and could cross those of the circle
 beside it. So steps are halved until their distance from the edge is a tenth of that to any other edge. Next to an edge, the side of the true curve decides
-whether a place is in a cell or a face, and not the steps.
+whether a place is in a cell or a face, and not the steps. In a cell so narrow that no place of a coarse grid is well inside, the middles of the
+largest circles in it are looked at.
+
+Where two leaves cross, each point of the line takes a search. So the line becomes a spline that is no further from it than 10^-8 of the thinnest wall: pieces of
+degree 5 with the place, the direction and the bend of the line at their ends, and with its length as the parameter. Without this, a nozzle in a head
+made the step five times as slow.
 
 ## 5. What is checked and reported
 
