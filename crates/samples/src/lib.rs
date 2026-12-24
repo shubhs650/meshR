@@ -1,6 +1,7 @@
-//! Tetrahedral meshes of simple shapes, for tests alone. They come from a bent lattice, and not from the engine's
+//! Meshes of simple shapes, for tests alone. They come from a bent lattice, and not from the engine's
 //! generators, so a test of the checker or of a writer doesn't wait for those or inherit their mistakes.
 
+mod bricks;
 mod draft;
 mod flat;
 mod shapes;
@@ -19,6 +20,7 @@ use geom_api::Geometry;
 use mesh_core::{Corner, Entity, Facet, Frame, Measure, Mesh, Neighbours, Region, Section, Segment, Shape, Side};
 use skin::Spot;
 
+pub use bricks::{BrickDraft, Grid};
 pub use draft::{Draft, EDGES, Random};
 pub use flat::Flat;
 pub use shapes::{Sample, shapes};

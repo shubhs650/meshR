@@ -1,5 +1,5 @@
-//! Decides whether a mesh file is valid. `docs/algorithms/tet-check.md`, `curved-tets.md` and `shell-check.md` say what that means and why
-//! the steps are enough.
+//! Decides whether a mesh file is valid. `docs/algorithms/tet-check.md`, `curved-tets.md`, `hex-check.md` and `shell-check.md` say what
+//! that means and why the steps are enough.
 //!
 //! This crate shares the exact sign tests with the engine and nothing else, so that a mistake in the engine's tables or
 //! its adjacency can't hide here as well. Keep it that way. Its other dependency, `tet_rules`, is a part of the checker
@@ -9,6 +9,7 @@ mod abaqus;
 mod abaqus_thin;
 mod apart;
 mod bend;
+mod bricks;
 mod cover;
 mod crossing;
 mod curved;
@@ -22,6 +23,7 @@ mod quality;
 mod refusal;
 mod thin;
 mod tree;
+mod whole;
 
 use std::fmt;
 
@@ -43,13 +45,13 @@ pub struct Accepted {
     pub elements: usize,
     pub bodies: usize,
     pub measures: Vec<Compared>,
-    /// If it has tetrahedra
+    /// If it has solid elements
     pub solid: Option<Solid>,
     /// If it has shells, beams or 2D elements
     pub thin: Option<Thin>,
 }
 
-/// What a mesh of tetrahedra holds.
+/// What a mesh of solid elements holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Solid {
     pub facets: usize,
@@ -94,10 +96,11 @@ impl fmt::Display for Accepted {
             figures.extend([
                 ("smallest dihedral angle", quality.smallest_angle),
                 ("largest dihedral angle", quality.largest_angle),
-                ("smallest radius ratio", quality.radius_ratio),
                 ("smallest scaled Jacobian", quality.scaled_jacobian),
                 ("largest aspect ratio", quality.aspect),
             ]);
+            figures.extend(quality.radius_ratio.map(|extreme| ("smallest radius ratio", extreme)));
+            figures.extend(quality.warp.map(|extreme| ("largest warp in degrees", extreme)));
             figures.extend(quality.evenness.map(|extreme| ("least determinant over the mean one, at least", extreme)));
         }
         if let Some(of) = self.thin.and_then(|thin| thin.figures) {
@@ -141,15 +144,19 @@ fn judge(file: &File) -> Result<Accepted, Refusals> {
         thin,
     };
     thin::check_tags(file)?;
-    if file.tets.is_empty() {
+    if file.is_thin() {
         let (thin, measures) = thin::judge(file)?;
         return Ok(accepted(measures, None, Some(thin)));
+    }
+    if file.tets.is_empty() {
+        let (pieces, quality, measures) = bricks::judge(file)?;
+        return Ok(accepted(measures, Some(Solid { facets: file.outlines.len(), pieces, quality }), None));
     }
     faces::check_elements(file)?;
     faces::check_nodes(file)?;
     faces::check_faces(file)?;
     lines::check_lines(file)?;
-    let pieces = faces::boundary_pieces(file)?;
+    let (pieces, _) = faces::boundary_pieces(file)?;
     crossing::check_boundary(file)?;
     cover::check_cover(file, &pieces)?;
     proved::check_agreement(file)?;

@@ -293,7 +293,7 @@ impl Reader<'_> {
 
     fn check_sets(&mut self) {
         let file = self.file;
-        if file.tets.is_empty() {
+        if file.is_thin() {
             return self.check_thin();
         }
         let mut of_region: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
@@ -419,7 +419,7 @@ impl Reader<'_> {
     /// behind.
     fn check_surfaces(&mut self) {
         let file = self.file;
-        if file.tets.is_empty() {
+        if file.is_thin() {
             return;
         }
         let mut facets: HashMap<[u32; 3], u32> = HashMap::with_capacity(file.facets.len());
