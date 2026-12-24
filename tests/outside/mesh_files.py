@@ -145,7 +145,8 @@ def run(file, order, is_hex):
     start = time.time()
     with tempfile.TemporaryDirectory() as folder:
         job = pathlib.Path(folder) / "a.job"
-        elements = [["tet4", "tet10"], ["hex8", "hex20"]][is_hex][order - 1]
+        # One for sheets as well, since a job without it is refused for that, and one file has a sheet without a thickness.
+        elements = [["tet4 quad4", "tet10 quad8"], ["hex8", "hex20"]][is_hex][order - 1]
         job.write_text((HEX_JOB if is_hex else JOB).format(file, elements))
         command = 'ulimit -v 11000000; exec build/meshr mesh "$1"'
         try:

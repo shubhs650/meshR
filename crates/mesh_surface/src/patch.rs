@@ -48,6 +48,10 @@ const ALONG: f64 = 0.5;
 /// The same for triangles that are much larger than wanted: 12 degrees
 pub(crate) const CLOSELY: f64 = 0.978_147_600_733_805_6;
 
+/// The cosine of the most that a surface may turn between the ends of a side that is longer than wanted: 60 degrees, the most that `turn` can
+/// ask for
+pub(crate) const TURN: f64 = 0.5 - 1e-9;
+
 /// How many times the wanted size is much larger
 pub(crate) const LARGE: f64 = 3.0;
 
@@ -447,6 +451,20 @@ impl Patch {
 
     pub(crate) fn is_at_tip(&self, cell: u32) -> bool {
         self.tips.iter().any(|&(tip, _)| self.cells[cell as usize].contains(&tip))
+    }
+
+    /// How many sides cut across a bend, such as a fillet from one rim to the other. No node finds room beside them, since a triangle of that node
+    /// and the side would look away from the surface.
+    pub(crate) fn shortcuts(&self) -> usize {
+        let is_shortcut = |a: &Node, b: &Node| {
+            let turn = a.normal.zip(b.normal).map_or(1.0, |(a, b)| dot(a, b));
+            turn < TURN && distance(a.at, b.at) > a.size.max(b.size)
+        };
+        let sides = (0..self.cells.len() as u32).filter(|&cell| self.is_alive(cell)).flat_map(|cell| [0, 1, 2].map(|side| (cell, side)));
+        sides.filter(|&(cell, side)| self.neighbour(cell, side) != NONE).filter(|&(cell, side)| {
+            let corners = self.cells[cell as usize].map(|node| &self.nodes[node as usize]);
+            is_shortcut(corners[after(side)], corners[before(side)])
+        }).count()
     }
 
     /// What comes before any new node but those around tips

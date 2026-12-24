@@ -261,6 +261,17 @@ fn bent_within(angle: f64) -> ThinSample {
     maker.thin("plate bent within a plate", [1.01, 0.5, 0.3, 0.3].map(|area| [0.02, 0.0, area]).to_vec(), [12, 1])
 }
 
+/// A ring of tube, closed both ways, so that there is no edge at all
+fn of_ring(major: f64, [outer, inner]: [f64; 2]) -> ThinSample {
+    let mut maker = Maker::default();
+    let around = |minor: f64| Surface::Basic(Basic { place: Place::HOME, kind: Kind::Torus { major, minor } });
+    maker.face("outside", around(outer), Vec::new());
+    let inside = maker.face("inside", around(inner), Vec::new());
+    maker.body("ring of tube", BodyKind::Solid, &[inside]);
+    let around = std::f64::consts::TAU;
+    maker.thin("ring of tube", vec![[outer - inner, 0.0, around * major * around * (outer + inner) / 2.0]], [0, 0])
+}
+
 /// Solids whose sheets are known
 pub fn thin_solids() -> Vec<ThinSample> {
     use std::f64::consts::TAU;
@@ -344,6 +355,7 @@ pub fn thin_solids() -> Vec<ThinSample> {
                 [0.02, 0.0, band(1.01, 1.0 - CONE / 2.0)], [0.02, 0.0, TAU * 0.76 * 1.25f64.sqrt()], [0.02, 0.0, band(0.51, 0.5 + CONE / 2.0)],
             ], [2, 0],
         ),
+        of_ring(0.5, [0.1, 0.09]),
     ];
     let mut maker = Maker::default();
     maker.pierced([0.02, 0.015]);

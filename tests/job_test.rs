@@ -178,6 +178,11 @@ fn thin_statements() {
     assert_eq!(filling("hex8"), (Order::First, Filling::Hexes));
     assert_eq!(filling("quad8 hex20"), (Order::Second, Filling::Hexes));
     assert_eq!(filling("wedge15 hex20"), (Order::Second, Filling::HexesAndWedges));
+    // For solids, sheets and wires
+    for (text, shaped) in [("quad8", [false, true, false]), ("line2 hex8 wedge6", [true, false, true]), ("tet10 tri6 line3", [true; 3])] {
+        assert_eq!(job(&format!("elements {}", text)).shaped, shaped, "{}", text);
+    }
+    assert_eq!(job("size 1").shaped, [true; 3]);
 }
 
 /// Each with the line and the reason
@@ -555,8 +560,8 @@ fn thin_meshes() -> usize {
 
     // Elements around an axis and others can't be in one mesh.
     let both = "size 5\naxisymmetric faces named low\nplane-stress 1 faces named upright";
-    let Err(trouble) = job::mesh(&job(both), &prepare(&job(both), &text).unwrap()) else { panic!("{} was meshed", both) };
-    assert!(trouble.to_string().starts_with("wrong-section: "), "{}", trouble);
+    let fault = refused(both, &text);
+    assert!(fault.reason == pipeline::WRONG_SECTION && fault.place.is_some(), "{}", fault);
     elements
 }
 
