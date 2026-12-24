@@ -56,8 +56,6 @@ impl Gathered {
             list.sort_unstable();
             list.dedup();
         }
-        // Points that only say where a ring starts are no vertices of the model.
-        vertices.retain(|&vertex| !draft.vertices[vertex].from.is_empty());
         for kind in [Subject::Face, Subject::Back] {
             pairs.extend(faces.iter().map(|&face| (kind(number(face)), kind(number(face)))));
         }
@@ -88,7 +86,6 @@ impl Gathered {
             one.edges.iter_mut().for_each(|edge| *edge += edges);
             own.bodies.push(one);
         }
-        own.uncertainty = own.uncertainty.max(part.uncertainty);
         own.tolerance = own.tolerance.max(part.tolerance);
         self.pairs.push((Subject::Body(number(body)), Subject::Body(number(self.draft.bodies.len() - 1))));
         [faces, edges, vertices]

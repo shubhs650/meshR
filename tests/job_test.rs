@@ -8,7 +8,7 @@ use checked::Trouble;
 use fault::{NOT_SUPPORTED, Subject};
 use geom_api::Geometry;
 use geom_api::vector::{Vector, distance};
-use job::{BAD_JOB, Job, Kind, Kinds, Length, NOT_CLEAR, NOTHING_SELECTED, Prepared, Rule, Selection, Step, place_of, prepare, read, select};
+use job::{BAD_JOB, Job, Kind, Kinds, Length, NOT_CLEAR, NOTHING_SELECTED, Prepared, Rule, Selection, Step, place_of, prepare, read, select, words};
 use io::Solver;
 use mesh_core::{Entity, Mesh, Region, Shape};
 use pipeline::{Cells, Order};
@@ -140,6 +140,12 @@ fn thin_statements() {
         (beam(Profile::Box { width: 3.0, height: 4.0, wall: 0.5 }, y, none), some(Kind::Edge, 4, 4)),
         (beam(Profile::I { height: 9.0, widths: [5.0, 6.0], flanges: [0.7, 0.8], web: 0.4 }, y, none), some(Kind::Body, 5, 5)),
     ]);
+    // Each in the words that made it, up to the direction
+    let texts = [
+        "shell 5", "shell 6 offset -0.5", "plane-stress 2", "plane-strain 3", "axisymmetric", "truss 7", "beam circle 1", "beam pipe 2 0.1 offset 3 -4",
+        "beam rectangle 1 2", "beam box 3 4 0.5", "beam i 9 5 6 0.7 0.8 0.4",
+    ];
+    assert_eq!(sections.iter().map(|own| words(&own.0)).collect::<Vec<String>>(), texts);
     let shapes = |text: &str| {
         let found = job(&format!("elements {}", text));
         (found.order, found.cells)
@@ -442,6 +448,8 @@ fn thin_meshes() -> usize {
         step.text().into_bytes()
     };
     let thin = plate_of([400.0, 300.0, 10.0], &[([100.0, 100.0], 30.0)]);
+    let shown = job::summary(&prepare(&job("idealise shells"), &thin).unwrap());
+    assert!(shown.contains("\nsection shell 10: 1 faces, area 1.171726e5 mm^2"), "{}", shown);
     let mesh = made("group TOP faces named above\ngroup LOW faces named below\ngroup END faces named \"side 3\"\nidealise shells\nsize 25\nmaterial STEEL", &thin);
     let found = sections(&mesh);
     assert!(found.len() == 1 && found[0].2 == "STEEL" && matches!(found[0].1, Section::Shell { thickness, offset } if (thickness - 10.0).abs() < 1e-9 && offset.abs() < 1e-9), "{:?}", found);
@@ -457,6 +465,37 @@ fn thin_meshes() -> usize {
     assert_eq!(refused("idealise beams\nsize 25", &thin).reason, idealise::NOT_A_MEMBER);
 
     let long = plate_of([400.0, 10.0, 20.0], &[]);
+    let ready = prepare(&job("idealise beams"), &long).unwrap();
+    let shown = job::summary(&ready);
+    assert!(shown.contains("\nsection beam rectangle 10 20: 1 edges, length 4.000000e2 mm"), "{}", shown);
+    let shown = job::describe(&ready, Kind::Edge, 0);
+    assert!(shown.contains("line, length 4.000000e2 mm, beam rectangle 10 20 along 0.000000 ") && shown.contains("1.000000 0.000000, at 200.0"), "{}", shown);
+    // One end of a plate is thinner than the other one.
+    let wedge = |low: f64| {
+        let mut step = Sample::new(0, false);
+        let corners = |x: f64, high: f64| [[x, 0.0, 0.0], [x, 200.0, 0.0], [x, 200.0, high], [x, 0.0, high]];
+        let points = [corners(0.0, 10.0), corners(300.0, low)];
+        let ends = points.map(|own| own.map(|at| step.vertex(at)));
+        let rims = [0, 1].map(|k: usize| [0, 1, 2, 3].map(|i: usize| step.line([ends[k][i], ends[k][(i + 1) % 4]], [points[k][i], points[k][(i + 1) % 4]])));
+        let posts = [0, 1, 2, 3].map(|i: usize| step.line([ends[0][i], ends[1][i]], [points[0][i], points[1][i]]));
+        let rings = [step.ring(&[3, 2, 1, 0].map(|i: usize| (rims[0][i], false))), step.ring(&rims[1].map(|line| (line, true)))];
+        let (along, across) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let mut faces = vec![step.flat(&rings[..1], points[0][0], [-1.0, 0.0, 0.0], across), step.flat(&rings[1..], points[1][0], along, across)];
+        let normals = [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [10.0 - low, 0.0, 300.0], [0.0, -1.0, 0.0]];
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            let ring = step.ring(&[(rims[0][i], true), (posts[j], true), (rims[1][i], false), (posts[i], false)]);
+            let way = geom_api::vector::sub(points[1][i], points[0][i]);
+            faces.push(step.flat(&[ring], points[0][i], geom_api::vector::unit(normals[i]).unwrap(), way));
+        }
+        let solid = step.solid(&faces, "wedge");
+        let context = step.metric();
+        step.representation(&[solid], context);
+        step.text().into_bytes()
+    };
+    assert_eq!(refused("idealise shells\nsize 25", &wedge(8.0)).reason, idealise::TAPERED);
+    made("idealise shells taper 0.3\nsize 25", &wedge(8.0));
+    assert_eq!(refused("idealise shells taper 0.01\nsize 25", &wedge(9.8)).reason, idealise::TAPERED);
     let mesh = made("group FOOT faces named \"side 3\"\nidealise beams\nsize 25\nelements line2", &long);
     let found = sections(&mesh);
     let Section::Beam { profile, direction, offset } = &found[0].1 else { panic!("{:?}", found) };

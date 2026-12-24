@@ -78,6 +78,10 @@ fn check(sample: &ThinSample) {
     let finished = thinned.draft.clone().finish().unwrap_or_else(|fault| panic!("{}: {}", name, fault));
     assert_eq!(finished.model.topology().faces.len(), sample.plates.len(), "{}", name);
     model_samples::fits(name, &finished.model);
+    // The step makes the same.
+    let mut work = Work::new(sample.model.clone(), Vec::new());
+    idealise::shells(&mut work, &[0], &Limits::default()).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
+    assert_eq!(model_samples::counts(work.model()), model_samples::counts(&finished.model), "{}", name);
 }
 
 /// Faces in a plane, with what is known of them at a point: how far their edges are, less than zero outside
@@ -258,6 +262,11 @@ fn steps() {
         let found = work.section_of_face(face.index()).map(|section| if let Section::Shell { thickness, .. } = section { *thickness } else { 0.0 });
         assert!(match (found, wanted) { (Some(a), Some(b)) => (a - b).abs() < 1e-9, (a, b) => a == b }, "{}: {:?} in place of {:?}", all.faces[face].name, found, wanted);
     }
+    model_samples::fits("a sheet beside a cube", &model);
+    let fault = idealise::shells(&mut work, &[1], &Limits::default()).expect_err("it is a sheet already");
+    assert_eq!((fault.reason, fault.subject), (fault::BAD_REQUEST, Subject::Body(1)));
+    let fault = idealise::beams(&mut work, &[1], &Limits::default()).expect_err("it is a sheet");
+    assert_eq!((fault.reason, fault.subject), (fault::BAD_REQUEST, Subject::Body(1)));
     // The model can't change any more, but it can go back.
     let fault = work.remove_features_of(&[0]).expect_err("sections would be lost");
     assert_eq!(fault.reason, fault::NOT_SUPPORTED, "{}", fault);
@@ -269,8 +278,33 @@ fn steps() {
     assert!(work.section_of_face(6).is_none());
 }
 
+/// A plate and a bar, in either order: each keeps its section when the other one gets its own.
+fn both() {
+    for is_plate_first in [true, false] {
+        let mut maker = Maker::default();
+        maker.boxes("plate", &[[[0.0, 0.0, -0.01], [2.0, 1.0, 0.01]]]);
+        maker.boxes("bar", &[[[5.0, 0.0, 0.0], [5.1, 0.2, 3.0]]]);
+        let mut work = model_samples::work(maker);
+        // The kept body comes first after each step.
+        let (first, second) = if is_plate_first { (0, 0) } else { (1, 0) };
+        let limits = Limits::default();
+        let mut step = |is_plate: bool, body: usize| {
+            let done = if is_plate { idealise::shells(&mut work, &[body], &limits) } else { idealise::beams(&mut work, &[body], &limits) };
+            done.unwrap_or_else(|fault| panic!("{}", fault)).volume
+        };
+        step(is_plate_first, first);
+        let volume = step(!is_plate_first, second);
+        assert!((volume[0] - 0.1).abs() < 1e-12 && (volume[1] - 0.1).abs() < 1e-12, "{:?}", volume);
+        let all = work.model().topology();
+        let mut sections: Vec<&'static str> = all.faces.ids().filter_map(|face| work.section_of_face(face.index())).map(|_| "face").collect();
+        sections.extend(all.edges.ids().filter_map(|edge| work.section_of_edge(edge.index())).map(|_| "edge"));
+        assert_eq!(sections, ["face", "edge"]);
+    }
+}
+
 fn main() {
     steps();
+    both();
     let count = regions();
     let samples = thin_solids();
     samples.iter().for_each(check);

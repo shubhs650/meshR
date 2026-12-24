@@ -6,7 +6,7 @@ mod list;
 mod parse;
 mod select;
 
-pub use list::{describe, summary};
+pub use list::{describe, summary, words};
 pub use parse::{BAD_JOB, Job, Kinds, Length, Step, read};
 pub use select::{Kind, NOTHING_SELECTED, NOT_CLEAR, Rule, Selection, place_of, select};
 

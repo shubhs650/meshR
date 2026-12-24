@@ -91,7 +91,7 @@ fn short(value: f64) -> f64 {
 }
 
 /// A section in the words of a job file, but without the direction of a beam
-fn words(section: &Section) -> String {
+pub fn words(section: &Section) -> String {
     match section {
         Section::Solid => String::from("solid"),
         Section::Shell { thickness, offset } if short(*offset) == 0.0 => format!("shell {}", short(*thickness)),
