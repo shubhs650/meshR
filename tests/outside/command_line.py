@@ -78,11 +78,17 @@ def commands(folder):
         meshr(1, "check", mesh, damaged)
 
     refused = folder / "refused.job"
-    for line, code, reason in [("size 3\nlimit 10", 1, "too-many-elements"), ("", 1, "bad-request"), ("size 3\nelements hex8", 1, "not-supported"),
+    for line, code, reason in [("size 3\nlimit 10", 1, "too-many-elements"), ("", 1, "bad-request"), ("size 3\nelements hex8 tet4", 1, "bad-job"), ("size 3\nelements pyramid5", 1, "not-supported"),
                                ("size 3\nsize 4", 1, "bad-job"), ("size 3\nremove-feature faces 0", 1, "not-removable")]:
         refused.write_text(f"meshr-job 1\ngeometry plate.stp\n{line}\noutput refused.inp\n")
         assert f"refused: {reason}: " in meshr(code, "mesh", refused), line
         assert not (folder / "refused.inp").exists(), "a refused job wrote a file"
+    # Hexahedra were refused here until they were built.
+    filled = folder / "filled.job"
+    for shape in ["hex8", "hex20"]:
+        filled.write_text(f"meshr-job 1\ngeometry plate.stp\nsize 3\nelements {shape}\noutput filled.inp\noutput filled.mesh\n")
+        assert meshr(0, "mesh", filled).endswith("meshed\n")
+        assert meshr(0, "check", folder / "filled.mesh", folder / "filled.inp").endswith("valid\n")
     refused.write_text("meshr-job 1\ngeometry nowhere.stp\n")
     for words in [["mesh", refused], ["mesh"], [], ["inspect", step, "holes"], ["remesh", refused], ["check", folder / "nowhere.mesh"]]:
         meshr(2, *words)

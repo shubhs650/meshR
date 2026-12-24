@@ -37,7 +37,7 @@ axis or leaning by 70 degrees, holes that nearly touch, and skirts so thick that
 - **Nearly tangential pipes** are refused, since the wall between pipe and shell gets as sharp as a knife.
 - **Skirts that reach the crown** and a few very thick heads give folded elements with `hex8`. Only the checker notices that, so the refusal comes late, but
   it comes.
-- **Saddles, equal tees and wyes** aren't cut.
+- **Saddles, brackets with ribs and equal wyes** aren't cut. An equal tee and an equal cross are (scaled Jacobians 0.49 and 0.50 in the corpus).
 - **A disc with a V-shaped groove around it and a hole beside its middle** is refused. If a job drills the hole itself, by `cut cylinder`, it works with
   `cut corners` before that statement and not after it.
 
