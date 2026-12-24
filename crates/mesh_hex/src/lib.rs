@@ -4,6 +4,7 @@ mod arc;
 mod counts;
 mod faces;
 mod layers;
+mod relax;
 mod spread;
 mod strain;
 mod sweep;
@@ -80,8 +81,9 @@ pub fn mesh(
 ) -> Result<Swept, Fault> {
     let mut faces = faces::mesh(geometry, sizes, frame, sweeps, options.through, options.has_wedges, triangles)?;
     let truth = faces.skin.middles(geometry)?;
-    let filled = layers::fill(geometry, &mut faces, sweeps, options.is_second_order.then_some(&truth))?;
-    let skin = faces.skin;
+    let mut filled = layers::fill(geometry, &mut faces, sweeps, options.is_second_order.then_some(&truth))?;
+    let mut skin = faces.skin;
+    relax::relax(&mut skin, &mut filled, options.is_second_order.then_some(&truth))?;
 
     let topology = geometry.topology();
     let mut mesh = Mesh::new(skin.frame.clone());

@@ -4,8 +4,8 @@ use arena::Id;
 use geom_api::vector::{Vector, add, cross, distance, dot, length, scale};
 use geom_api::{Face, Geometry, OnSurface, Range};
 
-/// How many pieces measure the length of a way
-const PIECES: usize = 8;
+/// Into how many pieces a way is cut where it is followed
+pub const PIECES: usize = 8;
 
 /// Where a way starts, at a loop
 #[derive(Clone, Copy, Debug)]
@@ -110,11 +110,16 @@ impl<'a> Way<'a> {
         (self.geometry.on_face(self.face, uv).point, uv)
     }
 
+    /// The places after each piece, from the start to the end
+    pub fn places(&self, from: &Start, to: &OnSurface) -> [Vector; PIECES + 1] {
+        std::array::from_fn(|piece| match piece {
+            0 => from.on.point,
+            PIECES => to.point,
+            _ => self.at(from, to, piece as f64 / PIECES as f64).0,
+        })
+    }
+
     pub fn length(&self, from: &Start, to: &OnSurface) -> f64 {
-        let mut last = from.on.point;
-        (1..=PIECES).map(|piece| {
-            let next = if piece == PIECES { to.point } else { self.at(from, to, piece as f64 / PIECES as f64).0 };
-            distance(std::mem::replace(&mut last, next), next)
-        }).sum()
+        self.places(from, to).windows(2).map(|pair| distance(pair[0], pair[1])).sum()
     }
 }

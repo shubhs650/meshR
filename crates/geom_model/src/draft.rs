@@ -69,6 +69,8 @@ pub struct Draft {
     pub tolerance: f64,
     /// From where the faces' shares of volumes are seen, if they are known
     pub centre: Option<Vector>,
+    /// If faces are measured only roughly, those that were. That is enough to compare models that are tried and dropped.
+    pub rough: Option<Vec<usize>>,
 }
 
 pub fn turn_around(ring: &mut [(usize, bool)]) {
@@ -116,6 +118,14 @@ impl Draft {
     /// The faces whose loops have an edge
     pub fn faces_at(&self, edge: usize) -> Vec<usize> {
         (0..self.faces.len()).filter(|&face| self.faces[face].loops.iter().flatten().any(|step| step.0 == edge)).collect()
+    }
+
+    /// Ends measuring roughly, and forgets what was measured so.
+    pub fn exact(mut self) -> Draft {
+        for face in self.rough.take().into_iter().flatten() {
+            self.faces[face].known = None;
+        }
+        self
     }
 
     /// Forgets what was measured of the faces at an edge, and of the edge.

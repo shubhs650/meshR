@@ -10,6 +10,13 @@ const FLAT: f64 = 1e-2;
 /// How far what is left may be from even, as a part of the largest value
 const EVEN: f64 = 1e-10;
 
+/// Up to this much change for each step along the surface, places keep their order wherever the change leads.
+const STEEP: f64 = 0.3;
+/// Where it is more, the fourth power of the steepness is made least in place of its square, so that it evens out. In each of
+/// some rounds, the draw between neighbours follows it by this power. With twice as much it would swing and never settle.
+const FOLLOW: f64 = 1.0 / 3.0;
+const ROUNDS: usize = 8;
+
 /// Pairs of neighbours, the lower number first, with how much they draw each other: the width of the strip between them for its length, as finite
 /// volumes have it. So values that grow evenly over the surface stay even where small cells lie beside large ones.
 pub type Sides = BTreeMap<[usize; 2], f64>;
@@ -30,15 +37,16 @@ pub fn sides_of(places: &[Vector], cells: impl Iterator<Item = Vec<usize>>) -> S
     sides
 }
 
+/// The neighbours of each node, with how much they draw it
+type Near = Vec<Vec<(usize, f64)>>;
+
 pub struct Spread {
     places: Vec<Vector>,
     known: Vec<usize>,
     /// The others, and for each node its number among them
     free: Vec<usize>,
     order: Vec<Option<usize>>,
-    near: Vec<Vec<(usize, f64)>>,
-    /// The sums of their weights
-    weights: Vec<f64>,
+    near: Near,
     middle: Vector,
     /// The pseudoinverse of the known places' covariance
     inverse: [Vector; 3],
@@ -86,7 +94,6 @@ impl Spread {
             near[a].push((b, weight));
             near[b].push((a, weight));
         }
-        let weights = near.iter().map(|near| near.iter().map(|other| other.1).sum()).collect();
         let middle = scale(known.iter().fold([0.0; 3], |sum, &node| add(sum, places[node])), 1.0 / known.len().max(1) as f64);
         let mut spread = [[0.0; 3]; 3];
         for &node in &known {
@@ -105,7 +112,7 @@ impl Spread {
                 *row = add(*row, scale(axis, x / value));
             }
         }
-        Spread { places, known, free, order, near, weights, middle, inverse, normal }
+        Spread { places, known, free, order, near, middle, inverse, normal }
     }
 
     /// The affine function that fits some values at the known nodes best, for any place
@@ -152,7 +159,8 @@ impl Spread {
         move |place| add(affine(place), scale(off, normal.map_or(0.0, |normal| dot(normal, sub(place, middle)))))
     }
 
-    /// Fills in the values at all nodes that aren't known. `noise` is what doesn't count beside them.
+    /// Fills in the values at all nodes that aren't known. `noise` is what doesn't count beside them. The first three are lengths, and they change no
+    /// more steeply than they need to.
     pub fn over<const N: usize>(&self, values: &mut Values<N>, noise: f64) {
         if self.known.is_empty() || self.free.is_empty() {
             return;
@@ -173,35 +181,71 @@ impl Spread {
         if most <= noise {
             return;
         }
+        self.even_all(&self.near, &mut rest, EVEN * most);
+        let steep = |rest: &Values<N>, a: usize, b: usize| {
+            let far = distance(self.places[a], self.places[b]);
+            let by = (0..N.min(3)).map(|k| (rest[a][k] - rest[b][k]).powi(2)).sum::<f64>().sqrt();
+            if far > 0.0 { by / far } else { 0.0 }
+        };
+        let most_steep = |rest: &Values<N>| self.free.iter().flat_map(|&a| self.near[a].iter().map(move |&(b, _)| (a, b))).fold(0.0f64, |most, (a, b)| most.max(steep(rest, a, b)));
+        let is_steep = most_steep(&rest) > STEEP;
+        for &node in &self.free {
+            for k in 0..N {
+                values[node][k] += rest[node][k];
+            }
+        }
+        if !is_steep {
+            return;
+        }
+        // From here on with the affine part, since what is on top of it may add to it.
+        let mut near = self.near.clone();
+        let whole = most_steep(values);
+        for _ in 0..ROUNDS {
+            for (a, own) in near.iter_mut().enumerate() {
+                for (other, first) in own.iter_mut().zip(&self.near[a]) {
+                    // Where hardly anything changes, neighbours still draw a little.
+                    let wanted = first.1 * (steep(values, a, other.0) / whole).powi(2).max(1e-4);
+                    other.1 = other.1.powf(1.0 - FOLLOW) * wanted.powf(FOLLOW);
+                }
+            }
+            self.even_all(&near, values, EVEN * most);
+        }
+    }
+
+    /// Makes each free value the weighted mean of its neighbours', beginning at what it is.
+    fn even_all<const N: usize>(&self, near: &Near, values: &mut Values<N>, close: f64) {
+        let weights: Vec<f64> = near.iter().map(|near| near.iter().map(|other| other.1).sum()).collect();
         for k in 0..N {
-            let own = self.even(&rest.iter().map(|rest| rest[k]).collect::<Vec<f64>>(), EVEN * most);
+            let own = self.even(near, &weights, &values.iter().map(|values| values[k]).collect::<Vec<f64>>(), close);
             for (&node, value) in self.free.iter().zip(own) {
-                values[node][k] += value;
+                values[node][k] = value;
             }
         }
     }
 
-    /// Makes each free value the weighted mean of its neighbours', by conjugate gradients.
-    fn even(&self, known: &[f64], close: f64) -> Vec<f64> {
+    /// The free values, by conjugate gradients
+    fn even(&self, near: &Near, weights: &[f64], values: &[f64], close: f64) -> Vec<f64> {
         let count = self.free.len();
         // Each node's weights times itself, less what its neighbours have
         let times = |x: &[f64]| -> Vec<f64> {
             self.free.iter().enumerate().map(|(k, &node)| {
-                let others: f64 = self.near[node].iter().filter_map(|&(other, weight)| Some(weight * x[self.order[other]?])).sum();
-                self.weights[node] * x[k] - others
+                let others: f64 = near[node].iter().filter_map(|&(other, weight)| Some(weight * x[self.order[other]?])).sum();
+                weights[node] * x[k] - others
             }).collect()
         };
         let product = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+        // How far each one is from the mean, times its weights
         let mut rest: Vec<f64> = self.free.iter()
-            .map(|&node| self.near[node].iter().filter(|other| self.order[other.0].is_none()).map(|&(other, weight)| weight * known[other]).sum())
+            .map(|&node| near[node].iter().map(|&(other, weight)| weight * values[other]).sum::<f64>() - weights[node] * values[node])
             .collect();
-        let mut x = vec![0.0; count];
-        let weigh = |rest: &[f64]| -> Vec<f64> { rest.iter().zip(&self.free).map(|(rest, &node)| rest / self.weights[node]).collect() };
+        let mut x: Vec<f64> = self.free.iter().map(|&node| values[node]).collect();
+        let close: Vec<f64> = self.free.iter().map(|&node| close * weights[node].min(1.0)).collect();
+        let weigh = |rest: &[f64]| -> Vec<f64> { rest.iter().zip(&self.free).map(|(rest, &node)| rest / weights[node]).collect() };
         let mut ahead = weigh(&rest);
         let mut way = ahead.clone();
         let mut size = product(&rest, &ahead);
         for _ in 0..4 * count + 50 {
-            if rest.iter().all(|rest| rest.abs() <= close) {
+            if rest.iter().zip(&close).all(|(rest, close)| rest.abs() <= *close) {
                 break;
             }
             let moved = times(&way);

@@ -10,7 +10,7 @@ use geom_shape::Surface;
 
 use crate::draft::{Draft, DraftEdge, DraftVertex};
 use crate::integrals::{Density, Trouble, enclosed, length_of};
-use crate::model::{EdgeShape, FaceShape, Model, around, diagonal};
+use crate::model::{EdgeShape, FaceShape, Model, around, bounds_of, diagonal};
 use crate::trace::trace;
 
 /// An edge is far from the surface of its face.
@@ -113,8 +113,16 @@ impl Draft {
                 }
             }
             self.faces[number].known = Some(shape);
+            if let Some(rough) = &mut self.rough {
+                rough.push(number);
+            }
         }
         Ok(())
+    }
+
+    /// How exact the area of a face has to be, as a part of its size squared
+    fn precision(&self) -> f64 {
+        if self.rough.is_some() { 1e-9 } else { 1e-13 }
     }
 
     /// Drops what nothing needs any more, measures what changed, and checks it.
@@ -282,7 +290,7 @@ impl Draft {
                 surface.at([at(k % 8, range[0]), at(k / 8, range[1])]).point
             })));
         }
-        let measured = enclosed(surface, range, &trace, &|edge| &self.edges[edge].path, Density::Volume(centre), size, None).map_err(|trouble| {
+        let measured = enclosed(surface, range, &trace, &|edge| &self.edges[edge].path, Density::Volume(centre), size, self.precision(), None).map_err(|trouble| {
             let at = box_of_loops[0];
             match trouble {
                 Trouble::Open => fault(OPEN_FACE, String::from("its loops bound nothing")).at(at),
@@ -303,7 +311,8 @@ impl Draft {
             area.error += strip;
             share.error += strip * (size + distance(box_of_loops[0], centre)) / 3.0;
         }
-        let shape = FaceShape { surface: surface.clone(), range, trace, area, share, times: measured.times, size };
+        let bounds = bounds_of(surface, &trace, range, box_of_loops);
+        let shape = FaceShape { surface: surface.clone(), range, trace, bounds, area, share, times: measured.times, size };
         Ok((shape, tips.into_iter().flatten().collect()))
     }
 }

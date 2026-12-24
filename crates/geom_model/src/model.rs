@@ -21,6 +21,8 @@ pub struct FaceShape {
     /// How often the whole surface counts in integrals along the loops
     pub times: f64,
     pub size: f64,
+    /// A box around its loops and samples of it
+    pub bounds: [Vector; 2],
 }
 
 #[derive(Clone, Debug)]
@@ -68,26 +70,10 @@ impl Model {
 
     /// A box around samples of all edges, and of all faces within their loops, with some room for what is between them
     pub(crate) fn find_bounds(&mut self) {
-        let edges = self.edges.iter().flat_map(|edge| edge.path.points().into_iter());
-        let mut all = around(edges);
-        for shape in &self.faces {
-            if let Surface::Basic(Basic { kind: Kind::Plane, .. }) = shape.surface {
-                continue;
-            }
-            let extent = shape.trace.extent(shape.surface.range());
-            let samples = 24;
-            // A surface that doesn't close ends at its loops, or before. One that does may go on behind them, around a pole.
-            let closes = shape.range.iter().any(|range| range.period.is_some());
-            let ends = [0, 1].map(|k| {
-                let Range { low, high, .. } = shape.range[k];
-                if closes || shape.trace.loops.is_empty() { [low, high] } else { [extent[k][0].max(low), extent[k][1].min(high)] }
-            });
-            let at = |k: usize, i: usize| ends[k][0] + (ends[k][1] - ends[k][0]) * i as f64 / samples as f64;
-            let places = (0..=samples).flat_map(|i| (0..=samples).map(move |j| [at(0, i), at(1, j)]));
-            let inside = places.filter(|&uv| shape.trace.contains(&shape.surface, uv)).map(|uv| shape.surface.at(uv).point);
-            let faces = around(inside);
-            all = [0, 1].map(|end| [0, 1, 2].map(|k| if end == 0 { all[0][k].min(faces[0][k]) } else { all[1][k].max(faces[1][k]) }));
-        }
+        let all = around(self.edges.iter().flat_map(|edge| edge.path.points().into_iter()));
+        let all = self.faces.iter().fold(all, |all, shape| [0, 1].map(|end| [0, 1, 2].map(|k| {
+            if end == 0 { all[0][k].min(shape.bounds[0][k]) } else { all[1][k].max(shape.bounds[1][k]) }
+        })));
         self.bounds = grown(all, 0.01 * diagonal(all));
     }
 
@@ -157,7 +143,7 @@ impl Geometry for Model {
                     return Where::Boundary;
                 }
                 let view = enclosed(
-                    &shape.surface, shape.range, &shape.trace, &|edge| &self.edges[edge].path, Density::View(point), shape.size, Some(shape.times),
+                    &shape.surface, shape.range, &shape.trace, &|edge| &self.edges[edge].path, Density::View(point), shape.size, 1e-13, Some(shape.times),
                 );
                 if let Ok(view) = view {
                     hidden += if face_use.is_outward { view.sums[0].value } else { -view.sums[0].value };
@@ -178,6 +164,34 @@ impl Geometry for Model {
     fn length(&self, edge: Id<Edge>) -> Extent {
         self.edges[edge.index()].length
     }
+}
+
+/// The box around the loops of a face, made larger where samples of the face are outside of it
+pub(crate) fn bounds_of(surface: &Surface, trace: &Trace, range: [Range; 2], around_loops: [Vector; 2]) -> [Vector; 2] {
+    if let Surface::Basic(Basic { kind: Kind::Plane, .. }) = surface {
+        return around_loops;
+    }
+    let extent = trace.extent(surface.range());
+    let samples = 24;
+    // A surface that doesn't close ends at its loops, or before. One that does may go on behind them, around a pole.
+    let closes = range.iter().any(|range| range.period.is_some());
+    let ends = [0, 1].map(|k| {
+        let Range { low, high, .. } = range[k];
+        if closes || trace.loops.is_empty() { [low, high] } else { [extent[k][0].max(low), extent[k][1].min(high)] }
+    });
+    let at = |k: usize, i: usize| ends[k][0] + (ends[k][1] - ends[k][0]) * i as f64 / samples as f64;
+    let [mut low, mut high] = around_loops;
+    for (i, j) in (0..=samples).flat_map(|i| (0..=samples).map(move |j| (i, j))) {
+        let uv = [at(0, i), at(1, j)];
+        let point = surface.at(uv).point;
+        // Whether the face has it only matters outside.
+        if (0..3).any(|k| point[k] < low[k] || point[k] > high[k]) && trace.contains(surface, uv) {
+            for k in 0..3 {
+                (low[k], high[k]) = (low[k].min(point[k]), high[k].max(point[k]));
+            }
+        }
+    }
+    [low, high]
 }
 
 /// The volume that shells enclose, seen from a common centre

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use fault::{Fault, NOT_SUPPORTED, Reason, Subject};
+use geom_api::Range;
 use geom_api::vector::{Vector, cross, distance, dot, sub, unit};
 use geom_model::Draft;
 use geom_shape::{Basic, Kind, Place, Surface};
@@ -19,6 +20,38 @@ struct Step {
     ring: usize,
 }
 
+/// The steps that run towards larger u, by where they are
+struct Above<'a> {
+    low: f64,
+    /// How wide a column is
+    wide: f64,
+    columns: Vec<Vec<&'a Step>>,
+}
+
+impl<'a> Above<'a> {
+    /// Steps no longer than `tiny` along u don't count.
+    fn new(rings: &'a [Vec<Step>], [low, high]: [f64; 2], tiny: f64) -> Above<'a> {
+        let steps: Vec<&Step> = rings.iter().flatten().filter(|step| step.ends[1][0] > step.ends[0][0] + tiny).collect();
+        let count = steps.len().clamp(1, 1 << 16);
+        let mut above = Above { low, wide: (high - low) / count as f64, columns: vec![Vec::new(); count] };
+        for step in steps {
+            let [first, last] = step.ends.map(|end| above.column(end[0]));
+            above.columns[first..=last].iter_mut().for_each(|column| column.push(step));
+        }
+        above
+    }
+
+    fn column(&self, u: f64) -> usize {
+        // What is outside, or not a number, counts to the first or the last one.
+        (((u - self.low) / self.wide).max(0.0) as usize).min(self.columns.len() - 1)
+    }
+
+    /// All steps that may pass a place
+    fn near(&self, u: f64) -> impl Iterator<Item = &'a Step> + '_ {
+        self.columns[self.column(u)].iter().copied()
+    }
+}
+
 /// Which rings bound the same cell. The last number is for what is below everything. A step that runs towards smaller u has its cell below it,
 /// and one towards larger u above it, so the way down from the first kind leads to the next ring of the cell.
 fn cells_of(rings: &[Vec<Step>], turns: &[i64], period: Option<f64>) -> Vec<usize> {
@@ -33,6 +66,7 @@ fn cells_of(rings: &[Vec<Step>], turns: &[i64], period: Option<f64>) -> Vec<usiz
     let tiny = 1e-9 * (ends[1] - ends[0]);
     let tall = rings.iter().flatten().flat_map(|step| step.ends).fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], [_, v]| [low.min(v), high.max(v)]);
     let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() <= tiny && (a[1] - b[1]).abs() <= 1e-9 * (tall[1] - tall[0]);
+    let above = Above::new(rings, [ends[0], ends[1]], tiny);
     for (number, ring) in rings.iter().enumerate() {
         // With the step itself, whose other way is in the ring on its other side and is as high but for rounding
         let mut starts: Vec<([f64; 2], [[f64; 2]; 2])> = ring.iter().filter(|step| step.ends[1][0] < step.ends[0][0] - tiny)
@@ -44,15 +78,12 @@ fn cells_of(rings: &[Vec<Step>], turns: &[i64], period: Option<f64>) -> Vec<usiz
         }
         for ([u, v], own) in starts {
             let mut best: Option<(f64, usize)> = None;
-            for step in rings.iter().flatten() {
-                let [a, b] = step.ends;
-                if !(b[0] > a[0] + tiny) {
-                    continue;
-                }
-                let shifts = if period.is_some() { -3..=3 } else { 0..=0 };
-                for k in shifts {
-                    let by = k as f64 * period.unwrap_or(0.0);
-                    let at = u + by;
+            let shifts = if period.is_some() { -3..=3 } else { 0..=0 };
+            for k in shifts {
+                let by = k as f64 * period.unwrap_or(0.0);
+                let at = u + by;
+                for step in above.near(at) {
+                    let [a, b] = step.ends;
                     let is_itself = near([own[1][0] + by, own[1][1]], a) && near([own[0][0] + by, own[0][1]], b);
                     if !(at >= a[0] && at <= b[0]) || is_itself {
                         continue;
@@ -158,7 +189,7 @@ pub fn cells(draft: &Draft, surface: &Surface, lines: &[usize], reason: Reason, 
     }).collect();
     let surface = turned(surface, &points);
     let rings = rings_of(draft, &surface, lines, reason)?;
-    let ranges = surface.range();
+    let mut ranges = surface.range();
 
     // The rings in u and v. If v closes too, it is cut where no line is.
     let trace = traced(draft, &surface, &rings).0;
@@ -167,10 +198,17 @@ pub fn cells(draft: &Draft, surface: &Surface, lines: &[usize], reason: Reason, 
         pairs.map(|ends| Step { ends, ring }).collect()
     }).collect();
     let no = |detail: &str| Fault::new(reason, Subject::Request, format!("{} {}", what, detail)).at(points.first().copied().unwrap_or([0.0; 3]));
-    let turns = trace.turns(ranges).ok_or_else(|| no("don't close"))?;
+    let mut turns = trace.turns(ranges).ok_or_else(|| no("don't close"))?;
+    if ranges.iter().all(|range| range.period.is_some()) && turns.iter().any(|turns| turns[1] != 0) && turns.iter().all(|turns| turns[0] == 0) {
+        // Rings around the tube of a torus. A quarter turn of the plane of u and v makes them run along the first parameter, with the same side on
+        // their left.
+        steps.iter_mut().flatten().flat_map(|step| &mut step.ends).for_each(|uv| *uv = [uv[1], -uv[0]]);
+        turns.iter_mut().for_each(|turns| *turns = [turns[1], 0]);
+        ranges = [ranges[1], Range { low: -ranges[0].high, high: -ranges[0].low, period: ranges[0].period }];
+    }
     if let Some(period) = ranges[1].period {
         if turns.iter().any(|turns| turns[1] != 0) {
-            return Err(Fault::new(NOT_SUPPORTED, Subject::Request, String::from("lines around the thin way of a ring")));
+            return Err(Fault::new(NOT_SUPPORTED, Subject::Request, String::from("lines around a ring in both ways")));
         }
         let mut heights: Vec<[f64; 2]> = steps.iter().map(|ring| {
             let all = ring.iter().flat_map(|step| step.ends).map(|uv| uv[1]);

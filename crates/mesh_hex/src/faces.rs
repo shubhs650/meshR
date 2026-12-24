@@ -433,7 +433,7 @@ impl Faces {
                 next += 1;
                 for &(to, sweep, is_source) in &links.near[face.index()] {
                     if self.cells[to.index()].is_empty() {
-                        self.carry(geometry, &sweeps[sweep], is_source, face, to)?;
+                        self.carry(geometry, &sweeps[sweep], is_source, [face, to], by_edge)?;
                         // Where its edges are closer together than those of the first one, cells got narrow. The others stay across from theirs.
                         let worths = mesh_surface::worths(geometry, &self.skin, face, &self.cells[face.index()], by_edge);
                         let goals: Vec<f64> = worths.iter().map(|worth| KEPT * worth).collect();
@@ -460,8 +460,10 @@ impl Faces {
     }
 
     /// Puts the cells of one face on the one across from it.
-    fn carry(&mut self, geometry: &dyn Geometry, sweep: &Sweep, is_source: bool, from: Id<Face>, to: Id<Face>) -> Result<(), Fault> {
-        let mut opposite = self.opposite(geometry, sweep, is_source, from);
+    fn carry(
+        &mut self, geometry: &dyn Geometry, sweep: &Sweep, is_source: bool, [from, to]: [Id<Face>; 2], by_edge: &[Vec<[u32; 2]>],
+    ) -> Result<(), Fault> {
+        let opposite = self.opposite(geometry, sweep, is_source, from);
         let cells = self.cells[from.index()].clone();
         let mut numbers: BTreeMap<u32, usize> = BTreeMap::new();
         let mut nodes: Vec<u32> = Vec::new();
@@ -486,26 +488,48 @@ impl Faces {
         let height = known.iter().map(|&(k, target)| distance(places[k], target)).sum::<f64>() / known.len().max(1) as f64;
         let ends: Vec<[f64; 3]> = targets.iter().map(|target| target.unwrap_or([0.0; 3])).collect();
         let affine = spread.moved(&ends);
+        let placed = |is_plain: bool| -> Vec<Vector> {
+            let first: Vec<Vector> = places.iter().map(|&place| near(if is_plain { place } else { affine(place) })).collect();
+            let mut rest: Vec<[f64; 3]> = targets.iter().zip(&first).map(|(target, &first)| target.map_or([0.0; 3], |target| sub(target, first))).collect();
+            spread.over(&mut rest, 1e-9 * height);
+            first.iter().zip(rest).map(|(&first, rest)| add(first, rest)).collect()
+        };
         let is_plain = known.is_empty() || off(&|place| place) <= off(&affine) + 0.05 * height;
-        let first: Vec<Vector> = places.iter().map(|&place| near(if is_plain { place } else { affine(place) })).collect();
-        let mut rest: Vec<[f64; 3]> = targets.iter().zip(&first).map(|(target, &first)| target.map_or([0.0; 3], |target| sub(target, first))).collect();
-        spread.over(&mut rest, 1e-9 * height);
-        for (k, &node) in nodes.iter().enumerate() {
-            if targets[k].is_none() {
-                let own = self.skin.add_on_face(geometry, to, add(first[k], rest[k]))?;
-                opposite.insert(node, own);
-            }
+        let mut own: Vec<u32> = Vec::with_capacity(nodes.len());
+        for (k, place) in placed(is_plain).into_iter().enumerate() {
+            own.push(match opposite.get(&nodes[k]) {
+                Some(&own) => own,
+                None => self.skin.add_on_face(geometry, to, place)?,
+            });
         }
         // Outside is on the other side of the body, so cells turn the other way if both normals point out of it, or into it.
         let outward = |face: Id<Face>| geometry.topology().sides(face)[0] == Some(sweep.body);
         let is_turned = outward(from) == outward(to);
         self.cells[to.index()] = cells.iter().map(|cell| {
-            let mut own: Cell = cell.iter().map(|node| opposite[node]).collect();
+            let mut own: Cell = cell.iter().map(|node| own[numbers[node]]).collect();
             if is_turned {
                 own.reverse();
             }
             own
         }).collect();
+        // Where one hole moves against the others, no affine map fits, and the way to the other start may be the one without folds.
+        let worst = |faces: &Faces| mesh_surface::worths(geometry, &faces.skin, to, &faces.cells[to.index()], by_edge).into_iter().fold(1.0, f64::min);
+        let first = worst(self);
+        if first <= 0.0 && !known.is_empty() {
+            let mut before = Vec::new();
+            for (k, place) in placed(!is_plain).into_iter().enumerate().filter(|&(k, _)| targets[k].is_none()) {
+                let (node, on) = (own[k] as usize, geometry.project_to_face(to, place));
+                before.push((node, self.skin.nodes[node], self.skin.spots[node]));
+                self.skin.nodes[node] = self.skin.frame.snap(on.point)?;
+                self.skin.spots[node] = Spot::Face(to, on.uv);
+            }
+            if worst(self) <= first {
+                for (node, point, spot) in before {
+                    self.skin.nodes[node] = point;
+                    self.skin.spots[node] = spot;
+                }
+            }
+        }
         Ok(())
     }
 }

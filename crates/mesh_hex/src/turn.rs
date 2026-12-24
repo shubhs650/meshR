@@ -6,9 +6,10 @@ use std::rc::Rc;
 use arena::Id;
 use geom_api::vector::{Vector, add, distance, dot, scale};
 use geom_api::{Edge, Face, Geometry};
-use mesh_surface::{Side, Way};
+use mesh_surface::{PIECES, Side, Way};
 
 use crate::arc::Arc;
+use crate::spread::{Sides, Spread};
 use crate::sweep::Pair;
 use crate::view::View;
 
@@ -49,6 +50,10 @@ const ASKEW: f64 = 0.35;
 const PLACES: usize = 16;
 /// How many ways to turn it are tried before the best one is refined
 const TURNS: usize = 48;
+
+/// How much what keeps the rings between two loops from looking like the first one counts beside the length of the ways, both squared. A loop with ridges
+/// fits another one in several turns, and only one of them leads along the ridges.
+const SHAPE: f64 = 100.0;
 
 /// Into how many equal parts an edge is cut to find its points quickly
 const CUTS: usize = 128;
@@ -172,16 +177,19 @@ fn least(value: &dyn Fn(f64) -> f64, guesses: &[f64], reach: &dyn Fn(f64) -> f64
 }
 
 /// Pairs the edges of two loops, both given with the face between them on their left, or both as seen from outside on opposite sides of a
-/// body. `far` measures the way between a place of the first loop and one of the second, and `guesses` are turns that may be right. None if vertices
-/// aren't across from each other.
-fn paired(one: &Chain, other: &Chain, far: &dyn Fn(f64, f64) -> f64, guesses: &[f64]) -> Option<(f64, Vec<Pair>)> {
+/// body. For a turn, `ways` gives the mean square of the ways between places of both loops, and what comes on top of it in the choice. `guesses` are
+/// turns that may be right. None if vertices aren't across from each other.
+fn paired(one: &Chain, other: &Chain, ways: &dyn Fn(f64) -> (f64, f64), guesses: &[f64]) -> Option<(f64, Vec<Pair>)> {
     let count = one.strands.len();
     if other.strands.len() != count {
         return None;
     }
-    let sum = |shift: f64| (0..PLACES).map(|k| k as f64 / PLACES as f64).map(|part| far(part, shift - part).powi(2)).sum::<f64>() / PLACES as f64;
+    let sum = |shift: f64| {
+        let (way, more) = ways(shift);
+        way + more
+    };
     let shift = least(&sum, guesses, &|value| value.sqrt() / other.length());
-    let way = sum(shift).sqrt();
+    let way = ways(shift).0.sqrt();
     if count == 1 && !(one.has_vertex() && other.has_vertex()) {
         // The places by the loops' own ways, which may be against those of the edges
         let ways = [one.strands[0].1, other.strands[0].1];
@@ -209,15 +217,28 @@ fn paired(one: &Chain, other: &Chain, far: &dyn Fn(f64, f64) -> f64, guesses: &[
     Some((way, pairs.collect()))
 }
 
-/// Pairs the two loops of a face by the shortest ways on it.
+/// Pairs the two loops of a face by the shortest ways on it between which the rings keep their shape.
 pub fn turned<'a>(
     geometry: &'a dyn Geometry, face: Id<Face>, low: &Side, high: &Side, strand: &dyn Fn(Id<Edge>) -> Rc<Strand<'a>>,
 ) -> Option<Vec<Pair>> {
     let (one, other, way) = (Chain::new(low, strand), Chain::new(high, strand), Way::new(geometry, face));
-    let from: Vec<_> = (0..PLACES).map(|k| k as f64 / PLACES as f64).map(|part| way.start(one.point(part), one.along(part))).collect();
-    let far = |part: f64, across: f64| way.length(&from[(part * PLACES as f64).round() as usize % PLACES], &way.on(other.point(across)));
-    let guesses: Vec<f64> = (0..PLACES).map(|k| k as f64 / PLACES as f64).map(|part| part + other.nearest(geometry, one.point(part))).collect();
-    paired(&one, &other, &far, &guesses).map(|found| found.1)
+    let parts: Vec<f64> = (0..PLACES).map(|k| k as f64 / PLACES as f64).collect();
+    let from: Vec<_> = parts.iter().map(|&part| way.start(one.point(part), one.along(part))).collect();
+    let ring: Vec<Vector> = from.iter().map(|start| start.on.point).collect();
+    let spread = Spread::new(ring.clone(), &[true; PLACES], &Sides::new());
+    let ways = |shift: f64| {
+        let places: Vec<_> = parts.iter().zip(&from).map(|(&part, from)| way.places(from, &way.on(other.point(shift - part)))).collect();
+        let long: f64 = places.iter().map(|places| places.windows(2).map(|pair| distance(pair[0], pair[1])).sum::<f64>().powi(2)).sum();
+        // By how much each ring isn't an affine image of the first one
+        let off = (1..PIECES).map(|piece| {
+            let own: Vec<Vector> = places.iter().map(|places| places[piece]).collect();
+            let image = spread.affine(&own);
+            ring.iter().zip(&own).map(|(&at, &own)| distance(image(at), own).powi(2)).sum::<f64>()
+        }).fold(0.0, f64::max);
+        (long / PLACES as f64, SHAPE * off / PLACES as f64)
+    };
+    let guesses: Vec<f64> = parts.iter().map(|&part| part + other.nearest(geometry, one.point(part))).collect();
+    paired(&one, &other, &ways, &guesses).map(|found| found.1)
 }
 
 /// Pairs two loops of faces on opposite sides of a body by their distance, which comes first.
@@ -225,8 +246,8 @@ pub fn matched(view: &View, one: (Id<Face>, usize), other: (Id<Face>, usize)) ->
     let sides = [one, other].map(|(face, ring)| view.ring(face, ring).iter().map(|step| (step.edge, step.is_forward)).collect::<Side>());
     let [a, b] = sides.each_ref().map(|side| Chain::new(side, &|edge| view.strand(edge)));
     let from: Vec<Vector> = (0..PLACES).map(|k| a.point(k as f64 / PLACES as f64)).collect();
-    let far = |part: f64, across: f64| distance(from[(part * PLACES as f64).round() as usize % PLACES], b.point(across));
-    let (way, pairs) = paired(&a, &b, &far, &[])?;
+    let far = |shift: f64| from.iter().enumerate().map(|(k, &from)| distance(from, b.point(shift - k as f64 / PLACES as f64)).powi(2)).sum::<f64>();
+    let (way, pairs) = paired(&a, &b, &|shift| (far(shift) / PLACES as f64, 0.0), &[])?;
     // Faces on different sides of the loops don't belong together, however near they are.
     let inward = |chain: &Chain, face: Id<Face>, edge: Id<Edge>, part: f64| {
         let (strand, is_forward) = chain.strands.iter().find(|own| own.0.arc.edge == edge)?;

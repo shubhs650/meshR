@@ -1,6 +1,6 @@
 //! Looks for cuts until each solid can be swept
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use arena::Id;
@@ -42,10 +42,15 @@ const SMOOTH: f64 = 1.0;
 /// The most cuts of a model
 const MOST: usize = 200;
 
+/// How much the search may do: the sum of the numbers of faces of the solids that it tries to cut. This is a minute or two, and doesn't depend on the
+/// machine.
+const WORK: usize = 20_000;
+
 /// A place to cut from: an edge that had an inner corner, and the surface of one of its faces or one that is square to it, or two such edges with a
 /// cone between them
 struct Start {
     surface: Surface,
+    /// None if it goes through all of a solid
     paths: Vec<Path>,
     /// The edge where the cut has to end, if it leads from one edge to another
     towards: Option<Path>,
@@ -119,13 +124,22 @@ fn square_to(normal: Vector, path: &Path) -> Option<Surface> {
     }
 }
 
-/// The plane in which a closed curve lies, unless it nearly touches one of two surfaces with these normals, or is one of them
+/// The plane in which a curve lies, unless it is straight or nearly touches one of two surfaces with these normals
 fn plane_of(path: &Path, normals: [Vector; 2]) -> Option<Surface> {
-    path.range().period?;
-    let plain = path.plain(1e-6 * path_size(path))?;
-    let Curve::Ellipse { place, .. } = plain.curve() else { return None };
-    let is_near = normals.iter().any(|&normal| dot(place.z, normal).abs() > ALONG);
-    (!is_near).then(|| Surface::Basic(Basic { place: place.clone(), kind: Kind::Plane }))
+    let near = 1e-6 * path_size(path);
+    let points: Vec<Vector> = path.parameters().into_iter().map(|t| path.point(t)).collect();
+    let from = points[0];
+    let furthest = |far: &dyn Fn(Vector) -> f64| points.iter().map(|&point| (far(point), point)).max_by(|a, b| a.0.total_cmp(&b.0));
+    let x = unit(sub(furthest(&|point| distance(point, from))?.1, from))?;
+    let aside = |point: Vector| cross(x, sub(point, from));
+    let (off, third) = furthest(&|point| length(aside(point)))?;
+    if off < 1e3 * near {
+        return None;
+    }
+    let z = unit(aside(third))?;
+    let is_flat = points.iter().all(|&point| dot(sub(point, from), z).abs() <= near);
+    let is_near = normals.iter().any(|&normal| dot(z, normal).abs() > ALONG);
+    (is_flat && !is_near).then(|| Some(Surface::Basic(Basic { place: Place::along(from, z, x)?, kind: Kind::Plane })))?
 }
 
 /// A circle where an edge or the middle of a ring is
@@ -222,6 +236,31 @@ fn is_same(surface: &Surface, other: &Surface, paths: &[Path], near: f64) -> boo
     }))
 }
 
+/// The planes through the axes of the round faces of a solid whose edges all close, one for each axis. They make two halves of a ring, which can be
+/// swept around where the ring has no end to start from.
+fn halves(draft: &Draft, sides: &[(usize, bool)], cutter: &Cutter) -> Vec<Start> {
+    let mut halves: Vec<Start> = Vec::new();
+    if !cutter.edges().into_iter().all(|edge| cutter.is_ring(edge)) {
+        return halves;
+    }
+    for &(face, _) in sides {
+        let place = match &draft.faces[face].surface {
+            Surface::Basic(Basic { kind: Kind::Plane, .. }) => continue,
+            Surface::Basic(Basic { place, .. }) => place.clone(),
+            _ => continue,
+        };
+        let is_known = halves.iter().any(|known| {
+            let Surface::Basic(Basic { place: known, .. }) = &known.surface else { return false };
+            // The other one's axis is its x.
+            dot(known.x, place.z).abs() > 0.999_999 && length(cross(sub(place.origin, known.origin), known.x)) <= cutter.near
+        });
+        let Some(plane) = Place::along(place.origin, place.x, place.z).filter(|_| !is_known) else { continue };
+        let what = format!("through the axis of {}", draft.faces[face].name);
+        halves.push(Start { surface: Surface::Basic(Basic { place: plane, kind: Kind::Plane }), paths: Vec::new(), towards: None, what });
+    }
+    halves
+}
+
 /// All places to cut from in some solids
 fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
     let mut starts: Vec<Start> = Vec::new();
@@ -231,6 +270,8 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
         let Some(first) = sides.first() else { continue };
         let cutter = Cutter::new(draft, body, &draft.faces[first.0].surface);
         let mut creases: Vec<Crease> = Vec::new();
+        let before = starts.len();
+        let mut has_known = false;
         for edge in cutter.edges() {
             let Some((angle, faces)) = angle_at(draft, &sides, edge) else { continue };
             // Where a head begins at a shell, nothing may be across from the edge.
@@ -274,10 +315,16 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
             for (surface, what) in found {
                 let is_known = |start: &&mut Start| is_same(&surface, &start.surface, std::slice::from_ref(path), cutter.near) && is_same(&start.surface, &surface, &start.paths[..1], cutter.near);
                 match starts.iter_mut().find(is_known) {
-                    Some(start) => start.paths.push(path.clone()),
+                    Some(start) => {
+                        has_known = true;
+                        start.paths.push(path.clone());
+                    }
                     None => starts.push(Start { surface, paths: vec![path.clone()], towards: None, what }),
                 }
             }
+        }
+        if starts.len() == before && !has_known {
+            starts.extend(halves(draft, &sides, &cutter));
         }
         let rings: Vec<(usize, Circle)> = sides.iter().filter_map(|side| Some((side.0, Circle::within(draft, side.0)?))).collect();
         for (k, one) in creases.iter().enumerate() {
@@ -317,6 +364,8 @@ struct Search<'a> {
     judge: Judge<'a>,
     /// What was said of solids, by their name, volume, area and number of edges, since most stay the same after a cut
     known: RefCell<BTreeMap<(String, u64, u64, usize), Option<f64>>>,
+    /// What is left of the work
+    left: Cell<usize>,
 }
 
 /// How many first cuts are gone on from, the best ones first, as long as some solid isn't good in the end
@@ -394,8 +443,12 @@ impl Search<'_> {
             let mut vertices: Vec<usize> = if edges.is_empty() { cutter.edges().into_iter().flat_map(|edge| now.draft.edges[edge].ends).filter(is_end).collect() } else { Vec::new() };
             vertices.sort();
             vertices.dedup();
-            if edges.is_empty() && vertices.is_empty() {
+            if edges.is_empty() && vertices.is_empty() && !start.paths.is_empty() {
                 continue;
+            }
+            self.left.set(self.left.get().saturating_sub(cutter.sides.len()));
+            if self.left.get() == 0 {
+                break;
             }
             let mut draft = now.draft.clone();
             if cut(&mut draft, body, &Cut { surface: start.surface.clone(), edges, vertices, towards }).is_err() {
@@ -453,8 +506,9 @@ pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<
     let draft = work.model().draft();
     let names: Vec<String> = bodies.iter().map(|&body| draft.bodies[body].name.clone()).collect();
     let is_mine = |name: &str| names.iter().any(|own| name.strip_prefix(own.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
-    let search = Search { starts: starts(&draft, bodies), is_mine: &is_mine, judge, known: RefCell::default() };
-    let first = search.judged(draft).ok_or_else(|| Fault::new(NO_CUTS, Subject::Request, String::from("the model isn't closed")))?;
+    let search = Search { starts: starts(&draft, bodies), is_mine: &is_mine, judge, known: RefCell::default(), left: Cell::new(WORK) };
+    // All tries are measured roughly, and what comes out exactly.
+    let first = search.judged(Draft { rough: Some(Vec::new()), ..draft }).ok_or_else(|| Fault::new(NO_CUTS, Subject::Request, String::from("the model isn't closed")))?;
     let mut best: Option<(Judged, Vec<String>)> = None;
     let choices = Search::open(&first, &[]).map_or(Vec::new(), |body| search.cuts(&first, body, TRIES));
     for (next, what) in choices {
@@ -469,13 +523,14 @@ pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<
     let (now, done) = best.unwrap_or((first, Vec::new()));
     if now.rest.stuck > 0.0 {
         let body = now.strain.iter().position(|strain| strain.is_none()).expect("one can't be swept");
-        let finished = now.draft.clone().finish()?;
+        let finished = now.draft.exact().finish()?;
         let fault = judge(&finished.model, Id::new(body)).err().expect("it can't be swept");
-        let detail = format!("{} cuts at inner corners leave a piece that can't be swept: {}", done.len(), fault.detail);
+        let why = if search.left.get() == 0 { " after as much work as one search may do" } else { "" };
+        let detail = format!("{} cuts at inner corners leave a piece that can't be swept{}: {}", done.len(), why, fault.detail);
         return Err(Fault { reason: NO_CUTS, detail, ..fault });
     }
     if !done.is_empty() {
-        let mut result = Some(now.draft);
+        let mut result = Some(now.draft.exact());
         work.apply("cut-corners", &mut |draft| {
             *draft = result.take().expect("it runs once");
             Ok(Deviation::default())

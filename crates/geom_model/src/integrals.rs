@@ -177,7 +177,7 @@ const FINER: u32 = 6;
 impl Column<'_> {
     /// Adds breaks until the rule is as good along each stretch as it can be, and says how far off it may still be. `other` is the
     /// face's range of the other parameter, and `size` about how large the face is.
-    fn refine(&mut self, [low, high]: [f64; 2], other: Range, size: f64) -> Pair {
+    fn refine(&mut self, [low, high]: [f64; 2], other: Range, size: f64, precision: f64) -> Pair {
         const PLACES: [f64; 6] = [0.03, 0.21, 0.4, 0.59, 0.78, 0.97];
         let whole = other.high - other.low;
         let differs = |from: f64, to: f64| {
@@ -191,7 +191,7 @@ impl Column<'_> {
             }
             worst
         };
-        let enough = [1e-13 * size * size, 1e-13 * size * size * size];
+        let enough = [precision * size * size, precision * size * size * size];
         let (mut breaks, mut off) = (vec![self.breaks[0]], [0.0; 2]);
         for pair in self.breaks.windows(2) {
             // From the end to the start, so that the first one is the next to be looked at
@@ -224,10 +224,11 @@ fn strip(on: Vector, on_moves: Vector, edge: Vector, edge_moves: Vector, centre:
     }).sum()
 }
 
-/// Integrates over what the loops of a face enclose. `size` is about how large the face is, and `times` is what a former call found.
+/// Integrates over what the loops of a face enclose. `size` is about how large the face is, `precision` is how exact its area has to be as a part of
+/// the square of that, and `times` is what a former call found.
 pub(crate) fn enclosed<'a>(
     surface: &Surface, face_range: [Range; 2], trace: &Trace, path_of: &dyn Fn(usize) -> &'a Path, density: Density, size: f64,
-    times: Option<f64>,
+    precision: f64, times: Option<f64>,
 ) -> Result<Enclosed, Trouble> {
     let ranges = surface.range();
     let turns = trace.turns(ranges).ok_or(Trouble::Open)?;
@@ -255,7 +256,7 @@ pub(crate) fn enclosed<'a>(
 
     let mut total = [[0.0; 2]; 2];
     if let (Density::Volume(_), Surface::Turned(_) | Surface::Swept(_) | Surface::Free(_) | Surface::Raised(_)) = (density, surface) {
-        total[1] = column.refine([low, high], other, size);
+        total[1] = column.refine([low, high], other, size, precision);
     }
     // All lines of a cone meet at its tip, and the normal changes there at once. But along each line, `S · n` is the same as at the tip.
     // So the triangle between the tip and a piece of a loop has a share that is its area times that.
@@ -266,7 +267,7 @@ pub(crate) fn enclosed<'a>(
     // Edges that are off the surface leave an uncertainty that no rule can take away, so a small part of that is enough.
     let enough = match density {
         Density::Volume(_) => {
-            let area = 1e-13 * size * size + 1e-4 * trace.off * size;
+            let area = precision * size * size + 1e-4 * trace.off * size;
             [area, area * size]
         }
         Density::View(_) => [VIEW / 100.0, 1.0],

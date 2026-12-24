@@ -10,7 +10,7 @@ import re
 import numpy as np
 
 TETS = {"C3D4": 1, "C3D10": 2}
-SOLIDS = {"C3D4": ("tet", 4), "C3D10": ("tet", 10), "C3D8": ("hex", 8), "C3D20": ("hex", 20), "C3D6": ("wedge", 6), "C3D15": ("wedge", 15), "C3D5": ("pyramid", 5)}
+SOLIDS = {"C3D4": ("tet", 4), "C3D10": ("tet", 10), "C3D8": ("hex", 8), "C3D20": ("hex", 20), "C3D20R": ("hex", 20), "C3D6": ("wedge", 6), "C3D15": ("wedge", 15), "C3D5": ("pyramid", 5)}
 FLAT = {"S3": 3, "STRI65": 6, "S6": 6, "S4": 4, "S8R": 8}
 FLAT |= {f"{kind}{count}": count for kind in ("CPS", "CPE", "CAX") for count in (3, 4, 6, 8)}
 LINES = {"B31": 2, "B32": 3, "B32R": 3, "T3D2": 2, "T3D3": 3}

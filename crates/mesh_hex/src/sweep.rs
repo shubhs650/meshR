@@ -1,6 +1,7 @@
 //! Finds a way in which a body can be swept. `docs/algorithms/sweep.md` has the rules.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use arena::Id;
 use fault::{Fault, NOT_SUPPORTED, Reason, Subject};
@@ -9,7 +10,7 @@ use mesh_surface::Outline;
 
 use crate::strain::strain;
 use crate::turn::Turn;
-use crate::view::{Ring, View};
+use crate::view::{Angles, Ring, View};
 
 /// A body isn't a stack of equal layers in any direction.
 pub const NOT_SWEPT: Reason = Reason("not-sweepable");
@@ -109,13 +110,27 @@ pub fn sweep(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<Sweep
         let detail = format!("{} has an edge that isn't between two different faces, and can't be swept", name);
         return Err(Fault::new(NOT_SUPPORTED, Subject::Body(body.number()), detail));
     };
+    if let Some(fault) = blocked(&view) {
+        return Err(fault);
+    }
     // Source and target, both of the same kind of group
-    let mut ends: Vec<[Vec<Id<Face>>; 2]> = Vec::new();
+    let mut ends: Vec<[Rc<Vec<Id<Face>>>; 2]> = Vec::new();
+    let mut known: BTreeSet<[Rc<Vec<Id<Face>>>; 2]> = BTreeSet::new();
+    // Those whose corners rule them out are tried once, to say so.
+    let mut is_tried: BTreeSet<Rc<Vec<Id<Face>>>> = BTreeSet::new();
     let mut add = |groups: Vec<Vec<Id<Face>>>| {
-        for (k, one) in groups.iter().enumerate() {
-            for (j, other) in groups.iter().enumerate() {
-                let is_new = !ends.iter().any(|known| known[0] == *one && known[1] == *other);
-                if k != j && one.len() == other.len() && is_new {
+        let groups: Vec<(bool, Rc<Vec<Id<Face>>>)> = groups.into_iter().map(|group| (may_end(&view, &group), Rc::new(group))).collect();
+        for (k, (may_start, one)) in groups.iter().enumerate() {
+            for (j, (may_stop, other)) in groups.iter().enumerate() {
+                if k == j || one.len() != other.len() {
+                    continue;
+                }
+                let may_do = match (may_start, may_stop) {
+                    (true, true) => true,
+                    (true, false) => is_tried.insert(other.clone()),
+                    (false, _) => is_tried.insert(one.clone()),
+                };
+                if may_do && known.insert([one.clone(), other.clone()]) {
                     ends.push([one.clone(), other.clone()]);
                 }
             }
@@ -160,6 +175,34 @@ pub fn sweep(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<Sweep
         return Ok(sweep);
     }
     Err(refusal(&view, furthest))
+}
+
+/// An inner corner that goes all around can't run up along a sweep, and a sharp one can't lie across it either. Only an end that is a whole shell may
+/// hold one. This is quick to see, and most bodies that need cuts have such an edge.
+fn blocked(view: &View) -> Option<Fault> {
+    let topology = view.geometry.topology();
+    if view.shells.len() == 2 {
+        return None;
+    }
+    let sharp = 180.0 + BENT.max(SMOOTH[SMOOTH.len() - 1]);
+    let is_blocked = |edge: &Id<Edge>| topology.edges[*edge].ends.is_none() && view.beside(*edge).is_some_and(|beside| beside.angles.most > sharp);
+    let edge = topology.edges.ids().find(is_blocked)?;
+    let detail = String::from("a sharp inner corner that goes all around can't be within a stack of layers");
+    Some(refusal(view, Some(Stuck { done: 0, fault: Fault::new(NOT_SWEPT, Subject::Edge(edge.number()), detail) })))
+}
+
+/// Whether the angles around some faces let them be an end of a sweep, whatever is at the other one
+fn may_end(view: &View, faces: &[Id<Face>]) -> bool {
+    let own: BTreeSet<Id<Face>> = faces.iter().copied().collect();
+    faces.iter().all(|&face| (0..view.geometry.topology().faces[face].loops.len()).flat_map(|ring| view.ring(face, ring)).all(|step| {
+        let is_inside = view.across(step.edge, face).is_none_or(|other| own.contains(&other));
+        is_inside || view.beside(step.edge).is_none_or(|beside| is_corner(beside.angles))
+    }))
+}
+
+/// Whether elements fit into the angle between an end and a side
+fn is_corner(angles: Angles) -> bool {
+    angles.least >= LEAST && angles.most <= MOST
 }
 
 /// By how many degrees the corners around some faces are off right ones, at most
@@ -267,7 +310,7 @@ impl<'v, 'g> Attempt<'v, 'g> {
 
     fn check_corner(&self, edge: Id<Edge>) -> Result<(), Stuck> {
         let angles = self.view.beside(edge).expect("the edge belongs to the body").angles;
-        if angles.least >= LEAST && angles.most <= MOST {
+        if is_corner(angles) {
             return Ok(());
         }
         let wrong = if angles.least < LEAST { angles.least } else { angles.most };
