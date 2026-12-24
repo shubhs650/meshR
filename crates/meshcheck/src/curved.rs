@@ -36,6 +36,12 @@ pub(crate) struct Middles {
 }
 
 impl Middles {
+    /// None if nothing has an edge between them
+    pub fn find(&self, a: u32, b: u32) -> Option<u32> {
+        let place = self.edges.partition_point(|&[low, high, _]| (low, high) < (a.min(b), a.max(b)));
+        self.edges.get(place).filter(|edge| edge[..2] == [a.min(b), a.max(b)]).map(|edge| edge[2])
+    }
+
     pub fn of(&self, a: u32, b: u32) -> u32 {
         let place = self.edges.partition_point(|&[low, high, _]| (low, high) < (a.min(b), a.max(b)));
         self.edges[place][2]

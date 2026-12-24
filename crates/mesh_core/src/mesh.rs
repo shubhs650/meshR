@@ -3,6 +3,7 @@
 use exact::Point;
 use section::Section;
 
+use crate::constraint::{Link, PointMass, Reach, Spring, Tie};
 use crate::frame::Frame;
 use crate::shape::Shape;
 
@@ -135,7 +136,7 @@ pub struct Group {
 pub struct Mesh {
     pub frame: Frame,
     nodes: Vec<Point>,
-    /// At most one for each shape, in the order in which the shapes came
+    /// At most one for each shape: tetrahedra, then other solids, then the rest, and otherwise in the order in which the shapes came
     blocks: Vec<Block>,
     pub regions: Vec<Region>,
     pub sections: Vec<Section>,
@@ -146,8 +147,22 @@ pub struct Mesh {
     pub corners: Vec<Corner>,
     /// One for each CAD edge that has segments, if the mesh has shells
     pub joints: Vec<Joint>,
+    pub ties: Vec<Tie>,
+    pub links: Vec<Link>,
+    pub springs: Vec<Spring>,
+    pub masses: Vec<PointMass>,
+    /// How many parts there should be that nothing joins, if somebody knows
+    pub parts: Option<u32>,
     pub measures: Vec<Measure>,
     pub groups: Vec<Group>,
+}
+
+fn rank(shape: Shape) -> usize {
+    match shape {
+        Shape::Tet4 | Shape::Tet10 => 0,
+        _ if shape.dimension() == 3 => 1,
+        _ => 2,
+    }
 }
 
 impl Mesh {
@@ -163,6 +178,11 @@ impl Mesh {
             segments: Vec::new(),
             corners: Vec::new(),
             joints: Vec::new(),
+            ties: Vec::new(),
+            links: Vec::new(),
+            springs: Vec::new(),
+            masses: Vec::new(),
+            parts: None,
             measures: Vec::new(),
             groups: Vec::new(),
         }
@@ -218,13 +238,72 @@ impl Mesh {
         let place = match found {
             Some(place) => place,
             None => {
-                self.blocks.push(Block { shape, nodes: Vec::new(), regions: Vec::new() });
-                self.blocks.len() - 1
+                let place = self.blocks.iter().position(|block| rank(block.shape) > rank(shape)).unwrap_or(self.blocks.len());
+                self.blocks.insert(place, Block { shape, nodes: Vec::new(), regions: Vec::new() });
+                place
             }
         };
         let block = &mut self.blocks[place];
         block.nodes.extend_from_slice(nodes);
         block.regions.push(region);
+    }
+
+    /// Adds all of another mesh with the same frame. `named` gives its entities the numbers that they get here. A group with a name that is here
+    /// already goes on.
+    pub fn append(&mut self, other: &Mesh, named: &dyn Fn(Entity) -> Entity) {
+        assert!(self.frame == other.frame, "both meshes need the same frame");
+        let number = |entity: Entity| match named(entity) {
+            Entity::Body(id) | Entity::Face(id) | Entity::Edge(id) | Entity::Vertex(id) | Entity::Back(id) => id,
+        };
+        let start = self.nodes.len() as u32;
+        other.nodes.iter().for_each(|&point| { self.add_node(point); });
+        let materials: Vec<u32> = other.materials.iter().map(|name| {
+            let place = self.materials.iter().position(|known| known == name).unwrap_or(self.materials.len());
+            if place == self.materials.len() {
+                self.materials.push(name.clone());
+            }
+            place as u32
+        }).collect();
+        let sections: Vec<u32> = other.sections.iter().map(|section| self.add_section(section.clone())).collect();
+        let regions: Vec<u32> = other.regions.iter().map(|region| self.add_region(Region {
+            body: number(Entity::Body(region.body)), entity: named(region.entity),
+            material: materials[region.material as usize], section: sections[region.section as usize],
+        })).collect();
+        for block in &other.blocks {
+            for element in 0..block.len() {
+                let nodes: Vec<u32> = block.nodes(element).iter().map(|node| node + start).collect();
+                self.add_element(block.shape, &nodes, regions[block.region(element) as usize]);
+            }
+        }
+        let body = |body: Option<u32>| body.map(|body| number(Entity::Body(body)));
+        self.facets.extend(other.facets.iter().map(|facet| Facet {
+            corners: facet.corners.map(|node| if node == NONE { NONE } else { node + start }),
+            face: number(Entity::Face(facet.face)), front: body(facet.front), back: body(facet.back),
+        }));
+        self.segments.extend(other.segments.iter().map(|segment| Segment { edge: number(Entity::Edge(segment.edge)), nodes: segment.nodes.map(|node| node + start) }));
+        self.corners.extend(other.corners.iter().map(|corner| Corner { vertex: number(Entity::Vertex(corner.vertex)), node: corner.node + start }));
+        let faces = |faces: &[u32]| faces.iter().map(|&face| number(Entity::Face(face))).collect::<Vec<u32>>();
+        self.joints.extend(other.joints.iter().map(|joint| Joint {
+            edge: number(Entity::Edge(joint.edge)), sides: joint.sides.iter().map(|&(face, is_along)| (number(Entity::Face(face)), is_along)).collect(),
+        }));
+        self.ties.extend(other.ties.iter().map(|tie| Tie { first: faces(&tie.first), second: faces(&tie.second), tolerance: tie.tolerance }));
+        self.links.extend(other.links.iter().map(|link| Link {
+            hold: link.hold, node: link.node + start,
+            reach: match &link.reach {
+                Reach::Nodes(nodes) => Reach::Nodes(nodes.iter().map(|node| node + start).collect()),
+                Reach::Faces(all) => Reach::Faces(faces(all)),
+            },
+        }));
+        self.springs.extend(other.springs.iter().map(|spring| Spring { node: spring.node + start, other: spring.other.map(|node| node + start), stiffness: spring.stiffness }));
+        self.masses.extend(other.masses.iter().map(|point| PointMass { node: point.node + start, mass: point.mass }));
+        self.measures.extend(other.measures.iter().map(|measure| Measure { entity: named(measure.entity), ..*measure }));
+        for group in &other.groups {
+            let members: Vec<Entity> = group.members.iter().map(|&member| named(member)).collect();
+            match self.groups.iter_mut().find(|known| known.name == group.name) {
+                Some(known) => members.into_iter().for_each(|member| if !known.members.contains(&member) { known.members.push(member) }),
+                None => self.groups.push(Group { name: group.name.clone(), members }),
+            }
+        }
     }
 
     pub fn blocks(&self) -> &[Block] {

@@ -153,13 +153,19 @@ impl Normal {
 
 /// Flat triangles through all nodes, turning as the element does
 pub(crate) fn pieces(flat: &Flat) -> Vec<[u32; 3]> {
-    let places: &[[usize; 3]] = match (flat.corners().len(), flat.middles().is_empty()) {
+    cut(flat.corners(), flat.middles())
+}
+
+/// The same for corners and the nodes in the middle of the sides, if there are any
+pub(crate) fn cut(corners: &[u32], middles: &[u32]) -> Vec<[u32; 3]> {
+    let places: &[[usize; 3]] = match (corners.len(), middles.is_empty()) {
         (3, true) => &[[0, 1, 2]],
         (3, false) => &[[0, 3, 5], [3, 1, 4], [5, 4, 2], [3, 4, 5]],
         (_, true) => &[[0, 1, 2], [0, 2, 3]],
         (_, false) => &[[0, 4, 7], [4, 1, 5], [5, 2, 6], [6, 3, 7], [4, 5, 6], [4, 6, 7]],
     };
-    places.iter().map(|triangle| triangle.map(|k| flat.nodes()[k])).collect()
+    let node = |k: usize| if k < corners.len() { corners[k] } else { middles[k - corners.len()] };
+    places.iter().map(|triangle| triangle.map(node)).collect()
 }
 
 /// Whether the flat triangles are within 90 degrees of a direction as well

@@ -340,8 +340,11 @@ fn broken_meshes_are_refused(random: &mut Random) -> usize {
 
         // The file
         let name = if is_second_order { "hex20" } else { "hex8" };
-        add("tetrahedra beside hexahedra", "not-supported", text.replacen("facets", if is_second_order { "elements tet10 0\nfacets" } else { "elements tet4 0\nfacets" }, 1));
+        add("tetrahedra behind hexahedra", "bad-structure", text.replacen("facets", if is_second_order { "elements tet10 0\nfacets" } else { "elements tet4 0\nfacets" }, 1));
         add("elements of two orders", "not-supported", text.replacen("facets", if is_second_order { "elements wedge6 0\nfacets" } else { "elements wedge15 0\nfacets" }, 1));
+        if is_second_order {
+            add("a pyramid without middle nodes beside those that have some", "not-supported", text.replacen("facets", "elements pyramid5 0\nfacets", 1));
+        }
         add("the same shape twice", "bad-structure", text.replacen("facets", &format!("elements {} 0\nfacets", name), 1));
         add("a facet with five corners", "not-supported", damaged(&block, &|d| { let first = d.facets[0].3[0]; d.facets[0].3.push(first); }));
         add("a facet with two corners", "not-supported", damaged(&block, &|d| d.facets[0].3.truncate(2)));

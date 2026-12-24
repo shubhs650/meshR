@@ -4,6 +4,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mesh_core::Mesh;
 
+/// Appends a part of a file: its name, how many lines it has, and those.
+pub(crate) fn part(out: &mut String, name: &str, lines: Vec<String>) {
+    *out += &format!("{} {}\n", name, lines.len());
+    for line in lines {
+        *out += &line;
+        *out += "\n";
+    }
+}
+
+/// What a file says if nothing is joined that shares no nodes
+pub(crate) const UNJOINED: &str = "ties 0\nlinks 0\nsprings 0\nmasses 0\nparts -\n";
+
 /// xorshift64*, from Vigna's paper
 pub struct Random(pub u64);
 
@@ -93,7 +105,7 @@ impl Draft {
     }
 
     pub fn text(&self) -> String {
-        let mut out = format!("meshr-mesh 4\nframe {}\nnodes {}\n", self.frame, self.nodes.len());
+        let mut out = format!("meshr-mesh 5\nframe {}\nnodes {}\n", self.frame, self.nodes.len());
         for [x, y, z] in &self.nodes {
             out += &format!("{} {} {}\n", x, y, z);
         }
@@ -122,7 +134,7 @@ impl Draft {
         for (vertex, node) in &self.points {
             out += &format!("{} {}\n", vertex, node);
         }
-        out += &format!("joints 0\nmeasures {}\n", self.measures.len());
+        out += &format!("joints 0\n{}measures {}\n", UNJOINED, self.measures.len());
         for measure in &self.measures {
             out += measure;
             out += "\n";

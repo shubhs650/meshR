@@ -84,7 +84,7 @@ fn look(sample: &SheetSample, cells: Cells, order: Order, size: f64, turn: f64) 
     let request = Request { order, cells, ..request(sample, Wishes { turn, ..Wishes::new(size) }) };
     let found = mesh_checked(&sample.model, &request).unwrap_or_else(|trouble| panic!("{}: {}", what, trouble));
     let (thin, accepted) = (found.accepted.thin.expect("it is thin"), &found.accepted);
-    assert_eq!([thin.free_edges, thin.junctions, thin.free_ends, thin.parts], sample.counts, "{}", what);
+    assert_eq!([thin.free_edges, thin.junctions, thin.free_ends, accepted.parts], sample.counts, "{}", what);
     assert_eq!(accepted.is_second_order, order == Order::Second);
     for solver in [Solver::Abaqus, Solver::CalculiX] {
         match found.abaqus(solver) {

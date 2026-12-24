@@ -275,6 +275,71 @@ impl Form {
     }
 }
 
+/// The sign of the determinant of a pyramid with these corners, the last one at its top, and its volume. Its map draws a bilinear base
+/// together towards the top. So its determinant is that of the base and the way to the top, times the square of what is left of the base's
+/// size, and that is what this is about.
+pub(crate) fn pyramid(nodes: &[Vector]) -> (Sign, f64) {
+    let less = |p: Vector, q: Vector| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+    let cross = |p: Vector, q: Vector| [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+    let size = |p: Vector| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+    let corner = |u: usize, v: usize| nodes[[[0, 3], [1, 2]][u][v]];
+    let along = [0, 1].map(|v: usize| less(corner(1, v), corner(0, v)));
+    let across = [0, 1].map(|u: usize| less(corner(u, 1), corner(u, 0)));
+    let up = |u: usize, v: usize| less(nodes[4], corner(u, v));
+    // The sums of products by how often each has the second end, in both directions
+    let mut sums = [[0.0; 3]; 3];
+    for i in 0..2 {
+        for j in 0..2 {
+            let normal = cross(along[j], across[i]);
+            for u in 0..2 {
+                for v in 0..2 {
+                    let up = up(u, v);
+                    sums[i + u][j + v] += normal[0] * up[0] + normal[1] * up[1] + normal[2] * up[2];
+                }
+            }
+        }
+    }
+    let longest = |all: &[Vector]| all.iter().map(|&way| size(way)).fold(0.0, f64::max);
+    let bound = ROUNDING * longest(&along) * longest(&across) * longest(&[up(0, 0), up(0, 1), up(1, 0), up(1, 1)]);
+    let mut made = [0, 1, 2].map(|i: usize| [0, 1, 2].map(|j: usize| sums[i][j] / ([1.0, 2.0, 1.0][i] * [1.0, 2.0, 1.0][j])));
+    let mean = made.iter().flatten().sum::<f64>() / 9.0;
+    let volume = mean / 3.0;
+    for (corner, [i, j]) in [[0, 0], [2, 0], [2, 2], [0, 2]].into_iter().enumerate() {
+        if made[i][j] <= bound {
+            return (Sign::AtCorner(corner), volume);
+        }
+    }
+    let lowest = |of: &[[f64; 3]; 3]| of.iter().flatten().fold(f64::INFINITY, |least, &at| least.min(at));
+    let mut least = lowest(&made);
+    if least > bound {
+        return (Sign::Positive { least, mean }, volume);
+    }
+    // In four, as often as an element is cut in eight
+    least = f64::INFINITY;
+    let halves = |[a, b, c]: [f64; 3]| [[a, (a + b) / 2.0, (a + 2.0 * b + c) / 4.0], [(a + 2.0 * b + c) / 4.0, (b + c) / 2.0, c]];
+    let turned = |of: [[f64; 3]; 3]| [0, 1, 2].map(|i: usize| [0, 1, 2].map(|j: usize| of[j][i]));
+    let mut open = vec![made];
+    for _ in 1..=DEEPEST {
+        let mut next = Vec::new();
+        for whole in open {
+            let rows = whole.map(halves);
+            for part in 0..4 {
+                let columns = turned(rows.map(|row| row[part % 2])).map(halves);
+                made = turned(columns.map(|column| column[part / 2]));
+                if [made[0][0], made[0][2], made[2][0], made[2][2]].iter().any(|&at| at <= bound) {
+                    return (Sign::Inside, volume);
+                }
+                if lowest(&made) > bound { least = least.min(lowest(&made)) } else { next.push(made) }
+            }
+        }
+        open = next;
+        if open.is_empty() {
+            return (Sign::Positive { least, mean }, volume);
+        }
+    }
+    (Sign::Unknown, volume)
+}
+
 /// Sums of points
 fn mix(sums: &[Vec<(usize, f64)>], points: &[Vector]) -> Vec<Vector> {
     let one = |sum: &Vec<(usize, f64)>| sum.iter().fold([0.0; 3], |at, &(k, by)| [0, 1, 2].map(|x: usize| at[x] + by * points[k][x]));

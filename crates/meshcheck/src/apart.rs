@@ -74,32 +74,164 @@ impl<const T: usize, const N: usize> Bezier<T, N> {
         2.0 * self.sum(&|at, normal| dot(along(at, -1.0, float(top)), normal))
     }
 
+    /// The point of the last one with these parts of its corners, and how it moves from the first corner's towards the second's and the
+    /// third's
+    pub fn at(&self, place: Vector) -> [Vector; 3] {
+        let (points, places) = (self.last(), between(N));
+        let degree = if N == 6 { 2.0 } else { 3.0 };
+        let mix = |all: &mut dyn Iterator<Item = Vector>, keys: &[[u8; 3]]| {
+            all.zip(keys).fold([0.0; 3], |sum, (way, key)| {
+                let whole = [1.0, 1.0, 2.0, 6.0][key.iter().sum::<u8>() as usize];
+                let weight: f64 = (0..3).map(|k| place[k].powi(key[k] as i32) / [1.0, 1.0, 2.0, 6.0][key[k] as usize]).product();
+                along(sum, whole * weight, way)
+            })
+        };
+        let of_ways = keys(if N == 6 { 3 } else { 6 });
+        let way = |to: usize| mix(&mut places.iter().map(|at| float(less(points[at[to]], points[at[0]]))), of_ways).map(|x| degree * x);
+        [mix(&mut points.iter().map(|&point| float(point)), keys(N)), way(1), way(2)]
+    }
+
+    /// The least distance of a point from the last one, in units of its control points: of what is near 16 places on it, so it may be a bit
+    /// too much and never too little.
+    pub fn distance(&self, point: Steps) -> f64 {
+        let point = float(point);
+        let mut best = (f64::INFINITY, [0.0; 3]);
+        const CELLS: usize = 4;
+        for i in 0..CELLS {
+            for j in 0..CELLS - i {
+                // The middles of a triangle's parts that stand upright
+                let part = 1.0 / CELLS as f64;
+                let (b, c) = ((i as f64 + 1.0 / 3.0) * part, (j as f64 + 1.0 / 3.0) * part);
+                let mut place = [1.0 - b - c, b, c];
+                for _ in 0..NEARER {
+                    let [at, u, v] = self.at(place);
+                    let off = along(point, -1.0, at);
+                    let size = dot(off, off).sqrt();
+                    if size < best.0 {
+                        best = (size, place);
+                    }
+                    let Some(next) = towards(place, off, u, v) else { break };
+                    place = next;
+                }
+            }
+        }
+        best.0
+    }
+
     /// Adds a function of the place and the normal over the surface, where the normal is as long as the surface is large.
     fn sum(&self, of: &dyn Fn(Vector, Vector) -> f64) -> f64 {
-        let points = self.last();
-        let (degree, places) = (if N == 6 { 2.0 } else { 3.0 }, between(N));
-        let ways = |to: usize| -> Vec<Vector> { places.iter().map(|at| float(less(points[at[to]], points[at[0]]))).collect() };
-        let (u, v) = (ways(1), ways(2));
         let rule = gauss::<8>();
         let mut sum = 0.0;
         for [s, one] in rule {
             for [t, other] in rule {
-                let place = [1.0 - s, s * (1.0 - t), s * t];
-                let mix = |all: &mut dyn Iterator<Item = Vector>, keys: &[[u8; 3]]| {
-                    all.zip(keys).fold([0.0; 3], |sum, (way, key)| {
-                        let whole = [1.0, 1.0, 2.0, 6.0][key.iter().sum::<u8>() as usize];
-                        let weight: f64 = (0..3).map(|k| place[k].powi(key[k] as i32) / [1.0, 1.0, 2.0, 6.0][key[k] as usize]).product();
-                        along(sum, whole * weight, way)
-                    })
-                };
-                let of_ways = keys(if N == 6 { 3 } else { 6 });
-                let normal = cross(mix(&mut u.iter().copied(), of_ways), mix(&mut v.iter().copied(), of_ways));
+                let [at, u, v] = self.at([1.0 - s, s * (1.0 - t), s * t]);
                 // The rule covers a triangle of half a unit, and the surface's part is half of the normal's length there.
-                sum += one * other * s * degree * degree * of(mix(&mut points.iter().map(|&point| float(point)), keys(N)), normal);
+                sum += one * other * s * of(at, cross(u, v));
             }
         }
         sum
     }
+}
+
+/// Steps towards the nearest place, from each start
+const NEARER: usize = 12;
+
+/// The place on a triangle that is best for a surface as flat as it is here, or none if that is this one
+fn towards(place: Vector, off: Vector, u: Vector, v: Vector) -> Option<Vector> {
+    let (a, b, c) = (dot(u, u), dot(u, v), dot(v, v));
+    let (p, q) = (dot(off, u), dot(off, v));
+    let within = |s: f64, t: f64| s >= 0.0 && t >= 0.0 && s + t <= 1.0;
+    let (s, t) = (place[1], place[2]);
+    let size = a * c - b * b;
+    let free = [s + (c * p - b * q) / size, t + (a * q - b * p) / size];
+    let next = if size > 0.0 && within(free[0], free[1]) {
+        free
+    } else {
+        // On one of the sides, where the square of the distance is least
+        let left = |s2: f64, t2: f64| {
+            let (ds, dt) = (s2 - s, t2 - t);
+            a * ds * ds + 2.0 * b * ds * dt + c * dt * dt - 2.0 * (p * ds + q * dt)
+        };
+        let part = |over: f64, under: f64| if under > 0.0 { (over / under).clamp(0.0, 1.0) } else { 0.0 };
+        // From (s0, t0) along (ds, dt)
+        let on_side = |s0: f64, t0: f64, ds: f64, dt: f64| {
+            let (es, et) = (s0 - s, t0 - t);
+            let k = part(p * ds + q * dt - (a * es * ds + b * (es * dt + et * ds) + c * et * dt), a * ds * ds + 2.0 * b * ds * dt + c * dt * dt);
+            [s0 + k * ds, t0 + k * dt]
+        };
+        let sides = [on_side(0.0, 0.0, 1.0, 0.0), on_side(0.0, 0.0, 0.0, 1.0), on_side(1.0, 0.0, -1.0, 1.0)];
+        sides.into_iter().fold((f64::INFINITY, [s, t]), |best, at| { let left = left(at[0], at[1]); if left < best.0 { (left, at) } else { best } }).1
+    };
+    let moved = (next[0] - s).abs().max((next[1] - t).abs());
+    if moved > 1e-13 { Some([1.0 - next[0] - next[1], next[0], next[1]]) } else { None }
+}
+
+/// How the control points of parts whose corners are given in eighths come from those of the whole, 64 or 512 times as large
+pub(crate) struct Shrunk<const N: usize> {
+    /// By the corners that move, as bits
+    of: Vec<[[i64; N]; N]>,
+}
+
+impl<const N: usize> Shrunk<N> {
+    pub fn new() -> Shrunk<N> {
+        let of = (0..8u8).map(|moves| {
+            let corners = [0, 1, 2].map(|k: usize| {
+                let mut corner = [0i64; 3];
+                corner[k] = 8;
+                if moves >> k & 1 == 1 {
+                    // A quarter of the way to the corners that stay, or to the others if none does
+                    let to: Vec<usize> = (0..3).filter(|&j| j != k && (moves == 7 || moves >> j & 1 == 0)).collect();
+                    corner[k] = 6;
+                    to.iter().for_each(|&j| corner[j] = 2 / to.len() as i64);
+                }
+                corner
+            });
+            let mut rows = [[0; N]; N];
+            for (row, key) in rows.iter_mut().zip(keys(N)) {
+                *row = polar(&corners, key);
+            }
+            rows
+        }).collect();
+        Shrunk { of }
+    }
+
+    /// The part of a triangle that stays away from some of its corners by a quarter of its size
+    pub fn cut<const T: usize>(&self, shape: &Bezier<T, N>, moves: [bool; 3]) -> Bezier<T, N> {
+        let rows = &self.of[(0..3).map(|k| (moves[k] as usize) << k).sum::<usize>()];
+        let whole: i64 = if N == 6 { 64 } else { 512 };
+        Bezier {
+            points: shape.points.map(|points| {
+                let mut made = [[0; 3]; N];
+                for (made, row) in made.iter_mut().zip(rows) {
+                    *made = [0, 1, 2].map(|x| (points.iter().zip(row).map(|(point, factor)| factor * point[x]).sum::<i64>() + whole / 2).div_euclid(whole));
+                }
+                made
+            }),
+        }
+    }
+}
+
+/// How often each control point counts in one of a part: the polynomial's polar form at the part's corners, each as often as the key says.
+/// Each corner adds one to the degree.
+fn polar<const N: usize>(corners: &[[i64; 3]; 3], key: &[u8; 3]) -> [i64; N] {
+    let mut sums: Vec<([u8; 3], i64)> = vec![([0; 3], 1)];
+    for (corner, &count) in corners.iter().zip(key) {
+        for _ in 0..count {
+            let longer = |&(before, factor): &([u8; 3], i64)| {
+                [0, 1, 2].map(|k| {
+                    let mut after = before;
+                    after[k] += 1;
+                    (after, factor * corner[k])
+                })
+            };
+            sums = sums.iter().flat_map(longer).filter(|sum| sum.1 != 0).collect();
+        }
+    }
+    let mut row = [0; N];
+    for (key, factor) in sums {
+        row[keys(N).iter().position(|other| *other == key).expect("all keys of the degree are there")] += factor;
+    }
+    row
 }
 
 /// How the control points of the four parts come from those of the whole, 4 or 8 times as large
@@ -113,24 +245,7 @@ impl<const N: usize> Cuts<N> {
         let mut of = [[[0; N]; N]; 4];
         for (part, corners) in of.iter_mut().zip(&PARTS) {
             for (row, key) in part.iter_mut().zip(keys) {
-                // The control point of a part is the polynomial's polar form at its corners, each as often as the key says. Each corner adds
-                // one to the degree.
-                let mut sums: Vec<([u8; 3], i64)> = vec![([0; 3], 1)];
-                for (corner, &count) in corners.iter().zip(key) {
-                    for _ in 0..count {
-                        let longer = |&(before, factor): &([u8; 3], i64)| {
-                            [0, 1, 2].map(|k| {
-                                let mut after = before;
-                                after[k] += 1;
-                                (after, factor * corner[k])
-                            })
-                        };
-                        sums = sums.iter().flat_map(longer).filter(|sum| sum.1 != 0).collect();
-                    }
-                }
-                for (key, factor) in sums {
-                    row[keys.iter().position(|other| *other == key).expect("all keys of the degree are there")] += factor;
-                }
+                *row = polar(corners, key);
             }
         }
         Cuts { of }

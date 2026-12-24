@@ -3,6 +3,7 @@
 use exact::orient;
 
 use crate::file::File;
+use crate::joined::{self, Held};
 use crate::refusal::Refusals;
 
 /// The faces of a tetrahedron, as places among its nodes. If it is positive, they turn counterclockwise from outside.
@@ -31,9 +32,8 @@ fn at(file: &File, node: u32) -> exact::Point {
     file.nodes[node as usize]
 }
 
-/// Each node belongs to an element, and no two are in one place.
-pub(crate) fn check_nodes(file: &File) -> Result<(), Refusals> {
-    let mut found = Refusals::new();
+/// Whether each node belongs to an element
+pub(crate) fn used(file: &File) -> Vec<bool> {
     let mut is_used = vec![false; file.nodes.len()];
     for &node in file.tets.iter().flatten().chain(file.middles.iter().flatten()).chain(file.bricks.iter().flat_map(|brick| brick.nodes())) {
         is_used[node as usize] = true;
@@ -41,20 +41,12 @@ pub(crate) fn check_nodes(file: &File) -> Result<(), Refusals> {
     for &node in file.flats.iter().flat_map(|flat| flat.nodes()).chain(file.lines.iter().flat_map(|line| line.ends.iter().chain(&line.middle))) {
         is_used[node as usize] = true;
     }
-    for (node, &is_used) in is_used.iter().enumerate() {
-        if !is_used {
-            found.add("unused-node", Some(file.place(node as u32)), || format!("node {} is in no element", node));
-        }
-    }
-    let mut order: Vec<u32> = (0..file.nodes.len() as u32).collect();
-    order.sort_unstable_by_key(|&node| (at(file, node), node));
-    for pair in order.windows(2) {
-        if at(file, pair[0]) == at(file, pair[1]) {
-            let detail = || format!("nodes {} and {} are in one place", pair[0], pair[1]);
-            found.add("coincident-nodes", Some(file.place(pair[0])), detail);
-        }
-    }
-    found.finish()
+    is_used
+}
+
+/// Each node belongs to an element, and no two are in one place. A part of a file isn't asked, since the whole is.
+pub(crate) fn check_nodes(file: &File) -> Result<(), Refusals> {
+    if file.is_part() { Ok(()) } else { joined::check_nodes(file, &Held::of(file)) }
 }
 
 /// One triangle as an element or a facet has it. The nodes are in increasing order.

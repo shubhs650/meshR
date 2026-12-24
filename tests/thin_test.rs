@@ -27,7 +27,7 @@ fn good_meshes_pass() -> usize {
         let found = accepted(what, mesh);
         let thin = found.thin.unwrap();
         assert!(found.solid.is_none() && found.elements == mesh.element_count());
-        assert_eq!([thin.free_edges, thin.junctions, thin.free_ends, thin.parts], numbers, "{}", what);
+        assert_eq!([thin.free_edges, thin.junctions, thin.free_ends, found.parts], numbers, "{}", what);
         count += 1;
         found
     };
@@ -102,7 +102,7 @@ fn broken_meshes_are_refused() -> usize {
     add("a beam with a shell's section", "wrong-section", damaged(&table, &|d| d.regions[1] = "0 edge 0 0 0".to_string()));
     add("a shell on an edge", "wrong-entity", damaged(&one, &|d| d.regions[0] = "0 edge 0 0 0".to_string()));
     add("a shell and a plane together", "wrong-section", damaged(&tee, &|d| d.sections[1] = "plane-stress 1e-2".to_string()));
-    add("quadrilaterals with tetrahedra", "not-supported", damaged(&one, &|d| d.blocks.push(("tet4".to_string(), vec![(0, vec![0, 1, 2, 3])]))));
+    add("tetrahedra behind quadrilaterals", "bad-structure", damaged(&one, &|d| d.blocks.push(("tet4".to_string(), vec![(0, vec![0, 1, 2, 3])]))));
     add("elements of both orders", "not-supported", damaged(&one, &|d| d.blocks.push(("tri6".to_string(), vec![]))));
     add("one shape twice", "bad-structure", damaged(&one, &|d| d.blocks.push(("quad4".to_string(), vec![]))));
     add("a facet", "facet-without-face", damaged(&one, &|_| {}).replacen("facets 0", "facets 1\n0 0 - 3 0 1 2", 1));
@@ -235,7 +235,7 @@ fn broken_meshes_are_refused() -> usize {
     };
     add("a plate through a plate", "surface-crosses", io::native(&through(-0.2)));
     add("a plate that touches a plate", "surface-crosses", io::native(&through(0.0)));
-    assert_eq!(accepted("a plate above a plate", &through(0.1)).thin.unwrap().parts, 2);
+    assert_eq!(accepted("a plate above a plate", &through(0.1)).parts, 2);
     let bars = |b: [[f64; 3]; 2], with_plate: bool| {
         let mut sheets = samples::Sheets::new([-1.0; 3], [2.0; 3]);
         let line = |[p, q]: [[f64; 3]; 2]| move |t: f64| [0, 1, 2].map(|k| p[k] + (q[k] - p[k]) * t);

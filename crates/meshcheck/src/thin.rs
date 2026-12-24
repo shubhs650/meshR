@@ -10,6 +10,7 @@ use crate::curved;
 use crate::faces;
 use crate::file::{File, Flat, Kind, Section};
 use crate::flatness::{self, Figures};
+use crate::joined::Drawn;
 use crate::lines;
 use crate::measures::{self, Compared};
 use crate::refusal::{Refusals, one};
@@ -28,8 +29,6 @@ pub struct Thin {
     pub junctions: usize,
     /// Nodes where a single beam ends, and nothing else is
     pub free_ends: usize,
-    /// What hangs together by nodes
-    pub parts: usize,
     /// None if there are only lines
     pub figures: Option<Figures>,
 }
@@ -61,7 +60,6 @@ pub(crate) fn judge(file: &File) -> Result<(Thin, Vec<Compared>), Refusals> {
         free_edges,
         junctions,
         free_ends: free_ends(file),
-        parts: parts(file),
         figures: flatness::measure(file)?,
     };
     Ok((thin, compared))
@@ -100,6 +98,16 @@ pub(crate) fn check_tags(file: &File) -> Result<(), Refusals> {
             // Whether it is in space, in the plane, or around the axis
             models.insert(if !is_plane(section) { 0 } else if *section == Section::Axisymmetric { 2 } else { 1 });
         }
+    }
+    let bodies = |all: &mut dyn Iterator<Item = u32>| all.map(|region| file.regions[region as usize].body).collect::<BTreeSet<u32>>();
+    let solids = bodies(&mut file.region.iter().copied());
+    if let Some(body) = bodies(&mut file.flats.iter().map(|flat| flat.region).chain(file.lines.iter().map(|line| line.region))).intersection(&solids).next() {
+        found.add("wrong-entity", None, || format!("body {} has solid elements and others", body));
+    }
+    let faces: BTreeSet<u32> = file.facets.iter().map(|facet| facet.face).collect();
+    if let Some(flat) = file.flats.iter().find(|flat| !file.region.is_empty() && faces.contains(&file.tags(flat.region).0)) {
+        let detail = || format!("face {} is on the surface of a solid, and has element {} as well", file.tags(flat.region).0, flat.number);
+        found.add("wrong-entity", Some(file.middle(flat.corners())), detail);
     }
     if models.len() > 1 {
         let detail = || String::from("elements in space, in a plane and around an axis can't be in one mesh");
@@ -385,8 +393,15 @@ fn sine(p: [f64; 3], q: [f64; 3]) -> f64 {
     size(cross) / (size(p) * size(q))
 }
 
-/// Elements meet only in nodes and sides that they share.
+/// Elements meet only in nodes and sides that they share, and near a node that holds others.
 fn check_crossing(file: &File) -> Result<(), Refusals> {
+    let drawn = Drawn::of(file);
+    let mut corners: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    if !file.links.is_empty() {
+        file.flats.iter().for_each(|flat| { corners.insert(flat.number, flat.corners().to_vec()); });
+        file.lines.iter().for_each(|line| { corners.insert(line.number, line.ends.to_vec()); });
+    }
+    let holds = |owner: u32| corners.get(&owner).is_some_and(|corners| corners.iter().any(|&node| drawn.is_holding(node)));
     let mut triangles: Vec<(u32, Triangle)> = Vec::new();
     for flat in &file.flats {
         for nodes in bend::pieces(flat) {
@@ -418,7 +433,28 @@ fn check_crossing(file: &File) -> Result<(), Refusals> {
             let (one, other) = (&bars[one - triangles.len()], &bars[other - triangles.len()]);
             ([one.0, other.0], one.1.to_vec(), bars_meet([one.1, other.1], [points(&one.1), points(&other.1)]))
         };
-        if is_met && owners[0] != owners[1] {
+        // Then a quarter less of what holds something has to be apart.
+        let is_met = is_met && owners[0] != owners[1] && !((holds(owners[0]) || holds(owners[1])) && {
+            let triangle = |number: usize, who: u32| {
+                let (owner, triangle) = &triangles[number];
+                let (nodes, points) = drawn.places(file, &corners[owner], triangle.nodes, who);
+                Triangle { nodes, points }
+            };
+            let bar = |number: usize, who: u32| {
+                let (owner, bar) = &bars[number - triangles.len()];
+                drawn.places(file, &corners[owner], *bar, who)
+            };
+            if other < triangles.len() {
+                !meet(&triangle(one, 0), &triangle(other, 1))
+            } else if one < triangles.len() {
+                let (nodes, points) = bar(other, 1);
+                !pierces(nodes, points, &triangle(one, 0))
+            } else {
+                let (one, other) = (bar(one, 0), bar(other, 1));
+                !bars_meet([one.0, other.0], [one.1, other.1])
+            }
+        });
+        if is_met {
             let detail = || format!("elements {} and {} meet where they share nothing", owners[0], owners[1]);
             found.add("surface-crosses", Some(file.middle(&nodes)), detail);
         }
@@ -427,7 +463,7 @@ fn check_crossing(file: &File) -> Result<(), Refusals> {
 }
 
 /// Whether a bar meets a triangle anywhere but in the nodes that they share
-fn pierces(bar: [u32; 2], [p, q]: [Point; 2], triangle: &Triangle) -> bool {
+pub(crate) fn pierces(bar: [u32; 2], [p, q]: [Point; 2], triangle: &Triangle) -> bool {
     let [a, b, c] = triangle.points;
     let shared = bar.map(|node| triangle.nodes.iter().position(|&corner| corner == node));
     let (corner, far) = match shared {
@@ -497,20 +533,4 @@ fn free_ends(file: &File) -> usize {
     file.flats.iter().flat_map(|flat| flat.corners()).for_each(|&node| count[node as usize] += 2);
     let ends = file.lines.iter().flat_map(|line| line.ends).filter(|&node| count[node as usize] == 1);
     ends.count()
-}
-
-fn parts(file: &File) -> usize {
-    let mut leader: Vec<u32> = (0..file.nodes.len() as u32).collect();
-    let mut join = |nodes: &[u32]| {
-        for &node in &nodes[1..] {
-            let (one, other) = (faces::find(&mut leader, nodes[0]), faces::find(&mut leader, node));
-            leader[one.max(other) as usize] = one.min(other);
-        }
-    };
-    file.flats.iter().for_each(|flat| join(flat.nodes()));
-    file.lines.iter().for_each(|line| {
-        join(&line.ends);
-        line.middle.iter().for_each(|&middle| join(&[line.ends[0], middle]));
-    });
-    leader.iter().enumerate().filter(|&(node, &up)| node as u32 == up).count()
 }

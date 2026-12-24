@@ -1,17 +1,21 @@
-//! Hexahedra and wedges from a bent lattice, and what a file of them holds, open to every kind of damage
+//! Hexahedra and wedges from a bent lattice, with pyramids and tetrahedra beside them, and what a file of them holds, open to every kind of damage
 
 use std::collections::BTreeMap;
 
 use mesh_core::{Corner, Entity, Facet, Frame, Measure, Mesh, Region, Section, Segment, Shape};
 
-use crate::draft::Random;
+use crate::draft::{EDGES, Random, UNJOINED, part};
 
 type Cell = [usize; 3];
 
-/// Corners of each edge of a hexahedron and of a wedge, in the order of the nodes in their middles
+/// Corners of each edge of a solid, in the order of the nodes in their middles
 pub const HEX_EDGES: [[usize; 2]; 12] = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
 pub const WEDGE_EDGES: [[usize; 2]; 9] = [[0, 1], [1, 2], [2, 0], [3, 4], [4, 5], [5, 3], [0, 3], [1, 4], [2, 5]];
 
+const PYRAMID_EDGES: [[usize; 2]; 8] = [[0, 1], [1, 2], [2, 3], [3, 0], [0, 4], [1, 4], [2, 4], [3, 4]];
+
+const TET_FACES: [&[usize]; 4] = [&[0, 2, 1], &[0, 1, 3], &[1, 2, 3], &[2, 0, 3]];
+const PYRAMID_FACES: [&[usize]; 5] = [&[0, 3, 2, 1], &[0, 1, 4], &[1, 2, 4], &[2, 3, 4], &[3, 0, 4]];
 const HEX_FACES: [&[usize]; 6] = [&[0, 3, 2, 1], &[4, 5, 6, 7], &[0, 1, 5, 4], &[1, 2, 6, 5], &[2, 3, 7, 6], &[3, 0, 4, 7]];
 const WEDGE_FACES: [&[usize]; 5] = [&[0, 2, 1], &[3, 4, 5], &[0, 1, 4, 3], &[1, 2, 5, 4], &[2, 0, 3, 5]];
 
@@ -20,15 +24,30 @@ const CUBE: [[usize; 3]; 8] = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0
 
 /// The number of corners of an element with so many nodes
 pub fn corners(nodes: usize) -> usize {
-    if nodes == 6 || nodes == 15 { 6 } else { 8 }
+    match nodes {
+        4 | 10 => 4,
+        5 => 5,
+        6 | 15 => 6,
+        _ => 8,
+    }
 }
 
 pub fn edges(nodes: usize) -> &'static [[usize; 2]] {
-    if corners(nodes) == 6 { &WEDGE_EDGES } else { &HEX_EDGES }
+    match corners(nodes) {
+        4 => &EDGES,
+        5 => &PYRAMID_EDGES,
+        6 => &WEDGE_EDGES,
+        _ => &HEX_EDGES,
+    }
 }
 
 pub fn faces(nodes: usize) -> &'static [&'static [usize]] {
-    if corners(nodes) == 6 { &WEDGE_FACES } else { &HEX_FACES }
+    match corners(nodes) {
+        4 => &TET_FACES,
+        5 => &PYRAMID_FACES,
+        6 => &WEDGE_FACES,
+        _ => &HEX_FACES,
+    }
 }
 
 /// Cells that become a hexahedron each, or two wedges
@@ -242,35 +261,29 @@ impl BrickDraft {
     }
 
     pub fn text(&self) -> String {
-        let mut out = format!("meshr-mesh 4\nframe {}\n", self.frame);
-        let mut part = |name: &str, lines: Vec<String>| {
-            out += &format!("{} {}\n", name, lines.len());
-            for line in lines {
-                out += &line;
-                out += "\n";
-            }
-        };
+        let mut out = format!("meshr-mesh 5\nframe {}\n", self.frame);
         let list = |nodes: &[u32]| nodes.iter().map(|node| format!(" {}", node)).collect::<String>();
-        part("nodes", self.nodes.iter().map(|[x, y, z]| format!("{} {} {}", x, y, z)).collect());
-        part("materials", vec!["STEEL".to_string()]);
-        part("sections", vec!["solid".to_string()]);
-        part("regions", self.regions.iter().map(|body| format!("{} body {} 0 0", body, body)).collect());
-        for (count, name) in [(6, "wedge6"), (15, "wedge15"), (8, "hex8"), (20, "hex20")] {
+        part(&mut out, "nodes", self.nodes.iter().map(|[x, y, z]| format!("{} {} {}", x, y, z)).collect());
+        part(&mut out, "materials", vec!["STEEL".to_string()]);
+        part(&mut out, "sections", vec!["solid".to_string()]);
+        part(&mut out, "regions", self.regions.iter().map(|body| format!("{} body {} 0 0", body, body)).collect());
+        for (count, name) in [(4, "tet4"), (10, "tet10"), (6, "wedge6"), (15, "wedge15"), (8, "hex8"), (20, "hex20"), (5, "pyramid5")] {
             let lines: Vec<String> = self.bricks.iter().filter(|brick| brick.1.len() == count).map(|(region, nodes)| format!("{}{}", region, list(nodes))).collect();
             if !lines.is_empty() {
-                part(&format!("elements {}", name), lines);
+                part(&mut out, &format!("elements {}", name), lines);
             }
         }
         let side = |body: Option<u32>| body.map_or("-".to_string(), |body| body.to_string());
         let facet = |(face, front, back, corners): &(u32, Option<u32>, Option<u32>, Vec<u32>)| {
             format!("{} {} {} {}{}", face, side(*front), side(*back), corners.len(), list(corners))
         };
-        part("facets", self.facets.iter().map(facet).collect());
-        part("segments", self.segments.iter().map(|(edge, [a, b])| format!("{} {} {}", edge, a, b)).collect());
-        part("points", self.points.iter().map(|(vertex, node)| format!("{} {}", vertex, node)).collect());
-        part("joints", Vec::new());
-        part("measures", self.measures.clone());
-        part("groups", self.groups.clone());
+        part(&mut out, "facets", self.facets.iter().map(facet).collect());
+        part(&mut out, "segments", self.segments.iter().map(|(edge, [a, b])| format!("{} {} {}", edge, a, b)).collect());
+        part(&mut out, "points", self.points.iter().map(|(vertex, node)| format!("{} {}", vertex, node)).collect());
+        part(&mut out, "joints", Vec::new());
+        out += UNJOINED;
+        part(&mut out, "measures", self.measures.clone());
+        part(&mut out, "groups", self.groups.clone());
         out + "end\n"
     }
 
@@ -290,7 +303,13 @@ impl BrickDraft {
     pub fn mesh(&self, unit: f64) -> Mesh {
         let places: Vec<[f64; 3]> = self.nodes.iter().map(|node| node.map(|x| x as f64 * unit)).collect();
         let bound = |of: fn(f64, f64) -> f64, start: f64| places.iter().fold([start; 3], |most, at| [0, 1, 2].map(|k| of(most[k], at[k])));
-        let mut mesh = Mesh::new(Frame::for_curves(bound(f64::min, f64::INFINITY), bound(f64::max, f64::NEG_INFINITY)).expect("it has a size"));
+        self.mesh_in(Frame::for_curves(bound(f64::min, f64::INFINITY), bound(f64::max, f64::NEG_INFINITY)).expect("it has a size"), unit)
+    }
+
+    /// The same in a frame that other meshes have as well
+    pub fn mesh_in(&self, frame: Frame, unit: f64) -> Mesh {
+        let places: Vec<[f64; 3]> = self.nodes.iter().map(|node| node.map(|x| x as f64 * unit)).collect();
+        let mut mesh = Mesh::new(frame);
         for &place in &places {
             let point = mesh.frame.snap(place).expect("it is on the grid");
             mesh.add_node(point);
@@ -299,8 +318,9 @@ impl BrickDraft {
         for &body in &self.regions {
             mesh.add_region(Region { body, entity: Entity::Body(body), material: 0, section });
         }
-        // Wedges first, as in the file
-        for (count, shape) in [(6, Shape::Wedge6), (15, Shape::Wedge15), (8, Shape::Hex8), (20, Shape::Hex20)] {
+        // In the order of the file
+        let shapes = [(4, Shape::Tet4), (10, Shape::Tet10), (6, Shape::Wedge6), (15, Shape::Wedge15), (8, Shape::Hex8), (20, Shape::Hex20), (5, Shape::Pyramid5)];
+        for (count, shape) in shapes {
             self.bricks.iter().filter(|brick| brick.1.len() == count).for_each(|(region, nodes)| mesh.add_element(shape, nodes, *region));
         }
         mesh.facets = self.facets.iter().map(|&(face, front, back, ref corners)| match corners[..] {
@@ -327,7 +347,12 @@ impl BrickDraft {
         moved.bricks = random.shuffled(self.bricks.len()).iter().map(|&k| self.bricks[k].clone()).collect();
         for (_, nodes) in moved.bricks.iter_mut() {
             // Two turns that make all others
-            let ways: [&[usize]; 2] = if corners(nodes.len()) == 6 { [&[1, 2, 0, 4, 5, 3], &[3, 5, 4, 0, 2, 1]] } else { [&[1, 2, 3, 0, 5, 6, 7, 4], &[4, 5, 1, 0, 7, 6, 2, 3]] };
+            let ways: [&[usize]; 2] = match corners(nodes.len()) {
+                4 => [&[1, 2, 0, 3], &[0, 2, 3, 1]],
+                5 => [&[1, 2, 3, 0, 4], &[0, 1, 2, 3, 4]],
+                6 => [&[1, 2, 0, 4, 5, 3], &[3, 5, 4, 0, 2, 1]],
+                _ => [&[1, 2, 3, 0, 5, 6, 7, 4], &[4, 5, 1, 0, 7, 6, 2, 3]],
+            };
             let edges = edges(nodes.len());
             for _ in 0..random.below(8) {
                 let way = ways[random.below(2)];

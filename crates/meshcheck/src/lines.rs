@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::faces;
 use crate::file::File;
 use crate::refusal::Refusals;
 
@@ -90,13 +91,15 @@ fn loose(file: &File, [a, b]: [u32; 2], edge: u32, found: &mut Refusals) {
     found.add("segment-without-facet", Some(file.middle(&[a, b])), detail);
 }
 
-/// No vertex and no node comes twice, and all are on the surface, or at corners of elements if those are the surface.
+/// No vertex and no node comes twice, and all are on the surface, or at corners of elements if those are the surface. A node that is in no
+/// element holds others, and may have a vertex of its own.
 fn check_points(file: &File, is_outer: &[bool], found: &mut Refusals) {
+    let is_used = faces::used(file);
     let mut vertices: BTreeMap<u32, u32> = BTreeMap::new();
     let mut nodes: BTreeMap<u32, u32> = BTreeMap::new();
     for &(vertex, node) in &file.points {
         let place = Some(file.place(node));
-        if !is_outer[node as usize] {
+        if !is_outer[node as usize] && is_used[node as usize] {
             let (reason, what) = if file.is_thin() { ("point-without-element", "no corner of an element") } else { ("point-without-facet", "on no facet") };
             found.add(reason, place, || format!("node {} at vertex {} is {}", node, vertex, what));
         }

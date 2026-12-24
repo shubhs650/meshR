@@ -2,6 +2,7 @@
 
 use mesh_core::{Mesh, Profile, Section, Shape};
 
+use crate::draft::{UNJOINED, part};
 use crate::sheets::Sheets;
 
 /// A mesh file line by line. Lists of nodes are numbers, and all else is as it is in the file.
@@ -51,31 +52,25 @@ impl ThinDraft {
     }
 
     pub fn text(&self) -> String {
-        let mut out = format!("meshr-mesh 4\nframe {}\n", self.frame);
-        let mut part = |name: &str, lines: Vec<String>| {
-            out += &format!("{} {}\n", name, lines.len());
-            for line in lines {
-                out += &line;
-                out += "\n";
-            }
-        };
-        part("nodes", self.nodes.iter().map(|[x, y, z]| format!("{} {} {}", x, y, z)).collect());
-        part("materials", self.materials.clone());
-        part("sections", self.sections.clone());
-        part("regions", self.regions.clone());
+        let mut out = format!("meshr-mesh 5\nframe {}\n", self.frame);
+        part(&mut out, "nodes", self.nodes.iter().map(|[x, y, z]| format!("{} {} {}", x, y, z)).collect());
+        part(&mut out, "materials", self.materials.clone());
+        part(&mut out, "sections", self.sections.clone());
+        part(&mut out, "regions", self.regions.clone());
         for (shape, elements) in &self.blocks {
             let line = |(region, nodes): &(u32, Vec<u32>)| nodes.iter().fold(region.to_string(), |line, node| format!("{} {}", line, node));
-            part(&format!("elements {}", shape), elements.iter().map(line).collect());
+            part(&mut out, &format!("elements {}", shape), elements.iter().map(line).collect());
         }
-        part("facets", Vec::new());
-        part("segments", self.segments.iter().map(|(edge, [a, b])| format!("{} {} {}", edge, a, b)).collect());
-        part("points", self.points.iter().map(|(vertex, node)| format!("{} {}", vertex, node)).collect());
+        part(&mut out, "facets", Vec::new());
+        part(&mut out, "segments", self.segments.iter().map(|(edge, [a, b])| format!("{} {} {}", edge, a, b)).collect());
+        part(&mut out, "points", self.points.iter().map(|(vertex, node)| format!("{} {}", vertex, node)).collect());
         let joint = |(edge, sides): &(u32, Vec<(u32, bool)>)| {
             sides.iter().fold(format!("{} {}", edge, sides.len()), |line, (face, is_along)| format!("{} {} {}", line, face, if *is_along { "+" } else { "-" }))
         };
-        part("joints", self.joints.iter().map(joint).collect());
-        part("measures", self.measures.clone());
-        part("groups", self.groups.clone());
+        part(&mut out, "joints", self.joints.iter().map(joint).collect());
+        out += UNJOINED;
+        part(&mut out, "measures", self.measures.clone());
+        part(&mut out, "groups", self.groups.clone());
         out + "end\n"
     }
 
