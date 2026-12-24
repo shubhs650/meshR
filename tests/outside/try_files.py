@@ -43,7 +43,7 @@ def main():
     options.add_argument("--report")
     options = options.parse_args()
     subprocess.run([HERE / "tools/rt", "build", "try_steps"], check=True)
-    todo = sorted((file for file in files(False) if options.only in str(file)), key=lambda file: -file.stat().st_size)
+    todo = sorted((file for file in files(False, False) if options.only in str(file)), key=lambda file: -file.stat().st_size)
     table, report, failed = collections.defaultdict(collections.Counter), [], 0
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         for file, (wrong, text) in zip(todo, pool.map(run, todo)):
