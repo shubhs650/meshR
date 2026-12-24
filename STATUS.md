@@ -8,41 +8,51 @@
 The gate asks that every recipe works across its stated range, that anything outside is refused, and that second-order hexahedra pass the check of the
 whole element. "Refused" is read as: outside of a range a part gives a mesh that passes the checker, or a refusal with a place, and never a wrong mesh.
 
-@@TABLE@@
+| What | Command | Result |
+|---|---|---|
+| Recipes: shell, head, nozzle on a shell and on a head, weld neck and flat flange, skirt | `tools/rt test recipes_test` | 42 parts drawn from the ranges, 84 of 84 meshes valid in both orders, scaled Jacobians from 0.37 |
+| the same with other numbers | `build/recipes_test NAME 12 SEED` | 156 parts, 312 of 312 valid, from 0.33 |
+| Parts outside of the ranges | both of them | about 110 parts: a valid mesh or a refusal each. In a few very thick skirts and one head it is the checker that refuses |
+| 36 vessel parts from STEP files | `mesh_files.py --hex --held-out` | 33 meshed in both orders, up to 46,728 elements, 3 s usually and 25 s at most; **3 refused** |
+| 147 solids of the corpus, as `hex8`, `hex20` and `hex20 wedge15` | `run.py --hex --as drawn` | 125 meshed in all three ways, 22 refused, none wrong |
+| Beside the hexahedra | `mesh_files.py --held-out` | 420 runs on 210 files, 0 failed |
+| | `thin_files.py --held-out` | 112 runs, 0 failed |
+| | `try_files.py` | 201 files, 0 failed |
 
-**Refused rightly**, with a place and a hint what would work: @@REFUSED@@
+**Five vessel parts were held back** until the engine was done: `v23`, `v26`, `v29`, `v32` and `v35`. Four of them meshed at the first try. `v32_support_bracket`, a
+plate with two ribs on a shell, is refused, and `mesh_files.py --hex` counts it as failed, so it ends with "2 failed". No recipe covers it, but a person could cut it into blocks. One
+more way to choose cuts was tried and didn't help, so it isn't in the code. All five have been seen now.
+
+**Refused**, each with a place and a hint what would work:
+
+- `v09_nozzle_tangential`: the wall between nozzle and shell gets as sharp as a knife. `v20_saddle`: webs, ribs and wear plate meet at angles for which no cuts are found.
+- In the corpus: balls, capsules, an egg, a bottle, boxes with all edges round, an equal wye, rods with cross holes, nozzles at 0.9 of the pipe or beside its axis, bellows, a tetrahedron and an
+  octahedron, a sponge, a maze, and a roof in one face.
 
 **From the STEP file to CalculiX**, by `python3 tests/outside/solve_files.py`: a closed vessel cut and filled with `hex20` under pressure has wall forces within
 0.24% of theory on average and 1.3% at the worst element. A shell that tapers has them within 0.01% and 1.1%.
 
-**Planted bugs**: 47 in the code for hexahedra, in two rounds, and a test notices each of them now. @@PLANTS@@
+**Planted bugs**: 41 in the code for hexahedra. Four showed code that changed no result, which is out, and a test notices each of the others.
 
 @@GATE@@
 
 ## The synthetic corpus
 
 `python3 tests/corpus/run.py` meshes 437 STEP files of our own by 1,175 jobs, and most files again turned, moved and shuffled. Each result is judged by
-what is known of the shape, from the Abaqus file and without the engine or meshcheck. Of 3,260 results, 3,193 are right (97.9%) and 67 aren't, with no
+what is known of the shape, from the Abaqus file and without the engine or meshcheck. Of 3,260 results, 3,236 are right (99.3%; 97.9% before this phase) and 24 aren't, with no
 crash and no run above 300 s. It takes 25 min on four processors.
 
-The failures come from 11 causes. `tests/corpus/open.json` has them with their jobs, and what is known of each:
+`tests/corpus/open.json` has the five causes that are left, with their jobs:
 
 | Bug | What happens |
 |---|---|
-| `narrow-gap` | slits and strips far narrower than long take many times the elements they need, or are refused as too large. With `across 0` they mesh |
-| `estimate-too-high` | two holes 0.01 apart are refused for 10 million elements, and take 213,036 |
-| `leaning-tube` | the skin of a round spline surface that leans sideways has folds, and is refused |
-| `ring-nearly-closed` | a ring whose hole is 0.5% of its tube is refused |
 | `ring-as-shell` | walls all around a ring aren't built as shells, and are refused as that |
-| `fold-in-face` | a fold within a face is refused with a reason that doesn't say so |
 | `middle-nodes-off` | middle nodes at the inner knuckle of a flat head stay 2.2 mm off the surface, as the log says |
-| `flat-elements` | a needle-shaped cone gets elements without any height, which the checker accepts |
 | `tets-for-quads` | `elements quad8` for a solid gives tetrahedra without a word |
 | `job-fault-as-bug` | an axisymmetric face behind the axis ends with exit code 3, which stands for a bug here |
 | `held-by-a-point` | a solid that hangs together at one point is meshed, and one along an edge is refused |
 
-Three more are mended: how wide a hole is depended on how the part lies, the wide part of a counterbore stayed, and plates bent by less than 10 degrees
-were refused as shells. Bends whose round faces are narrower than the wall is thick are `not-supported` before `remove-fillets`.
+Bends whose round faces are narrower than the wall is thick are `not-supported` before `remove-fillets`.
 
 `python3 tests/corpus/planted.py`: 42 planted faults, 0 missed.
 
@@ -61,7 +71,7 @@ were refused as shells. Bends whose round faces are narrower than the wall is th
 | Job file and `meshr inspect`, `prepare`, `plan`, `mesh`, `check` | done. `convert` is `not-supported` |
 | Sizes from curvature, walls, gaps and wishes for single entities, with growth, and an estimate of the elements | done; 0.40 to 1.64 of the real count, over 48 meshes |
 | Graded edges, triangles on trimmed faces, tetrahedra, optimisation | done |
-| C3D10 with middle nodes on the true surface | done, but for the places above |
+| C3D10 with middle nodes on the true surface | done. In 42 of 210 files some stay beside it, and the report says how many and how far |
 | Checker | tetrahedra, hexahedra, wedges, shells, 2D elements and beams of both orders, joints, bodies that share faces, CAD edges and vertices, and whether an Abaqus file holds the same mesh |
 | Hexahedra and wedges of both orders: swept, mapped and revolved bodies, layers through walls, one count of segments over the whole model | done, for bodies that are or can be cut into stacks of layers |
 | Cuts by planes, cylinders and existing faces, and automatic cuts for shells, heads, nozzles, pads, skirts and flanges | done, with the ranges in [recipes.md](docs/algorithms/recipes.md) |
@@ -109,7 +119,7 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 - CalculiX has no I sections, so a frame with them can only be written for Abaqus.
 
 **Hexahedra**
-- Not every solid can be cut. Balls, capsules, equal tees and wyes, nozzles that touch the shell at a tangent, saddles and most free-form parts are refused. The hint
+- Not every solid can be cut. Balls, capsules, equal tees and wyes, nozzles that touch the shell at a tangent, saddles, brackets with ribs and most free-form parts are refused. The hint
   names tetrahedra, and nothing changes over by itself.
 - A model is all hexahedra and wedges, or all tetrahedra. Both in one model is `not-supported` before phase 5.
 - Skirts so thick that they reach the crown give folded `hex8` elements. The checker alone notices it, so the refusal comes late.
@@ -123,7 +133,7 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 **All**
 - The argument that the checker's rules exclude overlaps is on paper, for straight and for curved elements.
 - The checker can't tell that a file was misread. It compares with the geometry that the reader made. The volumes above are the evidence for that.
-- MAMBO's `S9` has a second-order element with an angle of 0.6 degrees, where two faces touch without an angle. It is valid, and the report
+- MAMBO's `S9` has a second-order element with an angle of 0.1 degrees, where two faces touch without an angle. It is valid, and the report
   names it.
 - MAMBO's `M8`, with 31 free-form faces, takes 14 s alone, and Gmsh takes 5 s for as many elements. Most of it goes into nearest points of
   splines. The goal was twice Gmsh's time.

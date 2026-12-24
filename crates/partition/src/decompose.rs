@@ -523,7 +523,7 @@ pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<
     let (now, done) = best.unwrap_or((first, Vec::new()));
     if now.rest.stuck > 0.0 {
         let body = now.strain.iter().position(|strain| strain.is_none()).expect("one can't be swept");
-        let finished = now.draft.exact().finish()?;
+        let finished = now.draft.finish()?;
         let fault = judge(&finished.model, Id::new(body)).err().expect("it can't be swept");
         let why = if search.left.get() == 0 { " after as much work as one search may do" } else { "" };
         let detail = format!("{} cuts at inner corners leave a piece that can't be swept{}: {}", done.len(), why, fault.detail);
