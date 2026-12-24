@@ -66,7 +66,7 @@ pub fn mesh_bricks(geometry: &dyn Geometry, request: &Request) -> Result<Made, F
     let mut clock = Clock::new();
     let (sweeps, sizes, estimate) = sized(geometry, request)?;
     clock.done("sizes");
-    let mut mesh = mesh_hex::mesh(geometry, &sizes, frame(geometry, request.order)?, &sweeps, options(request))?.mesh;
+    let mut mesh = mesh_hex::mesh(geometry, &sizes, frame(geometry, request.order)?, &sweeps, options(request), &sizes.on_faces)?.mesh;
     if mesh.element_count() > request.limit {
         let detail = format!("the mesh has {} elements, and the limit is {}", mesh.element_count(), request.limit);
         return Err(Fault::new(TOO_MANY, Subject::Request, detail));

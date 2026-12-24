@@ -73,9 +73,12 @@ pub fn layered(geometry: &dyn Geometry, sweeps: &[Sweep]) -> (Vec<Id<Face>>, Vec
     (faces, edges)
 }
 
-/// Fills all bodies with hexahedra along the given ways. The nodes of faces that two bodies share are the same.
-pub fn mesh(geometry: &dyn Geometry, sizes: &dyn Sizes, frame: Frame, sweeps: &[Sweep], options: Options) -> Result<Swept, Fault> {
-    let mut faces = faces::mesh(geometry, sizes, frame, sweeps, options.through, options.has_wedges)?;
+/// Fills all bodies with hexahedra along the given ways. The nodes of faces that two bodies share are the same. `triangles` is how many each face
+/// would have.
+pub fn mesh(
+    geometry: &dyn Geometry, sizes: &dyn Sizes, frame: Frame, sweeps: &[Sweep], options: Options, triangles: &[f64],
+) -> Result<Swept, Fault> {
+    let mut faces = faces::mesh(geometry, sizes, frame, sweeps, options.through, options.has_wedges, triangles)?;
     let truth = faces.skin.middles(geometry)?;
     let filled = layers::fill(geometry, &mut faces, sweeps, options.is_second_order.then_some(&truth))?;
     let skin = faces.skin;

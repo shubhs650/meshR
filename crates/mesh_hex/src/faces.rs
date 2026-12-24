@@ -180,7 +180,7 @@ const PER_TRIANGLE: f64 = 0.5;
 /// How many quadrilaterals a net on a disc has, for the square of the segments along its loop
 const ON_DISC: f64 = 0.14;
 
-/// Where a face wants this many times fewer cells than a net on a disc has, the net won't be good enough.
+/// Where a face wants this many times fewer cells than a net on a disc has, it gets none.
 const TOO_MANY: f64 = 5.0;
 /// A cell may be worth this part of the one across from it before its nodes are moved.
 const KEPT: f64 = 0.8;
@@ -204,8 +204,7 @@ pub fn estimate(
                 long(&one).max(long(&other)) * (wide / (area / free).sqrt()).max(1.0)
             }
             None if let Some(side) = mesh_surface::disc(geometry, face) => {
-                let net = ON_DISC * long(&side).powi(2);
-                if net > TOO_MANY * free { free } else { net }
+                on_disc(long(&side), free).unwrap_or(free)
             }
             _ => free,
         }
@@ -215,9 +214,15 @@ pub fn estimate(
     }).sum())
 }
 
-/// Meshes all edges and faces. `has_wedges` lets triangles stay on faces that can't be mapped.
+/// How many cells a net on a disc with so many segments around it has, unless that is far more than the face wants
+fn on_disc(around: f64, free: f64) -> Option<f64> {
+    let net = ON_DISC * around.powi(2);
+    (net <= TOO_MANY * free).then_some(net)
+}
+
+/// Meshes all edges and faces. `has_wedges` lets triangles stay on faces that can't be mapped. `triangles` is how many each face would have.
 pub fn mesh(
-    geometry: &dyn Geometry, sizes: &dyn Sizes, frame: Frame, sweeps: &[Sweep], through: usize, has_wedges: bool,
+    geometry: &dyn Geometry, sizes: &dyn Sizes, frame: Frame, sweeps: &[Sweep], through: usize, has_wedges: bool, triangles: &[f64],
 ) -> Result<Faces, Fault> {
     let topology = geometry.topology();
     let links = links(geometry, sweeps);
@@ -232,7 +237,11 @@ pub fn mesh(
         for (&face, method) in &methods {
             let cells = match method {
                 Method::Net(_) => mesh_surface::map(geometry, sizes, &mut faces.skin, face, &by_edge),
-                Method::Disc => mesh_surface::map_disc(geometry, sizes, &mut faces.skin, face, &by_edge),
+                Method::Disc => {
+                    let around: usize = topology.faces[face].loops.iter().flat_map(|ring| &ring.edges).map(|step| by_edge[step.edge.index()].len()).sum();
+                    on_disc(around as f64, PER_TRIANGLE * triangles[face.index()])
+                        .and_then(|_| mesh_surface::map_disc(geometry, sizes, &mut faces.skin, face, &by_edge))
+                }
                 Method::Free => continue,
             };
             match cells {
