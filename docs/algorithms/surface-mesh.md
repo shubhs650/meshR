@@ -29,6 +29,19 @@ triangle that looks more than 50 degrees away from the surface at a corner is sp
 is none. Triangles with sides more than 3 times as long as wanted have to look along within 12 degrees, because step 2 finds
 its way from one to the next, and that works only if they hardly bend. From then on, parameters aren't needed.
 
+**Other maps.** Parameters can be far from the surface's own shape, and then long segments leave no triangle that looks along it. If that happens, the
+face is laid flat in other ways, one after another, and the first that works is taken:
+
+- **As seen from a pole**, for a face around or beside one: the way from the pole is the distance and the other parameter the direction. A straight line past
+  the pole stays about straight there.
+- **On Mercator's map**, for a face around an axis: the parameter along the axis is replaced by one that grows as fast as the other does on the surface.
+  So a triangle keeps nearly its shape, also on a ring that is far narrower at its inside than at its outside. This is the known map of a surface of
+  revolution that keeps angles (Cardy 2026), summed up at 4096 steps, on average over 8 directions.
+
+**Large triangles** are flipped by what their corners know, so the surface has to be near their sides too. If it is further from the middle of a side
+than an arc that turns by 12 degrees at both ends, the side is split. Without that, a triangle in a long tube that leans can cut across the hollow with
+three corners that all look right.
+
 Around a narrow cylinder two triangles can share two sides, and a triangle can have the same node twice, in two copies of the
 plane. The code must not tell neighbours apart by their number alone.
 
@@ -65,7 +78,7 @@ those that are too close to another, if the worst triangle around gets better. N
 | `loops-cross` | two segments cross in parameters, or a node lies on another segment |
 | `open-face` | the loops leave the face open, or contradict each other about which side it is on |
 | `segments-too-long` | a segment turns so far that no triangle at it looks along the surface |
-| `creased-surface` | the surface bends without end somewhere, as where it folds back over itself |
+| `creased-surface` | the surface bends without end somewhere, as where it folds back over itself. Jobs also give this reason if a face could not be meshed and has a ridge of more than 40 degrees inside, that is an edge nobody drew |
 | `not-supported` | a loop passes through a pole |
 
 ## What it can't do
@@ -88,6 +101,9 @@ those that are too close to another, if the worst triangle around gets better. N
   of Computational Physics 106, 1993. [OSTI](https://www.osti.gov/biblio/5152158)
 - Q. Du, V. Faber, M. Gunzburger, "Centroidal Voronoi Tessellations: Applications and Algorithms", SIAM Review 41, 1999.
   [paper](https://people.sc.fsu.edu/~mgunzburger/files_papers/gunzburger-cvt-siamreview.pdf)
+
+- J. Cardy, "Conformality in Hawksmoor's Ceiling, Mercator's Projection and the Roman Pantheon", 2026, equation 9 for any surface of revolution.
+  [arXiv:2512.22327](https://arxiv.org/abs/2512.22327)
 
 The records were looked up on 2026-12-23, except Lawson's, which is cited from memory. The methods are used from general
 knowledge, and no code was read.

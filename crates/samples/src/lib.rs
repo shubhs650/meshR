@@ -1,6 +1,7 @@
-//! Tetrahedral meshes of simple shapes, for tests alone. They come from a bent lattice, and not from the engine's
+//! Meshes of simple shapes, for tests alone. They come from a bent lattice, and not from the engine's
 //! generators, so a test of the checker or of a writer doesn't wait for those or inherit their mistakes.
 
+mod bricks;
 mod draft;
 mod flat;
 mod shapes;
@@ -19,6 +20,7 @@ use geom_api::Geometry;
 use mesh_core::{Corner, Entity, Facet, Frame, Measure, Mesh, Neighbours, Region, Section, Segment, Shape, Side};
 use skin::Spot;
 
+pub use bricks::{BrickDraft, Grid};
 pub use draft::{Draft, EDGES, Random};
 pub use flat::Flat;
 pub use shapes::{Sample, shapes};
@@ -28,6 +30,21 @@ pub use skins::{shuffled, skin_of};
 pub use turned::{Turned, any_place, mesh_at};
 
 type Cell = [usize; 3];
+
+/// Hexahedra in a pipe from a radius to 1, with wedges in one half of it if asked, and in a crooked block with straight edges if there is no radius
+pub fn bricks(cells: Cell, inner: Option<f64>, height: f64, has_wedges: bool, is_second_order: bool) -> Mesh {
+    let unit = (1u64 << 30) as f64;
+    let around = |[i, j, k]: [f64; 3]| {
+        let inner = inner.unwrap_or(0.0);
+        let (angle, radius) = (std::f64::consts::TAU * j / cells[1] as f64, inner + (1.0 - inner) * i / cells[0] as f64);
+        [radius * angle.cos(), radius * angle.sin(), height * k / cells[2] as f64].map(|x| x * unit)
+    };
+    let crooked = |[x, y, z]: [f64; 3]| [x + 0.1 * (y + z).sin(), y + 0.1 * (z + 2.0 * x).sin(), z + 0.1 * (x - y).sin()].map(|x| x * unit);
+    let place: &dyn Fn([f64; 3]) -> [f64; 3] = if inner.is_some() { &around } else { &crooked };
+    let is_halved = |[_, j, _]: Cell| has_wedges && 2 * j < cells[1];
+    let draft = Grid { cells, closed: [false, inner.is_some(), false], body: &|_| Some(0), is_halved: &is_halved, is_second_order, place }.draft();
+    if inner.is_some() { draft.mesh(1.0 / unit) } else { draft.straightened().mesh(1.0 / unit) }
+}
 
 /// A lattice of cubes, each cut into six tetrahedra around its diagonal, and bent into shape.
 pub struct Lattice<'a> {

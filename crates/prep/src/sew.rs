@@ -18,7 +18,7 @@ fn away(path: &Path, other: &Path) -> Deviation {
     let range = path.range();
     let mut worst = Deviation::default();
     for k in 0..=SAMPLES {
-        let point = path.at(range.low + (range.high - range.low) * k as f64 / SAMPLES as f64).point;
+        let point = path.point(range.low + (range.high - range.low) * k as f64 / SAMPLES as f64);
         worst = worst.or(Deviation { distance: other.project(point).distance, at: point });
     }
     worst
@@ -28,7 +28,7 @@ fn away(path: &Path, other: &Path) -> Deviation {
 fn runs_along(path: &Path, other: &Path) -> bool {
     let range = path.range();
     let whole = other.range();
-    let on = |part: f64| other.project(path.at(range.low + (range.high - range.low) * part).point).t;
+    let on = |part: f64| other.project(path.point(range.low + (range.high - range.low) * part)).t;
     let mut step = on(0.55) - on(0.45);
     if let Some(period) = whole.period {
         step -= (step / period).round() * period;
@@ -129,7 +129,7 @@ pub(crate) fn zip(draft: &mut Draft, mut edges: Vec<usize>, tolerance: f64) -> R
             (on.distance <= tolerance && is_inside).then_some((vertex, on.t, is_ring))
         });
         let Some((vertex, t, is_ring)) = near else { continue };
-        worst = worst.or(Deviation { distance: distance(draft.vertices[vertex].point, draft.edges[edge].path.at(t).point), at: draft.vertices[vertex].point });
+        worst = worst.or(Deviation { distance: distance(draft.vertices[vertex].point, draft.edges[edge].path.point(t)), at: draft.vertices[vertex].point });
         if is_ring {
             split_ring(draft, edge, t, Some(vertex))?;
         } else {

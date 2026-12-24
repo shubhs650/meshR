@@ -5,7 +5,6 @@ mod joints;
 mod lines;
 mod members;
 mod outline;
-mod region;
 mod step;
 mod walls;
 
@@ -16,7 +15,6 @@ use geom_api::vector::Vector;
 use geom_api::{BodyKind, Geometry};
 use geom_model::{Draft, DraftBody, DraftFace, Model};
 
-pub use crate::region::Region;
 pub use crate::step::{beams, shells};
 
 use crate::lines::Lines;

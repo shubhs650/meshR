@@ -54,10 +54,14 @@ No open set was found for this geometry. Build about 30 to 50 parametric parts:
 - [x] Thin cylindrical shells, R/t up to about 500
 - [x] 2:1 ellipsoidal heads
 - [x] Torispherical heads
-- [ ] Radial, hillside and tangential nozzles, with and without reinforcing pads
+- [x] Radial, hillside and tangential nozzles, with and without reinforcing pads
 - [x] Cone-to-cylinder joints
 - [x] Skirts
 - [x] Flanges with bolt holes
+
+`tests/outside/vessel_parts.py` makes 36 parts, `v01` to `v36`. The last 16 were added for phase 4: stiffening rings, a tapered shell, a reducer, a tube sheet, an exchanger's
+channel, a welded and a forged nozzle, a head with two nozzles, an elbow with a flange, a flat end, a jacket, a bracket, two close nozzles, a slip-on flange, a trunnion and a thick cylinder.
+**Held back** until a gate: `v08`, `v12`, `v16` and `v17` in phase 2, and `v23`, `v26`, `v29`, `v32` and `v35` in phase 4. All have been seen now, so a later gate needs new ones.
 
 **Checks:** use exact volumes for simple parts. For the rest, solve internal pressure and compare membrane stress away from joints with hand calculations. This tests the mesh and the solver together.
 
@@ -117,7 +121,20 @@ compared with.
 
 **Held back** from the work on the engine until the gate: `t02`, `t03`, `f05` and `f06`. All have been seen now, so a later gate needs new ones.
 
-**Mixed meshes**, for phases 4 and 5:
+**Hexahedra**, added in phase 4:
+
+| Set | What it tests | Run by |
+|---|---|---|
+| Blocks, rings, balls and elbows bent from lattices, with 104 kinds of damage | the checker | `tools/rt test bricks_test` |
+| Patch tests, cylinder and sphere under pressure | C3D8, C3D20R, C3D6, C3D15 in CalculiX | `tools/rt outside` |
+| 23 bodies made by code | what can be swept, in several sizes, places and orders | `tools/rt test sweep_test` |
+| Random shells, heads, nozzles, flanges and skirts within and outside of the ranges of `recipes.md` | recipes | `tools/rt test recipes_test` |
+| 12 shapes of the corpus that each showed a fault | that it doesn't come back | `tools/rt test parts_test` |
+| The 36 vessel parts, cut and filled | the way from a file to a checked mesh | `tests/outside/mesh_files.py --hex --held-out` |
+| A closed vessel and a tapered shell as hexahedra under pressure | forces against membrane theory | `tests/outside/solve_files.py` |
+| 147 solids of the corpus | shapes of all kinds | `tests/corpus/run.py --hex` |
+
+**Mixed meshes**, for phase 5:
 
 - [ ] A cylinder of hexahedra with a nozzle zone of tetrahedra, joined by pyramids, and by ties in second order
 - [ ] A shell that goes on into a solid nozzle, and a beam that ends in a solid block, under tension and bending
@@ -129,5 +146,5 @@ compared with.
 remove, ways to write a file, and broken files. Unlike the sets above it is committed. `python3 tests/corpus/run.py` judges each result by what is known of
 the shape, and each file also turned, moved and with its entities in another order. `tests/corpus/README.md` has the families and what a mesh is judged by.
 
-It is for finding what fails, so it isn't part of `tools/rt gate`. `tests/corpus/open.json` lists the failures that are known, by the bug behind each. For phases
-4 and 5, 147 of its solids say how hexahedra could fill them, and `run.py --hex` asks for that.
+It is for finding what fails, so it isn't part of `tools/rt gate`. `tests/corpus/open.json` lists the failures that are known, by the bug behind each. 147 of
+its solids say how hexahedra could fill them, and `run.py --hex` asks for that.

@@ -2,7 +2,7 @@
 //! build: release
 //! Models go in, and meshes come out that the checker accepts, or a refusal with a name.
 use fault::{BAD_REQUEST, NOT_SUPPORTED};
-use geom_analytic::{Model, Place};
+use geom_analytic::{Bolts, Model, Place};
 use geom_api::{BodyKind, Geometry};
 use mesh_tet::TOO_MANY;
 use pipeline::{Made, Request, mesh_solids};
@@ -49,6 +49,30 @@ fn touching() {
     assert!(between > 2, "{} facets between the blocks", between);
 }
 
+/// A cone as sharp as a needle, whose tip has long thin triangles. Nodes too close over them made thousands of flat elements.
+fn needle() -> f64 {
+    let mut model = Model::new();
+    let cone = model.cone("needle", Place::HOME, [1.0, 0.0], 57.0).unwrap();
+    model.add_body("needle", cone);
+    let (_, accepted) = made("needle", &model, &Request::new(5.0));
+    let angle = accepted.solid.unwrap().quality.smallest_angle.value;
+    assert!(angle > 10.0, "a needle has an angle of {} degrees", angle);
+    angle
+}
+
+/// Bolt holes with a thousandth of their width between them: the fine elements stay between them, and the estimate knows.
+fn close_holes() -> f64 {
+    let (count, radius) = (6, 0.25);
+    let circle = (radius + 0.00025) / (std::f64::consts::PI / count as f64).sin();
+    let mut model = Model::new();
+    let flange = model.flange("flange", Place::HOME, 0.1, 1.0, 0.2, Bolts { count, circle, radius, first: 0.1 }).unwrap();
+    model.add_body("flange", flange);
+    let (made, accepted) = made("close holes", &model, &Request::new(0.3));
+    let ratio = accepted.elements as f64 / made.estimate;
+    assert!(accepted.elements < 1_000_000 && 0.2 < ratio && ratio < 5.0, "{} elements, {} of the estimate", accepted.elements, ratio);
+    ratio
+}
+
 fn same_again() {
     let sample = shapes(Place::HOME).into_iter().find(|sample| sample.name == "nozzle").unwrap();
     let [one, two] = [0, 1].map(|_| io::native(&mesh_solids(&sample.model, &Request::new(1.0)).unwrap().mesh));
@@ -82,6 +106,7 @@ fn main() {
     touching();
     same_again();
     refusals();
+    let (angle, ratio) = (needle(), close_holes());
     let (elements, worst) = all_shapes();
-    println!("pipeline: ok, {} elements, {:.2} to {:.2} of the estimate", elements, worst[0], worst[1]);
+    println!("pipeline: ok, {} elements, {:.2} to {:.2} of the estimate, and {:.2} between close holes; a needle has {:.1} degrees", elements, worst[0], worst[1], ratio, angle);
 }

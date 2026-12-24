@@ -18,7 +18,7 @@ use fault::Fault;
 use geom_api::Geometry;
 use geom_api::vector::distance;
 use job::{Job, Kind, Kinds, Prepared};
-use pipeline::{Cells, Makeup};
+use pipeline::{Cells, Filling, Makeup};
 use prep::{Limits, diagnose};
 
 const USAGE: &str = "usage: meshr inspect FILE [bodies] [faces] [edges] [vertices]
@@ -124,9 +124,18 @@ fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Stop> {
 
 fn plan(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
     let request = job::request(job, prepared)?;
+    if request.filling != Filling::Tets {
+        for way in pipeline::ways(prepared.model(), request.wishes.size) {
+            println!("body {}: {}", way.body.number(), way.what.unwrap_or_else(|fault| format!("can't be swept: {}", fault)));
+        }
+    }
     let plan = pipeline::plan(prepared.model(), &request)?;
     let shapes = match (plan.makeup, request.cells) {
-        (Makeup::Solids, _) => "tetrahedra",
+        (Makeup::Solids, _) => match request.filling {
+            Filling::Tets => "tetrahedra",
+            Filling::Hexes => "hexahedra",
+            Filling::HexesAndWedges => "hexahedra, and wedges where they don't fit",
+        },
         (Makeup::Thin, Cells::Triangles) => "triangles on faces and lines on wires",
         (Makeup::Thin, Cells::MostlyQuads) => "quadrilaterals on faces, triangles where none fit, and lines on wires",
         (Makeup::Thin, Cells::Quads) => "quadrilaterals on faces and lines on wires",
@@ -141,6 +150,17 @@ fn plan(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
         println!("hint: {}", hint);
     }
     Ok(())
+}
+
+/// Does something with a job, and if hexahedra are refused, says what would work.
+fn offering(job: &Job, geometry: &[u8], what: impl FnOnce() -> Result<(), Stop>) -> Result<(), Stop> {
+    let done = what();
+    if let Err(Stop::Trouble(_)) = &done {
+        for offer in job::offers(job, geometry) {
+            println!("hint: {}", offer);
+        }
+    }
+    done
 }
 
 fn mesh(path: &str, job: &Job, prepared: &Prepared) -> Result<(), Stop> {
@@ -194,15 +214,19 @@ fn run(words: &[String]) -> Result<(), Stop> {
         }
         ("plan", [path]) => {
             let (job, geometry) = read_job(path)?;
-            let prepared = prepare(&job, &geometry)?;
-            introduce(&job, &prepared)?;
-            plan(&job, &prepared)?;
+            offering(&job, &geometry, || {
+                let prepared = prepare(&job, &geometry)?;
+                introduce(&job, &prepared)?;
+                plan(&job, &prepared)
+            })?;
         }
         ("mesh", [path]) => {
             let (job, geometry) = read_job(path)?;
-            let prepared = prepare(&job, &geometry)?;
-            introduce(&job, &prepared)?;
-            mesh(path, &job, &prepared)?;
+            offering(&job, &geometry, || {
+                let prepared = prepare(&job, &geometry)?;
+                introduce(&job, &prepared)?;
+                mesh(path, &job, &prepared)
+            })?;
         }
         ("check", [path, input @ ..]) if input.len() < 2 => {
             let text = read(path)?;

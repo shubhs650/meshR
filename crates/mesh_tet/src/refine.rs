@@ -27,10 +27,12 @@ const HEIGHT: f64 = 0.4;
 /// Nodes go closer to the skin than the size asks for only where its edges have at least this part of the wanted size.
 /// Where it is much finer, in thin places above all, that would only make more flat elements.
 const FINE: f64 = 0.4;
+/// A triangle on a wall is thin if it is lower than this part of its longest side.
+const THIN: f64 = 0.3;
+/// Over a thin one, as at the tip of a needle, a node keeps this part of its longest side away, since elements with a closer one would be flat.
+const LOW: f64 = 0.2;
 /// Tetrahedra wait in this many rows, by how much too large they are. Each row is for a factor of the square root of 2.
 const ROWS: usize = 40;
-/// Only tetrahedra with a corner this many times as far away as the nearest node make room for a new one.
-const REACH: f64 = 6.0;
 
 struct Waiting {
     tet: u32,
@@ -248,9 +250,8 @@ impl Refinement<'_> {
             if self.is_close(&corners, place, apart) {
                 continue;
             }
-            let nearest = corners.iter().fold(f64::INFINITY, |least, &node| least.min(distance(self.places[node as usize], place)));
             let node = tets.add_node(point);
-            if tets.dig_near(node, home, REACH * nearest) && self.has_room(tets, place, apart) {
+            if tets.dig(node, home) && self.has_room(tets, place, apart) {
                 tets.fill(node);
                 self.note_node(point)?;
                 if tets.count() > self.limit {
@@ -295,7 +296,10 @@ impl Refinement<'_> {
             let [a, b, c] = nodes.map(|node| self.places[node as usize]);
             if is_shut {
                 let normal = cross(sub(b, a), sub(c, a));
-                if dot(normal, sub(place, a)) < HEIGHT * apart[0] * length(normal) {
+                let long = distance(a, b).max(distance(b, c)).max(distance(c, a));
+                let is_thin = length(normal) < THIN * long * long;
+                let least = (HEIGHT * apart[0]).max(if is_thin { LOW * long } else { 0.0 });
+                if dot(normal, sub(place, a)) < least * length(normal) {
                     return false;
                 }
             }

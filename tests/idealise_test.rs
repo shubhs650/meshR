@@ -9,10 +9,11 @@ use fault::Subject;
 use geom_api::vector::{Vector, add, cross, dot, length, scale, sub};
 use geom_api::{BodyKind, Edge, Geometry};
 use geom_model::{Draft, Model};
-use idealise::{Limits, Region, Thinned, thin};
+use idealise::{Limits, Thinned, thin};
 use model_samples::{Maker, ThinSample, reversed, thick_solids, thin_solids};
 use prep::Work;
 use section::Section;
+use virtual_topo::Region;
 
 /// Free edges, and edges with three or more sides of faces
 fn counts(thinned: &Thinned) -> [usize; 2] {

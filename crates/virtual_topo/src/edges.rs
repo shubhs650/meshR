@@ -77,7 +77,7 @@ pub fn split_edge(draft: &mut Draft, edge: usize, t: f64, by: Option<usize>) -> 
     if !(t > low && t < high) {
         return Err(refused(Subject::Edge(edge as u32), format!("{}: the place isn't between its ends", draft.edges[edge].name)));
     }
-    let point = draft.edges[edge].path.at(t).point;
+    let point = draft.edges[edge].path.point(t);
     let vertex = by.unwrap_or(draft.vertices.len());
     if by.is_none() {
         draft.vertices.push(DraftVertex { name: format!("on {}", draft.edges[edge].name), point, from: Vec::new() });
@@ -107,7 +107,7 @@ pub fn split_ring(draft: &mut Draft, edge: usize, t: f64, by: Option<usize>) -> 
         return Err(refused(Subject::Edge(edge as u32), format!("{}: it isn't closed and free of vertices", draft.edges[edge].name)));
     }
     let path = draft.edges[edge].path.starting_at(t);
-    let point = path.at(path.range().low).point;
+    let point = path.point(path.range().low);
     let vertex = by.unwrap_or(draft.vertices.len());
     if by.is_none() {
         draft.vertices.push(DraftVertex { name: format!("on {}", draft.edges[edge].name), point, from: Vec::new() });

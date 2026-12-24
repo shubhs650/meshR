@@ -45,7 +45,7 @@ pub(crate) fn trace<'a>(surface: &Surface, path_of: &dyn Fn(usize) -> &'a Path, 
         let mut stretches: Vec<Stretch> = Vec::new();
         // About as long as the loop
         let long = |path: &Path| {
-            let points: Vec<Vector> = path.parameters().into_iter().map(|t| path.at(t).point).collect();
+            let points: Vec<Vector> = path.points();
             points.windows(2).map(|pair| distance(pair[0], pair[1])).sum::<f64>()
         };
         let near = 1e-11 * ring.iter().map(|&(edge, _)| long(path_of(edge))).sum::<f64>();
@@ -59,7 +59,7 @@ pub(crate) fn trace<'a>(surface: &Surface, path_of: &dyn Fn(usize) -> &'a Path, 
             let whole = parameters[last] - parameters[0];
             let mut samples: Vec<(f64, [f64; 2])> = Vec::with_capacity(parameters.len());
             for (k, &t) in parameters.iter().enumerate() {
-                let point = path.at(t).point;
+                let point = path.point(t);
                 let on = surface.project(point);
                 if on.distance > trace.off {
                     (trace.off, trace.off_at) = (on.distance, point);
@@ -68,7 +68,7 @@ pub(crate) fn trace<'a>(surface: &Surface, path_of: &dyn Fn(usize) -> &'a Path, 
                 if (k == 0 || k == last) && is_pole(&surface.at(uv), width) {
                     // The edge's way tells which u it comes from.
                     let inside = t + if k == 0 { 1e-6 } else { -1e-6 } * whole;
-                    uv[0] = surface.project(path.at(inside).point).uv[0];
+                    uv[0] = surface.project(path.point(inside)).uv[0];
                 }
                 let before = samples.last().or_else(|| stretches.last().and_then(|stretch| stretch.samples.last()));
                 if let Some(&(_, near)) = before {
@@ -131,7 +131,7 @@ impl Trace {
                     let [a, b] = [pair[0], pair[1]];
                     if is_far(edge, [a.0, b.0]) {
                         let t = (a.0 + b.0) / 2.0;
-                        let uv = surface.project(path_of(edge).at(t).point).uv;
+                        let uv = surface.project(path_of(edge).point(t)).uv;
                         samples.push((t, [0, 1].map(|k| unwrapped(uv[k], (a.1[k] + b.1[k]) / 2.0, ranges[k]))));
                     }
                     samples.push(b);

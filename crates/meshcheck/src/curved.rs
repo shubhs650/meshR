@@ -3,6 +3,7 @@
 use exact::LIMIT;
 
 use crate::apart::{Bezier, Search};
+use crate::bricks;
 use crate::file::File;
 use crate::quality::Extreme;
 use crate::refusal::Refusals;
@@ -35,7 +36,7 @@ pub(crate) struct Middles {
 }
 
 impl Middles {
-    fn of(&self, a: u32, b: u32) -> u32 {
+    pub fn of(&self, a: u32, b: u32) -> u32 {
         let place = self.edges.partition_point(|&[low, high, _]| (low, high) < (a.min(b), a.max(b)));
         self.edges[place][2]
     }
@@ -49,6 +50,10 @@ pub(crate) fn check_middles(file: &File) -> Result<Middles, Refusals> {
         for ([a, b], &middle) in EDGES.into_iter().zip(middles) {
             edges.push([tet[a].min(tet[b]), tet[a].max(tet[b]), middle]);
         }
+    }
+    for brick in &file.bricks {
+        let corners = brick.corners();
+        edges.extend(bricks::edges_of(brick).iter().zip(brick.middles()).map(|(&[a, b], &middle)| [corners[a].min(corners[b]), corners[a].max(corners[b]), middle]));
     }
     for flat in &file.flats {
         let corners = flat.corners();
@@ -72,7 +77,8 @@ pub(crate) fn check_middles(file: &File) -> Result<Middles, Refusals> {
     }
     let mut is_taken = vec![false; file.nodes.len()];
     let of_thin = file.flats.iter().flat_map(|flat| flat.corners()).chain(file.lines.iter().flat_map(|line| &line.ends));
-    for &corner in file.tets.iter().flatten().chain(of_thin) {
+    let of_bricks = file.bricks.iter().flat_map(|brick| brick.corners());
+    for &corner in file.tets.iter().flatten().chain(of_bricks).chain(of_thin) {
         is_taken[corner as usize] = true;
     }
     for &[a, b, middle] in &edges {
@@ -181,7 +187,7 @@ pub struct CurvedTriangle {
 
 impl CurvedTriangle {
     /// The control points, twice as large, straight and curved
-    fn bezier(&self) -> Bezier {
+    fn bezier(&self) -> Bezier<2, 6> {
         let ([a, b, c], [ab, bc, ca]) = (self.corners, self.middles);
         let [p, q, r] = self.corners.map(|corner| corner.map(|at| 2 * at));
         let sum = |p: Steps, q: Steps| [0, 1, 2].map(|k| p[k] + q[k]);
@@ -192,12 +198,12 @@ impl CurvedTriangle {
 /// Whether it is certain that two curved triangles meet only in what they share, and that neither crosses itself. All numbers have
 /// to be below 2^36.
 pub fn shown_apart(one: &CurvedTriangle, other: &CurvedTriangle) -> bool {
-    let mut search = Search::default();
+    let mut search = Search::new();
     let (p, q) = (one.bezier(), other.bezier());
     search.is_one_to_one(&p) && search.is_one_to_one(&q) && search.are_apart([&p, &q], [one.nodes, other.nodes])
 }
 
-fn facet(file: &File, middles: &Middles, nodes: [u32; 3]) -> Bezier {
+fn facet(file: &File, middles: &Middles, nodes: [u32; 3]) -> Bezier<2, 6> {
     let [a, b, c] = nodes;
     let sides = [middles.of(a, b), middles.of(b, c), middles.of(c, a)];
     CurvedTriangle { nodes, corners: nodes.map(|node| steps(file, node)), middles: sides.map(|node| steps(file, node)) }.bezier()
@@ -206,10 +212,10 @@ fn facet(file: &File, middles: &Middles, nodes: [u32; 3]) -> Bezier {
 /// The outer facets meet only in the nodes and edges that they share, all the way from straight to curved.
 pub(crate) fn check_boundary(file: &File, middles: &Middles) -> Result<(), Refusals> {
     let outside: Vec<[u32; 3]> = file.facets.iter().filter(|facet| facet.is_outside()).map(|facet| facet.nodes).collect();
-    let facets: Vec<Bezier> = outside.iter().map(|&nodes| facet(file, middles, nodes)).collect();
+    let facets: Vec<Bezier<2, 6>> = outside.iter().map(|&nodes| facet(file, middles, nodes)).collect();
     let mut found = Refusals::new();
     let place = |number: usize| Some(file.middle(&outside[number]));
-    let mut search = Search::default();
+    let mut search = Search::new();
     for (number, facet) in facets.iter().enumerate() {
         if !search.is_one_to_one(facet) {
             let detail = || format!("the facet of nodes {:?} may cross itself", outside[number]);
@@ -247,26 +253,8 @@ pub(crate) fn gauss<const N: usize>() -> [[f64; 2]; N] {
     rule
 }
 
-/// The area of each facet, in square steps. It has a root in it, which no rule integrates exactly: facets that bend like those of a
-/// good mesh are off by less than a hundred-thousandth, and nearly creased ones by more.
+/// The area of each facet, in square steps
 pub(crate) fn areas(file: &File, middles: &Middles) -> Vec<f64> {
-    let rule = gauss::<8>();
-    let area = |points: &[Steps; 6]| {
-        let [a, b, c, ab, bc, ca] = *points;
-        // The derivatives along two sides, at each corner
-        let less = |p: Steps, q: Steps| [0, 1, 2].map(|k| (p[k] - q[k]) as f64);
-        let (u, v) = ([less(ab, a), less(b, ab), less(bc, ca)], [less(ca, a), less(bc, ab), less(c, ca)]);
-        let mut sum = 0.0;
-        for [s, one] in rule {
-            for [t, other] in rule {
-                let weights = [1.0 - s, s * (1.0 - t), s * t];
-                let at = |all: [[f64; 3]; 3]| [0, 1, 2].map(|k| (0..3).map(|j| weights[j] * all[j][k]).sum::<f64>());
-                let (p, q) = (at(u), at(v));
-                let normal = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
-                sum += one * other * s * normal.iter().map(|n| n * n).sum::<f64>().sqrt();
-            }
-        }
-        sum
-    };
-    file.facets.iter().map(|flat| area(&facet(file, middles, flat.nodes).points[1])).collect()
+    // The control points are twice as large.
+    file.facets.iter().map(|flat| facet(file, middles, flat.nodes).area() / 4.0).collect()
 }

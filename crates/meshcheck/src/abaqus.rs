@@ -4,13 +4,15 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::abaqus_thin::{BACK, Elements, FRONT, Stated, expected, names};
+use crate::bricks;
 use crate::curved::EDGES;
-use crate::faces::sorted;
-use crate::file::{File, Kind};
+use crate::file::{File, Kind, NONE};
 use crate::refusal::{Refusals, one};
 
-/// The faces 1 to 4 of a tetrahedron, as the manuals of Abaqus and CalculiX list them. Seen from outside they turn clockwise.
-const FACES: [[usize; 3]; 4] = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]];
+/// The faces of each solid element from 1 on, as the manuals of Abaqus and CalculiX list them. Seen from outside they turn clockwise.
+const TET_FACES: [&[usize]; 4] = [&[0, 1, 2], &[0, 3, 1], &[1, 3, 2], &[2, 3, 0]];
+const WEDGE_FACES: [&[usize]; 5] = [&[0, 1, 2], &[3, 5, 4], &[0, 3, 4, 1], &[1, 4, 5, 2], &[2, 5, 3, 0]];
+const HEX_FACES: [&[usize]; 6] = [&[0, 1, 2, 3], &[4, 7, 6, 5], &[0, 4, 5, 1], &[1, 5, 6, 2], &[2, 6, 7, 3], &[3, 7, 4, 0]];
 
 /// CalculiX drops what is behind this many characters of a number.
 const NUMBER: usize = 20;
@@ -47,14 +49,25 @@ fn nodes_of(kind: &str) -> Option<usize> {
         "C3D4" | "S4" | "CPS4" | "CPE4" | "CAX4" => 4,
         "STRI65" | "S6" | "CPS6" | "CPE6" | "CAX6" => 6,
         "S8R" | "CPS8" | "CPE8" | "CAX8" => 8,
+        "C3D6" => 6,
+        "C3D8" => 8,
         "C3D10" => 10,
+        "C3D15" => 15,
+        "C3D20R" => 20,
         _ => return None,
     })
 }
 
+fn sorted(corners: &[u32]) -> [u32; 4] {
+    let mut key = [NONE; 4];
+    key[..corners.len()].copy_from_slice(corners);
+    key.sort_unstable();
+    key
+}
+
 struct Reader<'a> {
     file: &'a File,
-    /// If the mesh isn't one of tetrahedra
+    /// If the mesh isn't one of solid elements
     thin: Elements<'a>,
     /// Whether the heading says that the file is for CalculiX, which wants some things in another way than Abaqus
     is_calculix: bool,
@@ -207,9 +220,11 @@ impl Reader<'_> {
         for item in &items[1..] {
             nodes.push(self.index(item, self.file.nodes.len())?);
         }
-        let (its_type, should): (&str, Vec<u32>) = match (self.file.tets.get(element as usize), self.file.middles.get(element as usize)) {
-            (Some(tet), Some(middles)) => ("C3D10", tet.iter().chain(middles).copied().collect()),
-            (Some(tet), None) => ("C3D4", tet.to_vec()),
+        let (tet, middles) = (self.file.tets.get(element as usize), self.file.middles.get(element as usize));
+        let (its_type, should): (&str, Vec<u32>) = match (tet, middles, self.file.bricks.get(element as usize)) {
+            (Some(tet), Some(middles), _) => ("C3D10", tet.iter().chain(middles).copied().collect()),
+            (Some(tet), None, _) => ("C3D4", tet.to_vec()),
+            (_, _, Some(brick)) => (match brick.nodes().len() { 6 => "C3D6", 8 => "C3D8", 15 => "C3D15", _ => "C3D20R" }, brick.nodes().to_vec()),
             _ => self.thin.expected(element, self.is_calculix),
         };
         if kind != its_type {
@@ -256,6 +271,8 @@ impl Reader<'_> {
             "S2" => 1,
             "S3" => 2,
             "S4" => 3,
+            "S5" => 4,
+            "S6" => 5,
             other => return Err(self.stop("is no side of an element", other)),
         };
         self.surfaces.entry(name.to_string()).or_default().push((element, side));
@@ -293,12 +310,12 @@ impl Reader<'_> {
 
     fn check_sets(&mut self) {
         let file = self.file;
-        if file.tets.is_empty() {
+        if file.is_thin() {
             return self.check_thin();
         }
         let mut of_region: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         let mut of_body: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-        for element in 0..file.tets.len() {
+        for element in 0..file.region.len() {
             of_region.entry(file.region[element]).or_default().push(element as u32);
             of_body.entry(file.body(element)).or_default().push(element as u32);
         }
@@ -308,9 +325,14 @@ impl Reader<'_> {
             for &node in file.facets.iter().flat_map(|facet| &facet.nodes) {
                 is_outer[node as usize] = true;
             }
-            for (tet, between) in file.tets.iter().zip(&file.middles) {
-                for ([a, b], &middle) in EDGES.into_iter().zip(between) {
-                    let (a, b) = (tet[a], tet[b]);
+            for element in 0..file.region.len() {
+                let corners = file.corners(element);
+                let (edges, between): (&[[usize; 2]], &[u32]) = match file.bricks.get(element) {
+                    Some(brick) => (bricks::edges_of(brick), brick.middles()),
+                    None => (&EDGES, &file.middles[element]),
+                };
+                for (&[a, b], &middle) in edges.iter().zip(between) {
+                    let (a, b) = (corners[a], corners[b]);
                     if is_outer[a as usize] && is_outer[b as usize] {
                         middles.insert([a.min(b), a.max(b)], middle);
                     }
@@ -318,11 +340,11 @@ impl Reader<'_> {
             }
         }
         let mut on_face: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-        for facet in &file.facets {
+        for (facet, corners) in file.panels() {
             let nodes = on_face.entry(facet.face).or_default();
-            nodes.extend_from_slice(&facet.nodes);
-            for (k, &a) in facet.nodes.iter().enumerate() {
-                let b = facet.nodes[(k + 1) % 3];
+            nodes.extend_from_slice(corners);
+            for (k, &a) in corners.iter().enumerate() {
+                let b = corners[(k + 1) % corners.len()];
                 nodes.extend(middles.get(&[a.min(b), a.max(b)]));
             }
         }
@@ -345,7 +367,7 @@ impl Reader<'_> {
             let (mut elements, mut nodes) = (Vec::new(), Vec::new());
             for &(kind, entity) in &group.members {
                 match kind {
-                    Kind::Body => elements.extend((0..file.tets.len()).filter(|&element| file.body(element) == entity).map(|element| element as u32)),
+                    Kind::Body => elements.extend((0..file.region.len()).filter(|&element| file.body(element) == entity).map(|element| element as u32)),
                     Kind::Face => nodes.extend_from_slice(&on_face[&entity]),
                     Kind::Edge => nodes.extend_from_slice(&on_edge[&entity]),
                     Kind::Vertex => nodes.extend(file.points.iter().filter(|point| point.0 == entity).map(|point| point.1)),
@@ -419,15 +441,16 @@ impl Reader<'_> {
     /// behind.
     fn check_surfaces(&mut self) {
         let file = self.file;
-        if file.tets.is_empty() {
+        if file.is_thin() {
             return;
         }
-        let mut facets: HashMap<[u32; 3], u32> = HashMap::with_capacity(file.facets.len());
+        let panels = file.panels();
+        let mut facets: HashMap<[u32; 4], u32> = HashMap::with_capacity(panels.len());
         let mut of_face: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         // The faces of each surface that should be there
         let mut faces_of: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
-        for (number, facet) in file.facets.iter().enumerate() {
-            facets.insert(sorted(facet.nodes).0, number as u32);
+        for (number, (facet, corners)) in panels.iter().enumerate() {
+            facets.insert(sorted(corners), number as u32);
             of_face.entry(facet.face).or_default().push(number as u32);
             faces_of.entry(format!("S_FACE_{}", facet.face)).or_default().insert(facet.face);
         }
@@ -438,28 +461,34 @@ impl Reader<'_> {
             }
         }
         // The last surface in which each facet was found
-        let mut seen = vec![usize::MAX; file.facets.len()];
+        let mut seen = vec![usize::MAX; panels.len()];
         for (surface, (name, faces)) in faces_of.into_iter().enumerate() {
             let Some(sides) = self.surfaces.remove(&name) else {
                 self.found.add(SURFACE, None, || format!("there is no surface {}", name));
                 continue;
             };
             for (element, side) in sides {
-                if side as usize >= FACES.len() {
-                    self.found.add(SURFACE, None, || format!("{} has the side of a shell", name));
+                let nodes = file.corners(element as usize);
+                let table: &[&[usize]] = match nodes.len() {
+                    4 => &TET_FACES,
+                    6 => &WEDGE_FACES,
+                    _ => &HEX_FACES,
+                };
+                let Some(face) = table.get(side as usize) else {
+                    self.found.add(SURFACE, None, || format!("{} has a side of element {} that it doesn't have", name, element));
                     continue;
-                }
-                let [a, b, c] = FACES[side as usize].map(|corner| file.tets[element as usize][corner]);
+                };
+                let corners: Vec<u32> = face.iter().map(|&corner| nodes[corner]).collect();
                 let detail = || format!("{} has face {} of element {}", name, side + 1, element);
-                let place = Some(file.middle(&[a, b, c]));
-                let Some(&number) = facets.get(&sorted([a, b, c]).0) else {
+                let place = Some(file.middle(&corners));
+                let Some(&number) = facets.get(&sorted(&corners)) else {
                     self.found.add(SURFACE, place, || format!("{}, which is on no CAD face", detail()));
                     continue;
                 };
-                let facet = &file.facets[number as usize];
-                // From outside of the element this face turns as c, b, a.
-                let first = facet.nodes.iter().position(|&node| node == c).unwrap_or(0);
-                let is_behind = facet.nodes[(first + 1) % 3] == b;
+                let (facet, its_corners) = panels[number as usize];
+                // From outside of the element this face turns the other way.
+                let first = its_corners.iter().position(|&node| node == corners[1]).unwrap_or(0);
+                let is_behind = its_corners[(first + 1) % corners.len()] == corners[0];
                 if !faces.contains(&facet.face) {
                     self.found.add(SURFACE, place, || format!("{}, which is on CAD face {}", detail(), facet.face));
                 } else if is_behind != facet.back.is_some() {
@@ -469,8 +498,8 @@ impl Reader<'_> {
                 }
             }
             for &number in faces.iter().flat_map(|face| &of_face[face]).filter(|&&number| seen[number as usize] != surface) {
-                let facet = &file.facets[number as usize];
-                self.found.add(SURFACE, Some(file.middle(&facet.nodes)), || format!("a facet of CAD face {} isn't in {}", facet.face, name));
+                let (facet, corners) = panels[number as usize];
+                self.found.add(SURFACE, Some(file.middle(corners)), || format!("a facet of CAD face {} isn't in {}", facet.face, name));
             }
         }
         for name in self.surfaces.keys() {

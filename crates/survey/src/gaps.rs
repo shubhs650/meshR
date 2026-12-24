@@ -12,8 +12,8 @@ use crate::{Rules, Wishes, bend_of_curve, chord};
 /// The cosine of how far from straight ahead another edge may be: 45 degrees
 const AHEAD: f64 = 0.707_106_781_186_547_5;
 
-/// How often a segment is halved at most to follow a gap
-const DEEP: u32 = 3;
+/// How often a segment is halved at most to follow a gap. That allows for one that is 10,000 times narrower than the segment is long.
+const DEEP: u32 = 14;
 
 struct Rough<'a>(&'a Rules<'a>);
 
@@ -42,6 +42,8 @@ pub struct Narrow {
     pub source: Source,
     /// The size that keeps chords apart, which is enough for a rough skin
     pub rough: f64,
+    /// Whether only the rough skin has to know
+    pub is_layered: bool,
 }
 
 /// The rules here are those of the rough skin.
@@ -59,7 +61,8 @@ pub fn find(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules) -> Result<V
             // A closed edge has at least three segments.
             let size = if topology.edges[edge].ends.is_none() { length / 3.0 } else { length };
             let size = size.max(rules.smallest);
-            sources.extend(ends.map(|point| Narrow { edge, source: Source { point, radius: 0.0, size }, rough: size }));
+            let is_layered = wishes.layered.1.contains(&edge);
+            sources.extend(ends.map(|point| Narrow { edge, source: Source { point, radius: 0.0, size }, rough: size, is_layered }));
         }
         let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
         for at in nodes.iter().copied().chain(middles.iter().map(|at| at.point)) {
@@ -82,6 +85,7 @@ fn between_edges(
     sources: &mut Vec<Narrow>,
 ) {
     let topology = geometry.topology();
+    let is_layered = wishes.layered.0.contains(&face);
     let uses: Vec<_> = topology.faces[face].loops.iter().flat_map(|ring| ring.edges.iter()).collect();
     // The direction into the face, at a point of one of its edges
     let inwards = |at: &CurvePoint, is_forward: bool| {
@@ -127,12 +131,15 @@ fn between_edges(
             let middle = (low + high) / 2.0;
             let at = geometry.on_edge(one.edge, middle);
             let Some(width) = gap(&at) else { continue };
-            let limit = if wishes.across > 0.0 { width / wishes.across } else { f64::INFINITY };
+            let limit = if wishes.across > 0.0 && !is_layered { width / wishes.across } else { f64::INFINITY };
             let rough = chord(width, bend_of_curve(&at));
             let size = limit.max(rules.smallest).min(rough);
             let long = distance(geometry.on_edge(one.edge, low).point, geometry.on_edge(one.edge, high).point);
-            sources.push(Narrow { edge: one.edge, source: Source { point: at.point, radius: long / 2.0, size }, rough });
-            if long > 1.5 * size && depth < DEEP {
+            let is_halved = long > 1.5 * size && depth < DEEP;
+            // The halves cover their own parts of the gap. It may be narrowest right here between them, so this place keeps its size.
+            let radius = if is_halved { size.min(long) / 2.0 } else { long / 2.0 };
+            sources.push(Narrow { edge: one.edge, source: Source { point: at.point, radius, size }, rough, is_layered });
+            if is_halved {
                 open.push((low, middle, depth + 1));
                 open.push((middle, high, depth + 1));
             }

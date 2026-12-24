@@ -1,15 +1,19 @@
 //! Covers the faces of a model with triangles, or with quadrilaterals and as few triangles as it can. `docs/algorithms/surface-mesh.md` and
 //! `docs/algorithms/quad-mesh.md` describe the methods and their limits.
 
+mod even;
 mod flat;
 mod mapped;
 mod pairs;
 mod patch;
 mod rows;
 mod start;
+mod way;
 
-pub use mapped::alike;
+pub use even::{even, worths};
+pub use mapped::{Outline, Side, add_between_rings, add_between_sides, alike, disc, map, map_disc, outline};
 pub use start::{CREASED, LOOPS_CROSS, OPEN_FACE, TOO_LONG};
+pub use way::{PIECES, Start, Way};
 
 use arena::Id;
 use fault::{Fault, Reason, Subject};
@@ -68,7 +72,8 @@ fn mesh_face(
     Ok(())
 }
 
-fn mesh_with_quads(
+/// Covers one face with quadrilaterals, and with triangles only where none fit. `by_edge` has the segments of each edge along its parameter.
+pub fn mesh_with_quads(
     geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>],
 ) -> Result<(), Fault> {
     let mut patch = start::first_triangles(geometry, sizes, skin, face, by_edge)?;

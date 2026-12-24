@@ -27,6 +27,15 @@ fn main() {
         "ring" => samples::ring(n),
         "two_blocks" => samples::two_blocks(n),
         // The solid shapes that CalculiX has, and the one that it doesn't
+        // Hexahedra alone, with wedges, in a pipe with a thick wall and in one with a thin wall
+        "bricks_1" => samples::bricks([n, n, n], None, 0.0, true, false),
+        "bricks_2" => samples::bricks([n, n, n], None, 0.0, true, true),
+        "hexes_1" => samples::bricks([n, n, n], None, 0.0, false, false),
+        "hexes_2" => samples::bricks([n, n, n], None, 0.0, false, true),
+        "brick_pipe_1" => samples::bricks([n, 12 * n, 2], Some(0.5), 0.2, true, false),
+        "brick_pipe_2" => samples::bricks([n, 12 * n, 2], Some(0.5), 0.2, true, true),
+        "brick_tube_1" => samples::bricks([1, 16 * n, 2 * n], Some(10.0 / 11.0), 0.5, false, false),
+        "brick_tube_2" => samples::bricks([1, 16 * n, 2 * n], Some(10.0 / 11.0), 0.5, false, true),
         "each" => samples::one_of_each(&[Shape::Tet4, Shape::Wedge6, Shape::Hex8, Shape::Tet10, Shape::Wedge15, Shape::Hex20]),
         "pyramid" => samples::one_of_each(&[Shape::Pyramid5]),
         name => panic!("no sample {}", name),

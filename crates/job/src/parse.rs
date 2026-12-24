@@ -3,7 +3,7 @@
 use fault::{Fault, NOT_SUPPORTED, Reason, Subject};
 use geom_api::vector::{Vector, length};
 use io::Solver;
-use pipeline::{Cells, Order};
+use pipeline::{Cells, Filling, Order};
 use section::{Profile, Section};
 
 use crate::select::{Kind, Rule, Selection};
@@ -37,6 +37,19 @@ pub enum Step {
     Shells { taper: Option<f64>, selection: Option<Selection> },
     /// Wires for straight members of a frame
     Beams { selection: Option<Selection> },
+    /// Cuts through solids, or through all if there is no selection
+    Cut { by: Cutter, selection: Option<Selection> },
+    /// The surfaces of faces go on into the material
+    CutAlong(Selection),
+    /// Cuts at inner corners until everything can be swept
+    CutCorners { selection: Option<Selection> },
+}
+
+/// What cuts all through a solid
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cutter {
+    Plane { point: Vector, normal: Vector },
+    Cylinder { point: Vector, axis: Vector, radius: f64 },
 }
 
 /// A file to write
@@ -72,6 +85,7 @@ pub struct Job {
     pub materials: Vec<(u32, String, Selection)>,
     pub order: Order,
     pub cells: Cells,
+    pub filling: Filling,
     pub limit: usize,
     pub outputs: Vec<(String, Kinds)>,
 }
@@ -81,12 +95,13 @@ const LIMIT: usize = 5_000_000;
 const UNITS: [(&str, f64); 6] = [("m", 1.0), ("cm", 1e-2), ("mm", 1e-3), ("um", 1e-6), ("in", 0.0254), ("ft", 0.3048)];
 
 /// Shapes that a later version of the engine will make
-const LATER: [&str; 5] = ["pyramid5", "wedge6", "wedge15", "hex8", "hex20"];
+const LATER: [&str; 1] = ["pyramid5"];
 
-/// The shapes for solids, faces and edges, those of first order first
-const SHAPES: [(&str, usize, Order); 8] = [
-    ("tet4", 0, Order::First), ("tri3", 1, Order::First), ("quad4", 1, Order::First), ("line2", 2, Order::First),
-    ("tet10", 0, Order::Second), ("tri6", 1, Order::Second), ("quad8", 1, Order::Second), ("line3", 2, Order::Second),
+/// The shapes for solids, faces, edges, and what may be beside hexahedra. Those of first order are first.
+const SHAPES: [(&str, usize, Order); 12] = [
+    ("tet4", 0, Order::First), ("hex8", 0, Order::First), ("tri3", 1, Order::First), ("quad4", 1, Order::First), ("line2", 2, Order::First),
+    ("wedge6", 3, Order::First), ("tet10", 0, Order::Second), ("hex20", 0, Order::Second), ("tri6", 1, Order::Second), ("quad8", 1, Order::Second),
+    ("line3", 2, Order::Second), ("wedge15", 3, Order::Second),
 ];
 
 /// The words of a line. Quotes keep spaces, and `#` outside of them ends the line.
@@ -225,12 +240,14 @@ impl Line<'_> {
     }
 
     /// The shapes of elements, up to the line's end
-    fn shapes(&mut self) -> Result<(Order, Cells), Fault> {
-        let mut found: [Option<(&str, Order)>; 3] = [None; 3];
-        while self.at < self.words.len() || found == [None; 3] {
+    fn shapes(&mut self) -> Result<(Order, Cells, Filling), Fault> {
+        let mut found: [Option<(&str, Order)>; 4] = [None; 4];
+        let mut is_alone = false;
+        while self.at < self.words.len() || found == [None; 4] {
             let word = String::from(self.word("a shape")?);
             if word == "only" && found[1].is_some_and(|shape| shape.0.starts_with("quad")) && self.at == self.words.len() {
-                return Ok((found[1].expect("it was looked at").1, Cells::Quads));
+                is_alone = true;
+                continue;
             }
             let Some(&(name, family, order)) = SHAPES.iter().find(|shape| shape.0 == word) else {
                 let detail = format!("`{}` is where one of {} should be", word, SHAPES.map(|shape| format!("`{}`", shape.0)).join(", "));
@@ -246,7 +263,26 @@ impl Line<'_> {
         }
         let order = found.into_iter().flatten().next().map_or(Order::Second, |shape| shape.1);
         let has_triangles = found[1].is_some_and(|shape| shape.0.starts_with("tri"));
-        Ok((order, if has_triangles { Cells::Triangles } else { Cells::MostlyQuads }))
+        let has_hexes = found[0].is_some_and(|shape| shape.0.starts_with("hex"));
+        if let (Some((wedge, _)), false) = (found[3], has_hexes) {
+            return Err(self.wrong(format!("`{}` is only for what hexahedra leave, so it needs `hex8` or `hex20` beside it", wedge)));
+        }
+        let cells = if has_triangles { Cells::Triangles } else if is_alone { Cells::Quads } else { Cells::MostlyQuads };
+        let filling = match (has_hexes, found[3]) {
+            (false, _) => Filling::Tets,
+            (true, None) => Filling::Hexes,
+            (true, Some(_)) => Filling::HexesAndWedges,
+        };
+        Ok((order, cells, filling))
+    }
+
+    /// A selection of bodies, if the line goes on
+    fn bodies(&mut self, statement: &str) -> Result<Option<Selection>, Fault> {
+        let selection = if self.at < self.words.len() { Some(self.selection()?) } else { None };
+        if selection.as_ref().is_some_and(|selection| selection.kind != Kind::Body) {
+            return Err(self.wrong(format!("`{}` needs bodies", statement)));
+        }
+        Ok(selection)
     }
 
     fn profile(&mut self) -> Result<Profile, Fault> {
@@ -315,7 +351,7 @@ impl Line<'_> {
 pub fn read(text: &str) -> Result<Job, Fault> {
     let mut job = Job {
         geometry: String::new(), unit: None, steps: Vec::new(), size: None, smallest: None, growth: None, turn: None, through: None, across: None,
-        sizes: Vec::new(), sections: Vec::new(), material: None, materials: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads, limit: LIMIT,
+        sizes: Vec::new(), sections: Vec::new(), material: None, materials: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads, filling: Filling::Tets, limit: LIMIT,
         outputs: Vec::new(),
     };
     // Settings that may come once, with their lines
@@ -379,7 +415,7 @@ pub fn read(text: &str) -> Result<Job, Fault> {
             "through" => job.through = Some(line.number("a number of elements")?),
             "across" => job.across = Some(line.number("a number of elements")?),
             "elements" => {
-                (job.order, job.cells) = line.shapes()?;
+                (job.order, job.cells, job.filling) = line.shapes()?;
             }
             "shell" | "plane-stress" | "plane-strain" | "axisymmetric" | "beam" | "truss" => {
                 let section = line.section(&word)?;
@@ -413,11 +449,34 @@ pub fn read(text: &str) -> Result<Job, Fault> {
                     }
                 };
                 let taper = if !is_beams && line.has("taper") { Some(line.positive("a part of the thickness")?) } else { None };
-                let selection = if line.at < line.words.len() { Some(line.selection()?) } else { None };
-                if selection.as_ref().is_some_and(|selection| selection.kind != Kind::Body) {
-                    return Err(line.wrong(String::from("`idealise` needs bodies")));
-                }
+                let selection = line.bodies("idealise")?;
                 step = Some(if is_beams { Step::Beams { selection } } else { Step::Shells { taper, selection } });
+            }
+            "cut" => {
+                let way = String::from(line.word("`plane`, `cylinder`, `along` or `corners`")?);
+                step = Some(match way.as_str() {
+                    "plane" => {
+                        let (point, normal) = (line.vector("a point of the plane")?, line.direction("the plane's normal")?);
+                        Step::Cut { by: Cutter::Plane { point, normal }, selection: line.bodies("cut")? }
+                    }
+                    "cylinder" => {
+                        let (point, axis) = (line.vector("a point on the axis")?, line.direction("the axis")?);
+                        let radius = line.positive("a radius")?;
+                        Step::Cut { by: Cutter::Cylinder { point, axis, radius }, selection: line.bodies("cut")? }
+                    }
+                    "along" => {
+                        let selection = line.selection()?;
+                        if selection.kind != Kind::Face {
+                            return Err(line.wrong(String::from("`cut along` needs faces")));
+                        }
+                        Step::CutAlong(selection)
+                    }
+                    "corners" => Step::CutCorners { selection: line.bodies("cut corners")? },
+                    other => {
+                        let detail = format!("`{}` is where `plane`, `cylinder`, `along` or `corners` should be", other);
+                        return Err(line.wrong(detail));
+                    }
+                });
             }
             "limit" => {
                 let limit = line.number("a number of elements")?;

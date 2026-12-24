@@ -55,7 +55,7 @@ fn normal(draft: &Draft, face: usize, point: Vector) -> Vector {
 fn point_of(draft: &Draft, edge: usize, part: f64) -> Vector {
     let path = &draft.edges[edge].path;
     let range = path.range();
-    path.at(range.low + part * (range.high - range.low)).point
+    path.point(range.low + part * (range.high - range.low))
 }
 
 /// The runs of a loop. None if an edge isn't between two faces
@@ -388,7 +388,7 @@ fn remove(draft: &mut Draft, faces: &[usize]) -> Result<Deviation, Fault> {
         };
         let range = path.range();
         for k in 0..=8 {
-            let at = path.at(range.low + (range.high - range.low) * k as f64 / 8.0).point;
+            let at = path.point(range.low + (range.high - range.low) * k as f64 / 8.0);
             worst = worst.or(Deviation { distance: draft.faces[strip.face].surface.project(at).distance, at });
         }
         new.push((path, ends));
@@ -398,10 +398,10 @@ fn remove(draft: &mut Draft, faces: &[usize]) -> Result<Deviation, Fault> {
         let name = format!("in place of {}", draft.faces[strip.face].name);
         let range = path.range();
         let (ends, off) = if strip.is_ring {
-            draft.vertices.push(DraftVertex { name: format!("on {}", name), point: path.at(range.low).point, from: Vec::new() });
+            draft.vertices.push(DraftVertex { name: format!("on {}", name), point: path.point(range.low), from: Vec::new() });
             ([draft.vertices.len() - 1; 2], 0.0)
         } else {
-            let [start, end] = [(range.low, ends[0]), (range.high, ends[1])].map(|(t, end)| distance(path.at(t).point, points[&end]));
+            let [start, end] = [(range.low, ends[0]), (range.high, ends[1])].map(|(t, end)| distance(path.point(t), points[&end]));
             (ends, start.max(end))
         };
         draft.edges.push(DraftEdge { name, ends, path, off, from: Vec::new(), length: None });
@@ -413,9 +413,9 @@ fn remove(draft: &mut Draft, faces: &[usize]) -> Result<Deviation, Fault> {
         for &(edge, side) in kept {
             let path = &draft.edges[edge].path;
             let mut range = [path.range().low, path.range().high];
-            let old = path.at(range[side]).point;
+            let old = path.point(range[side]);
             let near = (10.0 * draft.uncertainty).max(1e-7 * distance(old, point));
-            let t = across(path.curve(), range[side], point).filter(|&t| distance(path.curve().at(t).point, point) <= near);
+            let t = across(path.curve(), range[side], point).filter(|&t| distance(path.curve().point(t), point) <= near);
             let longer = match t {
                 Some(t) => {
                     range[side] = t;

@@ -1,7 +1,8 @@
-//! Figures about the shapes of elements. They never decide whether a mesh is valid.
+//! Figures about the shapes of elements. They decide whether a mesh is valid only for elements that are all but flat.
 
 use crate::faces::FACES;
 use crate::file::File;
+use crate::refusal::Refusals;
 
 /// The most extreme value and the element that has it
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -10,25 +11,38 @@ pub struct Extreme {
     pub element: u32,
 }
 
-/// Over all tetrahedra
+/// Over all solid elements. Hexahedra and wedges are measured with straight edges: at each corner, by the three edges that meet there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quality {
-    /// In degrees. A regular tetrahedron has 70.53.
+    /// In degrees. A regular tetrahedron has 70.53, a cube 90, and a regular wedge 60 and 90.
     pub smallest_angle: Extreme,
     pub largest_angle: Extreme,
     /// Three times the radius of the ball inside over that of the ball around: 1 if regular, 0 if flat
-    pub radius_ratio: Extreme,
-    /// The volume as a part of what the three edges at a corner could span, times the square root of 2, at the worst
-    /// corner: 1 if regular, 0 if flat
+    /// for tetrahedra alone
+    pub radius_ratio: Option<Extreme>,
+    /// What the three edges at a corner span, as a part of what edges of these lengths span in a regular element, at the worst corner: 1 if regular,
+    /// 0 if flat
     pub scaled_jacobian: Extreme,
-    /// The longest edge over the smallest height, times the square root of 2/3: 1 if regular
+    /// Of a tetrahedron the longest edge over the smallest height, times the square root of 2/3, and of the others the longest edge over the
+    /// shortest: 1 if regular
     pub aspect: Extreme,
-    /// For a second-order mesh, whose other figures are those of its straight version: a bound below the smallest determinant in
-    /// an element over its mean one, 1 if its edges are straight
+    /// The largest angle in degrees between the normals at two opposite corners of a face with four corners
+    pub warp: Option<Extreme>,
+    /// A bound below the smallest determinant in an element over its mean one. It is 1 for a parallelepiped and a tetrahedron, or for anything with
+    /// straight edges that a parallelepiped's half makes, and there is none if all are straight tetrahedra.
     pub evenness: Option<Extreme>,
 }
 
 pub(crate) type Vector = [f64; 3];
+
+/// An element that is lower than this part of its longest edge has a volume by the exact signs, and no solver can use it. Walls are thinner than a
+/// thousandth of the elements in them only by mistake, so nothing useful comes near.
+pub(crate) const FLAT: f64 = 1e-6;
+
+pub(crate) fn add_flat(found: &mut Refusals, number: u32, place: Vector, part: f64) {
+    let detail = || format!("element {} has a height of {:.1e} times its longest edge", number, part);
+    found.add("flat-element", Some(place), detail);
+}
 
 pub(crate) fn sub(a: Vector, b: Vector) -> Vector {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -46,16 +60,19 @@ pub(crate) fn length(a: Vector) -> f64 {
     dot(a, a).sqrt()
 }
 
-pub(crate) fn measure(file: &File) -> Quality {
+pub(crate) fn measure(file: &File) -> Result<Quality, Refusals> {
+    let mut flat = Refusals::new();
     let none = |value| Extreme { value, element: 0 };
     let mut quality = Quality {
         smallest_angle: none(f64::INFINITY),
         largest_angle: none(0.0),
-        radius_ratio: none(f64::INFINITY),
         scaled_jacobian: none(f64::INFINITY),
         aspect: none(0.0),
+        radius_ratio: None,
+        warp: None,
         evenness: None,
     };
+    let mut radius_ratio = none(f64::INFINITY);
     for (element, tet) in file.tets.iter().enumerate() {
         let element = element as u32;
         // Steps, relative to the first corner, so that a mesh far from its origin loses nothing
@@ -91,7 +108,7 @@ pub(crate) fn measure(file: &File) -> Quality {
         let [p, q, r] = edges.map(|[one, other]| one * other);
         let under = (p + q + r) * (p + q - r) * (p - q + r) * (q + r - p);
         let outer = under.max(0.0).sqrt() / (4.0 * six_volumes);
-        least(&mut quality.radius_ratio, 3.0 * inner / outer);
+        least(&mut radius_ratio, 3.0 * inner / outer);
 
         let mut widest = 0.0f64;
         for corner in 0..4 {
@@ -103,6 +120,12 @@ pub(crate) fn measure(file: &File) -> Quality {
         let longest = edges.iter().flatten().fold(0.0f64, |most, &edge| most.max(edge));
         let largest = doubled.iter().fold(0.0f64, |most, &area| most.max(area));
         most(&mut quality.aspect, (2.0f64 / 3.0).sqrt() * longest * largest / six_volumes);
+        let part = six_volumes / largest / longest;
+        if part < FLAT {
+            add_flat(&mut flat, element, file.middle(tet), part);
+        }
     }
-    quality
+    flat.finish()?;
+    quality.radius_ratio = Some(radius_ratio);
+    Ok(quality)
 }

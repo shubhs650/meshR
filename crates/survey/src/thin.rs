@@ -10,6 +10,15 @@ use crate::walls::Sample;
 /// How many even triangles with sides of h there are on an area of h^2
 const PER_SQUARE: f64 = 2.31;
 
+/// About how many triangles each face takes
+pub fn on_faces(geometry: &dyn Geometry, samples: &[Sample], sizes: &dyn Sizes) -> Vec<f64> {
+    let mut counts = vec![0.0; geometry.topology().faces.len()];
+    for sample in samples {
+        counts[sample.face.index()] += PER_SQUARE * sample.area / sizes.at(sample.at).powi(2);
+    }
+    counts
+}
+
 /// About how many triangles all sheets take, and beams all wires. The skin is the rough one.
 pub fn estimate(geometry: &dyn Geometry, samples: &[Sample], skin: &Skin, sizes: &dyn Sizes) -> [f64; 2] {
     let topology = geometry.topology();

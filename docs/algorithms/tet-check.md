@@ -113,7 +113,8 @@ The proofs are about the source. `tools/rt build` compiles the same source witho
   the surfaces.
 - Whether a segment, a facet or a point has the number of the right CAD entity. Exchanged numbers would show as a wrong area for faces, and not
   at all for edges and vertices.
-- Whether the elements are good for a solver. The report has quality figures, and they decide nothing.
+- Whether the elements are good for a solver. The report has quality figures. They decide nothing but one case: an element whose least height is below a
+  millionth of its longest side is refused as `flat-element`. By the exact signs it has a volume, and no solver can use it. Triangles and quadrilaterals have the same rule.
 - Touching bodies that don't share nodes. They are refused for now, since the format can't state a tie yet.
 
 ## Cost

@@ -30,6 +30,17 @@ fn checked(name: &str, volume: &Volume, geometry: &dyn Geometry) -> meshcheck::A
     }
 }
 
+/// The same before `optimise`, which takes away the elements that are all but flat. The checker looks at these last, after all of its other rules.
+fn checked_before(name: &str, volume: &Volume, geometry: &dyn Geometry) {
+    volume.tets.check().unwrap_or_else(|what| panic!("{}: {}", name, what));
+    let mesh = volume.into_mesh(geometry).unwrap();
+    assert_eq!(mesh.facets.len(), volume.skin.triangles.len());
+    if let Err(found) = meshcheck::check(io::native(&mesh).as_bytes()) {
+        let other = found.first.iter().find(|refusal| refusal.reason != "flat-element");
+        assert!(other.is_none(), "{}: {} found, among them {}", name, found.count, other.unwrap());
+    }
+}
+
 /// Small at one point, and larger with the distance from it
 struct Graded {
     at: Vector,
@@ -57,7 +68,7 @@ struct Found {
 fn run(name: &str, skin: Skin, geometry: &dyn Geometry, sizes: &dyn Sizes, found: &mut Found) {
     let nodes = skin.nodes.len();
     let plain = fill_skin(geometry, skin.clone()).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
-    checked(name, &plain, geometry);
+    checked_before(name, &plain, geometry);
     found.splits += plain.recovery.splits;
     found.inner += plain.recovery.inner;
     found.nodes += nodes;
@@ -76,7 +87,7 @@ fn run(name: &str, skin: Skin, geometry: &dyn Geometry, sizes: &dyn Sizes, found
 
     let volume_skin = skin.clone();
     let mut volume = fill(geometry, skin, sizes, Options::default()).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
-    checked(name, &volume, geometry);
+    checked_before(name, &volume, geometry);
     // Where the skin has edges of about that size, too. Shorter ones have shorter ones next to them.
     let is_even = volume.skin.triangles.iter().all(|triangle| {
         let [a, b, c] = triangle.nodes.map(|node| volume.skin.position(node));

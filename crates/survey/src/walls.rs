@@ -21,6 +21,8 @@ pub struct Sample {
     /// Into the material
     way: Vector,
     pub area: f64,
+    /// Its own triangle
+    corners: [Vector; 3],
     /// How much the surface bends, positive if it narrows into the material
     bends: [f64; 2],
     behind: Option<Behind>,
@@ -123,14 +125,15 @@ pub fn samples(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, skin: &S
             }
             let inwards = if side == 0 { -1.0 } else { 1.0 };
             let own = rules.faces[face.index()];
-            let mut sample = |[a, b, c]: [Vector; 3]| {
+            let mut sample = |corners: [Vector; 3]| {
+                let [a, b, c] = corners;
                 let longest = distance(a, b).max(distance(b, c)).max(distance(c, a));
-                let on = geometry.on_face(face, geometry.project_to_face(face, scale(add(add(a, b), c), 1.0 / 3.0)).uv);
+                let on = geometry.on_face(face, geometry.project_to_face(face, middle(corners)).uv);
                 let way = scale(on.normal, inwards);
                 let behind = body.and_then(|body| search.behind(body, face, on.point, way, longest));
                 let bends = on.bends().unwrap_or([0.0; 2]).map(|bend| inwards * bend);
                 let area = length(cross(sub(b, a), sub(c, a))) / 2.0;
-                Sample { face, at: on.point, radius: longest / 3.0f64.sqrt(), rough, way, area, bends, behind }
+                Sample { face, at: on.point, radius: longest / 3.0f64.sqrt(), rough, way, area, corners, bends, behind }
             };
             // One sample is enough for a triangle that is no larger than the sizes that it finds.
             let mut open = vec![([a, b, c], sample([a, b, c]), 0)];
@@ -235,36 +238,83 @@ pub fn add_sources(
 const PER_CUBE: f64 = 9.5;
 const PER_LAYER: f64 = 6.9;
 
+/// Triangles are counted in parts where the sizes on them differ by more than `UNEVEN`. Parts are cut again up to so many times.
+const FINER: u32 = 5;
+
+/// The parts of a triangle in which sizes are even, and the size of each. Sizes are asked for at places moved by `shift`.
+fn even_parts(corners: [Vector; 3], shift: Vector, sizes: &dyn Sizes) -> Vec<([Vector; 3], f64)> {
+    let size = |place| sizes.at(add(place, shift));
+    let mut even = Vec::new();
+    let mut open = vec![(corners, 0)];
+    while let Some((corners, depth)) = open.pop() {
+        let at = middle(corners);
+        let here = size(at);
+        // Sizes hardly differ on a triangle that is as small as they are.
+        if depth < FINER && corners.iter().any(|&corner| distance(corner, at) > here) {
+            let parts = pieces(corners, 2);
+            let around = parts.iter().map(|&part| middle(part)).chain(corners).map(size);
+            let (least, largest) = around.fold((here, here), |ends, one| (ends.0.min(one), ends.1.max(one)));
+            if largest > UNEVEN * least {
+                open.extend(parts.into_iter().map(|part| (part, depth + 1)));
+                continue;
+            }
+        }
+        even.push((corners, here));
+    }
+    even
+}
+
 /// About how many tetrahedra all solids take
 pub fn estimate(geometry: &dyn Geometry, samples: &[Sample], sizes: &dyn Sizes) -> f64 {
     let (mut count, mut total) = (0.0, 0.0);
     for sample in samples {
-        // Half of the way is this side's, and the other half belongs to the side across.
-        let Some(Behind { far: thickness, .. }) = sample.behind else { continue };
-        let end = thickness / 2.0;
-        let mut depth = 0.0;
-        while depth < end {
-            let here = sizes.at(add(sample.at, scale(sample.way, depth)));
-            let step = here.min(end - depth);
-            let middle = depth + step / 2.0;
-            let narrowed = (1.0 - middle * sample.bends[0]) * (1.0 - middle * sample.bends[1]);
-            if !(narrowed > 0.0 && step > 0.0) {
-                break;
-            }
-            let size = sizes.at(add(sample.at, scale(sample.way, middle)));
-            let part = sample.area * step * narrowed;
-            total += part;
-            let is_layer = thickness < 1.5 * size;
-            count += part * if is_layer { PER_LAYER / thickness } else { PER_CUBE / size } / (size * size);
-            depth += step;
-            // The rest is less than rounding.
-            if end - depth < 1e-9 * end {
-                break;
-            }
+        let Some(Behind { far, .. }) = sample.behind else { continue };
+        // The triangle lies a little inside or outside of the true surface.
+        let onto = sub(sample.at, middle(sample.corners));
+        for (corners, _) in even_parts(sample.corners, onto, sizes) {
+            let [more, volume] = column(sample, corners.map(|corner| add(corner, onto)), far, sizes);
+            count += more;
+            total += volume;
         }
     }
     let topology = geometry.topology();
     let solids = topology.bodies.ids().filter(|&body| topology.bodies[body].kind == BodyKind::Solid);
     let volume: f64 = solids.map(|body| geometry.volume(body).value).sum();
     if total > 0.0 { count * volume / total } else { 0.0 }
+}
+
+fn middle([a, b, c]: [Vector; 3]) -> Vector {
+    scale(add(add(a, b), c), 1.0 / 3.0)
+}
+
+/// How many tetrahedra there are behind a part of the surface, half of the way to the other side, and their volume. The other half belongs to
+/// the side across.
+fn column(sample: &Sample, corners: [Vector; 3], thickness: f64, sizes: &dyn Sizes) -> [f64; 2] {
+    let area = |[a, b, c]: [Vector; 3]| length(cross(sub(b, a), sub(c, a))) / 2.0;
+    let at = middle(corners);
+    let (mut count, mut total) = (0.0, 0.0);
+    let end = thickness / 2.0;
+    let mut depth = 0.0;
+    while depth < end {
+        let here = sizes.at(add(at, scale(sample.way, depth)));
+        let step = here.min(end - depth);
+        let inside = depth + step / 2.0;
+        let narrowed = (1.0 - inside * sample.bends[0]) * (1.0 - inside * sample.bends[1]);
+        if !(narrowed > 0.0 && step > 0.0) {
+            break;
+        }
+        // The way may lead through a narrow place that has nothing to do with the sizes beside it.
+        let shift = scale(sample.way, inside);
+        for (part, size) in even_parts(corners, shift, sizes) {
+            let is_layer = thickness < 1.5 * size;
+            count += area(part) * step * narrowed * if is_layer { PER_LAYER / thickness } else { PER_CUBE / size } / (size * size);
+        }
+        total += area(corners) * step * narrowed;
+        depth += step;
+        // The rest is less than rounding.
+        if end - depth < 1e-9 * end {
+            break;
+        }
+    }
+    [count, total]
 }

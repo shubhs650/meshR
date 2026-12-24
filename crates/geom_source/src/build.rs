@@ -183,9 +183,9 @@ impl<'a> Builder<'a> {
         }
         let ends = if is_same { ends } else { [ends[1], ends[0]] };
         let range = path.range();
-        let reach = [range.low, range.high].map(|t| path.at(t).point);
+        let reach = [range.low, range.high].map(|t| path.point(t));
         let off = [0, 1].map(|k| distance(reach[k], draft.vertices[ends[k]].point)).into_iter().fold(0.0, f64::max);
-        let size = diagonal(around(path.parameters().into_iter().map(|t| path.at(t).point)));
+        let size = diagonal(around(path.points().into_iter()));
         is_near(self.uncertainty, off, size).then_some(()).ok_or_else(|| {
             let detail = format!("#{}: a vertex is {:.3e} away from the edge's curve, whose size is {:.3e}", id, off, size);
             Fault::new(EDGE_OFF_CURVE, Subject::Line(edge.entity.line), detail).at(points[0])
@@ -251,7 +251,7 @@ impl<'a> Builder<'a> {
         let on_loops = || {
             loops.iter().flatten().flat_map(|&(edge, _)| {
                 let path = &draft.edges[edge].path;
-                path.parameters().into_iter().map(|t| path.at(t).point)
+                path.points().into_iter()
             })
         };
         match raw {
@@ -453,7 +453,7 @@ fn is_smooth_across(surface: &Surface, path: &Path) -> bool {
     }
     let range = path.range();
     (1..8).all(|k| {
-        let uv = surface.project(path.at(range.low + (range.high - range.low) * k as f64 / 8.0).point).uv;
+        let uv = surface.project(path.point(range.low + (range.high - range.low) * k as f64 / 8.0)).uv;
         let normals = |place: usize| {
             let Range { low, high, period } = ranges[place];
             period.is_none() || {

@@ -83,7 +83,7 @@ fn least(mut low: f64, mut high: f64, of: &dyn Fn(f64) -> f64) -> f64 {
 fn reach(draft: &Draft, ring: &[(usize, bool)], way: Vector) -> f64 {
     ring.iter().map(|&(edge, _)| {
         let path = &draft.edges[edge].path;
-        let along = |t: f64| dot(path.at(t).point, way);
+        let along = |t: f64| dot(path.point(t), way);
         let places = path.parameters();
         let best = (0..places.len()).max_by(|&a, &b| along(places[a]).total_cmp(&along(places[b]))).unwrap_or(0);
         let beside = [places[best.saturating_sub(1)], places[(best + 1).min(places.len() - 1)]];
@@ -104,7 +104,7 @@ fn wide(draft: &Draft, (face, ring): Ring) -> f64 {
     let ring = &draft.faces[face].loops[ring];
     let points: Vec<Vector> = ring.iter().flat_map(|&(edge, _)| {
         let path = &draft.edges[edge].path;
-        path.parameters().into_iter().map(|t| path.at(t).point)
+        path.points()
     }).collect();
     let diagonal_at = |angle: f64| {
         let sides = [angle, angle + FRAC_PI_2].map(|angle| {
@@ -193,7 +193,7 @@ fn turn_of(draft: &Draft, (face, ring): Ring) -> (Vector, Vector) {
         let count = 32;
         (0..count).map(move |k| {
             let part = k as f64 / count as f64;
-            path.at(if is_forward { low + part * (high - low) } else { high - part * (high - low) }).point
+            path.point(if is_forward { low + part * (high - low) } else { high - part * (high - low) })
         })
     }).collect();
     let middle = scale(points.iter().fold([0.0; 3], |sum, &point| add(sum, point)), 1.0 / points.len() as f64);

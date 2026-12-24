@@ -10,7 +10,7 @@ use geom_shape::Surface;
 
 use crate::draft::{Draft, DraftEdge, DraftVertex};
 use crate::integrals::{Density, Trouble, enclosed, length_of};
-use crate::model::{EdgeShape, FaceShape, Model, around, diagonal};
+use crate::model::{EdgeShape, FaceShape, Model, around, bounds_of, diagonal};
 use crate::trace::trace;
 
 /// An edge is far from the surface of its face.
@@ -88,7 +88,7 @@ impl Draft {
     fn measure_all(&mut self, needed: &Needed) -> Result<(), Fault> {
         let centre = self.centre.unwrap_or_else(|| {
             let edges = self.edges.iter().zip(&needed.edges).filter(|(_, is_needed)| **is_needed);
-            let [low, high] = around(edges.flat_map(|(edge, _)| edge.path.parameters().into_iter().map(|t| edge.path.at(t).point)));
+            let [low, high] = around(edges.flat_map(|(edge, _)| edge.path.points().into_iter()));
             if low[0] <= high[0] { scale(add(low, high), 0.5) } else { [0.0; 3] }
         });
         self.centre = Some(centre);
@@ -113,8 +113,16 @@ impl Draft {
                 }
             }
             self.faces[number].known = Some(shape);
+            if let Some(rough) = &mut self.rough {
+                rough.push(number);
+            }
         }
         Ok(())
+    }
+
+    /// How exact the area of a face has to be, as a part of its size squared
+    fn precision(&self) -> f64 {
+        if self.rough.is_some() { 1e-9 } else { 1e-13 }
     }
 
     /// Drops what nothing needs any more, measures what changed, and checks it.
@@ -237,7 +245,7 @@ impl Draft {
         let mut trace = trace(surface, &|edge| &self.edges[edge].path, loops);
         let points = loops.iter().flatten().flat_map(|&(edge, _)| {
             let path = &self.edges[edge].path;
-            path.parameters().into_iter().map(|t| path.at(t).point)
+            path.points().into_iter()
         });
         let box_of_loops = around(points);
         let size_of_loops = diagonal(box_of_loops);
@@ -282,7 +290,7 @@ impl Draft {
                 surface.at([at(k % 8, range[0]), at(k / 8, range[1])]).point
             })));
         }
-        let measured = enclosed(surface, range, &trace, &|edge| &self.edges[edge].path, Density::Volume(centre), size, None).map_err(|trouble| {
+        let measured = enclosed(surface, range, &trace, &|edge| &self.edges[edge].path, Density::Volume(centre), size, self.precision(), None).map_err(|trouble| {
             let at = box_of_loops[0];
             match trouble {
                 Trouble::Open => fault(OPEN_FACE, String::from("its loops bound nothing")).at(at),
@@ -303,7 +311,8 @@ impl Draft {
             area.error += strip;
             share.error += strip * (size + distance(box_of_loops[0], centre)) / 3.0;
         }
-        let shape = FaceShape { surface: surface.clone(), range, trace, area, share, times: measured.times, size };
+        let bounds = bounds_of(surface, &trace, range, box_of_loops);
+        let shape = FaceShape { surface: surface.clone(), range, trace, bounds, area, share, times: measured.times, size };
         Ok((shape, tips.into_iter().flatten().collect()))
     }
 }

@@ -119,6 +119,7 @@ class Judge:
         turn = 60.0 if any(line[0] == "smallest" for line in words) else next((float(line[1]) for line in words if line[0] == "turn"), 30.0)
         self.elements = next(line[1:] for line in words if line[0] == "elements")
         self.is_shell = any(line[0] in ("shell", "idealise") for line in words)
+        self.is_cut = truth.get("bodies") == 1 and any(line[0] == "cut" for line in words)
         second = any(self.elements[0] == shape for shape in ("tet10", "hex20", "wedge15", "tri6", "quad8", "line3"))
         # Chords that turn by t lose t^2 / 6 of what is inside an arc, and parabolas t^4 / 480. A ball loses that in two ways, and some sides turn by
         # more than was asked for, since three of them make a triangle.
@@ -159,6 +160,9 @@ class Judge:
         self.compare("the volume", volume, truth["volume"], max(self.allowed(truth["curved"]), truth.get("close", 0)))
         # Each body on its own, as bodies may share nodes where they touch
         bodies = [set(names) for name, names in mesh.sets.items() if name.startswith("E_BODY_")]
+        if self.is_cut:
+            # The pieces of the only body share nodes, and together they are that body.
+            bodies = [set().union(*bodies)]
         connected = closed_pieces = euler = 0
         area, sides_of_faces = 0.0, 0
         for names in bodies:
@@ -185,7 +189,11 @@ class Judge:
         if "area" in truth:
             self.compare("the area", area, truth["area"], max(self.allowed(truth["curved"]), truth.get("close", 0)))
         named = sum(len(rows) for name, rows in mesh.surfaces.items() if re.fullmatch(r"S_FACE_\d+", name))
-        self.same("the number of sides in the surfaces of the faces", named, sides_of_faces)
+        if not self.is_cut:
+            self.same("the number of sides in the surfaces of the faces", named, sides_of_faces)
+        elif named < sides_of_faces:
+            # Those of the cuts come on top.
+            self.faults.append(f"the surfaces of the faces have {named} sides, and there are {sides_of_faces} outside")
         for name, known in truth.get("groups", {}).items():
             rows = mesh.surfaces.get(name)
             if rows is None:
@@ -272,7 +280,7 @@ class Judge:
             self.solids()
             own = re.search(rf"^volume of the geometry ({NUMBER})", self.log, re.M)
             self.compare("the volume of the geometry", float(own[1]), self.truth["volume"], max(1e-6, self.truth.get("close", 0)))
-            if "faces" in self.truth:
+            if "faces" in self.truth and not self.is_cut:
                 self.same("the number of faces", int(re.findall(r"^model: \d+ bodies, (\d+) faces", self.log, re.M)[-1]), self.truth["faces"])
         elif family is sf.LINES:
             self.beams(self.truth["beams"])
@@ -362,13 +370,17 @@ def run(case, wanted, seed, keep):
     return rows
 
 
+# Why a solid may get no hexahedra where the case doesn't say that it can
+NO_HEXES = ["not-sweepable", "no-cuts-found", "not-supported"]
+
+
 def as_hexes(case):
-    """Asks for hexahedra. Until they are there, not-supported is what should come, and where they can't fill a shape a refusal stays right."""
+    """Asks for hexahedra in place of the case's own jobs, with cuts where a solid isn't a stack of layers. The case says whether it is made of blocks."""
     if case["hex"] is None or "volume" not in case["truth"]:
         return None
     sizes = dict.fromkeys(next(line for line in one["job"] if line.startswith("size ")) for one in case["runs"] if "meshed" in one["expect"])
-    expect = {"meshed": True, "refused": ["not-supported"]} if case["hex"] in ("part", "no") else {"meshed": True}
-    return {**case, "runs": [{"job": [size, f"elements {shape}"], "expect": expect} for size in list(sizes)[:1] for shape in ("hex8", "hex20")]}
+    expect = {"meshed": True, "refused": NO_HEXES} if case["hex"] in ("part", "no") else {"meshed": True}
+    return {**case, "runs": [{"job": [size, "cut corners", f"elements {shape}"], "expect": expect} for size in list(sizes)[:1] for shape in ("hex8", "hex20", "hex20 wedge15")]}
 
 
 def main():
@@ -407,8 +419,7 @@ def main():
         # With another seed a shape lies elsewhere, so a bug may show up or not.
         entry = known.get(key) if given.seed == 1 else jobs.get(key[:2])
         if row["faults"]:
-            waits = given.hex and "not-supported" in row["faults"][0]
-            row["known"] = entry or ("not built yet" if waits else None)
+            row["known"] = entry
             if not row["known"]:
                 fresh += 1
                 print(f"FAILED {row['family']}/{row['case']} {row['variant']} [{row['job']}] {row['outcome']}: {'; '.join(row['faults'])[:500]}")

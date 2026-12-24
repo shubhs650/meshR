@@ -2,20 +2,45 @@
 //!
 //! A direction is looked for in floating point. It counts only if exact integers agree.
 
+use crate::curved::gauss;
+
 type Steps = [i64; 3];
 type Vector = [f64; 3];
 
-/// A curved triangle by its control points: the corners a, b and c, then those of the sides ab, bc and ca. The first set is for
-/// straight sides and the second for the curved ones.
+/// A curved triangle by its control points: 6 for one of degree 2, and 10 for one of degree 3, in the order of `keys`. With two sets of them, it is
+/// one that moves from the first to the second.
 #[derive(Clone, Copy)]
-pub(crate) struct Bezier {
-    pub points: [[Steps; 6]; 2],
+pub(crate) struct Bezier<const T: usize, const N: usize> {
+    pub points: [[Steps; N]; T],
 }
 
-/// The place of the control point for each two corners
-const BETWEEN: [[usize; 3]; 3] = [[0, 3, 5], [3, 1, 4], [5, 4, 2]];
+/// How often each corner counts in each control point: the corners a, b and c, then what is between them, along ab, bc and ca, and the
+/// middle
+fn keys(count: usize) -> &'static [[u8; 3]] {
+    const TWO: [[u8; 3]; 6] = [[2, 0, 0], [0, 2, 0], [0, 0, 2], [1, 1, 0], [0, 1, 1], [1, 0, 1]];
+    const THREE: [[u8; 3]; 10] =
+        [[3, 0, 0], [0, 3, 0], [0, 0, 3], [2, 1, 0], [1, 2, 0], [0, 2, 1], [0, 1, 2], [1, 0, 2], [2, 0, 1], [1, 1, 1]];
+    match count {
+        3 => &[[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        6 => &TWO,
+        _ => &THREE,
+    }
+}
 
-/// How often a triangle is cut in four at most. The numbers grow by a factor of 4 each time and still fit.
+/// The control points between which a triangle's derivative goes, at each control point of the derivative: one for each corner
+fn between(count: usize) -> &'static [[usize; 3]] {
+    if count == 6 { &[[0, 3, 5], [3, 1, 4], [5, 4, 2]] } else { &[[0, 3, 8], [4, 1, 5], [7, 6, 2], [3, 4, 9], [9, 5, 6], [8, 9, 7]] }
+}
+
+/// The parts of a triangle by the places of their corners: twice how much each corner of the whole counts there
+const PARTS: [[[i64; 3]; 3]; 4] = [
+    [[2, 0, 0], [1, 1, 0], [1, 0, 1]],
+    [[1, 1, 0], [0, 2, 0], [0, 1, 1]],
+    [[1, 0, 1], [0, 1, 1], [0, 0, 2]],
+    [[1, 1, 0], [0, 1, 1], [1, 0, 1]],
+];
+
+/// How often a triangle is cut in four at most. The numbers grow by a factor of 4 each time, or of 8 if it is of degree 3, and still fit.
 const DEEPEST: u32 = 6;
 /// How many pairs of parts to look at before giving up
 const BUDGET: usize = 4000;
@@ -27,49 +52,121 @@ const WHOLE: u32 = 1 << 16;
 
 /// A part of a facet, with its corners' places along what the two facets share
 #[derive(Clone, Copy)]
-struct Part {
-    shape: Bezier,
+struct Part<const T: usize, const N: usize> {
+    shape: Bezier<T, N>,
     marks: [Option<u32>; 3],
 }
 
-impl Bezier {
-    /// The four parts between the middles, four times as large. The corners of a part are, by the numbers of the control points
-    /// that they lie at: (a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca).
-    fn cut(&self) -> [Bezier; 4] {
-        let mut parts = [Bezier { points: [[[0; 3]; 6]; 2] }; 4];
-        for (time, points) in self.points.iter().enumerate() {
-            let mix = |weights: [(usize, i64); 4]| [0, 1, 2].map(|x| weights.iter().map(|&(k, weight)| weight * points[k][x]).sum::<i64>());
-            let whole = |k| mix([(k, 4), (k, 0), (k, 0), (k, 0)]);
-            let [a, b, c] = [0, 1, 2].map(whole);
-            // On the triangle, in the middle of each side
-            let middle = |p, side, q| mix([(p, 1), (side, 2), (q, 1), (p, 0)]);
-            let [ab, bc, ca] = [middle(0, 3, 1), middle(1, 4, 2), middle(2, 5, 0)];
-            let half = |corner, side| mix([(corner, 2), (side, 2), (corner, 0), (corner, 0)]);
-            // Between the middles of the two sides at a corner
-            let across = |corner| mix([(corner, 1), (3, 1), (4, 1), (5, 1)]);
-            let [at_a, at_b, at_c] = [0, 1, 2].map(across);
-            parts[0].points[time] = [a, ab, ca, half(0, 3), at_a, half(0, 5)];
-            parts[1].points[time] = [ab, b, bc, half(1, 3), half(1, 4), at_b];
-            parts[2].points[time] = [ca, bc, c, at_c, half(2, 4), half(2, 5)];
-            parts[3].points[time] = [ab, bc, ca, at_b, at_c, at_a];
+impl<const T: usize, const N: usize> Bezier<T, N> {
+    /// The last set
+    pub fn last(&self) -> &[Steps; N] {
+        &self.points[T - 1]
+    }
+
+    /// The area of the last one, in units of its control points. It has a root in it, which no rule integrates exactly: facets that bend like those
+    /// of a good mesh are off by less than a hundred-thousandth, and nearly creased ones by more.
+    pub fn area(&self) -> f64 {
+        self.sum(&|_, normal| dot(normal, normal).sqrt())
+    }
+
+    /// Six times the signed volume between the last one and a point
+    pub fn cone(&self, top: Steps) -> f64 {
+        2.0 * self.sum(&|at, normal| dot(along(at, -1.0, float(top)), normal))
+    }
+
+    /// Adds a function of the place and the normal over the surface, where the normal is as long as the surface is large.
+    fn sum(&self, of: &dyn Fn(Vector, Vector) -> f64) -> f64 {
+        let points = self.last();
+        let (degree, places) = (if N == 6 { 2.0 } else { 3.0 }, between(N));
+        let ways = |to: usize| -> Vec<Vector> { places.iter().map(|at| float(less(points[at[to]], points[at[0]]))).collect() };
+        let (u, v) = (ways(1), ways(2));
+        let rule = gauss::<8>();
+        let mut sum = 0.0;
+        for [s, one] in rule {
+            for [t, other] in rule {
+                let place = [1.0 - s, s * (1.0 - t), s * t];
+                let mix = |all: &mut dyn Iterator<Item = Vector>, keys: &[[u8; 3]]| {
+                    all.zip(keys).fold([0.0; 3], |sum, (way, key)| {
+                        let whole = [1.0, 1.0, 2.0, 6.0][key.iter().sum::<u8>() as usize];
+                        let weight: f64 = (0..3).map(|k| place[k].powi(key[k] as i32) / [1.0, 1.0, 2.0, 6.0][key[k] as usize]).product();
+                        along(sum, whole * weight, way)
+                    })
+                };
+                let of_ways = keys(if N == 6 { 3 } else { 6 });
+                let normal = cross(mix(&mut u.iter().copied(), of_ways), mix(&mut v.iter().copied(), of_ways));
+                // The rule covers a triangle of half a unit, and the surface's part is half of the normal's length there.
+                sum += one * other * s * degree * degree * of(mix(&mut points.iter().map(|&point| float(point)), keys(N)), normal);
+            }
         }
-        parts
+        sum
     }
 }
 
-impl Part {
-    fn cut(&self) -> [Part; 4] {
+/// How the control points of the four parts come from those of the whole, 4 or 8 times as large
+struct Cuts<const N: usize> {
+    of: [[[i64; N]; N]; 4],
+}
+
+impl<const N: usize> Cuts<N> {
+    fn new() -> Cuts<N> {
+        let keys = keys(N);
+        let mut of = [[[0; N]; N]; 4];
+        for (part, corners) in of.iter_mut().zip(&PARTS) {
+            for (row, key) in part.iter_mut().zip(keys) {
+                // The control point of a part is the polynomial's polar form at its corners, each as often as the key says. Each corner adds
+                // one to the degree.
+                let mut sums: Vec<([u8; 3], i64)> = vec![([0; 3], 1)];
+                for (corner, &count) in corners.iter().zip(key) {
+                    for _ in 0..count {
+                        let longer = |&(before, factor): &([u8; 3], i64)| {
+                            [0, 1, 2].map(|k| {
+                                let mut after = before;
+                                after[k] += 1;
+                                (after, factor * corner[k])
+                            })
+                        };
+                        sums = sums.iter().flat_map(longer).filter(|sum| sum.1 != 0).collect();
+                    }
+                }
+                for (key, factor) in sums {
+                    row[keys.iter().position(|other| *other == key).expect("all keys of the degree are there")] += factor;
+                }
+            }
+        }
+        Cuts { of }
+    }
+
+    /// The four parts between the middles of the sides. The corners of a part are (a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca).
+    fn cut<const T: usize>(&self, shape: &Bezier<T, N>) -> [Bezier<T, N>; 4] {
+        [0, 1, 2, 3].map(|part: usize| Bezier {
+            points: shape.points.map(|points| {
+                let mut made = [[0; 3]; N];
+                for (made, row) in made.iter_mut().zip(&self.of[part]) {
+                    for (point, &factor) in points.iter().zip(row) {
+                        for k in 0..3 {
+                            made[k] += factor * point[k];
+                        }
+                    }
+                }
+                made
+            }),
+        })
+    }
+}
+
+impl<const T: usize, const N: usize> Part<T, N> {
+    fn cut(&self, cuts: &Cuts<N>) -> [Part<T, N>; 4] {
         let [a, b, c] = self.marks;
         let half = |one: Option<u32>, other: Option<u32>| Some((one? + other?) / 2);
         let (ab, bc, ca) = (half(a, b), half(b, c), half(c, a));
         let marks = [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]];
-        let shapes = self.shape.cut();
+        let shapes = cuts.cut(&self.shape);
         [0, 1, 2, 3].map(|k| Part { shape: shapes[k], marks: marks[k] })
     }
 }
 
 /// Two parts whose corners have names, where equal names mean the same point
-fn pair([one, other]: [&Bezier; 2], names: [[u32; 3]; 2]) -> [Part; 2] {
+fn pair<const T: usize, const N: usize>([one, other]: [&Bezier<T, N>; 2], names: [[u32; 3]; 2]) -> [Part<T, N>; 2] {
     let mut shared: Vec<u32> = names[0].iter().copied().filter(|name| names[1].contains(name)).collect();
     shared.sort_unstable();
     let mark = |name: u32| shared.iter().position(|&other| other == name).map(|place| place as u32 * WHOLE);
@@ -77,11 +174,11 @@ fn pair([one, other]: [&Bezier; 2], names: [[u32; 3]; 2]) -> [Part; 2] {
 }
 
 /// Scratch space, since there are millions of pairs
-#[derive(Default)]
-pub(crate) struct Search {
+pub(crate) struct Search<const T: usize, const N: usize> {
+    cuts: Cuts<N>,
     ways: Vec<Steps>,
     units: Vec<Vector>,
-    open: Vec<[Part; 2]>,
+    open: Vec<[Part<T, N>; 2]>,
 }
 
 fn less(a: Steps, b: Steps) -> Steps {
@@ -119,9 +216,13 @@ fn exact_dot(a: Steps, b: Steps) -> i128 {
     (0..3).map(|k| a[k] as i128 * b[k] as i128).sum()
 }
 
-impl Search {
+impl<const T: usize, const N: usize> Search<T, N> {
+    pub fn new() -> Search<T, N> {
+        Search { cuts: Cuts::new(), ways: Vec::new(), units: Vec::new(), open: Vec::new() }
+    }
+
     /// Whether a facet doesn't cross itself
-    pub fn is_one_to_one(&mut self, facet: &Bezier) -> bool {
+    pub fn is_one_to_one(&mut self, facet: &Bezier<T, N>) -> bool {
         let mut open = vec![(*facet, 0)];
         while let Some((shape, depth)) = open.pop() {
             if turns(&[(&shape, [0, 1, 2])]) {
@@ -130,9 +231,9 @@ impl Search {
             if depth == DEEPEST {
                 return false;
             }
-            // The corners of the parts, named by the control points at them
+            // The corners of the parts, with names for the corners and the middles of the sides
             let names = [[0, 3, 5], [3, 1, 4], [5, 4, 2], [3, 4, 5]];
-            let parts = shape.cut();
+            let parts = self.cuts.cut(&shape);
             for one in 0..4 {
                 for other in 0..one {
                     if !self.are_apart([&parts[one], &parts[other]], [names[one], names[other]]) {
@@ -145,8 +246,29 @@ impl Search {
         true
     }
 
+    /// Whether a point isn't on the triangle at any time. It has the units of the control points.
+    pub fn misses(&mut self, point: Steps, facet: &Bezier<T, N>) -> bool {
+        let growth = if N == 6 { 4 } else { 8 };
+        let mut open = vec![(*facet, point, 0)];
+        let mut looked = 0;
+        while let Some((shape, point, depth)) = open.pop() {
+            self.ways.clear();
+            self.ways.extend(shape.points.iter().flatten().map(|&at| less(at, point)));
+            looked += 1;
+            if self.has_direction() {
+                continue;
+            }
+            if depth == DEEPEST || looked > BUDGET {
+                return false;
+            }
+            let point = point.map(|at| growth * at);
+            open.extend(self.cuts.cut(&shape).map(|part| (part, point, depth + 1)));
+        }
+        true
+    }
+
     /// Whether two triangles meet only in the corners whose names they share, and in the side between two such corners
-    pub fn are_apart(&mut self, shapes: [&Bezier; 2], names: [[u32; 3]; 2]) -> bool {
+    pub fn are_apart(&mut self, shapes: [&Bezier<T, N>; 2], names: [[u32; 3]; 2]) -> bool {
         self.open.clear();
         self.open.push(pair(shapes, names));
         let deepest = 4usize.pow(DEEPEST);
@@ -164,8 +286,8 @@ impl Search {
                 if looked + next.len() > BUDGET || size == deepest {
                     return false;
                 }
-                let others = other.cut();
-                for part in one.cut() {
+                let others = other.cut(&self.cuts);
+                for part in one.cut(&self.cuts) {
                     next.extend(others.iter().map(|&beside| [part, beside]));
                 }
             }
@@ -175,7 +297,7 @@ impl Search {
         true
     }
 
-    fn is_shown_apart(&mut self, one: &Part, other: &Part) -> bool {
+    fn is_shown_apart(&mut self, one: &Part<T, N>, other: &Part<T, N>) -> bool {
         let mut shared = [(0, 0); 3];
         let mut count = 0;
         for (i, mark) in one.marks.iter().enumerate() {
@@ -199,18 +321,23 @@ impl Search {
     }
 
     /// Whether some direction has a positive product with every way that has to go forward
-    fn has_side(&mut self, one: &Part, other: &Part, shared: Option<(usize, usize)>) -> bool {
+    fn has_side(&mut self, one: &Part<T, N>, other: &Part<T, N>, shared: Option<(usize, usize)>) -> bool {
         self.ways.clear();
-        for time in 0..2 {
+        for time in 0..T {
             let (from, to) = (&other.shape.points[time], &one.shape.points[time]);
             match shared {
                 None => self.ways.extend(to.iter().flat_map(|&p| from.iter().map(move |&q| less(p, q)))),
                 Some((i, j)) => {
-                    self.ways.extend((0..6).filter(|&k| k != i).map(|k| less(to[k], to[i])));
-                    self.ways.extend((0..6).filter(|&k| k != j).map(|k| less(from[j], from[k])));
+                    self.ways.extend((0..N).filter(|&k| k != i).map(|k| less(to[k], to[i])));
+                    self.ways.extend((0..N).filter(|&k| k != j).map(|k| less(from[j], from[k])));
                 }
             }
         }
+        self.has_direction()
+    }
+
+    /// Whether some direction has a positive product with all of `ways`
+    fn has_direction(&mut self) -> bool {
         self.units.clear();
         for &way in &self.ways {
             let Some(unit) = unit(float(way)) else { return false };
@@ -289,28 +416,25 @@ fn nearest(corners: &mut Vec<Vector>) -> Vector {
 }
 
 /// Whether a plane across one of the axes separates them, which is quick to see
-fn is_beside(one: &Bezier, other: &Bezier) -> bool {
-    let range = |points: &[Steps; 6], k: usize| {
+fn is_beside<const T: usize, const N: usize>(one: &Bezier<T, N>, other: &Bezier<T, N>) -> bool {
+    let range = |points: &[Steps; N], k: usize| {
         points.iter().fold((i64::MAX, i64::MIN), |(low, high), at| (low.min(at[k]), high.max(at[k])))
     };
-    (0..3).any(|k| {
-        let [(a, b), (c, d)] = [0, 1].map(|time| range(&one.points[time], k));
-        let [(e, f), (g, h)] = [0, 1].map(|time| range(&other.points[time], k));
-        (b < e && d < g) || (f < a && h < c)
-    })
+    let is_less = |one: &Bezier<T, N>, other: &Bezier<T, N>, k: usize| (0..T).all(|time| range(&one.points[time], k).1 < range(&other.points[time], k).0);
+    (0..3).any(|k| is_less(one, other, k) || is_less(other, one, k))
 }
 
 /// Whether one triangle, or two that share the side between their first two corners, are one to one. The numbers say which corners
 /// are v, w and the third. The second one lies on the other side of the edge.
-fn turns(all: &[(&Bezier, [usize; 3])]) -> bool {
-    // The derivative at each corner, along the edge and across it
-    let mut ways = [([0i64; 3], [0i64; 3]); 12];
+fn turns<const T: usize, const N: usize>(all: &[(&Bezier<T, N>, [usize; 3])]) -> bool {
+    // The control points of the derivative, along the edge and across it
+    let mut ways = [([0i64; 3], [0i64; 3]); 24];
     let mut count = 0;
     for (number, (shape, [v, w, third])) in all.iter().enumerate() {
         let side = if number == 0 { 1 } else { -1 };
         for points in &shape.points {
-            for k in [*v, *w, *third] {
-                let at = |j: usize| points[BETWEEN[k][j]];
+            for places in between(N) {
+                let at = |j: usize| points[places[j]];
                 let forward = less(at(*w), at(*v));
                 let across = [0, 1, 2].map(|x| side * (2 * at(*third)[x] - at(*v)[x] - at(*w)[x]));
                 ways[count] = (forward, across);
@@ -318,13 +442,31 @@ fn turns(all: &[(&Bezier, [usize; 3])]) -> bool {
             }
         }
     }
-    let ways = &ways[..count];
+    if is_forward(&ways[..count], all.len()) {
+        return true;
+    }
+    // The way across may be any that leads from the edge to that side. In thin facets that bend, the one at a right angle to the edge is better.
+    let whole = |of: &dyn Fn(&(Steps, Steps)) -> Steps| ways[..count].iter().fold([0.0; 3], |sum, way| along(sum, 1.0, float(of(way))));
+    let (forward, across) = (whole(&|way| way.0), whole(&|way| way.1));
+    let lean = (-64.0 * dot(across, forward) / dot(forward, forward)).round();
+    if !(lean.abs() >= 1.0 && lean.abs() <= 256.0) {
+        return false;
+    }
+    for (forward, across) in ways[..count].iter_mut() {
+        *across = [0, 1, 2].map(|x| 64 * across[x] + lean as i64 * forward[x]);
+    }
+    is_forward(&ways[..count], all.len())
+}
+
+/// Whether a matrix takes all ways along an edge and across it, in as many halves, to forward ones
+fn is_forward(ways: &[(Steps, Steps)], halves: usize) -> bool {
+    let count = ways.len();
     let sum = |all: &mut dyn Iterator<Item = Steps>| all.fold([0.0; 3], |sum, way| along(sum, 1.0, float(way)));
     let Some(edge) = unit(sum(&mut ways.iter().map(|way| way.0))) else { return false };
     let edge_length = ways.iter().map(|way| dot(float(way.0), edge)).sum::<f64>() / count as f64;
     // Across the edge, between the two
     let mut across = [0.0; 3];
-    for half in ways.chunks(6) {
+    for half in ways.chunks(count / halves) {
         let mean = sum(&mut half.iter().map(|way| way.1));
         let Some(way) = unit(along(mean, -dot(mean, edge), edge)) else { return false };
         across = along(across, 1.0, way);
@@ -339,7 +481,7 @@ fn turns(all: &[(&Bezier, [usize; 3])]) -> bool {
     let first = along(edge, -slant / width, across).map(|at| at / edge_length);
     let second = across.map(|at| at / width);
     // What it makes of each derivative: its diagonal, and what is beside that in the first row and in the second one
-    let mut made = [[0.0; 4]; 12];
+    let mut made = [[0.0; 4]; 24];
     for (made, &(forward, across)) in made.iter_mut().zip(ways) {
         let (forward, across) = (float(forward), float(across));
         *made = [dot(first, forward), dot(second, across), dot(first, across), dot(second, forward)];
@@ -363,10 +505,11 @@ fn turns(all: &[(&Bezier, [usize; 3])]) -> bool {
     })
 }
 
-/// How much the row for the direction along the edge counts. Needles lean by many times their height, and need little of it.
-const WEIGHTS: [f64; 10] = [1.0, 0.3, 0.1, 0.03, 0.01, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7];
+/// How much the row for the direction along the edge counts. Needles lean by many times their height, and need little of it. Those that bend by many
+/// times their height, like the end of a thin pipe, need much.
+const WEIGHTS: [f64; 20] = [1.0, 0.3, 0.1, 3.0, 10.0, 0.03, 0.01, 30.0, 100.0, 1e3, 1e4, 1e5, 1e6, 1e7, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e8];
 
-/// Rows of a matrix are rounded to parts of this, 2^45. The derivatives are below 2^53, so the products fit with room.
+/// Rows of a matrix are rounded to parts of this, 2^45. The derivatives are below 2^62, so the products fit with room.
 const FINE: f64 = 35184372088832.0;
 
 /// Whether the symmetric matrix with `a` and `b` on its diagonal and half of `c` beside it is positive definite. If the numbers

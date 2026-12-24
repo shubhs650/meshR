@@ -44,7 +44,8 @@ fn good_meshes_pass(random: &mut Random) -> usize {
         assert!((volume - samples::volume(&mesh)).abs() < 1e-9 * volume, "{}: volume {}", name, volume);
         let quality = accepted.solid.unwrap().quality;
         assert!(0.0 < quality.smallest_angle.value && quality.largest_angle.value < 180.0);
-        assert!(0.0 < quality.radius_ratio.value && quality.radius_ratio.value <= 1.0);
+        let ratio = quality.radius_ratio.unwrap().value;
+        assert!(0.0 < ratio && ratio <= 1.0);
         assert!(0.0 < quality.scaled_jacobian.value && quality.scaled_jacobian.value <= 1.0);
         assert!(quality.aspect.value >= 1.0);
         count += 1;
@@ -166,7 +167,7 @@ fn broken_meshes_are_refused() -> usize {
     add("two groups with one name", "bad-group", text.replacen("groups 0", "groups 2\nload\n1 face 1\nload\n1 face 2", 1));
     add("a group without a name", "bad-group", text.replacen("groups 0", "groups 1\n\n1 face 1", 1));
     add("more after the end", "trailing-data", format!("{}end\n", text));
-    add("a hexahedron", "not-supported", text.replacen("tet4", "hex8", 1));
+    add("a pyramid", "not-supported", text.replacen("tet4", "pyramid5", 1));
     add("two kinds of elements", "not-supported", text.replacen("facets", "elements tet10 0\nfacets", 1));
     add("a shell section", "wrong-section", text.replacen("\nsolid", "\nshell 1e0 0e0", 1));
     add("no elements", "no-elements", damaged(&block, &|d| d.tets.clear()));
@@ -177,6 +178,8 @@ fn broken_meshes_are_refused() -> usize {
     add("a mirrored mesh", "inverted-element", damaged(&block, &|d| for node in d.nodes.iter_mut() { node[0] = -node[0] }));
     // The middle node moves within a layer of nodes until some elements are flat, and then further.
     add("a flat element", "flat-element", damaged(&block, &|d| d.nodes[middle] = [0, half, half]));
+    // It has a volume, which is all that the exact signs ask for.
+    add("an element a step high", "flat-element", damaged(&block, &|d| d.nodes[middle] = [1, half, half]));
     add("a node pulled through a face", "inverted-element", damaged(&block, &|d| d.nodes[middle] = [-half / 2, half, half]));
     add("a node in no element", "unused-node", damaged(&block, &|d| d.nodes.push([5, 6, 7])));
     // Element 0 gets its own copy of a node, which opens a crack of no width.

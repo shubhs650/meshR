@@ -62,6 +62,49 @@ pub struct Region {
     pub section: u32,
 }
 
+/// A hexahedron or a wedge
+#[derive(Clone, Copy, Debug)]
+pub struct Brick {
+    corners: u8,
+    middles: u8,
+    nodes: [u32; 20],
+}
+
+impl Brick {
+    /// 6 or 8
+    pub fn corners(&self) -> &[u32] {
+        &self.nodes[..self.corners as usize]
+    }
+
+    /// Of its edges, or nothing if it is of first order
+    pub fn middles(&self) -> &[u32] {
+        &self.nodes[self.corners as usize..(self.corners + self.middles) as usize]
+    }
+
+    /// Corners, and then middles
+    pub fn nodes(&self) -> &[u32] {
+        &self.nodes[..(self.corners + self.middles) as usize]
+    }
+}
+
+/// No node has this number.
+pub(crate) const NONE: u32 = u32::MAX;
+
+/// A facet of hexahedra or wedges as the file has it. If it has four corners, the two triangles with its number and the next one in
+/// `File::facets` are its halves.
+#[derive(Clone, Copy, Debug)]
+pub struct Outline {
+    corners: [u32; 4],
+    /// Its number among the triangles
+    pub facet: u32,
+}
+
+impl Outline {
+    pub fn corners(&self) -> &[u32] {
+        if self.corners[3] == NONE { &self.corners[..3] } else { &self.corners }
+    }
+}
+
 /// A triangle or a quadrilateral that is an element itself
 #[derive(Clone, Copy, Debug)]
 pub struct Flat {
@@ -133,11 +176,16 @@ pub struct File {
     pub tets: Vec<[u32; 4]>,
     /// The nodes in the middle of its edges, or nothing at all if the mesh is of first order
     pub middles: Vec<[u32; 6]>,
-    /// The region of each tetrahedron
+    /// Hexahedra and wedges, if there are no tetrahedra
+    pub bricks: Vec<Brick>,
+    /// The region of each solid element
     pub region: Vec<u32>,
     pub flats: Vec<Flat>,
     pub lines: Vec<Line>,
+    /// Triangles. If the mesh has bricks, those with four corners are cut in two here.
     pub facets: Vec<Facet>,
+    /// The facets as the file has them, if the mesh has bricks
+    pub outlines: Vec<Outline>,
     /// CAD edges, each with a side of facets or elements that lies on it
     pub segments: Vec<(u32, [u32; 2])>,
     /// CAD vertices, each with its node
@@ -152,12 +200,31 @@ impl File {
         self.is_second_order
     }
 
-    pub fn body(&self, tet: usize) -> u32 {
-        self.regions[self.region[tet] as usize].body
+    /// The body of a solid element
+    pub fn body(&self, element: usize) -> u32 {
+        self.regions[self.region[element] as usize].body
     }
 
     pub fn elements(&self) -> usize {
-        self.tets.len() + self.flats.len() + self.lines.len()
+        self.region.len() + self.flats.len() + self.lines.len()
+    }
+
+    /// The corners of a solid element
+    pub fn corners(&self, element: usize) -> &[u32] {
+        if self.bricks.is_empty() { &self.tets[element] } else { self.bricks[element].corners() }
+    }
+
+    /// The facets as the file has them, with their corners
+    pub fn panels(&self) -> Vec<(&Facet, &[u32])> {
+        if self.outlines.is_empty() {
+            return self.facets.iter().map(|facet| (facet, &facet.nodes[..])).collect();
+        }
+        self.outlines.iter().map(|outline| (&self.facets[outline.facet as usize], outline.corners())).collect()
+    }
+
+    /// Whether it is a mesh of shells, beams or 2D elements
+    pub fn is_thin(&self) -> bool {
+        self.region.is_empty()
     }
 
     /// The CAD entity and the section of a region
@@ -354,18 +421,30 @@ fn section(from: &mut Reader) -> Result<Section, Refusals> {
 }
 
 /// Shapes that the format has and this checker can't judge yet
-const LATER: [&str; 5] = ["pyramid5", "wedge6", "wedge15", "hex8", "hex20"];
+const LATER: [&str; 1] = ["pyramid5"];
 
-/// Those that it can judge, with the number of corners and whether they have middles
-const KNOWN: [(&str, usize, bool); 8] = [
-    ("tet4", 4, false),
-    ("tet10", 4, true),
-    ("tri3", 3, false),
-    ("tri6", 3, true),
-    ("quad4", 4, false),
-    ("quad8", 4, true),
-    ("line2", 2, false),
-    ("line3", 2, true),
+/// What can be in one mesh
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Family {
+    Tet,
+    Brick,
+    Thin,
+}
+
+/// Those that it can judge, with the numbers of corners and of middles
+const KNOWN: [(&str, Family, usize, usize); 12] = [
+    ("tet4", Family::Tet, 4, 0),
+    ("tet10", Family::Tet, 4, 6),
+    ("wedge6", Family::Brick, 6, 0),
+    ("wedge15", Family::Brick, 6, 9),
+    ("hex8", Family::Brick, 8, 0),
+    ("hex20", Family::Brick, 8, 12),
+    ("tri3", Family::Thin, 3, 0),
+    ("tri6", Family::Thin, 3, 3),
+    ("quad4", Family::Thin, 4, 0),
+    ("quad8", Family::Thin, 4, 4),
+    ("line2", Family::Thin, 2, 0),
+    ("line3", Family::Thin, 2, 1),
 ];
 
 pub fn read(text: &[u8]) -> Result<File, Refusals> {
@@ -426,50 +505,51 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
     }
 
     let (mut tets, mut middles, mut region) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut flats, mut lines) = (Vec::new(), Vec::new());
+    let (mut bricks, mut flats, mut lines) = (Vec::new(), Vec::new(), Vec::new());
     let mut number = 0;
-    // The shapes so far, with whether they have middles
-    let mut seen: Vec<(&str, bool)> = Vec::new();
+    let mut seen: Vec<(&str, Family, bool)> = Vec::new();
     let mut item = from.item();
     while item == b"elements" {
         let shape = from.item();
         if LATER.iter().any(|name| name.as_bytes() == shape) {
             return Err(from.wrong("not-supported", shape, "a shape that this version checks"));
         }
-        let Some(&(name, corners, is_second_order)) = KNOWN.iter().find(|known| known.0.as_bytes() == shape) else {
+        let Some(&(name, family, corners, between)) = KNOWN.iter().find(|known| known.0.as_bytes() == shape) else {
             return Err(from.wrong("bad-structure", shape, "a shape"));
         };
         if seen.iter().any(|before| before.0 == name) {
             return Err(from.wrong("bad-structure", shape, "a shape that didn't come before"));
         }
-        let is_solid = |name: &str| name.starts_with("tet");
-        if seen.iter().any(|before| is_solid(before.0) != is_solid(name) || before.1 != is_second_order) {
-            return Err(from.wrong("not-supported", shape, "a shape with the dimension and order of those before"));
+        let is_second_order = between > 0;
+        if seen.iter().any(|before| before.1 != family || before.2 != is_second_order) {
+            return Err(from.wrong("not-supported", shape, "a shape that this version can check together with those before"));
         }
-        seen.push((name, is_second_order));
+        seen.push((name, family, is_second_order));
         for _ in 0..from.count()? {
             let its_region = from.index(regions.len(), "no-such-region")?;
-            let mut all = [0; 10];
-            let between = match (is_second_order, name) {
-                (false, _) => 0,
-                (true, "tet10") => 6,
-                (true, "line3") => 1,
-                (true, _) => corners,
-            };
+            let mut all = [NONE; 20];
             for node in all[..corners + between].iter_mut() {
                 *node = from.index(nodes.len(), "no-such-node")?;
             }
-            let [a, b, c, d, e, f, g, h, i, j] = all;
-            match corners {
-                _ if is_solid(name) => {
+            let [a, b, c, d, e, f, g, h, i, j, ..] = all;
+            match family {
+                Family::Tet => {
                     region.push(its_region);
                     tets.push([a, b, c, d]);
                     if is_second_order {
                         middles.push([e, f, g, h, i, j]);
                     }
                 }
-                2 => lines.push(Line { number, region: its_region, ends: [a, b], middle: is_second_order.then_some(c) }),
-                _ => flats.push(Flat { number, region: its_region, corners: corners as u8, is_second_order, nodes: [a, b, c, d, e, f, g, h] }),
+                Family::Brick => {
+                    region.push(its_region);
+                    bricks.push(Brick { corners: corners as u8, middles: between as u8, nodes: all });
+                }
+                Family::Thin if corners == 2 => {
+                    lines.push(Line { number, region: its_region, ends: [a, b], middle: is_second_order.then_some(c) })
+                }
+                Family::Thin => {
+                    flats.push(Flat { number, region: its_region, corners: corners as u8, is_second_order, nodes: [a, b, c, d, e, f, g, h] })
+                }
             }
             number += 1;
         }
@@ -484,18 +564,28 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
 
     let count = from.count()?;
     let mut facets = Vec::with_capacity(count);
+    let mut outlines = Vec::new();
     for _ in 0..count {
         let face = from.tag()?;
         let (front, back) = (from.side()?, from.side()?);
-        let corners = from.item();
-        if corners != b"3" {
-            return Err(from.wrong("not-supported", corners, "`3`, the only number of corners this version checks"));
+        let item = from.item();
+        let is_quad = item == b"4" && !bricks.is_empty();
+        if item != b"3" && !is_quad {
+            let known = if bricks.is_empty() { "`3`, the only number of corners that facets have here" } else { "`3` or `4` corners" };
+            return Err(from.wrong("not-supported", item, known));
         }
-        let mut corners = [0; 3];
-        for node in corners.iter_mut() {
+        let mut corners = [NONE; 4];
+        for node in corners[..if is_quad { 4 } else { 3 }].iter_mut() {
             *node = from.index(nodes.len(), "no-such-node")?;
         }
-        facets.push(Facet { face, front, back, nodes: corners });
+        let [a, b, c, d] = corners;
+        if !bricks.is_empty() {
+            outlines.push(Outline { corners, facet: facets.len() as u32 });
+        }
+        facets.push(Facet { face, front, back, nodes: [a, b, c] });
+        if is_quad {
+            facets.push(Facet { face, front, back, nodes: [c, d, a] });
+        }
     }
 
     from.word("segments")?;
@@ -591,9 +681,9 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
     if !rest.is_empty() {
         return Err(from.wrong("trailing-data", rest, "the end of the file"));
     }
-    let is_second_order = seen.iter().any(|shape| shape.1);
+    let is_second_order = seen.iter().any(|shape| shape.2);
     Ok(File {
-        origin: [x, y, z], step, nodes, materials, sections, regions, is_second_order, tets, middles, region, flats, lines, facets, segments, points,
-        joints, measures, groups,
+        origin: [x, y, z], step, nodes, materials, sections, regions, is_second_order, tets, middles, bricks, region, flats, lines, facets, outlines,
+        segments, points, joints, measures, groups,
     })
 }

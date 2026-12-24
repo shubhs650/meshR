@@ -1,7 +1,8 @@
-//! Figures about the shapes of triangles and quadrilaterals. They never decide whether a mesh is valid.
+//! Figures about the shapes of triangles and quadrilaterals. They decide whether a mesh is valid only for elements that are all but a line.
 
 use crate::file::File;
-use crate::quality::{Extreme, cross, dot, length, sub};
+use crate::quality::{Extreme, FLAT, add_flat, cross, dot, length, sub};
+use crate::refusal::Refusals;
 
 /// Over all flat elements, by their corners alone
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -19,8 +20,9 @@ pub struct Figures {
     pub scaled_jacobian: Extreme,
 }
 
-pub(crate) fn measure(file: &File) -> Option<Figures> {
-    let first = file.flats.first()?.number;
+pub(crate) fn measure(file: &File) -> Result<Option<Figures>, Refusals> {
+    let mut found = Refusals::new();
+    let Some(first) = file.flats.first().map(|flat| flat.number) else { return Ok(None) };
     let none = |value| Extreme { value, element: first };
     let mut figures = Figures {
         smallest_angle: none(f64::INFINITY),
@@ -51,6 +53,10 @@ pub(crate) fn measure(file: &File) -> Option<Figures> {
             least(&mut figures.scaled_jacobian, part / regular.to_radians().sin());
         }
         let longest = sides.iter().fold(0.0f64, |most, &side| most.max(side));
+        let height = (0..count).map(|k| length(normals[k]) / sides[k].max(sides[(k + count - 1) % count])).fold(f64::INFINITY, f64::min);
+        if !(height >= FLAT * longest) {
+            add_flat(&mut found, element, file.middle(flat.corners()), height / longest);
+        }
         if count == 3 {
             // The smallest height is over the longest side.
             most(&mut figures.aspect, longest * longest / length(normals[0]) * 0.75f64.sqrt());
@@ -61,5 +67,6 @@ pub(crate) fn measure(file: &File) -> Option<Figures> {
             }
         }
     }
-    Some(figures)
+    found.finish()?;
+    Ok(Some(figures))
 }

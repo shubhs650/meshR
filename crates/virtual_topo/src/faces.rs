@@ -12,7 +12,7 @@ fn no(draft: &Draft, face: usize, why: String) -> Fault {
     let name = &draft.faces[face].name;
     let start = draft.faces[face].loops.first().and_then(|ring| ring.first()).map(|&(edge, _)| {
         let path = &draft.edges[edge].path;
-        path.at(path.range().low).point
+        path.point(path.range().low)
     });
     let fault = Fault::new(NOT_JOINABLE, Subject::Face(face as u32), format!("{}: {}", name, why));
     match start {
@@ -21,11 +21,11 @@ fn no(draft: &Draft, face: usize, why: String) -> Fault {
     }
 }
 
-/// Parameters of a face on a grid, within its loops
-pub fn places(surface: &Surface, trace: &Trace, count: usize) -> Vec<[f64; 2]> {
+/// The least and the greatest values of u and v on a face
+pub(crate) fn extent(surface: &Surface, trace: &Trace) -> [[f64; 2]; 2] {
     let ranges = surface.range();
     let extent = trace.extent(ranges);
-    let ends = [0, 1].map(|k| {
+    [0, 1].map(|k| {
         let Range { low, high, period } = ranges[k];
         let [from, to] = extent[k];
         // Loops may run past the ends of a period.
@@ -40,7 +40,12 @@ pub fn places(surface: &Surface, trace: &Trace, count: usize) -> Vec<[f64; 2]> {
             if is_known && !has_end(low) { from.max(least) } else { low },
             if is_known && !has_end(high) { to.min(greatest) } else { high },
         ]
-    });
+    })
+}
+
+/// Parameters of a face on a grid, within its loops
+pub fn places(surface: &Surface, trace: &Trace, count: usize) -> Vec<[f64; 2]> {
+    let ends = extent(surface, trace);
     if !ends.iter().flatten().all(|end| end.is_finite()) {
         return Vec::new();
     }
@@ -110,7 +115,7 @@ pub fn plan_face_merge(draft: &Draft, one: usize, other: usize, tolerance: f64) 
         let path = &draft.edges[place].path;
         let range = path.range();
         let surface = &draft.faces[face].surface;
-        surface.at(surface.project(path.at((range.low + range.high) / 2.0).point).uv).normal
+        surface.at(surface.project(path.point((range.low + range.high) / 2.0)).uv).normal
     };
     // Mostly the faces meet at an angle, and that takes no measuring.
     if shared.iter().any(|&edge| dot(looks(edge, one), looks(edge, other)).abs() < 0.5) {
@@ -207,7 +212,7 @@ pub fn split_face(draft: &mut Draft, face: usize, from: usize, to: usize, turns:
     }
     let name = format!("cut of {}", draft.faces[face].name);
     let path = Path::new(Curve::Straight(Box::new(straight)), [0.0, 1.0], false);
-    let off = [0.0, 1.0].iter().zip([from, to]).map(|(&t, vertex)| distance(path.at(t).point, draft.vertices[vertex].point)).fold(0.0, f64::max);
+    let off = [0.0, 1.0].iter().zip([from, to]).map(|(&t, vertex)| distance(path.point(t), draft.vertices[vertex].point)).fold(0.0, f64::max);
     let edge = draft.edges.len();
     draft.edges.push(DraftEdge { name, ends: [from, to], path, off, from: Vec::new(), length: None });
     draft.faces[face].known = None;
@@ -249,7 +254,7 @@ pub fn split_face(draft: &mut Draft, face: usize, from: usize, to: usize, turns:
     for ring in others {
         let path = &draft.edges[ring[0].0].path;
         let range = path.range();
-        let part = if is_in_one(path.at((range.low + range.high) / 2.0).point) { 0 } else { 1 };
+        let part = if is_in_one(path.point((range.low + range.high) / 2.0)) { 0 } else { 1 };
         parts[part].push(ring);
     }
     let (inner_one, inner_two): (Vec<usize>, Vec<usize>) = inner.into_iter().partition(|&vertex| is_in_one(draft.vertices[vertex].point));

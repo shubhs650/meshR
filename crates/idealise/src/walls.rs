@@ -6,8 +6,8 @@ use fault::{Fault, Subject};
 use geom_api::vector::{Vector, dot, length, scale, sub};
 use geom_model::Draft;
 use geom_shape::Surface;
+use virtual_topo::Region;
 
-use crate::region::Region;
 use crate::{Limits, NO_COMMON_SURFACE, NOT_THIN, TAPERED};
 
 /// How many places a face has along u and v
@@ -155,7 +155,7 @@ fn across(sides: &BTreeMap<usize, Side>, face: usize, from: Vector) -> Option<(u
 fn middle_of(draft: &Draft, edge: usize) -> Vector {
     let path = &draft.edges[edge].path;
     let range = path.range();
-    path.at((range.low + range.high) / 2.0).point
+    path.point((range.low + range.high) / 2.0)
 }
 
 /// Where two sides that go on into each other meet, from the best place to know it to the worst

@@ -15,6 +15,7 @@ rattle_library(
         "//crates/io",
         "//crates/mesh_core",
         "//crates/meshcheck",
+        "//crates/partition",
         "//crates/pipeline",
         "//crates/prep",
         "//crates/section",

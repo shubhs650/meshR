@@ -35,7 +35,7 @@ fn at(file: &File, node: u32) -> exact::Point {
 pub(crate) fn check_nodes(file: &File) -> Result<(), Refusals> {
     let mut found = Refusals::new();
     let mut is_used = vec![false; file.nodes.len()];
-    for &node in file.tets.iter().flatten().chain(file.middles.iter().flatten()) {
+    for &node in file.tets.iter().flatten().chain(file.middles.iter().flatten()).chain(file.bricks.iter().flat_map(|brick| brick.nodes())) {
         is_used[node as usize] = true;
     }
     for &node in file.flats.iter().flat_map(|flat| flat.nodes()).chain(file.lines.iter().flat_map(|line| line.ends.iter().chain(&line.middle))) {
@@ -104,6 +104,7 @@ fn triangles(file: &File) -> (Vec<usize>, Vec<Use>) {
 pub(crate) fn check_faces(file: &File) -> Result<(), Refusals> {
     let mut found = Refusals::new();
     let (starts, mut uses) = triangles(file);
+    let mut owners = Vec::new();
     for low in 0..file.nodes.len() {
         let group = &mut uses[starts[low]..starts[low + 1]];
         group.sort_unstable_by_key(|entry| (entry.middle, entry.high, entry.owner));
@@ -112,8 +113,9 @@ pub(crate) fn check_faces(file: &File) -> Result<(), Refusals> {
             let is_same = |entry: &&Use| entry.middle == first.middle && entry.high == first.high;
             let (all, others) = rest.split_at(rest.iter().take_while(is_same).count());
             rest = others;
-            let elements = all.iter().take_while(|entry| (entry.owner as usize) < file.tets.len()).count();
-            check_face(file, [low as u32, first.middle, first.high], &all[..elements], &all[elements..], &mut found);
+            owners.clear();
+            owners.extend(all.iter().map(|entry| Owner { number: entry.owner, is_even: entry.is_even }));
+            check_face(file, &[low as u32, first.middle, first.high], &owners, &mut found);
         }
     }
     found.finish()
@@ -123,38 +125,49 @@ fn body_name(body: Option<u32>) -> String {
     body.map_or("the outside".to_string(), |body| format!("body {}", body))
 }
 
-/// `elements` and `facets` all have the triangle `nodes`.
-fn check_face(file: &File, nodes: [u32; 3], elements: &[Use], facets: &[Use], found: &mut Refusals) {
-    let place = Some(file.middle(&nodes));
-    let shown = || format!("the triangle of nodes {}, {} and {}", nodes[0], nodes[1], nodes[2]);
-    let corners = |entry: &Use| {
-        let mut all = file.tets[entry.owner as usize];
+/// An element or a facet that has a face
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Owner {
+    /// Of the element, or of the facet after all elements
+    pub number: u32,
+    /// Whether it turns the face the same way as the others that say so, seen from outside of the element or from the front of the facet
+    pub is_even: bool,
+}
+
+/// `owners` are all elements and then all facets with this face.
+pub(crate) fn check_face(file: &File, nodes: &[u32], owners: &[Owner], found: &mut Refusals) {
+    let count = file.region.len();
+    let (elements, facets) = owners.split_at(owners.iter().take_while(|owner| (owner.number as usize) < count).count());
+    let place = Some(file.middle(nodes));
+    let shown = || format!("the face with the nodes {:?}", nodes);
+    let corners = |owner: &Owner| {
+        let mut all = file.corners(owner.number as usize).to_vec();
         all.sort_unstable();
         all
     };
     for (k, one) in elements.iter().enumerate() {
         for other in &elements[..k] {
             if one.is_even == other.is_even && corners(one) == corners(other) {
-                let detail = || format!("elements {} and {} have the same nodes", other.owner, one.owner);
+                let detail = || format!("elements {} and {} have the same nodes", other.number, one.number);
                 return found.add("duplicate-element", place, detail);
             }
         }
     }
     if elements.len() > 2 {
-        let owners: Vec<String> = elements.iter().map(|entry| entry.owner.to_string()).collect();
+        let owners: Vec<String> = elements.iter().map(|entry| entry.number.to_string()).collect();
         let detail = || format!("{} is in {} elements: {}", shown(), elements.len(), owners.join(", "));
         return found.add("crowded-face", place, detail);
     }
     if let [one, other] = elements {
         if one.is_even == other.is_even {
-            let detail = || format!("elements {} and {} are on the same side of {}", one.owner, other.owner, shown());
+            let detail = || format!("elements {} and {} are on the same side of {}", one.number, other.number, shown());
             return found.add("overlapping-elements", place, detail);
         }
     }
 
     // An element lies behind its own outward face.
     let behind = |is_even| {
-        elements.iter().find(|entry| entry.is_even == is_even).map(|entry| file.body(entry.owner as usize))
+        elements.iter().find(|entry| entry.is_even == is_even).map(|entry| file.body(entry.number as usize))
     };
     let [facet, more @ ..] = facets else {
         let (front, back) = (behind(false), behind(true));
@@ -165,14 +178,15 @@ fn check_face(file: &File, nodes: [u32; 3], elements: &[Use], facets: &[Use], fo
         let detail = || format!("{} is between {} and {}, and is no facet", shown(), body_name(front), body_name(back));
         return found.add(reason, place, detail);
     };
-    let number = facet.owner as usize - file.tets.len();
+    let number = facet.number as usize - count;
+    let its_own = &file.facets[file.outlines.get(number).map_or(number, |outline| outline.facet as usize)];
     if !more.is_empty() {
         return found.add("duplicate-facet", place, || format!("{} is in {} facets", shown(), facets.len()));
     }
     if elements.is_empty() {
         return found.add("facet-without-face", place, || format!("facet {} is no element's face", number));
     }
-    let stated = (file.facets[number].front, file.facets[number].back);
+    let stated = (its_own.front, its_own.back);
     let actual = (behind(!facet.is_even), behind(facet.is_even));
     if stated == actual {
         return;
@@ -190,8 +204,9 @@ fn check_face(file: &File, nodes: [u32; 3], elements: &[Use], facets: &[Use], fo
     });
 }
 
-/// The boundary is closed. Returns one facet of each of its pieces, which are connected through edges with two facets.
-pub(crate) fn boundary_pieces(file: &File) -> Result<Vec<u32>, Refusals> {
+/// The boundary is closed. Returns one facet of each of its pieces, which are connected through edges with two facets, and for each outer
+/// facet that of its piece.
+pub(crate) fn boundary_pieces(file: &File) -> Result<(Vec<u32>, Vec<u32>), Refusals> {
     let mut edges: Vec<(u32, u32, u32, bool)> = Vec::new();
     for (number, facet) in file.facets.iter().enumerate().filter(|(_, facet)| facet.is_outside()) {
         // Seen from the outside, whichever side that is
@@ -221,8 +236,10 @@ pub(crate) fn boundary_pieces(file: &File) -> Result<Vec<u32>, Refusals> {
         }
     }
     found.finish()?;
-    let is_first = |&number: &u32| leader[number as usize] == number && file.facets[number as usize].is_outside();
-    Ok((0..file.facets.len() as u32).filter(is_first).collect())
+    let piece_of: Vec<u32> = (0..file.facets.len() as u32).map(|number| find(&mut leader, number)).collect();
+    let is_first = |&number: &u32| piece_of[number as usize] == number && file.facets[number as usize].is_outside();
+    let pieces = (0..file.facets.len() as u32).filter(is_first).collect();
+    Ok((pieces, piece_of))
 }
 
 pub(crate) fn find(leader: &mut [u32], mut number: u32) -> u32 {

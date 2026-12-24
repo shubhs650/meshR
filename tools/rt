@@ -108,6 +108,12 @@ outside)
     build/write_sample pyramid 1 "$folder/pyramid"
     build/write_sample two_blocks 2 "$folder/two_blocks"
     build/write_sample plate 1 "$folder/plate"
+    # NAME and N
+    for sample in "bricks_1 3" "bricks_2 3" "hexes_1 3" "hexes_2 3" "brick_pipe_1 4" "brick_pipe_1 8" "brick_pipe_2 4" "brick_pipe_2 8" "brick_tube_1 2" "brick_tube_2 1"; do
+        name="${sample/ /_}"
+        build/write_sample $sample "$folder/$name"
+        build/meshcheck "$folder/$name.mesh" "$folder/$name.inp" >"$folder/$name.txt" || { echo "FAILED: $name"; cat "$folder/$name.txt"; exit 1; }
+    done
     xargs -P "$(nproc)" -L 1 bash -c '
         build/mesh_shape "${1/_/ }" "$2" "$3" "$4" "$5/$0" && build/meshcheck "$5/$0.mesh" "$5/$0.inp" >"$5/$0.txt" ||
             { echo "FAILED: $0"; cat "$5/$0.txt"; exit 1; }' < <(sed "s,\$, $folder," <<'LIST'

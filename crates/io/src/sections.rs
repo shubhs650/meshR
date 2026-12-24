@@ -38,7 +38,7 @@ pub(crate) fn element_type(solver: Solver, shape: Shape, region: &Region, sectio
         (Section::Solid, Shape::Wedge6) => "C3D6",
         (Section::Solid, Shape::Wedge15) => "C3D15",
         (Section::Solid, Shape::Hex8) => "C3D8",
-        (Section::Solid, Shape::Hex20) => "C3D20",
+        (Section::Solid, Shape::Hex20) => "C3D20R",
         // CalculiX has pipes and boxes as quadratic beams with reduced integration only, and bars as quadratic ones.
         (Section::Beam { profile: Profile::Pipe { .. } | Profile::Box { .. }, .. }, shape) if solver == Solver::CalculiX => {
             if shape == Shape::Line3 { "B32R" } else { "" }

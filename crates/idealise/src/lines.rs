@@ -257,7 +257,7 @@ impl Finder<'_, '_> {
         let path = match way {
             Way::Smooth(leaves) => {
                 let path = Path::new(curve, stretch, ends.is_none());
-                let off = (0..=16).map(|k| path.at(stretch[0] + (stretch[1] - stretch[0]) * k as f64 / 16.0).point)
+                let off = (0..=16).map(|k| path.point(stretch[0] + (stretch[1] - stretch[0]) * k as f64 / 16.0))
                     .map(|point| self.walls.leaves[leaves[1]].surface.project(point).distance).fold(0.0, f64::max);
                 if off > self.near {
                     return Err(self.fault(edge, format!("the surfaces between the walls on both sides of it are {:.6} apart there", off)));
@@ -336,7 +336,7 @@ impl Lines {
             let lies = |line: &Line, leaf: usize| {
                 let range = line.path.range();
                 let surface = &walls.leaves[leaf].surface;
-                (0..=8).all(|k| surface.project(line.path.at(range.low + (range.high - range.low) * k as f64 / 8.0).point).distance <= finder.near)
+                (0..=8).all(|k| surface.project(line.path.point(range.low + (range.high - range.low) * k as f64 / 8.0)).distance <= finder.near)
             };
             let found = all.lines.iter_mut().filter(|line| leaves.iter().all(|&leaf| lies(line, leaf)))
                 .map(|line| (line.path.project(at).distance, line)).min_by(|a, b| a.0.total_cmp(&b.0));
@@ -424,7 +424,7 @@ impl Lines {
         for line in std::mem::take(&mut self.lines) {
             let range = line.path.range();
             let is_on = |other: &Line| [0.2, 0.5, 0.8].iter().all(|part| {
-                other.path.project(line.path.at(range.low + part * (range.high - range.low)).point).distance <= near
+                other.path.project(line.path.point(range.low + part * (range.high - range.low))).distance <= near
             });
             let is_same = |other: &Line| match (line.ends, other.ends) {
                 (Some([a, b]), Some(ends)) => (ends == [a, b] || ends == [b, a]) && is_on(other),
@@ -448,7 +448,7 @@ impl Lines {
 
     /// Finds where lines on one leaf cross, and says whether there is such a place that isn't a spot yet.
     fn cross(&mut self, near: f64) -> bool {
-        let points: Vec<Vec<Vector>> = self.lines.iter().map(|line| line.path.parameters().into_iter().map(|t| line.path.at(t).point).collect()).collect();
+        let points: Vec<Vec<Vector>> = self.lines.iter().map(|line| line.path.points()).collect();
         let mut found = Vec::new();
         for i in 0..self.lines.len() {
             for j in i + 1..self.lines.len() {

@@ -6,7 +6,7 @@
 |---|---|---|
 | `exact` | functionally proved | Each test returns the sign of the integer expression in `specs/Tests.antt`, for all points on the grid, always ends, and never overflows. The filter never changes an answer. With distinct ranks, `in_sphere_moved` isn't 0 unless a, b, c, d are flat. |
 | `tet_rules` | functionally proved | `all_positive` says yes exactly if every element has four nodes in the list and positive volume. If `fit_together` says yes, no two element faces are the same oriented triangle, each one has its reverse in another element or is an outer facet, and each outer facet is listed once and has an element behind it and none in front (`specs/Mesh.antt`). |
-| `fault`, `arena`, `section`, `step_file`, `geom_api`, `geom_shape`, `geom_analytic`, `geom_model`, `geom_source`, `virtual_topo`, `prep`, `idealise`, `size_field`, `mesh_core`, `skin`, `mesh_line`, `mesh_surface`, `survey`, `mesh_tet`, `optimise`, `high_order`, `fit`, `pipeline`, `io`, `meshcheck`, `checked`, `job` | memory-safe | No access out of bounds, no use of freed memory. Nothing about results. |
+| `fault`, `arena`, `section`, `step_file`, `geom_api`, `geom_shape`, `geom_analytic`, `geom_model`, `geom_source`, `virtual_topo`, `prep`, `idealise`, `partition`, `size_field`, `mesh_core`, `skin`, `mesh_line`, `mesh_surface`, `survey`, `mesh_hex`, `mesh_tet`, `optimise`, `high_order`, `fit`, `pipeline`, `io`, `meshcheck`, `checked`, `job` | memory-safe | No access out of bounds, no use of freed memory. Nothing about results. |
 | `step_samples` | memory-safe | Only tests use it. |
 | `samples`, `model_samples`, programs and tests | unproved | Only tests use the crates. |
 
@@ -22,6 +22,8 @@ the proofs, and trusts that they were checked.
   dense sampling, on 6,000 random elements and 9,000 random pairs of facets, and 11 kinds of damage.
 - **Shells, 2D elements and beams.** `docs/algorithms/shell-check.md` argues on paper what the rules establish. Its bounds for bent elements are
   sums in `f64` with a margin for rounding. Tests damage files and compare with dense sampling.
+- **Hexahedra and wedges.** `docs/algorithms/hex-check.md` argues on paper that positive coefficients, matching faces and a boundary that doesn't cross itself exclude overlaps.
+  Its sums in `f64` have a margin for rounding. Tests: 128 good meshes, 104 kinds of damage, and 4,000 random elements against dense sampling.
 - **`fit_together` saying no.** A wrong no would show up as `internal-disagreement`, which refuses a good mesh and never
   accepts a bad one.
 - **The compiler, the assembler, AnTT and the processor.** Rattle is a research preview with known miscompilations, and

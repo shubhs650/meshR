@@ -56,6 +56,8 @@ struct Work<'a> {
     round: u32,
     /// How many tetrahedra the search for fillings may still look at. It is slow, and in thin places all elements are bad.
     budget: u64,
+    /// The same for how many faces `dig_node` may still look at
+    digs: u64,
 }
 
 /// An element to work on, if it is still there
@@ -82,6 +84,7 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
         changed: Vec::new(),
         round: 1,
         budget: 500_000 + 50 * count,
+        digs: 100_000 + 5 * count,
     };
     work.changed = vec![1; work.tets.nodes().len()];
     let mut outcome = Outcome::default();
@@ -127,6 +130,8 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
                     outcome.nodes[0] += 1;
                 } else if work.refill(bad.tet) {
                     outcome.swaps += 1;
+                } else if work.dig_node(bad.tet) {
+                    outcome.nodes[0] += 1;
                 }
             }
         }

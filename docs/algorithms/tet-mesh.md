@@ -37,10 +37,13 @@ Code: `crates/mesh_tet`. Input: a `skin::Skin` that is closed around each body, 
    the centre of the sphere, half-way there, the middle, over the smallest face, over the shortest edge on the skin. Room
    means 0.7 of the wanted size (or of the radius, if that is smaller) from other nodes and 0.4 of it from walls. Next to a
    skin that is finer than the wanted size, but not below 0.4 of it, the skin's edge counts instead, though never between
-   two nodes inside. Nodes that recovery added keep others only 0.2 away, and don't count as a reason for more.
-8. **Holes stay small.** Holes stop at walls. A hole takes only tetrahedra with a corner within 6 times the distance of the
-   nearest node. Otherwise a ball with all nodes on one sphere has holes of thousands of flat tetrahedra, and takes
-   quadratic time.
+   two nodes inside. Nodes that recovery added keep others only 0.2 away, and don't count as a reason for more. Over a triangle
+   of the skin that is lower than 0.3 of its longest side, a node also keeps 0.2 of that side away. At a needle's tip, closer ones gave
+   thousands of flat elements.
+8. **Holes are whole.** They stop at walls and nowhere else. The first node between two rows of fine nodes rightly takes the place of
+   thousands of tetrahedra. An earlier version left out those without a corner near the new node. In a box with four strips 0.02 wide
+   between large roundings, some long ones then stayed for good, with angles down to 0.002 degrees. Now the smallest is 25.6 degrees, in
+   a third of the time.
 
 A hole in tetrahedra that aren't Delaunay, after flips and within walls, may not be star-shaped as found. It shrinks
 until all new tetrahedra have positive volume. No node gets lost that way: a node loses its last tetrahedron only if the

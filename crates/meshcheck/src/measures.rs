@@ -20,9 +20,9 @@ pub struct Compared {
 
 /// Each body has a volume within its allowance, and each face an area.
 pub(crate) fn check_measures(file: &File, curved: Option<&(Curved, Vec<f64>)>) -> Result<Vec<Compared>, Refusals> {
-    let bodies = file.bodies();
     // How many parts of the sums make one cubic step
     let part = if curved.is_some() { 720.0 } else { 6.0 };
+    let bodies = file.bodies();
     let mut volumes = vec![0i128; bodies.len()];
     for (number, tet) in file.tets.iter().enumerate() {
         let [a, b, c, d] = tet.map(|node| file.nodes[node as usize]);
@@ -34,27 +34,26 @@ pub(crate) fn check_measures(file: &File, curved: Option<&(Curved, Vec<f64>)>) -
             None => six_volumes(a, b, c, d),
         };
     }
+    let cube = file.step * file.step * file.step;
+    let volumes: Vec<f64> = volumes.iter().map(|&volume| volume as f64 / part * cube).collect();
+    let areas = file.facets.iter().enumerate().map(|(number, facet)| match curved {
+        Some((_, facets)) => facets[number] * file.step * file.step,
+        None => area(file, facet.nodes),
+    }).collect::<Vec<f64>>();
+    settle(file, with_faces(file, &volumes, file.facets.iter().zip(areas).map(|(facet, area)| (facet.face, area))))
+}
+
+/// The volume of each body, in the order of `File::bodies`, and the area of each face
+pub(crate) fn with_faces(file: &File, volumes: &[f64], areas: impl Iterator<Item = (u32, f64)>) -> Vec<(Kind, u32, f64)> {
     let mut faces: Vec<u32> = file.facets.iter().map(|facet| facet.face).collect();
     faces.sort_unstable();
     faces.dedup();
-    let mut areas = vec![0.0; faces.len()];
-    for (number, facet) in file.facets.iter().enumerate() {
-        areas[faces.binary_search(&facet.face).expect("every face is listed")] += match curved {
-            Some((_, facets)) => facets[number] * file.step * file.step,
-            None => area(file, facet.nodes),
-        };
+    let mut sums = vec![0.0; faces.len()];
+    for (face, area) in areas {
+        sums[faces.binary_search(&face).expect("every face is listed")] += area;
     }
-
-    let cube = file.step * file.step * file.step;
-    let mut compared = Vec::new();
-    for (&entity, &volume) in bodies.iter().zip(&volumes) {
-        compared.push((Kind::Body, entity, volume as f64 / part * cube));
-    }
-    for (&entity, &area) in faces.iter().zip(&areas) {
-        compared.push((Kind::Face, entity, area));
-    }
-
-    settle(file, compared)
+    let bodies = file.bodies().into_iter().zip(volumes).map(|(body, &volume)| (Kind::Body, body, volume));
+    bodies.chain(faces.into_iter().zip(sums).map(|(face, area)| (Kind::Face, face, area))).collect()
 }
 
 /// Compares what the mesh has with what the geometry says. Each entity has to be in both, once.
@@ -88,7 +87,7 @@ pub(crate) fn settle(file: &File, compared: Vec<(Kind, u32, f64)>) -> Result<Vec
     }
     for (measure, is_met) in file.measures.iter().zip(is_met) {
         if !is_met {
-            let reason = if matches!(measure.kind, Kind::Body | Kind::Face) || file.tets.is_empty() { "missing-entity" } else { "not-supported" };
+            let reason = if matches!(measure.kind, Kind::Body | Kind::Face) || file.is_thin() { "missing-entity" } else { "not-supported" };
             found.add(reason, None, || format!("{} {} has a measure and no elements", measure.kind.name(), measure.entity));
         }
     }

@@ -2,32 +2,55 @@
 
 use std::collections::HashMap;
 
+use arena::Id;
 use fault::Fault;
-use geom_api::vector::{Vector, add, between, cross, distance, dot, length, scale, sub};
-use geom_api::{BodyKind, Geometry};
+use geom_api::vector::{Vector, add, between, cross, distance, dot, length, scale, sub, unit};
+use geom_api::{BodyKind, Edge, Face, Geometry};
 use mesh_core::{Entity, Measure};
 
 use crate::Skin;
 
 /// The middle of each side of the triangles, on the true curve or surface, or somewhat beside it
 #[derive(Clone)]
-pub struct Middles(HashMap<[u32; 2], Vector>);
+pub struct Middles {
+    places: HashMap<[u32; 2], Vector>,
+    /// How far an edge is from the parabola through the ends and the middle of a side on it
+    strays: HashMap<[u32; 2], f64>,
+}
 
 impl Middles {
     /// None for two nodes that no side of a triangle has
     pub fn find(&self, a: u32, b: u32) -> Option<Vector> {
-        self.0.get(&[a.min(b), a.max(b)]).copied()
+        self.places.get(&[a.min(b), a.max(b)]).copied()
     }
 
     /// The side has to be one of a triangle.
     pub fn get(&self, a: u32, b: u32) -> Vector {
-        self.0[&[a.min(b), a.max(b)]]
+        self.places[&[a.min(b), a.max(b)]]
     }
 
     /// Moves the middle of a side.
     pub fn set(&mut self, a: u32, b: u32, place: Vector) {
-        self.0.insert([a.min(b), a.max(b)], place);
+        self.places.insert([a.min(b), a.max(b)], place);
     }
+
+    /// For a side on an edge. Nothing is known of the others.
+    pub(crate) fn stray(&self, a: u32, b: u32) -> f64 {
+        self.strays.get(&[a.min(b), a.max(b)]).copied().unwrap_or(0.0)
+    }
+}
+
+/// How far a curve is from the parabola through two of its points and the one halfway, seen in the middle of both halves
+fn stray(geometry: &dyn Geometry, edge: Id<Edge>, [low, high]: [f64; 2], middle: f64, [a, b]: [Vector; 2]) -> f64 {
+    let chord = sub(b, a);
+    let bulge = sub(geometry.on_edge(edge, middle).point, between(a, b, 0.5));
+    let off = |t: f64| {
+        let point = geometry.on_edge(edge, t).point;
+        let part = dot(sub(point, a), chord) / dot(chord, chord);
+        distance(point, add(between(a, b, part), scale(bulge, 4.0 * part * (1.0 - part))))
+    };
+    let off = off((low + middle) / 2.0).max(off((middle + high) / 2.0));
+    if off.is_finite() { off } else { 0.0 }
 }
 
 /// How far the volume or area that three middles add may be from the truth, as a part of it: this, then times the square of the
@@ -95,15 +118,17 @@ fn missing([a, b, c]: [Vector; 3], [ab, bc, ca]: [Vector; 3], off: f64) -> Missi
 impl Skin {
     pub fn middles(&self, geometry: &dyn Geometry) -> Result<Middles, Fault> {
         let mut middles = HashMap::new();
+        let mut strays = HashMap::new();
         for &segment in &self.segments {
             let [a, b] = segment.nodes;
             let range = self.ends(geometry, segment)?;
-            middles.insert([a.min(b), a.max(b)], {
-                let t = halfway(geometry, segment.edge, range, [self.position(a), self.position(b)]);
-                geometry.on_edge(segment.edge, t).point
-            });
+            let places = [self.position(a), self.position(b)];
+            let t = halfway(geometry, segment.edge, range, places);
+            middles.insert([a.min(b), a.max(b)], geometry.on_edge(segment.edge, t).point);
+            strays.insert([a.min(b), a.max(b)], stray(geometry, segment.edge, range, t, places));
         }
-        let mut add = |nodes: &[u32], face: arena::Id<geom_api::Face>| {
+        self.follow_strips(geometry, &mut middles);
+        let mut add = |nodes: &[u32], face: Id<Face>| {
             for k in 0..nodes.len() {
                 let (a, b) = (nodes[k], nodes[(k + 1) % nodes.len()]);
                 let on_face = || geometry.project_to_face(face, self.middle(a, b)).point;
@@ -112,7 +137,78 @@ impl Skin {
         };
         self.triangles.iter().for_each(|triangle| add(&triangle.nodes, triangle.face));
         self.quads.iter().for_each(|quad| add(&quad.nodes, quad.face));
-        Ok(Middles(middles))
+        Ok(Middles { places: middles, strays })
+    }
+
+    /// Puts the middles of sides inside of faces where the ends of their strip of quadrilaterals ask for them. A side with a curved edge a layer
+    /// away has to bend like that edge, or the layer folds where it is thinner than the edge's arch is high.
+    fn follow_strips(&self, geometry: &dyn Geometry, middles: &mut HashMap<[u32; 2], Vector>) {
+        let key = |[a, b]: [u32; 2]| [a.min(b), a.max(b)];
+        let mut beside: HashMap<[u32; 2], [Option<(usize, usize)>; 2]> = HashMap::new();
+        for (number, quad) in self.quads.iter().enumerate() {
+            for k in 0..4 {
+                let side = [quad.nodes[k], quad.nodes[(k + 1) % 4]];
+                let places = beside.entry(key(side)).or_insert([None; 2]);
+                places[places[0].is_some() as usize] = Some((number, k));
+            }
+        }
+        let is_end = |side: [u32; 2], middles: &HashMap<[u32; 2], Vector>| middles.contains_key(&key(side));
+        for (number, quad) in self.quads.iter().enumerate() {
+            for k in 0..4 {
+                let first = [quad.nodes[k], quad.nodes[(k + 1) % 4]];
+                let next = [quad.nodes[(k + 3) % 4], quad.nodes[(k + 2) % 4]];
+                if !is_end(first, middles) || is_end(next, middles) {
+                    continue;
+                }
+                // All sides across the strip, each in the direction of the first one
+                let mut sides = vec![first, next];
+                let (mut at, mut from) = (number, (k + 2) % 4);
+                loop {
+                    let last = sides[sides.len() - 1];
+                    let beyond = beside[&key(last)].into_iter().flatten().find(|&place| place != (at, from));
+                    let Some((quad, k)) = beyond.filter(|_| !is_end(last, middles)) else { break };
+                    let nodes = self.quads[quad].nodes;
+                    let ends = [nodes[(k + 3) % 4], nodes[(k + 2) % 4]];
+                    sides.push(if nodes[k] == last[0] { ends } else { [ends[1], ends[0]] });
+                    (at, from) = (quad, (k + 2) % 4);
+                }
+                self.bend(geometry, quad.face, &sides, middles);
+            }
+        }
+    }
+
+    /// Sets the middles between the first and the last side of a strip. How far these are off the place over their straight middle, as parts of their
+    /// lengths, goes over from the one to the other.
+    fn bend(&self, geometry: &dyn Geometry, face: Id<Face>, sides: &[[u32; 2]], middles: &mut HashMap<[u32; 2], Vector>) {
+        let count = sides.len();
+        let places: Vec<[Vector; 2]> = sides.iter().map(|side| side.map(|node| self.position(node))).collect();
+        let straight: Vec<Vector> = places.iter().map(|&[a, b]| between(a, b, 0.5)).collect();
+        let mut ways = vec![0.0];
+        for pair in straight.windows(2) {
+            ways.push(ways[ways.len() - 1] + distance(pair[0], pair[1]));
+        }
+        // Along the side and across it on the face, both as long as the side
+        let axes = |k: usize| {
+            let along = sub(places[k][1], places[k][0]);
+            let (low, high) = (k.saturating_sub(1), (k + 1).min(count - 1));
+            let normal = unit(cross(along, sub(straight[high], straight[low])))?;
+            Some([along, cross(normal, along)])
+        };
+        let off = |k: usize| {
+            let [a, b] = sides[k];
+            let (Some(axes), Some(&truth)) = (axes(k), middles.get(&[a.min(b), a.max(b)])) else { return [0.0; 2] };
+            let off = sub(truth, geometry.project_to_face(face, straight[k]).point);
+            axes.map(|axis| dot(off, axis) / dot(axis, axis))
+        };
+        let [first, last] = [off(0), off(count - 1)];
+        for k in 1..count - 1 {
+            let part = ways[k] / ways[count - 1];
+            let Some([along, across]) = axes(k) else { continue };
+            let [a, b] = [0, 1].map(|k| first[k] + (last[k] - first[k]) * part);
+            let place = add(straight[k], add(scale(along, a), scale(across, b)));
+            let [a, b] = sides[k];
+            middles.insert([a.min(b), a.max(b)], geometry.project_to_face(face, place).point);
+        }
     }
 
     /// What the geometry says of volumes and areas, and how much those of the mesh should differ from it. `middles` are the true ones,
@@ -126,7 +222,13 @@ impl Skin {
             let corners = triangle.nodes.map(|node| self.position(node));
             let sides = [middles.get(a, b), middles.get(b, c), middles.get(c, a)];
             let off = geometry.project_to_face(triangle.face, centre(corners, sides)).distance;
-            let more = missing(corners, sides, off);
+            let mut more = missing(corners, sides, off);
+            // An edge that isn't as its sides promise. The face ends there, and a curved one goes on with it.
+            for (from, to) in [(a, b), (b, c), (c, a)] {
+                let stray = middles.stray(from, to);
+                more.area_doubt += stray * distance(self.position(from), self.position(to));
+                more.volume_doubt += 0.5 * stray * length(cross(sub(corners[1], corners[0]), sub(corners[2], corners[0]))) / 2.0;
+            }
             let own = nodes.map_or([None; 3], |nodes| [nodes.find(a, b), nodes.find(b, c), nodes.find(c, a)]);
             let has = match own {
                 [Some(ab), Some(bc), Some(ca)] if [ab, bc, ca] == sides => [more.volume, more.area],
@@ -145,7 +247,9 @@ impl Skin {
         for quad in &self.quads {
             let more = self.missing_of_quad(geometry, quad, middles, nodes);
             let sum = &mut faces[quad.face.index()];
+            sum.volume += more.volume;
             sum.area += more.area;
+            sum.volume_doubt += more.volume_doubt;
             sum.area_doubt += more.area_doubt;
         }
         let mut measures = Vec::new();
@@ -175,7 +279,7 @@ impl Skin {
 }
 
 /// Where the curve is as far from one end as from the other
-pub(crate) fn halfway(geometry: &dyn Geometry, edge: arena::Id<geom_api::Edge>, [mut low, mut high]: [f64; 2], [a, b]: [Vector; 2]) -> f64 {
+pub(crate) fn halfway(geometry: &dyn Geometry, edge: Id<Edge>, [mut low, mut high]: [f64; 2], [a, b]: [Vector; 2]) -> f64 {
     let at = |t: f64| geometry.on_edge(edge, t).point;
     // The curve starts nearer to `a` and ends nearer to `b`.
     for _ in 0..60 {
