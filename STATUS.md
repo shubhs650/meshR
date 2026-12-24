@@ -122,6 +122,33 @@ The last column is the least determinant in any element over its mean one: 1 is 
 Sign tests proved with no axioms, 1,200,000 fuzz cases with 0 wrong, 72 good meshes accepted and 54 kinds of broken ones refused, each for
 the expected reason. It is 83 kinds now.
 
+## The synthetic corpus
+
+`python3 tests/corpus/run.py` meshes 432 STEP files of our own by 1,152 jobs, and most files again turned, moved and shuffled. Each result is judged by
+what is known of the shape, from the Abaqus file and without the engine or meshcheck. Of 3,191 results, 3,104 are right (97.3%) and 87 aren't, with no
+crash and no run above 300 s. It takes 27 min on four processors.
+
+The failures come from 14 causes. `tests/corpus/open.json` has them with their jobs, and what is known of each:
+
+| Bug | What happens |
+|---|---|
+| `narrow-gap` | slits and strips far narrower than long take many times the elements they need, or are refused as too large. With `across 0` they mesh |
+| `estimate-too-high` | two holes 0.01 apart are refused for 10 million elements, and take 213,036 |
+| `leaning-tube` | the skin of a round spline surface that leans sideways has folds, and is refused |
+| `ring-nearly-closed` | a ring whose hole is 0.5% of its tube is refused |
+| `flat-bend` | `idealise shells` refuses plates bent by less than 10 degrees |
+| `ring-as-shell` | walls all around a ring aren't built as shells, and are refused as that |
+| `fold-in-face` | a fold within a face is refused with a reason that doesn't say so |
+| `hole-in-steps` | `remove-holes` leaves the wide part of a counterbore |
+| `width-by-axes` | whether a square pocket counts as small depends on how the part lies |
+| `middle-nodes-off` | middle nodes at the inner knuckle of a flat head stay 2.2 mm off the surface, as the log says |
+| `flat-elements` | a needle-shaped cone gets elements without any height, which the checker accepts |
+| `tets-for-quads` | `elements quad8` for a solid gives tetrahedra without a word |
+| `job-fault-as-bug` | an axisymmetric face behind the axis ends with exit code 3, which stands for a bug here |
+| `held-by-a-point` | a solid that hangs together at one point is meshed, and one along an edge is refused |
+
+`python3 tests/corpus/planted.py`: 42 planted faults, 0 missed.
+
 ## What works
 
 | Part | State |
