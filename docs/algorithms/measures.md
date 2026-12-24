@@ -26,6 +26,14 @@ Where the surface isn't smooth, as at a cone's tip, the middles of the sides pro
 the centre of the curved triangle is from the true surface, and allows half of that times the triangle's area, and the same part of the
 area that is missing. Rounding to the grid adds its distance times the area or the length around.
 
+A middle also promises too little where an edge waves within one side, since it only knows the parabola through three points. So each edge is looked at halfway
+along both halves of a side too, and what it is off the parabola there times the side's length is allowed on top. Quadrilaterals have no side through their
+middle, and look at two quarter points instead. For ordinary shapes that adds 0 to 4 % to what is allowed.
+
+Middles inside of a face follow the edges beside them. Where a layer of quadrilaterals is thinner than the arch of a curved edge is high, a side a layer away
+has to bend like that edge, or the layer folds. So the middle of each side inside a strip of quadrilaterals is as far off the straight side as those at the
+two ends of the strip are, evenly from one to the other, and then goes to the surface.
+
 `programs/measure_doubt.rs` compares the difference with what the checker finds, for the 12 sample shapes. The worst error of any
 volume or area, as a part of what is allowed, on 2026-12-23:
 

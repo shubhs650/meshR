@@ -28,8 +28,8 @@ const PARTS: [Part; 11] = [
     part("freeform/star_column", 10, 1, [8937, 10923], [0.66, 0.66]),
     // A steep move of the hole from one end to the other
     part("pierced/plate_slanted_hole", 10, 1, [1462, 1786], [0.24, 0.24]),
-    // A groove that only inner nodes can give way to. In the second order the elements at its bottom are only just valid.
-    part("turned/pulley", 10, 4, [5976, 7304], [0.16, 0.00]),
+    // A groove that only inner nodes can give way to
+    part("turned/pulley", 10, 4, [5976, 7304], [0.25, 0.12]),
     // Two equal pipes meet in halves of ellipses, whose planes are the only good cuts.
     part("combined/tee_equal", 12, 3, [221, 271], [0.46, 0.46]),
     // No edge says where to cut a ring. It takes a plane through its axis.

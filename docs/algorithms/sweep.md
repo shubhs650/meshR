@@ -25,6 +25,12 @@ No method is known that fills every solid with hexahedra. A body that isn't of t
 5. **Corners** between bands and the two ends need 20 to 160 degrees, since an element there has the same angle. Where one band follows another,
    the way may turn by 70 degrees.
 
+6. **Not through the outside.** The straight way between paired edges inside the two ends has to lead into the material. If it is 90 degrees or more off the
+   way in, the layers would leave the body, as in a dome whose outer edge is far down its side while its inner one is near the top.
+
+Before each pair of groups is followed, a quick look at the faces around them tells most hopeless ones apart: a face with one loop and a corner in it
+that no band can have, or a loop with nothing to climb to.
+
 Of several ways through a body, one whose source maps to rectangles and rings comes first, then the one with the most even numbers of steps, with
 corners closest to 90 degrees, and with the largest source.
 
@@ -34,7 +40,11 @@ Paired edges and opposite sides of bands need the same number of segments, over 
 class are cut at the same parts of their lengths, so that opposite nodes face each other also in walls that are far thinner than their elements are wide.
 At each part, the edge with the smallest size counts.
 
-- Closed edges with no vertex are turned against each other so that the ways between them on the band are the shortest.
+- Closed edges with no vertex are turned against each other so that the ways between them on the band are the shortest, and the rings between them keep
+  their shape. The second counts a hundred times as much, both squared, since a loop with ridges fits another in several turns and only one of them
+  leads along the ridges. If vertices are there and are off by more than 0.35 of the way between them, they aren't across from each other.
+- A face that gets a net is asked in its inside too, at three rows in each direction, since a hill may be there that no edge knows of. A row counts only as
+  much as it bends itself: a round hole needs no more segments along its axis.
 - Bands of different height around one body need the same sum. The one that is furthest below its wish gets more.
 - A source that isn't mapped needs an even number on each of its edges, for hexahedra alone.
 - Between source and target there are at least as many layers as the job says.
@@ -49,12 +59,18 @@ Each face is meshed once, whatever the bodies on its sides use it for.
 1. Bands get a net of rows and columns between their sides, as in [quad-mesh.md](quad-mesh.md).
 2. A source with four corners or two rings gets a net as well, if its cells are good. Any other is meshed with quadrilaterals of twice the size,
    which are then cut in four, or in three where a triangle is left. If wedges are allowed, triangles stay.
+   One loop without corners, which bends one way everywhere up to a small dent, is a disc: a square in the middle and four nets around it. If that
+   would take more than five times the cells that the size asks for, the face is meshed freely, as a thin head with a fine rim.
 3. The target gets the same cells. A node goes to the nearest point of the target's surface, or, if that fits the boundary less well, first
    through the affine map that fits the boundary best (Roca and Sarrate 2010). What is still missing at the boundary, where nodes are known, is
    spread over the inside.
 
 **Spreading** takes values at some nodes to all others: the affine function of the place that fits best, and what it leaves by making each other
-node the mean of its neighbours. Where the known nodes are in one plane, the smallest affine function is used, by the pseudoinverse.
+node the mean of its neighbours, weighted as finite volumes have it. Where the known nodes are in one plane, the smallest affine function is used, by the
+pseudoinverse. A mean lets the values change steeply near the boundary, and where they change by more than 0.3 for each step along the surface, nodes may
+change places. There the fourth power of the steepness is made least in place of its square, so that it evens out. That is a sum of squares again if
+each neighbour's weight follows its steepness, and eight rounds are enough. Taking the full step to the new weights would swing, which is why the power
+is damped (Adil, Peng and Sachdeva 2019 study such rounds).
 
 ## 4. Layers
 
@@ -64,6 +80,28 @@ walls between two surfaces with one centre.
 
 Middle nodes of second-order elements come the same way, from the true middles on the surfaces. So the layers inside of a thin curved wall
 bend as much as its faces.
+
+**Moving nodes inside.** Where layers run into a side at a small angle, elements may still be bad. Nodes inside of the body with a corner whose scaled
+Jacobian is below 0.2 are moved, one after another, in 14 directions and by ever smaller steps, if that makes the sum of the squares of what is missing
+smaller. A sum gets better with every node that moves the right way, also where a whole row has to move before the worst corner does. Knupp (2000)
+untangles hexahedra with such a sum over their corners. Nodes on faces stay.
+
+## 5. How good it will be, before meshing
+
+The search for cuts asks for one number, the **strain**, where up to 1 is good enough. It is the largest of
+
+| What | Is 1 at |
+|---|---|
+| how much a layer leans | 20 degrees |
+| how far the ends, or the layers between two steps, are off a right angle with the sides | 50 degrees |
+| how many times as thick the body is at one place as at another | 5 |
+| how many times as far apart two of its sides are at one end as at the other | 2.2 |
+
+It is measured at places along edges, not in elements, so it is a guide for the search and no promise.
+
+**The estimate** of the number of elements is the number of layers times the cells of the source: exact for nets, 0.14 of the squared number of segments around
+a disc, and half the triangles that the size asks for elsewhere. A net of quadrilaterals has at least N + 4·L - 8 cells with N segments on L loops, and that
+counts where the size asks for less.
 
 ## What is not guaranteed
 
@@ -77,6 +115,8 @@ bend as much as its faces.
   [doi](https://doi.org/10.1002/1097-0207%2820000910/20%2949%3A1/2%3C127%3A%3AAID-NME926%3E3.0.CO%3B2-V)
 - X. Roca, J. Sarrate, *An automatic and general least-squares projection procedure for sweep meshing*, Engineering with Computers 26 (2010).
   [doi:10.1007/s00366-009-0172-z](https://doi.org/10.1007/s00366-009-0172-z)
+- D. Adil, R. Peng, S. Sachdeva, *Fast, provably convergent IRLS algorithm for p-norm linear regression*, 2019, [arXiv:1907.07167](https://arxiv.org/abs/1907.07167)
+- P. M. Knupp, *Hexahedral mesh untangling*, Sandia National Laboratories, [OSTI 771515](https://www.osti.gov/servlets/purl/771515)
 - S. A. Mitchell, *High fidelity interval assignment*, International Journal of Computational Geometry and Applications 10 (2000).
   [doi:10.1142/S0218195900000231](https://doi.org/10.1142/S0218195900000231)
 - W. J. Gordon, C. A. Hall 1973, as in [quad-mesh.md](quad-mesh.md)

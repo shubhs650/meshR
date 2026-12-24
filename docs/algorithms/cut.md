@@ -14,7 +14,8 @@ more solids that share the new faces. All other faces and edges keep their surfa
    product of the normals, and then Newton's method back onto both in the plane across the step. Steps get shorter where the line bends, and near
    places where it may end. It ends at another place on the face's loops.
 3. **Lines that close within a face** meet no edge. The face's parameters are divided in four as long as the distance at the middle of a part is less
-   than its radius. Where the sign changes in a small part and no known line is near, a new one starts.
+   than its radius. Where the sign changes in a small part and no known line is near, a new one starts. On a face that closes on itself, the parts begin at
+   an odd place of the period: a plane through the middle of a ring meets it exactly where its parameters are round, and there no sign would change.
 4. **Parts of the surface.** The lines on it and the edges that lie in it bound its parts (`virtual_topo::cells`). A part is a new face if there is material
    on its side of each line around it. If its lines don't agree on that, one is missing, and the cut is refused.
 5. **Only from an edge.** The surface of a face often meets the solid elsewhere too, like the far side of a shell. Then only the parts that touch
@@ -35,11 +36,24 @@ Lines become true lines, circles or splines within 1e-9 of the solid's size wher
 ## Cutting at inner corners
 
 A solid whose faces meet nowhere with more than 180 degrees of material is mostly simple. So the cuts to try are those that start at an edge with an inner
-corner and go on along one of its two faces, or square to a flat one [1]. `partition::decompose` tries them on one solid after the other, as long as one
-can't be swept, and keeps the cut after which most of the solid can be. A circle on the outside of a wall that was an inner corner before a cut is still
-a place to cut from, because the inside of the wall needs an edge across from it.
+corner and go on along one of its two faces, or square to a flat one [1]. The surfaces to try from such an edge are
 
-The result is refused as a whole, with the edge that is left, if a piece can't be swept.
+- those of its two faces,
+- the plane, cylinder or cone that is square to one of them there, like the one around a nozzle's pipe,
+- the plane in which the edge lies, if it bends, as where a pipe meets another one at 90 degrees,
+- the cone to a circle around the same axis, so that a cut can end at the edge of a pad,
+
+and, for a ring that has no end to start a sweep from, planes through its axis. A circle on the outside of a wall that was an inner corner before a cut is
+still a place to cut from, because the inside of the wall needs an edge across from it.
+
+`partition::decompose` judges a solid by its strain ([sweep.md](sweep.md)): none if it can't be swept, and up to 1 if it is good enough. It takes the first
+solid that isn't, tries all surfaces, and keeps the cut that leaves the least: first the volume of what can't be swept or only badly, then the number of
+inner corners. For the first cut the three best are gone on from. Cuts of a solid that can be swept count only if they make it better.
+
+**Work.** Tries are measured roughly, by areas and volumes to a few digits, and only the result exactly. The search stops after 200 cuts, or when the
+solids that it tried to cut had 20,000 faces together. That is a minute or two, and the same on every machine, so a result never depends on the time.
+
+The result is refused as a whole, with the edge that is left, if a piece can't be swept. If the search ran out of work, the refusal says so.
 
 ## What can go wrong
 

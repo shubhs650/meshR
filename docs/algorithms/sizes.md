@@ -50,8 +50,9 @@ above each of its triangles, a ray goes into the material. Where neighbours find
 further, up to a depth that keeps this fast. Rough triangles tell what it may hit, and Newton steps on the true
 surface tell where, so a wall much thinner than the skin is rough still has its true thickness. Because the skin of a thin wall
 may cross itself here, hits a little behind the start count too, and the true surface decides. The start's own triangle leads back to the start
-and doesn't count. A triangle much larger than the wall is thick is cut into up to 16 for this, and a segment much
-longer than a gap is wide into up to 8, since other parts may see something else.
+and doesn't count. A triangle much larger than the wall is thick is cut into up to 16 for this, and a segment longer
+than 1.5 times the size at a gap is halved again and again, up to 14 times, since other parts may see something else. Each half answers for its own part, so elements are
+small only along the gap and not all around it.
 
 ## Estimate
 
