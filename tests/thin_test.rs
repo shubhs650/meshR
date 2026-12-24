@@ -56,7 +56,7 @@ fn good_meshes_pass() -> usize {
     }
     for shape in [Shape::Line2, Shape::Line3] {
         // The two feet, one of which the brace shares
-        check("portal", &portal(shape), [0, 0, 1, 1]);
+        check("portal", &portal(shape, 1), [0, 0, 1, 1]);
     }
     for (flat, line) in [(Shape::Quad4, Shape::Line2), (Shape::Tri3, Shape::Line2), (Shape::Quad8, Shape::Line3), (Shape::Tri6, Shape::Line3)] {
         check("table", &table(flat, line), [4, 0, 1, 1]);
@@ -87,7 +87,7 @@ fn broken_meshes_are_refused() -> usize {
     };
     let one = plate(Shape::Quad4, &shell(0.01));
     let fine = plate(Shape::Quad8, &shell(0.01));
-    let (tee, bent, portal_, arch, table) = (tee(Shape::Quad4), angle(Shape::Tri3), portal(Shape::Line2), portal(Shape::Line3), table(Shape::Quad4, Shape::Line2));
+    let (tee, bent, portal_, arch, table) = (tee(Shape::Quad4), angle(Shape::Tri3), portal(Shape::Line2, 1), portal(Shape::Line3, 1), table(Shape::Quad4, Shape::Line2));
     let plane = plate(Shape::Quad4, &Section::PlaneStress { thickness: 0.1 });
     let around = plate(Shape::Tri3, &Section::Axisymmetric);
     let node = |mesh: &Mesh, at: [f64; 3]| ThinDraft::of(mesh).node_at(at, mesh);
@@ -118,6 +118,9 @@ fn broken_meshes_are_refused() -> usize {
     add("a node beyond the opposite corner", "folded-element", damaged(&one, &|d| d.nodes[middle] = [0, 1, 2].map(|k| d.nodes[middle][k] - [step(&one, 0.7), step(&one, 0.7), 0][k])));
     add("a concave quadrilateral", "folded-element", damaged(&one, &|d| {
         d.nodes[middle] = [0, 1, 2].map(|k| d.nodes[middle][k] - [step(&one, 0.3), step(&one, 0.3), 0][k])
+    }));
+    add("a corner that is straight", "folded-element", damaged(&one, &|d| {
+        d.nodes[middle] = [0, 1, 2].map(|k| d.nodes[middle][k] - [step(&one, 0.25), step(&one, 0.25), 0][k])
     }));
     add("corners in the wrong order", "flat-element", damaged(&one, &|d| d.blocks[0].1[0].1.swap(1, 2)));
     let within = node(&fine, [1.0, 0.25, 0.0]) as usize;
@@ -207,6 +210,14 @@ fn broken_meshes_are_refused() -> usize {
     };
     add("a face with a sharp fold", "folded-surface", io::native(&folded));
 
+    let square = {
+        let mut sheets = samples::Sheets::new([0.0; 3], [1.0; 3]);
+        let place = |[u, v]: [f64; 2]| if u <= 0.5 { [u, u, v] } else { [u, 1.0 - u, v] };
+        sheets.patch(0, &shell(0.01), Shape::Quad4, [2, 2], 2f64.sqrt(), [0, 1, 2, 3].map(|edge| Some((edge, true))), &place);
+        sheets.finish()
+    };
+    add("a face with a right angle", "folded-surface", io::native(&square));
+
     // Edges and vertices
     add("a point lost", "end-without-point", damaged(&one, &|d| { d.points.remove(0); }));
     add("a point beside the mesh", "point-without-element", damaged(&fine, &|d| d.points[0].1 = within as u32));
@@ -268,6 +279,25 @@ fn broken_meshes_are_refused() -> usize {
         d.sections.push(d.sections[0].replace("beam 0e0 1e0 0e0", "beam 0e0 0e0 1e0"));
         let last = d.sections.len() - 1;
         d.regions[3] = format!("0 edge 3 0 {}", last);
+    }));
+
+    // From along z to along x, and back
+    for (what, is_back) in [("a first axis along the start", false), ("a first axis along the end", true)] {
+        let mut sheets = samples::Sheets::new([0.0; 3], [2.0; 3]);
+        sheets.allowance = 0.01;
+        let turn = move |t: f64| std::f64::consts::PI / 2.0 * if is_back { 1.0 - t } else { t };
+        sheets.bar(0, &samples::pipe([0.0, 0.0, 1.0]), Shape::Line3, 6, std::f64::consts::PI / 2.0, &move |t| [1.0 - turn(t).cos(), 0.0, turn(t).sin()]);
+        add(what, "bad-direction", io::native(&sheets.finish()));
+    }
+    let mut fork = samples::Sheets::new([0.0; 3], [2.0; 3]);
+    for (edge, y) in [(0, 0.0f64), (1, 0.1f64)] {
+        fork.bar(edge, &samples::pipe([0.0, 0.0, 1.0]), Shape::Line3, 1, (1.0f64 + y * y).sqrt(), &move |t| [t, y * t, 0.0]);
+    }
+    add("two beams with one middle node", "middle-shared", damaged(&fork.finish(), &|d| {
+        let shared = d.blocks[0].1[0].1[2];
+        assert_eq!(d.blocks[0].1[1].1[2] as usize, d.nodes.len() - 1);
+        d.blocks[0].1[1].1[2] = shared;
+        d.nodes.pop();
     }));
 
     // 2D

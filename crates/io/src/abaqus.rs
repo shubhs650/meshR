@@ -16,9 +16,6 @@ pub const NUMBER_TOO_LONG: Reason = Reason("number-too-long");
 /// CalculiX ignores what is behind this many characters of a number.
 const WIDTH: usize = 20;
 
-/// How long a line may be
-pub(crate) const LINE: usize = 80;
-
 /// Numbers in a line. With nine digits and a comma each, that stays within 80 characters.
 const IN_LINE: usize = 8;
 
@@ -86,7 +83,7 @@ pub fn abaqus(mesh: &Mesh, solver: Solver) -> Result<String, Fault> {
 
     let mut out = String::with_capacity(64 * mesh.nodes().len() + 48 * mesh.element_count());
     let text = "a String takes all text";
-    writeln!(out, "*HEADING\nmeshR: {} nodes, {} elements", mesh.nodes().len(), mesh.element_count()).expect(text);
+    writeln!(out, "*HEADING\nmeshR for {:?}: {} nodes, {} elements", solver, mesh.nodes().len(), mesh.element_count()).expect(text);
     out.push_str("** Define these materials, include this file, and add supports and loads:\n");
     for material in &mesh.materials {
         writeln!(out, "** *MATERIAL, NAME={}", material).expect(text);

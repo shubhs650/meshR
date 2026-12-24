@@ -14,7 +14,9 @@ const FACES: [[usize; 3]; 4] = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]];
 
 /// CalculiX drops what is behind this many characters of a number.
 const NUMBER: usize = 20;
+/// Abaqus has these limits for an element's line and for any line.
 const LINE: usize = 80;
+const KEYWORD: usize = 256;
 
 const SYNTAX: &str = "input-not-understood";
 const TOO_LONG: &str = "input-too-long";
@@ -41,7 +43,7 @@ enum Part {
 fn nodes_of(kind: &str) -> Option<usize> {
     Some(match kind {
         "B31" | "T3D2" => 2,
-        "S3" | "CPS3" | "CPE3" | "CAX3" | "B32" | "T3D3" => 3,
+        "S3" | "CPS3" | "CPE3" | "CAX3" | "B32" | "B32R" | "T3D3" => 3,
         "C3D4" | "S4" | "CPS4" | "CPE4" | "CAX4" => 4,
         "STRI65" | "S6" | "CPS6" | "CPE6" | "CAX6" => 6,
         "S8R" | "CPS8" | "CPE8" | "CAX8" => 8,
@@ -54,6 +56,8 @@ struct Reader<'a> {
     file: &'a File,
     /// If the mesh isn't one of tetrahedra
     thin: Elements<'a>,
+    /// Whether the heading says that the file is for CalculiX, which wants some things in another way than Abaqus
+    is_calculix: bool,
     line: usize,
     has_node: Vec<bool>,
     has_element: Vec<bool>,
@@ -199,13 +203,13 @@ impl Reader<'_> {
         for item in &items[1..] {
             nodes.push(self.index(item, self.file.nodes.len())?);
         }
-        let (types, should): (&[&str], Vec<u32>) = match (self.file.tets.get(element as usize), self.file.middles.get(element as usize)) {
-            (Some(tet), Some(middles)) => (&["C3D10"], tet.iter().chain(middles).copied().collect()),
-            (Some(tet), None) => (&["C3D4"], tet.to_vec()),
-            _ => self.thin.expected(element),
+        let (its_type, should): (&str, Vec<u32>) = match (self.file.tets.get(element as usize), self.file.middles.get(element as usize)) {
+            (Some(tet), Some(middles)) => ("C3D10", tet.iter().chain(middles).copied().collect()),
+            (Some(tet), None) => ("C3D4", tet.to_vec()),
+            _ => self.thin.expected(element, self.is_calculix),
         };
-        if !types.contains(&kind) {
-            let detail = || format!("element {} has the type {} in the input file and should have {}", element, kind, types[0]);
+        if kind != its_type {
+            let detail = || format!("element {} has the type {} in the input file and should have {}", element, kind, its_type);
             self.found.add(ELEMENT, Some(self.file.middle(&should)), detail);
         }
         if nodes != should {
@@ -393,10 +397,10 @@ impl Reader<'_> {
         let mut regions: BTreeSet<u32> = file.region.iter().copied().collect();
         regions.extend(file.flats.iter().map(|flat| flat.region).chain(file.lines.iter().map(|line| line.region)));
         for region in regions {
-            let should = expected(file, region);
+            let should = expected(file, region, self.is_calculix);
             match self.sections.remove(&format!("E_REGION_{}", region)) {
                 None => self.found.add(SECTION, None, || format!("region {} has no section", region)),
-                Some(stated) if !should.iter().any(|one| one.agrees(&stated)) => {
+                Some(stated) if !should.as_ref().is_some_and(|one| one.agrees(&stated)) => {
                     self.found.add(SECTION, None, || format!("region {} has {:?} in the input file, and should have {:?}", region, stated, should))
                 }
                 _ => {}
@@ -476,6 +480,7 @@ pub(crate) fn compare(file: &File, text: &[u8]) -> Result<(), Refusals> {
     let mut reader = Reader {
         file,
         thin: Elements::of(file),
+        is_calculix: false,
         line: 0,
         has_node: vec![false; file.nodes.len()],
         has_element: vec![false; file.elements()],
@@ -490,13 +495,12 @@ pub(crate) fn compare(file: &File, text: &[u8]) -> Result<(), Refusals> {
     // An element's items so far, if more lines follow. If the file ends there, the element is missing.
     let mut open: Vec<&str> = Vec::new();
     let mut items: Vec<&str> = Vec::new();
-    // A keyword's lines so far, if it goes on
-    let mut keyword = String::new();
     for line in text.lines() {
         reader.line += 1;
-        if line.len() > LINE && !line.starts_with("**") {
+        let longest = if line.starts_with('*') { KEYWORD } else { LINE };
+        if line.len() > longest && !line.starts_with("**") {
             let number = reader.line;
-            reader.found.add(TOO_LONG, None, || format!("line {} has more than {} characters", number, LINE));
+            reader.found.add(TOO_LONG, None, || format!("line {} has more than {} characters", number, longest));
         }
         if line.starts_with("**") {
             continue;
@@ -505,25 +509,14 @@ pub(crate) fn compare(file: &File, text: &[u8]) -> Result<(), Refusals> {
             if !open.is_empty() {
                 return Err(reader.stop("comes in the middle of an element", line));
             }
-            if !keyword.is_empty() {
-                return Err(reader.stop("comes in the middle of a keyword", line));
-            }
-        }
-        if line.starts_with('*') || !keyword.is_empty() {
-            keyword.push_str(line);
-            // If the file ends after such a comma, what should follow is missing.
-            part = None;
-            if !line.ends_with(',') {
-                part = Some(reader.keyword(&keyword)?);
-                keyword.clear();
-            }
+            part = Some(reader.keyword(line)?);
             continue;
         }
         items.clear();
         items.extend(line.split(',').map(|item| item.trim()));
         match &part {
             None => return Err(reader.stop("comes before any keyword", line)),
-            Some(Part::Heading) => {}
+            Some(Part::Heading) => reader.is_calculix |= line.starts_with("meshR for CalculiX"),
             Some(Part::Nodes) => reader.node(&items)?,
             Some(Part::Elements { set, kind, nodes }) => {
                 let goes_on = items.last() == Some(&"");

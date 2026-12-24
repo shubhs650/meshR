@@ -135,17 +135,17 @@ pub fn angle(shape: Shape) -> Mesh {
 }
 
 /// Two columns, a beam over them with an arch, and a brace from foot to foot of the beam
-pub fn portal(shape: Shape) -> Mesh {
+pub fn portal(shape: Shape, finer: usize) -> Mesh {
     let mut sheets = Sheets::new([0.0; 3], [2.0, 1.0, 2.0]);
     sheets.allowance = 0.01;
     let across = [0.0, 1.0, 0.0];
-    sheets.bar(0, &pipe(across), shape, 3, 1.0, &|t| [0.0, 0.0, t]);
-    sheets.bar(1, &pipe(across), shape, 3, 1.0, &|t| [2.0, 0.0, 1.0 - t]);
+    sheets.bar(0, &pipe(across), shape, 3 * finer, 1.0, &|t| [0.0, 0.0, t]);
+    sheets.bar(1, &pipe(across), shape, 3 * finer, 1.0, &|t| [2.0, 0.0, 1.0 - t]);
     let flat = Section::Beam { profile: Profile::Rectangle { width: 0.05, height: 0.1 }, direction: across, offset: [0.0, 0.01] };
-    sheets.bar(2, &flat, shape, 4, 2.0, &|t| [2.0 * t, 0.0, 1.0]);
+    sheets.bar(2, &flat, shape, 4 * finer, 2.0, &|t| [2.0 * t, 0.0, 1.0]);
     let pi = std::f64::consts::PI;
-    sheets.bar(3, &pipe(across), shape, 8, pi, &|t| [1.0 - (pi * t).cos(), 0.0, 1.0 + (pi * t).sin().max(0.0) * if t == 1.0 { 0.0 } else { 1.0 }]);
-    sheets.bar(4, &Section::Truss { area: 1e-4 }, shape, 1, 5f64.sqrt(), &|t| [2.0 * t, 0.0, t]);
+    sheets.bar(3, &pipe(across), shape, 8 * finer, pi, &|t| [1.0 - (pi * t).cos(), 0.0, 1.0 + (pi * t).sin().max(0.0) * if t == 1.0 { 0.0 } else { 1.0 }]);
+    sheets.bar(4, &Section::Truss { area: 1e-4 }, shape, finer, 5f64.sqrt(), &|t| [2.0 * t, 0.0, t]);
     sheets.finish()
 }
 

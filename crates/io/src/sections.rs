@@ -5,7 +5,7 @@ use std::fmt::Write;
 use fault::{Fault, NOT_SUPPORTED, Subject};
 use mesh_core::{Entity, Mesh, Profile, Region, Section, Shape};
 
-use crate::abaqus::{LINE, short};
+use crate::abaqus::short;
 
 /// Whose dialect a file is in
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +39,11 @@ pub(crate) fn element_type(solver: Solver, shape: Shape, region: &Region, sectio
         (Section::Solid, Shape::Wedge15) => "C3D15",
         (Section::Solid, Shape::Hex8) => "C3D8",
         (Section::Solid, Shape::Hex20) => "C3D20",
+        // CalculiX has pipes and boxes as quadratic beams with reduced integration only, and bars as quadratic ones.
+        (Section::Beam { profile: Profile::Pipe { .. } | Profile::Box { .. }, .. }, shape) if solver == Solver::CalculiX => {
+            if shape == Shape::Line3 { "B32R" } else { "" }
+        }
+        (Section::Beam { profile: Profile::Circle { .. }, .. }, Shape::Line2) if solver == Solver::CalculiX => "",
         (Section::Beam { .. }, Shape::Line2) => "B31",
         (Section::Beam { .. }, Shape::Line3) => "B32",
         (Section::Truss { .. }, Shape::Line2) => "T3D2",
@@ -51,17 +56,19 @@ pub(crate) fn element_type(solver: Solver, shape: Shape, region: &Region, sectio
         _ => "",
     };
     if name.is_empty() || (name == "C3D5" && solver == Solver::CalculiX) {
-        return Err(refuse(region, format!("{:?} has no {} with the section {:?}", solver, shape.name(), section)));
+        return Err(refuse(region, format!("{:?} has no {} for the section {:?}", solver, shape.name(), section)));
     }
     Ok(name)
 }
 
-/// The solver's name of a profile, its sizes, and by which parts of what the line of the elements can be off the middle
+/// The solver's name of a profile, its sizes, and how far the line of the elements is off the middle, in parts of the outline
 fn profile(solver: Solver, region: &Region, profile: &Profile, [x, y]: [f64; 2]) -> Result<(&'static str, Vec<f64>, [f64; 2]), Fault> {
     let is_centred = x == 0.0 && y == 0.0;
     let all = |of: &Profile| of.sizes();
     let (name, sizes, outline) = match profile {
-        Profile::Circle { radius } => ("CIRC", all(profile), [2.0 * radius; 2]),
+        // In CalculiX that is an ellipse with two diameters.
+        Profile::Circle { radius } if solver == Solver::CalculiX => ("CIRC", vec![2.0 * radius; 2], [2.0 * radius; 2]),
+        Profile::Circle { .. } => ("CIRC", all(profile), [1.0; 2]),
         Profile::Pipe { radius, .. } => ("PIPE", all(profile), [2.0 * radius; 2]),
         Profile::Rectangle { width, height } => ("RECT", all(profile), [*width, *height]),
         Profile::Box { width, height, wall } => ("BOX", vec![*width, *height, *wall, *wall, *wall, *wall], [*width, *height]),
@@ -83,7 +90,8 @@ fn profile(solver: Solver, region: &Region, profile: &Profile, [x, y]: [f64; 2])
         let what = if is_centred { "" } else { " beside the line of its elements" };
         return Err(refuse(region, format!("{:?} has no beam section `{}`{}", solver, profile.name(), what)));
     }
-    Ok((name, sizes, [x / outline[0], y / outline[1]]))
+    // Not how far the middle is from the line, but the line from the middle
+    Ok((name, sizes, if is_centred { [0.0; 2] } else { [-x / outline[0], -y / outline[1]] }))
 }
 
 /// The keyword with its sizes for a region
@@ -93,15 +101,12 @@ pub(crate) fn put_section(out: &mut String, solver: Solver, mesh: &Mesh, number:
     let line = |numbers: &[f64]| numbers.iter().map(|&number| short(number)).collect::<Vec<_>>().join(",");
     let tags = [format!("ELSET=E_REGION_{}", number), format!("MATERIAL={}", material)];
     let text = "a String takes all text";
-    let mut keyword = |out: &mut String, word: &str, more: &[String]| {
-        let mut width = word.len();
+    let keyword = |out: &mut String, word: &str, more: &[String]| {
+        // All in one line, since CalculiX knows no keyword that goes on in the next one.
         out.push_str(word);
         for part in tags.iter().chain(more) {
-            // A comma at the end says that the keyword goes on in the next line.
-            let is_wide = width + 3 + part.len() > LINE;
-            out.push_str(if is_wide { ",\n" } else { ", " });
+            out.push_str(", ");
             out.push_str(part);
-            width = if is_wide { 0 } else { width + 2 } + part.len();
         }
         out.push('\n');
     };

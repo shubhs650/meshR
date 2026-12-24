@@ -34,27 +34,30 @@ impl<'a> Elements<'a> {
         if place < flats { Element::Flat(&self.file.flats[place]) } else { Element::Line(&self.file.lines[place - flats]) }
     }
 
-    /// The types that would be right for an element, and its nodes in their order
-    pub fn expected(&self, number: u32) -> (&'static [&'static str], Vec<u32>) {
+    /// The type that an element should have, and its nodes in their order
+    pub fn expected(&self, number: u32, is_calculix: bool) -> (&'static str, Vec<u32>) {
         match self.get(number) {
             Element::Flat(flat) => {
                 let places = usize::from(flat.corners().len() == 4) + if flat.middles().is_empty() { 0 } else { 2 };
-                let types: [&'static [&'static str]; 4] = match self.file.tags(flat.region).1 {
-                    Section::PlaneStress { .. } => [&["CPS3"], &["CPS4"], &["CPS6"], &["CPS8"]],
-                    Section::PlaneStrain { .. } => [&["CPE3"], &["CPE4"], &["CPE6"], &["CPE8"]],
-                    Section::Axisymmetric => [&["CAX3"], &["CAX4"], &["CAX6"], &["CAX8"]],
-                    // CalculiX has its own name for the triangle with six nodes.
-                    _ => [&["S3"], &["S4"], &["STRI65", "S6"], &["S8R"]],
+                let types = match self.file.tags(flat.region).1 {
+                    Section::PlaneStress { .. } => ["CPS3", "CPS4", "CPS6", "CPS8"],
+                    Section::PlaneStrain { .. } => ["CPE3", "CPE4", "CPE6", "CPE8"],
+                    Section::Axisymmetric => ["CAX3", "CAX4", "CAX6", "CAX8"],
+                    _ if is_calculix => ["S3", "S4", "S6", "S8R"],
+                    _ => ["S3", "S4", "STRI65", "S8R"],
                 };
                 (types[places], flat.nodes().to_vec())
             }
             Element::Line(line) => {
-                let is_truss = matches!(self.file.tags(line.region).1, Section::Truss { .. });
+                let section = self.file.tags(line.region).1;
+                let is_truss = matches!(section, Section::Truss { .. });
+                // CalculiX wants another type for these.
+                let is_hollow = matches!(section, Section::Beam { profile, .. } if profile == "pipe" || profile == "box");
                 let [a, b] = line.ends;
                 match line.middle {
                     // The middle node comes between the others.
-                    Some(middle) => (if is_truss { &["T3D3"] } else { &["B32"] }, vec![a, middle, b]),
-                    None => (if is_truss { &["T3D2"] } else { &["B31"] }, vec![a, b]),
+                    Some(middle) => (if is_truss { "T3D3" } else if is_calculix && is_hollow { "B32R" } else { "B32" }, vec![a, middle, b]),
+                    None => (if is_truss { "T3D2" } else { "B31" }, vec![a, b]),
                 }
             }
         }
@@ -165,42 +168,45 @@ pub(crate) struct Stated {
     pub numbers: Vec<f64>,
 }
 
-/// What may be said of a region. CalculiX has the offset of a beam as parameters, and Abaqus has it in the sizes of two profiles.
-pub(crate) fn expected(file: &File, region: u32) -> Vec<Stated> {
+/// What has to be said of a region, or none if the solver can't have its section. For CalculiX the offset of a beam is in parameters, and says
+/// where the line is, seen from the middle. For Abaqus it is in the sizes of two profiles.
+pub(crate) fn expected(file: &File, region: u32, is_calculix: bool) -> Option<Stated> {
     let material = file.materials[file.regions[region as usize].material as usize].to_ascii_uppercase();
     let stated = |word, profile: &str, offsets: Vec<f64>, numbers: Vec<f64>| Stated { word, material: material.clone(), profile: profile.to_string(), offsets, numbers };
     match file.tags(region).1 {
-        Section::Solid | Section::Axisymmetric => vec![stated("*SOLID SECTION", "", vec![], vec![])],
+        Section::Solid | Section::Axisymmetric => Some(stated("*SOLID SECTION", "", vec![], vec![])),
         Section::PlaneStress { thickness: size } | Section::PlaneStrain { thickness: size } | Section::Truss { area: size } => {
-            vec![stated("*SOLID SECTION", "", vec![], vec![*size])]
+            Some(stated("*SOLID SECTION", "", vec![], vec![*size]))
         }
-        Section::Shell { thickness, offset } => vec![stated("*SHELL SECTION", "", vec![*offset], vec![*thickness])],
+        Section::Shell { thickness, offset } => Some(stated("*SHELL SECTION", "", vec![*offset], vec![*thickness])),
         Section::Beam { profile, sizes, direction, offset: [x, y] } => {
             // The outline of the section, and its sizes as solvers want them
             let (name, outline, numbers) = match (profile.as_str(), &sizes[..]) {
-                ("circle", &[r]) => ("CIRC", [2.0 * r; 2], vec![r]),
+                // An ellipse by its diameters for CalculiX, and a circle by its radius for Abaqus
+                ("circle", &[r]) => ("CIRC", [2.0 * r; 2], if is_calculix { vec![2.0 * r; 2] } else { vec![r] }),
                 ("pipe", &[r, _]) => ("PIPE", [2.0 * r; 2], sizes.clone()),
                 ("rectangle", &[w, h]) => ("RECT", [w, h], sizes.clone()),
                 ("box", &[w, h, t]) => ("BOX", [w, h], vec![w, h, t, t, t, t]),
-                ("i", &[h, b1, b2, t1, t2, web]) => {
+                ("i", &[h, b1, b2, t1, t2, web]) if !is_calculix => {
                     let areas = [(b1 * t1, t1 / 2.0), ((h - t1 - t2) * web, (h + t1 - t2) / 2.0), (b2 * t2, h - t2 / 2.0)];
                     let middle = areas.iter().map(|(area, at)| area * at).sum::<f64>() / areas.iter().map(|(area, _)| area).sum::<f64>();
                     let numbers = [middle - y, h, b1, b2, t1, t2, web].into_iter().chain(*direction).collect();
                     // It can move along the web only.
-                    return if *x == 0.0 { vec![stated("*BEAM SECTION", "I", vec![], numbers)] } else { vec![] };
+                    return (*x == 0.0).then(|| stated("*BEAM SECTION", "I", vec![], numbers));
                 }
-                ("path", _) => {
+                ("path", _) if !is_calculix => {
                     let mut numbers = vec![((sizes.len() - 2) / 3) as f64, sizes[0] + x, sizes[1] + y];
                     for wall in sizes[2..].chunks(3) {
                         numbers.extend([wall[0] + x, wall[1] + y, wall[2]]);
                     }
                     numbers.extend(direction);
-                    return vec![stated("*BEAM SECTION", "ARBITRARY", vec![], numbers)];
+                    return Some(stated("*BEAM SECTION", "ARBITRARY", vec![], numbers));
                 }
-                _ => return vec![],
+                _ => return None,
             };
-            let offsets = if [*x, *y] == [0.0; 2] { vec![] } else { vec![x / outline[0], y / outline[1]] };
-            vec![stated("*BEAM SECTION", name, offsets, numbers.into_iter().chain(*direction).collect())]
+            let is_centred = [*x, *y] == [0.0; 2];
+            let offsets = if is_centred { vec![] } else { vec![-x / outline[0], -y / outline[1]] };
+            (is_centred || is_calculix).then(|| stated("*BEAM SECTION", name, offsets, numbers.into_iter().chain(*direction).collect()))
         }
     }
 }

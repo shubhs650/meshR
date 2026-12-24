@@ -143,7 +143,7 @@ fn mesh(path: &str, job: &Job, prepared: &Prepared) -> Result<(), Stop> {
     let mut files = Vec::new();
     for (output, kind) in &job.outputs {
         let text = match kind {
-            Kinds::Input(solver) => checked.abaqus(solver).map_err(Stop::Trouble)?,
+            Kinds::Input(solver) => checked.abaqus(*solver).map_err(Stop::Trouble)?,
             Kinds::Vtk => job::vtk(&checked),
             Kinds::Native => checked.text.clone(),
         };

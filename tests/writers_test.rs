@@ -352,7 +352,7 @@ fn thin() -> usize {
         if let Err(found) = check_with_abaqus(io::native(mesh).as_bytes(), input.as_bytes()) {
             panic!("{}: {}\n{}", what, found.first[0], input);
         }
-        assert!(input.lines().all(|line| line.len() <= 80), "{}", input);
+        assert!(input.lines().all(|line| line.len() <= 80 || line.starts_with("*BEAM")), "{}", input);
         count += 1;
         input
     };
@@ -394,7 +394,7 @@ fn thin() -> usize {
     assert!(input.contains("8,SNEG\n") && !input.contains("ELSET=foot") && !input.contains("NAME=foot"));
 
     // Beams: their middle nodes come second, and each profile has its sizes in the solver's order.
-    let mut portal = samples::portal(Shape::Line3);
+    let mut portal = samples::portal(Shape::Line3, 1);
     portal.sections[1] = samples::pipe([0.0, 1.0, 0.0]);
     portal.groups = vec![group("Columns", &[Entity::Edge(0), Entity::Edge(1)])];
     let input = check("portal", &portal, Solver::Abaqus);
@@ -412,8 +412,9 @@ fn thin() -> usize {
     let from_below = i.middle()[1];
     for (profile, offset, solver, line) in [
         (Profile::Circle { radius: 0.02 }, [0.0; 2], Solver::Abaqus, String::from("MATERIAL=MATERIAL, SECTION=CIRC\n0.02\n0.0,1.0,0.0\n")),
+        (Profile::Circle { radius: 0.02 }, [0.0; 2], Solver::CalculiX, String::from("MATERIAL=MATERIAL, SECTION=CIRC\n0.04,0.04\n0.0,1.0,0.0\n")),
         (Profile::Rectangle { width: 0.05, height: 0.1 }, [0.0; 2], Solver::Abaqus, String::from("MATERIAL=MATERIAL, SECTION=RECT\n0.05,0.1\n")),
-        (Profile::Rectangle { width: 0.05, height: 0.1 }, [0.0, 0.025], Solver::CalculiX, String::from("MATERIAL=MATERIAL, SECTION=RECT, OFFSET1=0.0,\nOFFSET2=0.25\n0.05,0.1\n")),
+        (Profile::Rectangle { width: 0.05, height: 0.1 }, [0.0, 0.025], Solver::CalculiX, String::from("MATERIAL=MATERIAL, SECTION=RECT, OFFSET1=-0.0, OFFSET2=-0.25\n0.05,0.1\n")),
         (Profile::Box { width: 0.05, height: 0.1, wall: 0.004 }, [0.0; 2], Solver::CalculiX, String::from("MATERIAL=MATERIAL, SECTION=BOX\n0.05,0.1,0.004,0.004,0.004,0.004\n")),
         (i.clone(), [0.0; 2], Solver::Abaqus, format!("MATERIAL=MATERIAL, SECTION=I\n{:?},0.2,0.1,0.08,0.01,0.008,0.006\n", from_below)),
         (i.clone(), [0.0, 0.03], Solver::Abaqus, format!("MATERIAL=MATERIAL, SECTION=I\n{:?},0.2,", from_below - 0.03)),
@@ -421,24 +422,31 @@ fn thin() -> usize {
         (angle.clone(), [0.01, 0.0], Solver::Abaqus, String::from("MATERIAL=MATERIAL, SECTION=ARBITRARY\n2,0.04,-0.01,0.0,-0.01,0.004\n0.0,0.03,0.005\n")),
     ] {
         portal.sections[0] = Section::Beam { profile, direction, offset };
-        has(&check("a beam", &portal, solver), &[&line]);
+        let is_reduced = solver == Solver::CalculiX && line.contains("BOX");
+        has(&check("a beam", &portal, solver), &[&line, if is_reduced { "TYPE=B32R, ELSET=E_REGION_0" } else { "TYPE=B32, ELSET=E_REGION_0" }]);
     }
     let mut refused = |profile: &Profile, offset: [f64; 2], solver: Solver| {
         portal.sections[0] = Section::Beam { profile: profile.clone(), direction, offset };
         assert_eq!(io::abaqus(&portal, solver).unwrap_err().reason, NOT_SUPPORTED, "{:?} {:?} {:?}", solver, profile, offset);
     };
     refused(&i, [0.0; 2], Solver::CalculiX);
+    assert_eq!(io::abaqus(&samples::portal(Shape::Line2, 1), Solver::CalculiX).unwrap_err().reason, NOT_SUPPORTED, "a pipe as B31");
     refused(&angle, [0.0; 2], Solver::CalculiX);
     refused(&i, [0.01, 0.0], Solver::Abaqus);
     refused(&Profile::Circle { radius: 0.02 }, [0.01, 0.0], Solver::Abaqus);
     let mut both = samples::table(Shape::Quad4, Shape::Line2);
     both.groups = vec![group("Stiff", &[Entity::Edge(0), Entity::Vertex(2)])];
-    let input = check("a plate with a stiffener", &both, Solver::CalculiX);
+    let input = check("a plate with a stiffener", &both, Solver::Abaqus);
     has(&input, &["*ELSET, ELSET=Stiff\nE_REGION_1\n", "*ELSET, ELSET=E_EDGE_4\nE_REGION_2\n"]);
 
     // Damage
     portal.sections[0] = Section::Beam { profile: i, direction, offset: [0.0; 2] };
     let plane = samples::plate(Shape::Quad4, &Section::PlaneStress { thickness: 0.1 });
+    // One has pipes as well, and the other no beams but round bars.
+    let mut round = samples::portal(Shape::Line3, 1);
+    round.sections = vec![samples::pipe(direction); 3];
+    let mut bar = samples::portal(Shape::Line3, 1);
+    bar.sections = vec![Section::Beam { profile: Profile::Circle { radius: 0.02 }, direction, offset: [0.0; 2] }; 3];
     let solver = Solver::Abaqus;
     for (what, mesh, old, new, reason) in [
         ("another thickness", &tee, "\n0.0125\n", "\n0.0126\n", "input-section-differs"),
@@ -452,10 +460,12 @@ fn thin() -> usize {
         ("another type", &tee, "TYPE=S8R", "TYPE=CPS8", "input-element-differs"),
         ("a solid's section", &tee, "*SHELL SECTION", "*SOLID SECTION", "input-section-differs"),
         ("another profile", &portal, "SECTION=I", "SECTION=T", "input-section-differs"),
-        ("a keyword cut", &portal, "MATERIAL=MATERIAL, SECTION=I", "MATERIAL=MATERIAL,\n*NODE", "input-not-understood"),
+        ("a keyword that goes on", &portal, "MATERIAL=MATERIAL, SECTION=I", "MATERIAL=MATERIAL,\nSECTION=I", "input-not-understood"),
         ("another height", &portal, ",0.2,0.1,", ",0.21,0.1,", "input-section-differs"),
         ("another first axis", &portal, "0.0,1.0,0.0\n", "0.0,0.0,1.0\n", "input-section-differs"),
         ("no first axis", &portal, "0.0,1.0,0.0\n", "", "input-section-differs"),
+        ("another solver", &round, "for Abaqus", "for CalculiX", "input-element-differs"),
+        ("another solver's round bar", &bar, "for Abaqus", "for CalculiX", "input-section-differs"),
         ("another type of line", &portal, "TYPE=B32", "TYPE=B31", "input-not-understood"),
         ("a truss as a beam", &portal, "TYPE=T3D3", "TYPE=B32", "input-element-differs"),
         ("another side of a 2D element", &plane, "1,S1\n", "1,S2\n", "input-surface-differs"),

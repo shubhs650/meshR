@@ -96,6 +96,7 @@ outside)
     python="$home/outside/bin/python"
     [ -x "$python" ] && command -v ccx >/dev/null || { echo "run tools/setup.sh --outside first" >&2; exit 2; }
     build write_sample
+    build write_benchmark
     build mesh_shape
     build meshr
     RELEASE=1 build meshcheck
@@ -133,6 +134,9 @@ LIST
     python3 tests/outside/command_line.py "$folder"
     "$python" tests/outside/vtk_read.py "$folder"
     python3 tests/outside/solve.py "$folder"
+    mkdir "$folder/thin"
+    build/write_benchmark "$folder/thin"
+    "$python" tests/outside/solve_thin.py "$folder/thin"
     echo "outside programs agree" ;;
 gate)
     seed="${1:-1}"

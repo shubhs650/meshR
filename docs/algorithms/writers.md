@@ -20,23 +20,48 @@ that is the order of Abaqus, CalculiX and VTK, so the writers don't reorder anyt
 | pyramid5 | C3D5, which CalculiX doesn't have | 14 |
 | wedge6, wedge15 | C3D6, C3D15 | 13, 26 |
 | hex8, hex20 | C3D8, C3D20 | 12, 25 |
+| tri3, quad4, quad8 | shells S3, S4, S8R; 2D elements CPS3, CPS4, CPS8, and CPE and CAX alike | 5, 9, 23 |
+| tri6 | STRI65, which CalculiX calls S6; CPS6, CPE6, CAX6 | 22 |
+| line2 | B31, T3D2 | 3 |
+| line3 | B32, T3D3, **with the middle node second**; B32R in CalculiX for pipes and boxes | 21 |
 
-Lines, shells and 2D elements are `not-supported` until their phase.
+## Sections
+
+Each region has its section in the file, with the name of its material. What the material is, the user says.
+
+| Section | Keyword | Abaqus | CalculiX |
+|---|---|---|---|
+| shell | `*SHELL SECTION` | thickness, OFFSET in thicknesses from the middle to the nodes | the same |
+| circle | `*BEAM SECTION`, CIRC | radius | two diameters, and quadratic elements only |
+| pipe | PIPE | outer radius, wall | the same, B32R only |
+| box | BOX | width, height, four walls | the same, B32R only |
+| rectangle | RECT | width, height | the same |
+| i | I | from the lower edge to the nodes, height, lower and upper width, their thicknesses, web | none |
+| path | ARBITRARY | number of walls, first point, then the end and thickness of each | none |
+| offset of a beam | | only in I and ARBITRARY | OFFSET1 and OFFSET2, from the middle to the nodes, in parts of the outline |
+| truss, 2D elements, solids | `*SOLID SECTION` | area, thickness, nothing | the same |
+
+What a solver doesn't have is `not-supported`, and so is a file for it. From the CalculiX manual, what version 2.21 said when it read our
+files, and Abaqus's [`*BEAM SECTION`](https://ceae-server.colorado.edu/v2016/books/key/ch02abk06.html) and
+[beam section library](https://ceae-server.colorado.edu/v2016/books/usb/pt06ch29s03abm01.html).
 
 ## The Abaqus file
 
-It holds the mesh and names for its parts, and no materials:
+It holds the mesh, its sections and names for its parts:
 
 | Name | What |
 |---|---|
-| `E_REGION_r` | the elements of a region, which share body, material and section |
-| `E_BODY_b` | the elements of a body |
+| `E_REGION_r` | the elements of a region, which share body, CAD face or edge, material and section |
+| `E_BODY_b`, `E_FACE_f`, `E_EDGE_e` | the elements of a body, the shells on a CAD face, the beams on a CAD edge |
 | `N_FACE_f` | the nodes on a CAD face, with middles |
-| `S_FACE_f` | the element faces on a CAD face, for pressure and contact. Between two bodies they belong to the one behind the face |
-| the name of a group | the elements of its bodies as a set, the nodes on its faces, edges and vertices as another, and the element faces on its faces as a surface |
+| `N_EDGE_e` | the nodes on a CAD edge, for shells, beams and 2D elements |
+| `S_FACE_f` | the element faces on a CAD face, for pressure and contact. Between two bodies they belong to the one behind the face. For a shell it is the side SPOS, which its normal points to |
+| `S_BACK_f` | the other side of a shell, SNEG |
+| `S_EDGE_e` | the sides of 2D elements on a CAD edge |
+| the name of a group | the elements of its bodies, shells and beams as a set, the nodes on its faces, edges and vertices as another, and the element faces on its faces as a surface |
 
-Include it first, then define materials and give each `E_REGION_r` a section. Node n and element e of the native file, counted from 0, are
-n + 1 and e + 1.
+Define the materials that the first lines name, include the file, and add supports and loads. CalculiX has to know a material before a section
+names it. Node n and element e of the native file, counted from 0, are n + 1 and e + 1. The heading says for which solver the file is.
 
 **Names of groups** have to be the same thing everywhere, so `bad-name` refuses what a solver would change or mix up: other characters than
 letters, digits, `_` and `-`, more than 50 of them, two names that differ in capitals only, and names that start like the ones above.
@@ -45,7 +70,8 @@ letters, digits, `_` and `-`, more than 50 of them, two names that differ in cap
 integer](https://ceae-server.colorado.edu/v2016/books/usb/pt01ch01s02aus01.html), and up to
 [16 integers and 80 characters in an element's line](https://abaqus-docs.mit.edu/2017/English/SIMACAEKEYRefMap/simakey-r-element.htm).
 **CalculiX reads 20 characters of a number and drops the rest without a word**: version 2.21 took `0.1000000000000000000000001e1` for 0.1.
-So lines have at most 80 characters and numbers at most 20.
+It also knows no keyword that goes on in the next line. So data lines have at most 80 characters, keywords stay in one line, and numbers
+have at most 20 characters.
 
 **Coordinates** are the shortest text that reads back as the same `f64`, if that has at most 20 characters. If not, they have as many digits
 as fit. The rest has to be under a quarter of a grid step, so that every node can only be its own grid point. If it isn't, there is no file, but
@@ -63,7 +89,7 @@ refused, so nothing in the file goes unread. Its tables of faces and edges are i
 
 ## In other programs
 
-`tools/rt outside` lets VTK 9.7.3 and CalculiX 2.21 read our files. It takes 22 s. On 2026-12-23:
+`tools/rt outside` lets VTK 9.7.3 and CalculiX 2.21 read our files. It takes 37 s. On 2026-12-23:
 
 - **VTK** finds the node counts, bodies and volumes that we state, and `vtkCellValidator` finds nothing wrong with any cell.
 - **Named surfaces.** CalculiX's own centre and normal of all 30 faces of six shapes agree with the nodes of our CAD faces.
@@ -90,3 +116,24 @@ The test wants a factor of at least 1.7 and 3. For the cylinder with C3D10 it ri
 | Sphere, radii 0.9 and 1 | C3D4 | 8,700 | 11.3% | 23% |
 
 **So first-order tetrahedra are a poor choice for vessel walls**: their flat sides bend a thin wall. The planner has to say so.
+
+**Shells, beams and 2D elements**, on 2026-12-24 (`tests/outside/solve_thin.py`, meshes from `programs/write_benchmark.rs`). The paper is R. H.
+MacNeal and R. L. Harder, *A proposed standard set of problems to test finite element accuracy*, Finite Elements in Analysis and Design 1
+(1985), pages 3 to 20.
+
+| Test | What it would show | Result |
+|---|---|---|
+| Patch of five uneven cells, stretched | node order of S3, S6, S8R | stress exact to 2.5e-7 |
+| Strip that is half on its middle and half on its upper side, pulled | sign of OFFSET | S4, S6, S8R within 0.1% of theory |
+| The same, pressed on `S_FACE_0` and `S_BACK_1` | which side is which | within 0.1% |
+| Scordelis-Lo roof, 32 by 32 | curved shells | S4 0.994, S6 0.997, S8R 0.998 of the paper's 0.3024 |
+| Half sphere with a hole, 64 by 16 | thin shells that only bend | S8R 0.997 of the paper's 0.0940 |
+| Straight bars of five profiles, bent both ways | sizes and axes of sections | 0.97 to 0.99 of beam theory |
+| Bar that is half beside its nodes, pulled | sign of OFFSET2 | exact |
+| Curved and twisted beam | axes that change along the way | 0.95 to 1.01 of the paper's |
+| Portal frame with an arch and a brace, of pipes | joints | within 0.72% of our own stiffness method |
+| Plate, slice and ring of 2D elements | CPS, CPE, CAX and `S_EDGE_e` | stress exact, ring within 0.1% |
+
+**Which shells to use in CalculiX.** It makes solids of shells, so S3 becomes a wedge that is several times too stiff in bending: 0.20 of the roof's
+deflection with 2048 of them. S4 needs cells that are nearly parallelograms, since it fails the patch test of the paper by 38%, and S6 needs many.
+S8R is right with few elements, unless they are more than about 100 times as wide as thick. The planner has to say so.
