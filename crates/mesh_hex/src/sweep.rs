@@ -60,6 +60,8 @@ pub struct Sweep {
     pub rungs: Vec<Pair>,
     /// None if source and target are closed
     pub rims: Vec<Rim>,
+    /// By how many degrees the corners between the ends and the sides are off right ones, at most
+    pub slant: f64,
 }
 
 /// How far one attempt came, and why it ended there
@@ -132,7 +134,7 @@ pub fn sweep(geometry: &dyn Geometry, body: Id<Body>) -> Result<Sweep, Fault> {
                 let worth = Worth {
                     is_mapped: source.iter().all(|&face| mesh_surface::outline(geometry, face).is_some()),
                     uneven: steps().max().unwrap_or(0) - steps().min().unwrap_or(0),
-                    slant: slant(&view, source).max(slant(&view, target)),
+                    slant: sweep.slant,
                     area: source.iter().map(|&face| geometry.area(face).value).sum(),
                 };
                 if best.as_ref().is_none_or(|last| worth.is_above(&last.0)) {
@@ -233,6 +235,7 @@ impl<'v, 'g> Attempt<'v, 'g> {
             rims: self.rims(bands),
             pairs: self.pairs.into_values().collect(),
             rungs: self.rungs,
+            slant: slant(self.view, self.source).max(slant(self.view, self.target)),
         })
     }
 

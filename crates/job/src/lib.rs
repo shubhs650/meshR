@@ -172,7 +172,7 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
         Step::CutCorners { selection } => {
             let bodies = solids(work, selection.as_ref())?;
             let size = in_model(size.unwrap_or(Length::Part(0.05)), work.model());
-            partition::decompose(work, &bodies, &|model, body| pipeline::lean(model, body, size))?;
+            partition::decompose(work, &bodies, &|model, body| pipeline::strain(model, body, size))?;
             Vec::new()
         }
     };

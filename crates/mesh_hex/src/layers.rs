@@ -1,6 +1,6 @@
 //! Fills the bodies between the cells of their faces
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use fault::{Fault, INTERNAL, Reason, Subject};
 use geom_api::vector::{Vector, add, between, distance, sub};
@@ -10,7 +10,7 @@ use skin::{Middles, Skin, Spot};
 use arena::Id;
 
 use crate::faces::{Cell, Faces};
-use crate::spread::Spread;
+use crate::spread::{Sides, Spread, sides_of};
 use crate::sweep::Sweep;
 
 /// The cells of source and target don't belong together, since other bodies ask for something else on one of them.
@@ -209,14 +209,8 @@ fn fill_one(
         }
     }
 
-    let mut sides: BTreeSet<[usize; 2]> = BTreeSet::new();
-    for cell in &cells {
-        for k in 0..cell.len() {
-            let (a, b) = (place(cell[k]), place(cell[(k + 1) % cell.len()]));
-            sides.insert([a.min(b), a.max(b)]);
-        }
-    }
     let places: Vec<Vector> = nodes.iter().map(|&node| faces.skin.position(node)).collect();
+    let sides = sides_of(&places, cells.iter().map(|cell| cell.iter().map(|&node| place(node)).collect()));
     let spread = Spread::new(places.clone(), &is_rim, &sides);
     let tops: Vec<Vector> = nodes.iter().map(|node| faces.skin.position(above[node])).collect();
     let height = places.iter().zip(&tops).map(|(&low, &high)| distance(low, high)).sum::<f64>() / nodes.len() as f64;
@@ -294,7 +288,7 @@ fn front_order(columns: &[Vec<u32>], nodes: &[u32], own: &[u32; 2], pair: &[u32]
 impl Fill<'_> {
     /// Adds the nodes between both ends, the elements, and the middles of sides inside.
     fn finish(
-        mut self, faces: &mut Faces, cells: &[Cell], sides: &BTreeSet<[usize; 2]>, [lows, tops]: [&[Vector]; 2], above: &BTreeMap<u32, u32>,
+        mut self, faces: &mut Faces, cells: &[Cell], sides: &Sides, [lows, tops]: [&[Vector]; 2], above: &BTreeMap<u32, u32>,
         nodes: &[u32], height: f64, middles: Option<&Middles>, filled: &mut Filled,
     ) -> Result<(), Fault> {
         let count = nodes.len();
@@ -334,7 +328,7 @@ impl Fill<'_> {
         }
         let Some(middles) = middles else { return Ok(()) };
         let mean = |a: Off, b: Off| [0, 1, 2, 3].map(|k| (a[k] + b[k]) / 2.0);
-        for &[a, b] in sides {
+        for &[a, b] in sides.keys() {
             let ends = [0, layers].map(|layer| middles.get(self.columns[a][layer], self.columns[b][layer]));
             for layer in 1..layers {
                 let (c, d) = (self.columns[a][layer], self.columns[b][layer]);

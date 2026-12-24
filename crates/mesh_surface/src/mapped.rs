@@ -190,13 +190,15 @@ struct Net {
 pub fn map(
     geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>],
 ) -> Option<Vec<[u32; 4]>> {
+    let is_good = |net: &Net| are_good(geometry, sizes, face, &net.points, &net.cells());
     let net = match outline(geometry, face)? {
-        Outline::Corners(sides) => rectangle(geometry, skin, face, sides.map(|side| nodes_along(&side, by_edge))),
-        Outline::Rings(rings) => ring(geometry, sizes, skin, face, rings.map(|side| nodes_along(&side, by_edge))),
+        Outline::Corners(sides) => rectangle(geometry, skin, face, sides.map(|side| nodes_along(&side, by_edge))).filter(is_good),
+        Outline::Rings(rings) => {
+            let rings = rings.map(|side| nodes_along(&side, by_edge));
+            // Where some places need smaller cells than others, all rows may have to be as close as there.
+            [false, true].into_iter().filter_map(|is_least| ring(geometry, sizes, skin, face, rings.clone(), is_least)).find(is_good)
+        }
     }?;
-    if !are_good(geometry, sizes, face, &net.points, &net.cells()) {
-        return None;
-    }
     net.add(skin, face).ok()
 }
 
@@ -403,8 +405,8 @@ fn rectangle(geometry: &dyn Geometry, skin: &Skin, face: Id<Face>, [low, right, 
     Some(Net { width, points, is_ring: false })
 }
 
-/// The net between two rings
-fn ring(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, [mut one, mut other]: [Vec<u32>; 2]) -> Option<Net> {
+/// The net between two rings, with rows as the sizes ask for on average, or `is_least` everywhere
+fn ring(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, [mut one, mut other]: [Vec<u32>; 2], is_least: bool) -> Option<Net> {
     one.pop();
     other.pop();
     if one.len() != other.len() {
@@ -423,15 +425,16 @@ fn ring(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>,
     let place = |k: usize, t: f64| way.at(&from[k], &to[(k + turn) % count], t);
     // How many cells fit on a few of these ways, up to each of some places
     const PIECES: usize = 24;
-    let mut sums = vec![0.0; PIECES + 1];
-    let ways = 4.min(count);
+    let mut sums = vec![0.0f64; PIECES + 1];
+    let ways = if is_least { count } else { 4.min(count) };
     for way in 0..ways {
         let k = way * count / ways;
         let mut last = place(k, 0.0);
         for piece in 1..=PIECES {
             let next = place(k, piece as f64 / PIECES as f64);
             let size = [last.1, next.1].map(|uv| sizes.on_face(face, &geometry.on_face(face, uv)));
-            sums[piece] += 2.0 * distance(last.0, next.0) / (size[0] + size[1]) / ways as f64;
+            let step = 2.0 * distance(last.0, next.0) / (size[0] + size[1]);
+            sums[piece] = if is_least { sums[piece].max(step) } else { sums[piece] + step / ways as f64 };
             last = next;
         }
     }

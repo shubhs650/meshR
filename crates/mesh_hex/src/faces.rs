@@ -13,7 +13,7 @@ use skin::{Quad, Segment, Skin, Spot, Triangle};
 
 use crate::arc::Arc;
 use crate::counts::{Counts, Rule, count};
-use crate::spread::Spread;
+use crate::spread::{Spread, sides_of};
 use crate::sweep::{Pair, Sweep};
 use crate::turn::{Turn, turned};
 
@@ -172,6 +172,9 @@ const PER_TRIANGLE: f64 = 0.5;
 /// How many quadrilaterals a net on a disc has, for the square of the segments along its loop
 const ON_DISC: f64 = 0.14;
 
+/// Where a face wants this many times fewer cells than a net on a disc has, the net won't be good enough.
+const TOO_MANY: f64 = 5.0;
+
 /// About how many elements there will be, by the numbers of triangles that faces would have
 pub fn estimate(
     geometry: &dyn Geometry, sizes: &dyn Sizes, sweeps: &[Sweep], through: usize, has_wedges: bool, triangles: &[f64],
@@ -179,10 +182,23 @@ pub fn estimate(
     let methods = leaders(geometry, sweeps, &links(geometry, sweeps));
     let counts = counts_for(geometry, sizes, sweeps, &methods, through, has_wedges)?;
     let long = |side: &Side| side.iter().map(|step| counts.segments(step.0)).sum::<usize>() as f64;
-    let on_face = |face: Id<Face>| match mesh_surface::outline(geometry, face) {
-        Some(Outline::Corners([a, b, c, d])) => long(&a).max(long(&c)) * long(&b).max(long(&d)),
-        None if let Some(side) = mesh_surface::disc(geometry, face) => ON_DISC * long(&side).powi(2),
-        _ => PER_TRIANGLE * triangles[face.index()],
+    let on_face = |face: Id<Face>| {
+        let free = PER_TRIANGLE * triangles[face.index()];
+        match mesh_surface::outline(geometry, face) {
+            Some(Outline::Corners([a, b, c, d])) => long(&a).max(long(&c)) * long(&b).max(long(&d)),
+            Some(Outline::Rings([one, other])) => {
+                let around = |side: &Side| side.iter().map(|step| geometry.length(step.0).value).sum::<f64>();
+                let area = geometry.area(face).value;
+                // How far the rings are from each other, in cells of the size that the face would have without them
+                let wide = 2.0 * area / (around(&one) + around(&other));
+                long(&one).max(long(&other)) * (wide / (area / free).sqrt()).max(1.0)
+            }
+            None if let Some(side) = mesh_surface::disc(geometry, face) => {
+                let net = ON_DISC * long(&side).powi(2);
+                if net > TOO_MANY * free { free } else { net }
+            }
+            _ => free,
+        }
     };
     Ok(sweeps.iter().zip(&counts.layers).map(|(sweep, &layers)| {
         layers as f64 * sweep.caps.iter().map(|cap| on_face(cap[0]).max(on_face(cap[1]))).sum::<f64>()
@@ -434,13 +450,7 @@ impl Faces {
         }
         let places: Vec<Vector> = nodes.iter().map(|&node| self.skin.position(node)).collect();
         let targets: Vec<Option<Vector>> = nodes.iter().map(|node| opposite.get(node).map(|&node| self.skin.position(node))).collect();
-        let mut sides = BTreeSet::new();
-        for cell in &cells {
-            for k in 0..cell.len() {
-                let (a, b) = (numbers[&cell[k]], numbers[&cell[(k + 1) % cell.len()]]);
-                sides.insert([a.min(b), a.max(b)]);
-            }
-        }
+        let sides = sides_of(&places, cells.iter().map(|cell| cell.iter().map(|node| numbers[node]).collect()));
         let is_known: Vec<bool> = targets.iter().map(|target| target.is_some()).collect();
         let spread = Spread::new(places.clone(), &is_known, &sides);
         let near = |place: Vector| geometry.project_to_face(to, place).point;
@@ -452,7 +462,7 @@ impl Faces {
         };
         let height = known.iter().map(|&(k, target)| distance(places[k], target)).sum::<f64>() / known.len().max(1) as f64;
         let ends: Vec<[f64; 3]> = targets.iter().map(|target| target.unwrap_or([0.0; 3])).collect();
-        let affine = spread.affine(&ends);
+        let affine = spread.moved(&ends);
         let is_plain = known.is_empty() || off(&|place| place) <= off(&affine) + 0.05 * height;
         let first: Vec<Vector> = places.iter().map(|&place| near(if is_plain { place } else { affine(place) })).collect();
         let mut rest: Vec<[f64; 3]> = targets.iter().zip(&first).map(|(target, &first)| target.map_or([0.0; 3], |target| sub(target, first))).collect();

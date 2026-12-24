@@ -31,9 +31,9 @@ pub fn ways(geometry: &dyn Geometry) -> Vec<Way> {
     }).collect()
 }
 
-/// Why a solid can't be swept, or by how much its layers would lean at the most, as the tangent of an angle, with elements of about some size
-pub fn lean(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<f64, Fault> {
-    Ok(mesh_hex::lean(geometry, &mesh_hex::sweep(geometry, body)?, size))
+/// Why a solid can't be swept, or how badly its elements would be shaped, if they have about some size: up to 1 is good enough
+pub fn strain(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<f64, Fault> {
+    Ok(mesh_hex::strain(geometry, &mesh_hex::sweep(geometry, body)?, size))
 }
 
 fn options(request: &Request) -> Options {

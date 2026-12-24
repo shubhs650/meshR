@@ -1,8 +1,8 @@
 //! Takes values at some nodes to all others: an affine function that fits best, and what it leaves, evened out over neighbours
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
-use geom_api::vector::{Vector, add, dot, scale, sub};
+use geom_api::vector::{Vector, add, between, cross, distance, dot, length, scale, sub, unit};
 
 /// Directions in which the known nodes reach less than this part of their longest extent, squared, don't count for the affine function.
 const FLAT: f64 = 1e-2;
@@ -10,16 +10,40 @@ const FLAT: f64 = 1e-2;
 /// How far what is left may be from even, as a part of the largest value
 const EVEN: f64 = 1e-10;
 
+/// Pairs of neighbours, the lower number first, with how much they draw each other: the width of the strip between them for its length, as finite
+/// volumes have it. So values that grow evenly over the surface stay even where small cells lie beside large ones.
+pub type Sides = BTreeMap<[usize; 2], f64>;
+
+/// The sides of cells, which are given by the numbers of their nodes
+pub fn sides_of(places: &[Vector], cells: impl Iterator<Item = Vec<usize>>) -> Sides {
+    let mut sides = Sides::new();
+    for cell in cells {
+        let middle = scale(cell.iter().fold([0.0; 3], |sum, &node| add(sum, places[node])), 1.0 / cell.len() as f64);
+        for k in 0..cell.len() {
+            let (a, b) = (cell[k], cell[(k + 1) % cell.len()]);
+            let long = distance(places[a], places[b]);
+            let wide = distance(between(places[a], places[b], 0.5), middle);
+            // Crooked cells may have hardly any width there, but no node may be left alone.
+            *sides.entry([a.min(b), a.max(b)]).or_insert(0.0) += if long > 0.0 { (wide / long).clamp(1e-2, 1e2) } else { 1e2 };
+        }
+    }
+    sides
+}
+
 pub struct Spread {
     places: Vec<Vector>,
     known: Vec<usize>,
     /// The others, and for each node its number among them
     free: Vec<usize>,
     order: Vec<Option<usize>>,
-    near: Vec<Vec<usize>>,
+    near: Vec<Vec<(usize, f64)>>,
+    /// The sums of their weights
+    weights: Vec<f64>,
     middle: Vector,
     /// The pseudoinverse of the known places' covariance
     inverse: [Vector; 3],
+    /// If the known places lie about in a plane, its normal
+    normal: Option<Vector>,
 }
 
 /// The eigenvalues and eigenvectors of a symmetric matrix, by Jacobi's rotations
@@ -52,17 +76,17 @@ fn eigen(mut a: [Vector; 3]) -> [(f64, Vector); 3] {
 pub type Values<const N: usize> = Vec<[f64; N]>;
 
 impl Spread {
-    /// `sides` are pairs of neighbours.
-    pub fn new(places: Vec<Vector>, is_known: &[bool], sides: &BTreeSet<[usize; 2]>) -> Spread {
+    pub fn new(places: Vec<Vector>, is_known: &[bool], sides: &Sides) -> Spread {
         let known: Vec<usize> = (0..places.len()).filter(|&node| is_known[node]).collect();
         let free: Vec<usize> = (0..places.len()).filter(|&node| !is_known[node]).collect();
         let mut order = vec![None; places.len()];
         free.iter().enumerate().for_each(|(k, &node)| order[node] = Some(k));
         let mut near = vec![Vec::new(); places.len()];
-        for &[a, b] in sides {
-            near[a].push(b);
-            near[b].push(a);
+        for (&[a, b], &weight) in sides {
+            near[a].push((b, weight));
+            near[b].push((a, weight));
         }
+        let weights = near.iter().map(|near| near.iter().map(|other| other.1).sum()).collect();
         let middle = scale(known.iter().fold([0.0; 3], |sum, &node| add(sum, places[node])), 1.0 / known.len().max(1) as f64);
         let mut spread = [[0.0; 3]; 3];
         for &node in &known {
@@ -73,13 +97,15 @@ impl Spread {
         }
         let axes = eigen(spread);
         let most = axes.iter().fold(0.0f64, |most, axis| most.max(axis.0));
+        let [flat, rest] = [true, false].map(|is_flat| axes.iter().copied().filter(|axis| (axis.0 <= FLAT * most) == is_flat).collect::<Vec<(f64, Vector)>>());
+        let normal = if let [(_, normal)] = flat[..] { Some(normal) } else { None };
         let mut inverse = [[0.0; 3]; 3];
-        for (value, axis) in axes.into_iter().filter(|axis| axis.0 > FLAT * most) {
+        for (value, axis) in rest {
             for (row, x) in inverse.iter_mut().zip(axis) {
                 *row = add(*row, scale(axis, x / value));
             }
         }
-        Spread { places, known, free, order, near, middle, inverse }
+        Spread { places, known, free, order, near, weights, middle, inverse, normal }
     }
 
     /// The affine function that fits some values at the known nodes best, for any place
@@ -108,6 +134,22 @@ impl Spread {
             }
             value
         }
+    }
+
+    /// The affine function that takes the known nodes to some places best. If they lie in a plane, what is off it stays as far off it as things grow in it.
+    pub fn moved(&self, places: &[Vector]) -> impl Fn(Vector) -> Vector + use<> {
+        let affine = self.affine(places);
+        let (middle, normal) = (self.middle, self.normal);
+        let off = normal.map_or([0.0; 3], |normal| {
+            let any = if normal[0].abs() < 0.6 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+            let one = unit(cross(any, normal)).expect("they aren't parallel");
+            let start = affine(middle);
+            let [a, b] = [one, cross(normal, one)].map(|way| sub(affine(add(middle, way)), start));
+            let across = cross(a, b);
+            let size = length(across);
+            if size > 0.0 { scale(across, 1.0 / size.sqrt()) } else { [0.0; 3] }
+        });
+        move |place| add(affine(place), scale(off, normal.map_or(0.0, |normal| dot(normal, sub(place, middle)))))
     }
 
     /// Fills in the values at all nodes that aren't known. `noise` is what doesn't count beside them.
@@ -139,22 +181,22 @@ impl Spread {
         }
     }
 
-    /// Makes each free value the mean of its neighbours', by conjugate gradients.
+    /// Makes each free value the weighted mean of its neighbours', by conjugate gradients.
     fn even(&self, known: &[f64], close: f64) -> Vec<f64> {
         let count = self.free.len();
-        // Each node's number of neighbours times itself, less what they have
+        // Each node's weights times itself, less what its neighbours have
         let times = |x: &[f64]| -> Vec<f64> {
             self.free.iter().enumerate().map(|(k, &node)| {
-                let others: f64 = self.near[node].iter().filter_map(|&other| self.order[other]).map(|other| x[other]).sum();
-                self.near[node].len() as f64 * x[k] - others
+                let others: f64 = self.near[node].iter().filter_map(|&(other, weight)| Some(weight * x[self.order[other]?])).sum();
+                self.weights[node] * x[k] - others
             }).collect()
         };
         let product = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
         let mut rest: Vec<f64> = self.free.iter()
-            .map(|&node| self.near[node].iter().filter(|&&other| self.order[other].is_none()).map(|&other| known[other]).sum())
+            .map(|&node| self.near[node].iter().filter(|other| self.order[other.0].is_none()).map(|&(other, weight)| weight * known[other]).sum())
             .collect();
         let mut x = vec![0.0; count];
-        let weigh = |rest: &[f64]| -> Vec<f64> { rest.iter().zip(&self.free).map(|(rest, &node)| rest / self.near[node].len().max(1) as f64).collect() };
+        let weigh = |rest: &[f64]| -> Vec<f64> { rest.iter().zip(&self.free).map(|(rest, &node)| rest / self.weights[node]).collect() };
         let mut ahead = weigh(&rest);
         let mut way = ahead.clone();
         let mut size = product(&rest, &ahead);

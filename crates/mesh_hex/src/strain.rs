@@ -1,4 +1,4 @@
-//! How far layers lean where the sides of a sweep have different steps
+//! How far a sweep is from one with layers of one thickness, square to the sides around them
 
 use arena::Id;
 use geom_api::vector::{Vector, distance};
@@ -6,6 +6,25 @@ use geom_api::{Edge, Geometry};
 use mesh_surface::Outline;
 
 use crate::sweep::{Rim, Sweep};
+
+/// The strain is 1 if layers lean by this, as the tangent of an angle: 20 degrees,
+const LEAN: f64 = 0.36;
+/// or if the ends are off a right angle with the sides by this many degrees,
+const SLANT: f64 = 50.0;
+/// or if the body is this many times as thick at one place as at another.
+const UNEVEN: f64 = 3.0;
+
+/// How badly the elements of a sweep will be shaped, with elements of about some size: up to 1 is good enough
+pub fn strain(geometry: &dyn Geometry, sweep: &Sweep, size: f64) -> f64 {
+    let rims: Vec<(Vec<f64>, Vec<Id<Edge>>)> = sweep.rims.iter().map(|rim| steps(geometry, rim)).collect();
+    // The way through the middle of the body, and those along its rims
+    let area = sweep.caps.iter().flatten().map(|&face| geometry.area(face).value).sum::<f64>() / 2.0;
+    let mut ways: Vec<f64> = rims.iter().map(|rim| rim.0.iter().sum()).collect();
+    ways.push(geometry.volume(sweep.body).value / area);
+    let most = ways.iter().fold(0.0f64, |most, &way| most.max(way));
+    let least = ways.iter().fold(f64::INFINITY, |least, &way| least.min(way));
+    (lean(geometry, &rims, size) / LEAN).max(sweep.slant / SLANT).max((most / least - 1.0) / (UNEVEN - 1.0))
+}
 
 /// How long each step of a rim is on the way from source to target, and points along the rim's lowest side
 fn steps(geometry: &dyn Geometry, rim: &Rim) -> (Vec<f64>, Vec<Id<Edge>>) {
@@ -48,13 +67,13 @@ fn at(ends: &[[f64; 2]], part: f64) -> f64 {
     x + (y - x) * ((part - a) / (b - a)).clamp(0.0, 1.0)
 }
 
-/// The tangent of the angle by which a layer leans at the most between two rims, with elements of about some size. 0 if all have the same steps
-pub fn lean(geometry: &dyn Geometry, sweep: &Sweep, size: f64) -> f64 {
-    let rims: Vec<(Vec<f64>, Vec<Id<Edge>>)> = sweep.rims.iter().map(|rim| steps(geometry, rim)).collect();
+/// The tangent of the angle by which a layer leans at the most between two rims, with elements of about some size. 0 if only one has more than one step
+fn lean(geometry: &dyn Geometry, rims: &[(Vec<f64>, Vec<Id<Edge>>)], size: f64) -> f64 {
     let mut most: f64 = 0.0;
     for (i, (steps, edges)) in rims.iter().enumerate() {
         for (other_steps, other_edges) in &rims[i + 1..] {
-            if steps.len() == 1 && other_steps.len() == 1 {
+            // A side with one step follows the others.
+            if steps.len() == 1 || other_steps.len() == 1 {
                 continue;
             }
             let ends = [heights(steps, size), heights(other_steps, size)];
