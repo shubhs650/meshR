@@ -3,6 +3,7 @@
 mod beside;
 mod gaps;
 mod rays;
+mod thin;
 mod walls;
 
 use std::f64::consts::TAU;
@@ -79,7 +80,7 @@ pub struct Thinnest {
 pub struct Survey<'a> {
     field: Field,
     rules: Rules<'a>,
-    /// About how many tetrahedra this takes
+    /// About how many elements this takes: tetrahedra for solids, triangles for sheets and beams for wires
     pub estimate: f64,
     pub thinnest: Option<Thinnest>,
 }
@@ -250,7 +251,7 @@ pub fn survey<'a>(geometry: &'a dyn Geometry, wishes: &Wishes) -> Result<Survey<
     let samples = walls::samples(geometry, wishes, &rules, &skin);
     let thinnest = walls::add_sources(geometry, wishes, &rules, &samples, &mut sources);
     let mut survey = Survey { field: field(sources, wishes.size), rules, estimate: 0.0, thinnest };
-    survey.estimate = walls::estimate(geometry, &samples, &survey);
+    survey.estimate = walls::estimate(geometry, &samples, &survey) + thin::estimate(geometry, &samples, &skin, &survey);
     Ok(survey)
 }
 

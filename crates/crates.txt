@@ -34,4 +34,4 @@ job arena fault geom_api geom_shape geom_model geom_source virtual_topo prep mes
 # Not part of the engine: only tests use it.
 samples arena exact geom_api geom_analytic mesh_core skin io
 step_samples geom_api geom_shape
-model_samples fault arena geom_api geom_shape geom_model virtual_topo prep
+model_samples fault arena geom_api geom_shape geom_model virtual_topo prep mesh_core

@@ -52,6 +52,8 @@ pub struct DraftBody {
     pub kind: BodyKind,
     /// For each shell its faces, and whether each one's normal points out
     pub shells: Vec<Vec<(usize, bool)>>,
+    /// The edges of a wire
+    pub edges: Vec<usize>,
     pub from: Vec<usize>,
 }
 
@@ -238,7 +240,8 @@ impl Model {
                 topology.shells[*shell].faces.iter().map(|side| (side.face.index(), side.is_outward)).collect::<Vec<(usize, bool)>>()
             };
             draft.bodies.push(DraftBody {
-                name: entity.name.clone(), kind: entity.kind, shells: entity.shells.iter().map(faces).collect(), from: vec![body.index()],
+                name: entity.name.clone(), kind: entity.kind, shells: entity.shells.iter().map(faces).collect(),
+                edges: entity.edges.iter().map(|edge| edge.index()).collect(), from: vec![body.index()],
             });
         }
         draft

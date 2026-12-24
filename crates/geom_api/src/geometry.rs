@@ -101,6 +101,11 @@ pub trait Geometry {
         0.0
     }
 
+    /// How far the vertices of an edge may be from the ends of its curve
+    fn looseness_of_edge(&self, _edge: Id<Edge>) -> f64 {
+        0.0
+    }
+
     fn edge_range(&self, edge: Id<Edge>) -> Range;
 
     fn on_edge(&self, edge: Id<Edge>, t: f64) -> CurvePoint;

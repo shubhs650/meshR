@@ -10,7 +10,7 @@ use fault::Fault;
 use geom_api::Geometry;
 use io::Solver;
 use meshcheck::{Accepted, Refusals};
-use pipeline::{Made, Order, Request, mesh_solids};
+use pipeline::{Made, Order, Request, mesh};
 
 /// A mesh that the checker accepted
 pub struct Checked {
@@ -53,10 +53,10 @@ impl Checked {
 /// The elements are made again this often at most.
 const ROUNDS: usize = 20;
 
-/// Meshes the solids of a model. If the checker can't show that some curved facets are apart, the middle nodes of their sides give way
+/// Meshes a model. If the checker can't show that some curved facets are apart, the middle nodes of their sides give way
 /// towards the straight ones, as far as the request allows, until it can.
 pub fn mesh_checked(geometry: &dyn Geometry, request: &Request) -> Result<Checked, Trouble> {
-    let mut made = mesh_solids(geometry, request).map_err(Trouble::Fault)?;
+    let mut made = mesh(geometry, request).map_err(Trouble::Fault)?;
     let mut asked: Vec<[u32; 2]> = Vec::new();
     for rounds in 0.. {
         let text = io::native(&made.mesh);

@@ -57,6 +57,7 @@ impl Draft {
             faces[face] = true;
         }
         let mut edges = vec![false; self.edges.len()];
+        self.bodies.iter().flat_map(|body| &body.edges).for_each(|&edge| edges[edge] = true);
         let mut uses = vec![0; self.vertices.len()];
         for (face, _) in self.faces.iter().zip(&faces).filter(|(_, is_needed)| **is_needed) {
             for &(edge, _) in face.loops.iter().flatten() {
@@ -178,7 +179,8 @@ impl Draft {
                 open.extend(check_closed(&model, &shells, &labels));
             }
             origins.bodies.push(body.from);
-            let body = model.topology.bodies.push(Body { name: body.name, kind: body.kind, shells, edges: Vec::new() });
+            let own = body.edges.iter().map(|&edge| Id::new(edges[edge].expect("it is needed"))).collect();
+            let body = model.topology.bodies.push(Body { name: body.name, kind: body.kind, shells, edges: own });
             model.volumes.push(crate::model::volume(&model.topology, &model.faces, body));
         }
         model.find_bounds();

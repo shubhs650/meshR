@@ -126,6 +126,10 @@ impl Geometry for Model {
         2.0 * self.faces[face.index()].trace.off + edges.map(|step| self.edges[step.edge.index()].off).fold(0.0, f64::max)
     }
 
+    fn looseness_of_edge(&self, edge: Id<Edge>) -> f64 {
+        self.edges[edge.index()].off
+    }
+
     fn edge_range(&self, edge: Id<Edge>) -> Range {
         self.edges[edge.index()].path.range()
     }

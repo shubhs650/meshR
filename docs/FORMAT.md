@@ -56,12 +56,12 @@ are how far the middle of the section lies from the nodes, along these axes. Siz
 
 | Profile | Sizes |
 |---|---|
-| `circle` | radius |
-| `pipe` | outer radius, wall |
-| `rectangle` | width along axis 1, height along axis 2 |
-| `box` | width, height, wall |
-| `i` | height along axis 2, widths of the lower and the upper flange, their thicknesses, web |
-| `path` | an open strip such as an angle or a channel: the first point, and then for each wall its end and its thickness |
+| circle | radius |
+| pipe | outer radius, wall |
+| rectangle | width along axis 1, height along axis 2 |
+| box | width, height, wall |
+| i | height along axis 2, widths of the lower and the upper flange, their thicknesses, web |
+| path | an open strip such as an angle or a channel: the first point, and then for each wall its end and its thickness |
 
 Version 1 had no DIFFERENCE, version 2 no segments and points, and version 3 no materials, joints and sizes of beams. Nothing reads them any
 more.

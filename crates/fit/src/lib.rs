@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use fault::{Fault, INTERNAL, Reason, Subject};
 use geom_api::Geometry;
 use geom_api::vector::Vector;
-use mesh_core::Mesh;
+use mesh_core::{Entity, Mesh};
 
 /// A node of a facet isn't on the facet's CAD face.
 pub const OFF_SURFACE: Reason = Reason("node-off-surface");
@@ -19,7 +19,7 @@ pub struct Furthest {
     pub at: Vector,
 }
 
-/// Looks at all corners of facets, and the nodes in the middle of their sides if there are any. Refuses if one is further than
+/// Looks at all nodes of shells, all corners of facets, and the nodes in the middle of their sides if there are any. Refuses if one is further than
 /// `tolerance`, and what the geometry itself is off by there, from the surface of its face. `given` lists the nodes that may be further
 /// away, and by how much.
 pub fn check(geometry: &dyn Geometry, mesh: &Mesh, tolerance: f64, given: &[(u32, f64)]) -> Result<Option<Furthest>, Fault> {
@@ -55,6 +55,14 @@ pub fn check(geometry: &dyn Geometry, mesh: &Mesh, tolerance: f64, given: &[(u32
             pairs.push((facet.face, node));
             let next = corners[(k + 1) % corners.len()];
             pairs.extend(middles.get(&[node.min(next), node.max(next)]).map(|&middle| (facet.face, middle)));
+        }
+    }
+    // Shells lie on their faces with all nodes.
+    for block in mesh.blocks() {
+        for element in 0..block.len() {
+            if let Entity::Face(face) = mesh.regions[block.region(element) as usize].entity {
+                pairs.extend(block.nodes(element).iter().map(|&node| (face, node)));
+            }
         }
     }
     pairs.sort_unstable();
