@@ -12,6 +12,9 @@ nozzles is only its mean around the whole ring. An ellipse is as in D. Wright, D
 "Thin shells of revolution - Heads". Forces are compared and not stresses, because a head between two ellipses has a wall that varies, and its
 shells have the mean of it.
 
+Two vessels are solved as solids too, cut and filled with second-order hexahedra. The same forces hold there, as the mean stress through the wall times its
+thickness.
+
 A frame gets a push at its joints. Its displacements are compared with our own stiffness method, with one straight beam for each part of a
 member between two joints (A. Kassimali, Matrix Analysis of Structures). It knows only what went into the file and nothing of the mesh.
 CalculiX has no I section among its beams. But its user element U1 takes any area and second moments, so it takes the place of B31, with the
@@ -173,17 +176,48 @@ def vessel(folder, source, size, inside, base, bores, zones):
     fixed = fixed or held({number: tuple(at) for number, at in nodes.items()}, nodes)
     walls = walls_of(sets, folder)
     stress = pressed(folder, nodes, sets, walls, inside, fixed, bores, sorted(set(itertools.chain(*chosen))))
-    said, wrong = [f"{len(elements)} shells"], []
+    area = {number: area_of(nodes, elements[number]) for number in itertools.chain(*chosen)}
+    return compared(f"{len(elements)} shells", zones, chosen, middles, stress, {number: wall[0] for number, wall in walls.items()}, area)
+
+
+def compared(what, zones, chosen, middles, stress, walls, areas):
+    """What to say of the forces per width in all zones, or an error if one is too far off. For each element there is its middle, its mean stress, its wall
+    and its area."""
+    said, wrong = [what], []
     for (name, _, *wanted), asked in zip(zones, chosen):
         assert len(asked) > 5, f"{name}: only {len(asked)} elements"
-        area = [area_of(nodes, elements[number]) for number in asked]
+        area = [areas[number] for number in asked]
         for what, way, should, is_even in wanted:
-            parts = [along(stress[number], way(*middles[number])) * walls[number][0] / should(*middles[number]) - 1 for number in asked]
+            parts = [along(stress[number], way(*middles[number])) * walls[number] / should(*middles[number]) - 1 for number in asked]
             mean, worst = sum(map(float.__mul__, parts, area)) / sum(area), max(parts, key=abs)
             said.append(f"{name}, {what}: {mean:+.2%} on average" + (f" and {worst:+.2%} at worst" if is_even else "") + f" in {len(asked)} elements")
             wrong += [said[-1]] if abs(mean) > MEAN or is_even and abs(worst) > WORST else []
     assert not wrong, "; ".join(wrong)
     return said
+
+
+def solid(folder, source, size, is_wet, zones):
+    """The same for a solid of hexahedra with one through the wall, without supports. `is_wet` says of a place whether pressure acts there, and each
+    zone has the thickness of its wall as well."""
+    nodes, sets = meshed(folder, source, ["cut corners", f"size {size}", "elements hex20"])
+    nodes = {number: numpy.array(at) for number, at in nodes.items()}
+    elements = {element[0]: element for name, found in sets.items() if name.startswith("E_REGION_") for element in found}
+    wet = [name[7:] for name, found in sets.items() if name.startswith("N_FACE_") and all(is_wet(*nodes[number]) for number in found)]
+    assert wet, "no face is wet"
+    middles = {number: (3 * sum(nodes[n] for n in element[9:]) - 2 * sum(nodes[n] for n in element[1:9])) / 20 for number, element in elements.items()}
+    chosen = [[number for number, at in middles.items() if is_there(*at)] for _, is_there, *_ in zones]
+    asked = sorted(set(itertools.chain(*chosen)))
+    fixed = held({number: tuple(at) for number, at in nodes.items()}, nodes)
+    _, stress = solved(folder, nodes, fixed, "*DSLOAD\n" + "".join(f"S_FACE_{number}, P, 1.\n" for number in wet), asked)
+    walls = {number: wall for (_, _, wall, *_), found in zip(zones, chosen) for number in found}
+    area = {number: volume_of([nodes[n] for n in elements[number][1:9]]) / walls[number] for number in asked}
+    return compared(f"{len(elements)} hexahedra", [(name, there, *wanted) for name, there, _, *wanted in zones], chosen, middles, stress, walls, area)
+
+
+def volume_of(at):
+    """Of a hexahedron, by its corners alone"""
+    six = lambda a, b, c, d: float(numpy.dot(numpy.cross(at[b] - at[a], at[c] - at[a]), at[d] - at[a]))
+    return sum(six(0, b, c, 6) for b, c in ((1, 2), (2, 3), (3, 7), (7, 4), (4, 5), (5, 1))) / 6
 
 
 def area_of(nodes, element):
@@ -221,6 +255,24 @@ def closed(folder):
              ("lower head", lambda x, y, z: z < -250, *head(r + 4.5, r + 4.5, 9, 0.0)),
              ("upper head", lambda x, y, z: z > long + 250, *head(r + 4.5, r + 4.5, 9, long))]
     return vessel(folder, DATA / "vessels" / "v05_closed_vessel.step", 60, inside, None, [], zones)
+
+
+def closed_solid(folder):
+    """The same vessel, filled with hexahedra"""
+    r, long = 400.0, 900.0
+    is_wet = lambda x, y, z: abs(math.hypot(x, y, z - min(max(z, 0.0), long)) - r) < 1e-3
+    even = lambda value: lambda x, y, z: value
+    zones = [("cylinder", lambda x, y, z: abs(z - long / 2) < 200, 16, ("around", AROUND, even(r), True), ("along", UP, even(r * r / (2 * r + 16)), True)),
+             ("lower head", lambda x, y, z: z < -250, 9, *head(r + 4.5, r + 4.5, 9, 0.0)),
+             ("upper head", lambda x, y, z: z > long + 250, 9, *head(r + 4.5, r + 4.5, 9, long))]
+    return solid(folder, DATA / "vessels" / "v05_closed_vessel.step", 60, is_wet, zones)
+
+
+def tapered(folder):
+    """A shell of 30 that gets as thin as 12, open at both ends, so nothing pulls along it"""
+    r = 500.0
+    zones = [("thin end", lambda x, y, z: 600 < z < 750, 12, ("around", AROUND, lambda x, y, z: r, True))]
+    return solid(folder, DATA / "vessels" / "v22_shell_taper.step", 40, lambda x, y, z: abs(math.hypot(x, y) - r) < 1e-3, zones)
 
 
 def standing(folder):
@@ -362,6 +414,8 @@ SHEAR = 0.5
 ON_GROUND = lambda x, y, z: z < 1e-3
 CASES = {
     "closed_vessel": (closed,),
+    "closed_vessel_of_hexahedra": (closed_solid,),
+    "tapered_shell_of_hexahedra": (tapered,),
     "standing_vessel": (standing,),
     "f01_portal": (frame, 100, ON_GROUND, [((0, 0, 3850), (1000, 500, -2000))]),
     "f02_support": (frame, 50, ON_GROUND, [((-600, -600, 2400), (1000, 700, 0))]),

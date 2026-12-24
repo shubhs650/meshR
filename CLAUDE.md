@@ -22,9 +22,11 @@ After changing how geometry is read, prepared or meshed, also run all test files
 
 ```
 python3 tests/outside/mesh_files.py --held-out   mesh each file in both orders, 8 min; --only TEXT takes some of them
+python3 tests/outside/mesh_files.py --hex --held-out   cut the vessel parts and fill them with hexahedra, 1 min
 python3 tests/outside/try_files.py               every step of preparation on each file, 1 min
 python3 tests/outside/thin_files.py --held-out   vessels as shells and frames as beams, 2 min
 python3 tests/outside/solve_files.py --held-out  the same in CalculiX, against calculations by hand, 2 min
+python3 tests/corpus/run.py --hex --as drawn     its solids as hexahedra, 5 min
 python3 tests/corpus/run.py                      our own synthetic shapes, which need no fetching, 30 min; --only NAME... takes some of them
 ```
 
@@ -63,6 +65,8 @@ There is no CI for Rattle. Run the gate locally, put its result in the pull requ
 - `orient(a, b, c, d) > 0` is a valid element. Many texts have the opposite sign.
 - Facets and faces turn counterclockwise seen from the front, which is outside.
 - `tools/rt build` checks no proof.
+- A `hex20` file says C3D20R. In thin walls full integration locks, and C3D8 is stiff in bending.
+- Round numbers are where things meet: a plane through the middle of a ring crosses it exactly at 0 and at half a period. Start grids and samples elsewhere.
 - A shell's offset is in thicknesses and a beam's in lengths. Axis 2 of a beam is its direction times axis 1.
 - CalculiX reads 20 characters of a number and drops the rest without a word.
 - A test that plants a bug can leave a program that never ends. Kill its whole process group.

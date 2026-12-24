@@ -39,7 +39,10 @@ REFUSED = {
     "freeform_panel.step": ("creased-surface", "its surface folds back over itself"),
 }
 # The vessel parts that can't be cut into sweeps
-HEX_REFUSED = {}
+HEX_REFUSED = {
+    "v09_nozzle_tangential.step": ("no-cuts-found", "the wall between nozzle and shell ends as sharp as a knife"),
+    "v20_saddle.step": ("no-cuts-found", "webs, ribs and wear plate meet at angles for which the search finds no cuts"),
+}
 SETS = {"step-conformance": "step-conformance", "nist": "NIST", "mambo": "MAMBO", "vessels": "pressure-vessel parts"}
 
 
