@@ -11,6 +11,8 @@ const PLACES: usize = 8;
 
 /// An edge of a loop
 pub struct Rim<'a> {
+    /// Its number in the draft
+    edge: usize,
     path: &'a Path,
     is_forward: bool,
     /// Close enough to draw it with straight lines
@@ -46,14 +48,14 @@ fn to_segment(point: Vector, [a, b]: [Vector; 2]) -> f64 {
 pub fn traced<'a>(draft: &'a Draft, surface: &Surface, loops: &[Vec<(usize, bool)>]) -> (Trace, Vec<Rim<'a>>) {
     let rims: Vec<Rim> = loops.iter().flatten().map(|&(edge, is_forward)| {
         let path = &draft.edges[edge].path;
-        Rim { path, is_forward, points: path.parameters().into_iter().map(|t| path.at(t).point).collect() }
+        Rim { edge, path, is_forward, points: path.parameters().into_iter().map(|t| path.at(t).point).collect() }
     }).collect();
     // Straight steps along one edge may not cross those along another one.
     let is_far = |edge: usize, [from, to]: [f64; 2]| {
         let path = &draft.edges[edge].path;
         let at = path.at((from + to) / 2.0).point;
         let bend = to_segment(at, [from, to].map(|t| path.at(t).point));
-        rims.iter().filter(|rim| !std::ptr::eq(rim.path, path)).any(|rim| bend > 0.1 * rim.least(at)[0] && bend > 0.1 * rim.path.project(at).distance)
+        rims.iter().filter(|rim| rim.edge != edge).any(|rim| bend > 0.1 * rim.least(at)[0] && bend > 0.1 * rim.path.project(at).distance)
     };
     let trace = draft.fine_trace(loops, surface, &is_far);
     (trace, rims)
