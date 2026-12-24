@@ -34,10 +34,25 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 15. **Second-order meshes are shown valid on their whole surface**, not only in each element. Elements that are each valid can still
     cross a neighbour's curved face in a thin wall, or a facet can fold over an edge.
 16. **The surface nodes of second-order meshes never move.** If an element would fold, only middle nodes inside give way, and else the
-    mesh is refused. A straight edge in place of a curved one would be a silent loss of accuracy.
+    mesh is refused. A straight edge in place of a curved one would be a silent loss of accuracy. Changed by 26.
 17. **A side may turn by at most 60 degrees**, and 30 is the default. Beyond that, neither differences nor curved elements are reliable.
 18. **The checker compares the solver's file with the native one.** The native file has what the check needs (bodies, measures, facets), and
     the Abaqus file has to hold exactly the same mesh. So both are covered, and the check exists once. This settles 7.
 19. **Input files have no materials.** Until a job file can state them, a file without them is honest: a solver stops, where invented
     values would give a result.
 20. **CalculiX and VTK are in the gate**, as programs that only tests start. They are the only judges of our tables of node orders.
+21. **Our own reader for STEP**, with no geometry kernel behind it. The mission calls the backend `solidcore`, and its table of fixed inputs
+    says "build from first principles". So `geom_source` is ours, and Gmsh's kernel is only a second opinion in tests.
+22. **The file's gaps stay as they are and are measured.** STEP edges often miss their surfaces a little. The nodes of an edge lie on its
+    curve, both faces share them, and `looseness` says how far off that may be. So no gap can open, and nothing is moved in silence.
+23. **Loops decide what a face is, not flags.** Files get orientation flags wrong more often than the order of points in a loop.
+24. **Volumes come from the exact boundary**, by integrals along the loops, never from a mesh. That makes the checker's comparison of
+    volumes independent of the mesher.
+25. **`smallest` yields where the mesh would be wrong.** Fillets smaller than that get one element across, so a user's limit makes a mesh
+    coarse and never invalid.
+26. **Middle nodes may leave the surface where nothing else gives a valid element**, up to a stated part of the side's length, and each is
+    listed. This replaces 16. Where two faces touch without an angle, no second-order element that follows both is valid, at any size, and
+    37 of 170 real parts have such a place or a fillet too small to follow. Refusing them all would help nobody, and saying so is no
+    silent loss. `give = 0` brings the strict rule back.
+27. **The checker's refusals lead the engine.** `checked` writes the file, lets `meshcheck` read it, and mends the places that it names. The
+    checker still knows nothing of the engine, and its last word stands.

@@ -61,7 +61,8 @@ Thin curved walls need some rounds: an element that turns by 30 degrees bulges b
 matrices A at the corners of the halves. Take a 2 by 3 matrix N, such that the symmetric part of `N A` is positive definite for all
 six, for t = 0 and t = 1. For different points x and y of D and e = y - x, `e · N (F(y) - F(x))` is the integral of `e · N A e` along the
 segment between them, which stays in D, as D is convex. So it is positive, and F(x) isn't F(y). N undoes the
-mean of the six, after a projection along the direction between the two facets.
+mean of the six, after a projection along the direction between the two facets. Its row for the direction along the edge may count less, by
+up to 10^-7: needles lean by many times their height, and need little of that row. Which N is tried is a guess, and exact numbers decide.
 
 A facet that is alone is the same case with three matrices. If it has to be cut, its parts are tested in pairs too.
 
@@ -100,9 +101,20 @@ straight version.
 3. Where an element's least sum is below 0.4 of what a straight one has, move its middle nodes inside. The sums change evenly with
    the place of one node, so the best place for it is a small linear problem: go uphill, as [optimise.md](optimise.md) does. Nodes on
    the skin never move.
-4. Compute the 20 sums in integers. If one isn't positive, refuse the mesh as `curved-element-folds`, with the place.
-5. `fit::check` measures the distance of all nodes of the skin, corners and middles, from their CAD faces. More than rounding is
-   refused as `node-off-surface`.
+4. **Middles that give way.** If an element's least sum is still below 0.1, the middle node of one of its sides on the skin goes half
+   of the way to the straight side, then three quarters, then all of it, and step 3 runs again. It is the side that helps most. If the
+   element has none, those of the elements around it give way. A node may leave the true surface by `give` times the length of its side,
+   0.21 by default. That is all of the way for a quarter of a circle. Sides turn that much only across a fillet that is smaller than
+   `smallest`, and at 30 degrees all of the way is 0.07.
+5. Compute the 20 sums in integers. If one isn't positive, refuse the mesh as `curved-element-folds`, with the place.
+6. `fit::check` measures the distance of all nodes of the skin, corners and middles, from their CAD faces. More than rounding, what the
+   file's own gaps are, and what a node gave way by, is refused as `node-off-surface`.
+7. `checked::mesh_checked` lets the checker read the written file. If it can't show that some facets are apart, their sides give way as
+   well, and it reads the next file. That ends after 20 rounds, or when nothing can give way any more.
+
+The outcome lists each node that gave way, with its distance from where it should be, and the file's measures say what that leaves out.
+It can't be avoided at an edge where two faces touch without an angle: there, an element that follows both is flat at the edge, however
+small it is. An element that is allowed no such node is refused.
 
 `programs/curve_shapes.rs` runs this and the checker on the 12 sample shapes. On 2026-12-23, for sides of 0.3, 0.5, 0.8 and 10:
 
@@ -112,7 +124,7 @@ straight version.
 | 45 degrees | 48 of 48 | |
 | 60 degrees | 45 of 48 | the ring, 3 times |
 
-Without step 3, three meshes of the flange with bolt holes are refused as well, at 45 degrees. Moving corners inside, too, and splitting
+That was without step 4. Without step 3 as well, three meshes of the flange with bolt holes are refused as well, at 45 degrees. Moving corners inside, too, and splitting
 faces or elements with two sides on a smooth surface were tried: they changed nothing or made it worse, so they are gone.
 
 A cone's tip needs many triangles around it. With three, the middles of the sides leave the tip in directions so close to one plane

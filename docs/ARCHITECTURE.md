@@ -12,7 +12,8 @@ actual graph.
 | 0 | `exact`, `arena`, `fault` | Exact sign tests, storage by index, named errors | built |
 | 1 | `geom_api` | The only way to reach geometry: topology, evaluation, projection, classification | built |
 | 1 | `geom_analytic` | Backend for simple shapes | built |
-| 1 | `geom_source` | Backend for STEP files, our own | phase 2 |
+| 1 | `geom_shape` | Curves and surfaces with derivatives and nearest points | built |
+| 1 | `step_file`, `geom_source` | The text of a STEP file, and the backend that makes bodies of it | built |
 | 2 | `prep`, `virtual_topo`, `idealise`, `assembly` | Pre-processing | phases 2, 3, 5 |
 | 3 | `size_field`, `survey` | The size at any point; and which sizes a model needs, from its curvature, walls and gaps | built, without directions |
 | 4 | `mesh_core`, `skin` | Mixed mesh, adjacency, tags, node order; and the triangles that surface meshing hands to volume meshing | built |
@@ -24,13 +25,14 @@ actual graph.
 | 7 | `planner` | Chooses a method for each body and records why | phase 5 |
 | 8 | `io`, `cli` | Writers, reports, command line | `io` writes the native, Abaqus and VTK formats |
 | apart | `meshcheck`, with its proved part `tet_rules` | Reads the written files and judges them | tetrahedra of both orders |
-| tests | `samples` | Meshes from a bent lattice, and drafts that a test can damage | built |
+| 8 | `checked` | Mesh, write, check, and mend what the checker names. The only crate that uses both sides | tetrahedra |
+| tests | `samples`, `step_samples` | Meshes from a bent lattice, and drafts that a test can damage; and a writer of STEP files | built |
 
 Three rules keep the layers honest:
 
 - Generators reach geometry through the trait `geom_api::Geometry` and never name a backend.
 - `meshcheck` and `tet_rules` use `exact` and no other crate of the engine, not even its tables of faces. The engine
-  never uses them either, except to run the finished check in `cli`.
+  never uses them either. Only `checked`, above both, brings a written file from one to the other.
 - A crate that isn't there yet is a missing feature, and asking for it gives `not-supported`.
 
 ## The path of a job

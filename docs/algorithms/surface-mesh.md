@@ -11,7 +11,8 @@ everything here.
 A periodic parameter closes on itself: each triangle keeps the places of its three corners in its own copy of the plane,
 and at each side one knows by how many periods the neighbour's copy is shifted. So there is no seam, no copy of the
 boundary and nothing to glue. It starts from a grid of helper nodes around the whole range: 8 columns in a periodic
-direction, where the last is next to the first, and one otherwise.
+direction, where the last is next to the first, and one otherwise. The grid is shifted so that its lines stay as far as possible from
+the nodes of loops, which like to be where an angle is a round one.
 
 - **Nodes** of the loops go in one by one, each with Lawson's flips to a Delaunay triangulation (Lawson 1977). For four
   points in a plane, `in_sphere` with a fifth point above it says whether one is in the circle of the others.
@@ -64,6 +65,7 @@ those that are too close to another, if the worst triangle around gets better. N
 | `loops-cross` | two segments cross in parameters, or a node lies on another segment |
 | `open-face` | the loops leave the face open, or contradict each other about which side it is on |
 | `segments-too-long` | a segment turns so far that no triangle at it looks along the surface |
+| `creased-surface` | the surface bends without end somewhere, as where it folds back over itself |
 | `not-supported` | a loop passes through a pole |
 
 ## What it can't do

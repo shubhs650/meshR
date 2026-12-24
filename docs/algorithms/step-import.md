@@ -5,17 +5,22 @@ Code: `crates/geom_source`. It takes the entities of `step_file` and builds a mo
 1. **Units.** Each representation has a context with units of length and angle. Lengths come out in the unit of the first solid's
    context. Other contexts are converted to it, and the report names it.
 2. **Bodies.** The walk starts at representations that nothing else places. It follows assembly links and mapped items, and
-   multiplies their placements. A part that is used twice becomes two bodies. If there are solids, loose surfaces and wires are left out,
+   multiplies their placements. A part that is used twice becomes two bodies, and one that several representations hold at the same place
+   becomes one. If there are solids, loose surfaces and wires are left out,
    and the report says so.
 3. **Edges.** An edge's parameters come from the nearest points of its vertices. They always grow along our edge. A file's edge against its
-   curve is turned around, and with it all its uses.
+   curve is turned around, and with it all its uses. A circle is cut to one turn at most. A B-spline of degree 1 between two points is
+   a line.
 4. **Faces.** Loops are turned until they keep the face on their left, as seen with the surface's own normal, whatever flags say it.
 5. **Seams.** An edge that one face uses twice, in opposite directions, on a surface that closes smoothly there is only a cut of the
    file. It is taken out: what came before one use now leads to what came after the other. That turns the one loop of a cylinder's
    side into two circles. A vertex that is left alone becomes an inner point of the face if the surface has a tip there, and disappears
    if not. So does a vertex at which only one closed edge starts and ends.
 6. **Parameters without bad places.** A sphere is turned until its poles are far from all loops. A cone with a loop through its tip is
-   unrolled. A B-spline surface that closes only along v gets u and v in each other's place.
+   unrolled, and a vertex within a ten-thousandth of the shortest edge from that tip moves onto it, since a cone bends without end
+   there. A B-spline surface that closes only along v gets u and v in each other's place. An ellipse that turns around an axis through
+   its centre makes the whole surface with either half, but with opposite normals, and the standard doesn't say which one counts. We take
+   the half that has most of the loops' points on it, since files put their edges on the curve as it is drawn.
 7. **Integrals** for areas, volumes and lengths, and the checks below.
 
 ## Areas and volumes
@@ -29,7 +34,14 @@ Loops may run around a surface that closes. Then the result holds up to a multip
 the loops look the same from both sides. The face's area lies between 0 and that of the whole surface, and that settles it. On a
 torus, loops that run around the tube need u and v in each other's place.
 
-The error says how much the last halving changed, plus the strips between edges and surfaces that don't meet exactly in the file.
+- **Inner integrals** get more breaks at the start, until halves agree with the whole at six places across the face.
+- **Unrolled cones** need no inner integral. All normals change at once at the tip, which no rule likes. But along each line of the cone
+  `S · n` is the same as at the tip, so the triangle between the tip and a piece of a loop has a share that is its area times that.
+- **Loops with gaps.** Where the ends of two edges don't quite meet in u and v, a straight step joins them. Otherwise the area would
+  depend on where the surface has its origin.
+
+The error says how much the last halving changed, plus the strips between edges and surfaces that don't meet exactly in the file, and
+those between edges and their vertices.
 
 ## Refusals
 
@@ -45,7 +57,8 @@ The error says how much the last halving changed, plus the strips between edges 
 | `open-shell` | the faces of a solid don't close |
 
 "Far" is more than a hundred times what the file promises (its uncertainty), and more than a thousandth of the entity's size.
-Smaller gaps are kept, measured and reported: nodes on an edge then lie off the surface by that much.
+Smaller gaps are kept, measured and reported: nodes on an edge then lie off the surface by that much, and `looseness` of a face says how
+much that may be.
 
 ## What this doesn't see
 
