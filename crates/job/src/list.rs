@@ -1,8 +1,11 @@
 //! Says what a model holds, in words by which a user can select it
 
+use std::collections::BTreeMap;
+
 use geom_api::vector::Vector;
 use geom_api::{BodyKind, Geometry};
 use geom_shape::{Basic, Curve, Surface};
+use section::Section;
 
 use crate::Prepared;
 use crate::select::{Kind, body, edge, face, name_of, place_of, vertex};
@@ -66,11 +69,67 @@ pub fn describe(prepared: &Prepared, kind: Kind, number: u32) -> String {
         Kind::Edge => format!("{}, length {:.6e} {}", curve(model.path(edge(number)).curve()), model.length(edge(number)).value, unit),
         Kind::Vertex => String::from("point"),
     };
+    let own = match kind {
+        Kind::Face => prepared.work.section_of_face(number as usize),
+        Kind::Edge => prepared.work.section_of_edge(number as usize),
+        _ => None,
+    };
+    let text = own.map_or(text.clone(), |section| {
+        let direction = if let Section::Beam { direction, .. } = section { format!(" along {}", at(*direction)) } else { String::new() };
+        format!("{}, {}{}", text, words(section), direction)
+    });
     let place = match kind {
         Kind::Vertex => all.vertices[vertex(number)].point,
         _ => place_of(model, kind, number),
     };
     format!("{} \"{}\": {}, at {}", subject, name, text, at(place))
+}
+
+/// A number without what rounding left in its last digits
+fn short(value: f64) -> f64 {
+    format!("{:.8e}", value).parse().unwrap_or(value)
+}
+
+/// A section in the words of a job file, but without the direction of a beam
+fn words(section: &Section) -> String {
+    match section {
+        Section::Solid => String::from("solid"),
+        Section::Shell { thickness, offset } if short(*offset) == 0.0 => format!("shell {}", short(*thickness)),
+        Section::Shell { thickness, offset } => format!("shell {} offset {}", short(*thickness), short(*offset)),
+        Section::PlaneStress { thickness } => format!("plane-stress {}", short(*thickness)),
+        Section::PlaneStrain { thickness } => format!("plane-strain {}", short(*thickness)),
+        Section::Axisymmetric => String::from("axisymmetric"),
+        Section::Truss { area } => format!("truss {}", short(*area)),
+        Section::Beam { profile, offset, .. } => {
+            let sizes: Vec<String> = profile.sizes().into_iter().map(|size| short(size).to_string()).collect();
+            let aside = if *offset == [0.0; 2] { String::new() } else { format!(" offset {} {}", short(offset[0]), short(offset[1])) };
+            format!("beam {} {}{}", profile.name(), sizes.join(" "), aside)
+        }
+    }
+}
+
+/// A line for each section that faces or edges have, with how much of the model has it
+fn sections(prepared: &Prepared) -> Vec<String> {
+    let model = prepared.model();
+    let all = model.topology();
+    // How many, and their area or length
+    let mut found: BTreeMap<String, (usize, f64, &'static str)> = BTreeMap::new();
+    for face in all.faces.ids() {
+        if let Some(section) = prepared.work.section_of_face(face.index()) {
+            let own = found.entry(words(section)).or_insert((0, 0.0, "faces, area"));
+            (own.0, own.1) = (own.0 + 1, own.1 + model.area(face).value);
+        }
+    }
+    for edge in all.edges.ids() {
+        if let Some(section) = prepared.work.section_of_edge(edge.index()) {
+            let own = found.entry(words(section)).or_insert((0, 0.0, "edges, length"));
+            (own.0, own.1) = (own.0 + 1, own.1 + model.length(edge).value);
+        }
+    }
+    let unit = &prepared.unit;
+    found.into_iter().map(|(section, (count, size, what))| {
+        format!("section {}: {} {} {:.6e} {}{}", section, count, what, size, unit, if what.starts_with("faces") { "^2" } else { "" })
+    }).collect()
 }
 
 /// Counts, volume, area and box of the whole model
@@ -82,14 +141,14 @@ pub fn summary(prepared: &Prepared) -> String {
         "model: {} bodies, {} faces, {} edges, {} vertices, unit {}", all.bodies.len(), all.faces.len(), all.edges.len(), all.vertices.len(), unit
     )];
     if prepared.work.open().is_empty() {
-        let volume: f64 = all.bodies.ids().filter(|&body| all.bodies[body].kind == BodyKind::Solid).map(|body| model.volume(body).value).sum();
-        lines.push(format!("volume {:?} {}^3", volume, unit));
+        lines.push(format!("volume {:?} {}^3", prepared.work.volume(), unit));
     }
-    let area: f64 = all.faces.ids().map(|face| model.area(face).value).sum();
+    let area: f64 = all.faces.ids().map(|face| model.area(face).value).fold(0.0, |sum, area| sum + area);
     let gap = all.faces.ids().map(|face| model.gap_of_face(face).0).fold(0.0, f64::max);
     lines.push(format!("area {:?} {}^2", area, unit));
     lines.push(format!("within {} and {}", at(low), at(high)));
     lines.push(format!("edges are up to {:.1e} {} away from their faces", gap, unit));
+    lines.extend(sections(prepared));
     for group in prepared.work.groups() {
         let members: Vec<String> = group.members.iter().map(|member| member.to_string()).collect();
         lines.push(format!("group {}: {}", group.name, members.join(", ")));

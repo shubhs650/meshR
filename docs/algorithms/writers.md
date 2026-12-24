@@ -70,8 +70,8 @@ letters, digits, `_` and `-`, more than 50 of them, two names that differ in cap
 integer](https://ceae-server.colorado.edu/v2016/books/usb/pt01ch01s02aus01.html), and up to
 [16 integers and 80 characters in an element's line](https://abaqus-docs.mit.edu/2017/English/SIMACAEKEYRefMap/simakey-r-element.htm).
 **CalculiX reads 20 characters of a number and drops the rest without a word**: version 2.21 took `0.1000000000000000000000001e1` for 0.1.
-It also knows no keyword that goes on in the next line. So data lines have at most 80 characters, keywords stay in one line, and numbers
-have at most 20 characters.
+It also knows no keyword that goes on in the next line. So keywords stay in one line, numbers have at
+most 20 characters, and lines at most 80, except for keywords and the sizes of a section, of which a box or an I has up to seven.
 
 **Coordinates** are the shortest text that reads back as the same `f64`, if that has at most 20 characters. If not, they have as many digits
 as fit. The rest has to be under a quarter of a grid step, so that every node can only be its own grid point. If it isn't, there is no file, but

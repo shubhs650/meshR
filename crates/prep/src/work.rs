@@ -166,7 +166,9 @@ pub(crate) fn sums(model: &Model, faces: &BTreeMap<usize, Section>, edges: &BTre
     let solids: f64 = all.bodies.ids().map(|body| model.volume(body).value).sum();
     let shells: f64 = faces.iter().map(|(&face, section)| of(section) * model.area(Id::new(face)).value).sum();
     let beams: f64 = edges.iter().map(|(&edge, section)| of(section) * model.length(Id::new(edge)).value).sum();
-    [solids + shells + beams, all.faces.ids().map(|face| model.area(face).value).sum()]
+    let area: f64 = all.faces.ids().map(|face| model.area(face).value).sum();
+    // A sum of nothing is -0.
+    [solids + shells + beams + 0.0, area + 0.0]
 }
 
 /// A draft after some edits

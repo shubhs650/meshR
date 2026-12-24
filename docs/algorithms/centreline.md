@@ -30,7 +30,7 @@ of all members that it touches and that have their place. Two lines with directi
 equation for the shift. If the shift has to fulfil equations that contradict each other, or if two members touch side by side, there is no joint and the
 frame is refused with both names. The section stays where it was: what the line moved is the element's **offset**.
 
-Then each end goes to the outermost joint within the other member's outline: a beam that ends at a column's flange goes on to the column's line, and a column
+Then each end goes to the member's outermost joint if that is beyond the end, or if the end is within the outline of a member that it meets: a beam that ends at a column's flange goes on to the column's line, and a column
 whose top is above the beam's line ends there. Ends without a joint stay. Lines are cut at all joints.
 
 ## 3. Groups

@@ -155,14 +155,16 @@ pub fn join(members: &[Member], limits: &Limits) -> Result<Frame, Fault> {
         let (start, along) = line(own);
         let mut range = member.range;
         for (end, sign) in [(0, -1.0), (1, 1.0)] {
-            // The outermost joint counts if the end is within that member's outline, or if the joint is beyond the end.
-            let outermost = met[own].iter().copied().max_by(|a, b| (sign * a.0).total_cmp(&(sign * b.0)));
-            let Some((t, other)) = outermost else { continue };
-            let left = sign * (range[end] - t);
-            let is_parallel = length(cross(along, members[other].along)) <= PARALLEL;
-            let reach = if is_parallel { width(member).max(width(&members[other])) } else { exit(&members[other], shifts[other], scale(along, sign)) + limits.gap * width(member) };
-            if left <= reach {
-                range[end] = t;
+            // It goes to the outermost joint if that is beyond the end, or if the end is within the outline of a member that it meets.
+            let Some(outermost) = met[own].iter().map(|joint| joint.0).max_by(|a, b| (sign * a).total_cmp(&(sign * b))) else { continue };
+            let is_within = |&(t, other): &(f64, usize)| {
+                let is_parallel = length(cross(along, members[other].along)) <= PARALLEL;
+                let reach =
+                    if is_parallel { width(member).max(width(&members[other])) } else { exit(&members[other], shifts[other], scale(along, sign)) + limits.gap * width(member) };
+                sign * (range[end] - t) <= reach
+            };
+            if met[own].iter().any(is_within) {
+                range[end] = outermost;
             }
         }
         let mut places: Vec<f64> = met[own].iter().map(|joint| joint.0).filter(|&t| t > range[0] && t < range[1]).collect();

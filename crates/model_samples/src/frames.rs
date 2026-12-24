@@ -294,7 +294,7 @@ pub fn frames() -> Vec<FrameSample> {
     }
     all.push(frame.finish("sections"));
 
-    // Two columns and a beam between their flanges, which is flush with their tops
+    // Two columns and a beam between their flanges, which is flush with their tops, and a smaller one at a web
     let mut frame = FrameMaker::new();
     let (column, own) = (i_beam(0.2, [0.2; 2], [0.015; 2], 0.009, 0.018), i_of(0.2, [0.2; 2], [0.015; 2], 0.009));
     let (beam, beams) = (i_beam(0.3, [0.15; 2], [0.0107; 2], 0.0071, 0.015), i_of(0.3, [0.15; 2], [0.0107; 2], 0.0071));
@@ -303,6 +303,8 @@ pub fn frames() -> Vec<FrameSample> {
         frame.put(&column, own.clone(), &Bar::between([x, 0.0, 0.0], [x, 0.0, 3.0], Y), &[[x, 0.0, 0.0], [x, 0.0, 2.85]], none);
     }
     frame.put(&beam, beams.clone(), &Bar::between([0.1, 0.0, 2.85], [3.9, 0.0, 2.85], Y), &[[0.0, 0.0, 2.85], [4.0, 0.0, 2.85]], none);
+    let (small, own) = (i_beam(0.16, [0.082; 2], [0.0074; 2], 0.005, 0.009), i_of(0.16, [0.082; 2], [0.0074; 2], 0.005));
+    frame.put(&small, own, &Bar::between([0.0, 0.0045, 2.85], [0.0, 2.0, 2.85], X), &[[0.0, 0.0, 2.85], [0.0, 2.0, 2.85]], none);
     all.push(frame.finish("portal"));
 
     // A purlin across two rafters, which goes on beyond one of them, and another rafter that ends just beyond its line

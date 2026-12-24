@@ -14,9 +14,9 @@ const FACES: [[usize; 3]; 4] = [[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]];
 
 /// CalculiX drops what is behind this many characters of a number.
 const NUMBER: usize = 20;
-/// Abaqus has these limits for an element's line and for any line.
+/// Abaqus has these limits for an element's line and for any line. All lines but keywords and the sizes of sections keep to the shorter one.
 const LINE: usize = 80;
-const KEYWORD: usize = 256;
+const ANY_LINE: usize = 256;
 
 const SYNTAX: &str = "input-not-understood";
 const TOO_LONG: &str = "input-too-long";
@@ -501,7 +501,7 @@ pub(crate) fn compare(file: &File, text: &[u8]) -> Result<(), Refusals> {
     let mut items: Vec<&str> = Vec::new();
     for line in text.lines() {
         reader.line += 1;
-        let longest = if line.starts_with('*') { KEYWORD } else { LINE };
+        let longest = if line.starts_with('*') || matches!(part, Some(Part::Section { .. })) { ANY_LINE } else { LINE };
         if line.len() > longest && !line.starts_with("**") {
             let number = reader.line;
             reader.found.add(TOO_LONG, None, || format!("line {} has more than {} characters", number, longest));

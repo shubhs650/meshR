@@ -126,7 +126,7 @@ impl Finder<'_, '_> {
                 if ends.contains(&leaf) {
                     Ok(Some(Way::Cross([Place::Leaf(leaf), Place::End(end)])))
                 } else if ends.is_empty() {
-                    let detail = format!("{}: it is only a part of the end of a wall. Ends have to be one face so far", self.name(end));
+                    let detail = format!("{}: it is only a part of the end of a wall. Ends have to be one face so far. `merge-faces` makes one of faces on one surface", self.name(end));
                     Err(Fault::new(NOT_SUPPORTED, Subject::Face(end as u32), detail).at(at))
                 } else {
                     // The end of a wall that stands on this one
