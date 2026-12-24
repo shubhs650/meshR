@@ -4,6 +4,7 @@
 
 use arena::Id;
 use checked::{Trouble, mesh_checked};
+use io::Solver;
 use fault::NOT_SUPPORTED;
 use geom_api::vector::{cross, dot, sub};
 use geom_api::{BodyKind, Geometry};
@@ -85,6 +86,14 @@ fn look(sample: &SheetSample, cells: Cells, order: Order, size: f64, turn: f64) 
     let (thin, accepted) = (found.accepted.thin.expect("it is thin"), &found.accepted);
     assert_eq!([thin.free_edges, thin.junctions, thin.free_ends, thin.parts], sample.counts, "{}", what);
     assert_eq!(accepted.is_second_order, order == Order::Second);
+    for solver in [Solver::Abaqus, Solver::CalculiX] {
+        match found.abaqus(solver) {
+            Ok(_) => {}
+            // No solver has words for every beam: Abaqus for a bar beside its line, and CalculiX for a pipe of first order.
+            Err(Trouble::Fault(fault)) if !sample.edges.is_empty() => assert_eq!(fault.reason, NOT_SUPPORTED, "{}", fault),
+            Err(trouble) => panic!("{}, for {:?}: {}", what, solver, trouble),
+        }
+    }
     // Middle nodes give way only where they have to, and as far as the report says.
     let given = found.made.curved.as_ref().map_or(0, |curved| curved.given.len());
     assert_eq!(given > 0, sample.name == "blade" && order == Order::Second, "{}: {} nodes gave way", what, given);

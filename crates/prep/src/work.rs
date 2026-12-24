@@ -267,6 +267,7 @@ impl Work {
 
     /// Does one step: `edit` changes a draft and says how far something moved. If it can't be done, nothing has changed.
     pub fn apply(&mut self, what: &str, edit: &mut dyn FnMut(&mut Draft) -> Result<Deviation, Fault>) -> Result<&Change, Fault> {
+        self.can_change()?;
         let mut draft = self.now.model.draft();
         let deviation = edit(&mut draft)?;
         let (state, change) = self.finished(what, draft, deviation)?;
@@ -283,6 +284,11 @@ impl Work {
         &self.now
     }
 
+    /// Of all solids together, with what shells and beams stand for
+    pub fn volume(&self) -> f64 {
+        self.sums()[0]
+    }
+
     /// The volume and the area of all together
     pub(crate) fn sums(&self) -> [f64; 2] {
         sums(&self.now.model, &self.now.faces, &self.now.edges)
@@ -293,6 +299,9 @@ impl Work {
     pub fn apply_each<T: Clone>(
         &mut self, what: &str, items: &[T], edit: &mut dyn FnMut(&mut Draft, &T) -> Result<Deviation, Fault>,
     ) -> Vec<(T, Fault)> {
+        if let Err(fault) = self.can_change() {
+            return items.iter().map(|item| (item.clone(), fault.clone())).collect();
+        }
         let draft = self.now.model.draft();
         let (mut done, mut failed) = (None, Vec::new());
         for is_careful in [false, true] {
@@ -345,7 +354,6 @@ impl Work {
     }
 
     fn finished(&self, what: &str, draft: Draft, deviation: Deviation) -> Result<(State, Change), Fault> {
-        self.can_change()?;
         let old = &self.now.model;
         let finished = draft.finish()?;
         let model = finished.model;

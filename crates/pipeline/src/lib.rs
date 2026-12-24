@@ -91,8 +91,16 @@ pub struct Made {
     pub steps: Vec<(&'static str, f64)>,
 }
 
-/// Meshes solids with tetrahedra, or sheets and wires with shells and beams. The same model and request give the same mesh.
-pub fn mesh(geometry: &dyn Geometry, request: &Request) -> Result<Made, Fault> {
+/// What a model consists of
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Makeup {
+    Solids,
+    /// Sheets and wires
+    Thin,
+}
+
+/// Whether a model is meshed with tetrahedra or with shells and beams. Both together are for a later phase.
+pub fn makeup(geometry: &dyn Geometry) -> Result<Makeup, Fault> {
     let bodies = &geometry.topology().bodies;
     let is_solid = |body: &Id<Body>| bodies[*body].kind == BodyKind::Solid;
     match (bodies.ids().find(is_solid), bodies.ids().find(|body| !is_solid(body))) {
@@ -100,8 +108,38 @@ pub fn mesh(geometry: &dyn Geometry, request: &Request) -> Result<Made, Fault> {
             let detail = String::from("solids can't be meshed together with sheets or wires, and this body isn't a solid");
             Err(Fault::new(NOT_SUPPORTED, Subject::Body(body.number()), detail))
         }
-        (None, Some(_)) => mesh_sheets(geometry, request),
-        _ => mesh_solids(geometry, request),
+        (None, Some(_)) => Ok(Makeup::Thin),
+        _ => Ok(Makeup::Solids),
+    }
+}
+
+/// How a model would be meshed
+pub struct Plan {
+    pub makeup: Makeup,
+    /// About how many elements there would be
+    pub estimate: f64,
+    pub thinnest: Option<Thinnest>,
+}
+
+/// Finds out what `mesh` would do, as far as that is known without doing it.
+pub fn plan(geometry: &dyn Geometry, request: &Request) -> Result<Plan, Fault> {
+    let makeup = makeup(geometry)?;
+    let (sizes, estimate) = match makeup {
+        Makeup::Thin => sheets::sized(geometry, request)?,
+        Makeup::Solids => {
+            let sizes = look(geometry, request)?;
+            let estimate = sizes.estimate;
+            (sizes, estimate)
+        }
+    };
+    Ok(Plan { makeup, estimate, thinnest: sizes.thinnest })
+}
+
+/// Meshes solids with tetrahedra, or sheets and wires with shells and beams. The same model and request give the same mesh.
+pub fn mesh(geometry: &dyn Geometry, request: &Request) -> Result<Made, Fault> {
+    match makeup(geometry)? {
+        Makeup::Thin => mesh_sheets(geometry, request),
+        Makeup::Solids => mesh_solids(geometry, request),
     }
 }
 

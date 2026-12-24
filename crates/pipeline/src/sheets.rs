@@ -11,7 +11,7 @@ use high_order::{Given, Outcome};
 use mesh_core::{Corner, Entity, Joint, Mesh, Region, Section, Segment, Shape};
 use mesh_tet::TOO_MANY;
 use skin::{Middles, Skin, Spot};
-use survey::{BAD_WISH, Wishes};
+use survey::{BAD_WISH, Survey, Wishes};
 
 use crate::{Cells, Clock, Made, Order, Request, closeness, frame, look};
 
@@ -52,10 +52,8 @@ struct Tags<'a> {
     material: u32,
 }
 
-/// Meshes every sheet of the model with shells, and every wire with beams. The same model and request give the same mesh.
-pub fn mesh_sheets(geometry: &dyn Geometry, request: &Request) -> Result<Made, Fault> {
-    let (faces, edges) = tags(geometry, request)?;
-    let mut clock = Clock::new();
+/// The sizes, with twice of them if all sides are cut in two later, and how many elements to expect
+pub(crate) fn sized<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result<(Survey<'a>, f64), Fault> {
     let is_halved = request.cells == Cells::Quads;
     let sizes = if is_halved { look(geometry, &Request { wishes: coarse(&request.wishes)?, ..request.clone() })? } else { look(geometry, request)? };
     let beams = sizes.estimate - sizes.on_sheets;
@@ -64,6 +62,14 @@ pub fn mesh_sheets(geometry: &dyn Geometry, request: &Request) -> Result<Made, F
         Cells::MostlyQuads => beams + PER_TRIANGLE * sizes.on_sheets,
         Cells::Quads => 2.0 * beams + 4.0 * PER_TRIANGLE * sizes.on_sheets,
     };
+    Ok((sizes, estimate))
+}
+
+/// Meshes every sheet of the model with shells, and every wire with beams. The same model and request give the same mesh.
+pub fn mesh_sheets(geometry: &dyn Geometry, request: &Request) -> Result<Made, Fault> {
+    let (faces, edges) = tags(geometry, request)?;
+    let mut clock = Clock::new();
+    let (sizes, estimate) = sized(geometry, request)?;
     clock.done("sizes");
     let mut skin = Skin::new(frame(geometry, request.order)?);
     if request.cells == Cells::Triangles {
@@ -73,7 +79,7 @@ pub fn mesh_sheets(geometry: &dyn Geometry, request: &Request) -> Result<Made, F
         mesh_line::mesh_edges_alike(geometry, &sizes, &mut skin, &mesh_surface::alike(geometry))?;
         mesh_surface::mesh_faces_with_quads(geometry, &sizes, &mut skin)?;
     }
-    if is_halved {
+    if request.cells == Cells::Quads {
         skin = skin.halved(geometry)?;
     }
     clock.done("surfaces");

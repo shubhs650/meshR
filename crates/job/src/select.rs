@@ -231,13 +231,16 @@ pub fn select(model: &Model, groups: &[Group], selection: &Selection) -> Result<
 }
 
 /// The entities of a kind that belong to another one: itself, or what bounds it
-fn within(model: &Model, (own, number): (Kind, u32), kind: Kind) -> Vec<u32> {
+pub(crate) fn within(model: &Model, (own, number): (Kind, u32), kind: Kind) -> Vec<u32> {
     if own == kind {
         return vec![number];
     }
     let all = model.topology();
     match own {
-        Kind::Body => faces_of(model, number).into_iter().flat_map(|number| within(model, (Kind::Face, number), kind)).collect(),
+        Kind::Body => {
+            let of_faces = faces_of(model, number).into_iter().flat_map(|number| within(model, (Kind::Face, number), kind));
+            of_faces.chain(all.bodies[body(number)].edges.iter().flat_map(|edge| within(model, (Kind::Edge, edge.number()), kind))).collect()
+        }
         Kind::Face if kind == Kind::Edge => edges_of(model, number),
         Kind::Face if kind == Kind::Vertex => {
             let ends = edges_of(model, number).into_iter().flat_map(|number| within(model, (Kind::Edge, number), kind));

@@ -261,6 +261,9 @@ fn steps() {
     // The model can't change any more, but it can go back.
     let fault = work.remove_features_of(&[0]).expect_err("sections would be lost");
     assert_eq!(fault.reason, fault::NOT_SUPPORTED, "{}", fault);
+    let left = work.remove_short_edges(10.0);
+    assert!(!left.is_empty() && left.iter().all(|(_, fault)| fault.reason == fault::NOT_SUPPORTED));
+    assert_eq!(work.changes().len(), 1);
     assert!(work.undo());
     assert_eq!((model_samples::counts(work.model()), work.groups().to_vec()), before);
     assert!(work.section_of_face(6).is_none());

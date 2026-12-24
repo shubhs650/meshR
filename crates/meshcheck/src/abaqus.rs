@@ -156,10 +156,14 @@ impl Reader<'_> {
         let Some(part) = part.filter(|_| parameters.is_empty()) else {
             return Err(self.stop("isn't what this checker knows", line));
         };
-        // A set that comes twice would grow in a solver.
+        // Any other set that comes twice would grow in a solver.
         let is_new = match &part {
             Part::Heading | Part::Nodes | Part::Section { .. } => true,
-            Part::Elements { set, .. } => self.elements.insert(set.clone(), Vec::new()).is_none(),
+            Part::Elements { set, .. } => {
+                // Triangles and quadrilaterals of one region come one after the other. In a solver, too, the set gets both.
+                self.elements.entry(set.clone()).or_default();
+                true
+            }
             Part::Set { is_nodes: false, name } => self.elements.insert(name.clone(), Vec::new()).is_none(),
             Part::Set { is_nodes: true, name } => self.nodes.insert(name.clone(), Vec::new()).is_none(),
             Part::Surface { name } => self.surfaces.insert(name.clone(), Vec::new()).is_none(),
