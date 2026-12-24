@@ -28,6 +28,10 @@ const EXTENT: f64 = (1u64 << 36) as f64;
 /// The cosine of the most that a first triangle may look away from the surface at its corners: 50 degrees
 const ALONG: f64 = 0.642_787_609_686_539_3;
 
+/// How far the surface may be from the middle of a side of a triangle that is much larger than wanted, as a part of the side. An arc that turns by 12
+/// degrees at both ends is that far.
+const BULGE: f64 = 0.053;
+
 /// The columns of the grid in a periodic direction, so that it turns by 45 degrees at most between two
 const COLUMNS: usize = 8;
 
@@ -54,9 +58,91 @@ impl Polar {
     }
 }
 
+/// How many steps of v are added up
+const ROWS: usize = 4096;
+/// At how many values of u
+const AROUND: usize = 8;
+
+/// The parameters as on Mercator's map: instead of v there is what grows as fast as u does on the surface, on average over u. So a triangle has nearly the
+/// same shape on the map as on the surface, also where a ring is far narrower at its inside than at its outside.
+struct Mercator {
+    v: Range,
+    /// The new parameter at equal steps of v
+    rows: Vec<f64>,
+}
+
+impl Mercator {
+    /// None if a value of v is without an end or shrinks to a point
+    fn new(geometry: &dyn Geometry, face: Id<Face>) -> Option<Mercator> {
+        let [u, v] = geometry.face_range(face);
+        let (wide, high) = (u.high - u.low, v.high - v.low);
+        if !(wide.is_finite() && high.is_finite()) {
+            return None;
+        }
+        let mut rows = vec![0.0];
+        for row in 0..ROWS {
+            let own = v.low + high * (row as f64 + 0.5) / ROWS as f64;
+            let ratios = (0..AROUND).map(|k| geometry.on_face(face, [u.low + wide * (k as f64 + 0.5) / AROUND as f64, own])).map(|on| length(on.dv) / length(on.du));
+            let mean = ratios.sum::<f64>() / AROUND as f64;
+            if !(mean > 0.0 && mean < 1e9) {
+                return None;
+            }
+            rows.push(rows[row] + mean * high / ROWS as f64);
+        }
+        Some(Mercator { v, rows })
+    }
+
+    fn range(&self) -> Range {
+        let high = self.rows[ROWS];
+        Range { low: 0.0, high, period: self.v.period.map(|_| high) }
+    }
+
+    fn at(&self, v: f64) -> f64 {
+        let part = (v - self.v.low) / (self.v.high - self.v.low) * ROWS as f64;
+        // Whole turns of a ring
+        let turns = if self.v.period.is_some() { (part / ROWS as f64).floor() } else { 0.0 };
+        let part = part - turns * ROWS as f64;
+        let row = (part.max(0.0) as usize).min(ROWS - 1);
+        turns * self.rows[ROWS] + self.rows[row] + (part - row as f64) * (self.rows[row + 1] - self.rows[row])
+    }
+
+    fn v(&self, at: f64) -> f64 {
+        let turns = if self.v.period.is_some() { (at / self.rows[ROWS]).floor() } else { 0.0 };
+        let at = at - turns * self.rows[ROWS];
+        let row = self.rows.partition_point(|&row| row <= at).clamp(1, ROWS) - 1;
+        let part = turns * ROWS as f64 + row as f64 + (at - self.rows[row]) / (self.rows[row + 1] - self.rows[row]);
+        self.v.low + part / ROWS as f64 * (self.v.high - self.v.low)
+    }
+}
+
+/// What the plane of the first triangles shows
+enum View {
+    Parameters,
+    Polar(Polar),
+    Mercator(Mercator),
+}
+
+impl View {
+    fn at(&self, uv: [f64; 2]) -> [f64; 2] {
+        match self {
+            View::Parameters => uv,
+            View::Polar(polar) => polar.at(uv),
+            View::Mercator(map) => [uv[0], map.at(uv[1])],
+        }
+    }
+
+    fn uv(&self, own: [f64; 2]) -> [f64; 2] {
+        match self {
+            View::Parameters => own,
+            View::Polar(polar) => polar.uv(own),
+            View::Mercator(map) => [own[0], map.v(own[1])],
+        }
+    }
+}
+
 /// From the parameters to integers
 struct Chart {
-    polar: Option<Polar>,
+    view: View,
     origin: [f64; 2],
     /// Steps for each unit
     scale: [f64; 2],
@@ -65,7 +151,7 @@ struct Chart {
 
 impl Chart {
     fn place(&self, uv: [f64; 2]) -> Place {
-        let own = self.polar.map_or(uv, |polar| polar.at(uv));
+        let own = self.view.at(uv);
         [0, 1].map(|k| {
             let at = ((own[k] - self.origin[k]) * self.scale[k]).round() as i64;
             self.period[k].map_or(at, |period| at.rem_euclid(period))
@@ -74,7 +160,7 @@ impl Chart {
 
     fn uv(&self, place: Place) -> [f64; 2] {
         let own = [0, 1].map(|k| self.origin[k] + place[k] as f64 / self.scale[k]);
-        self.polar.map_or(own, |polar| polar.uv(own))
+        self.view.uv(own)
     }
 }
 
@@ -128,7 +214,7 @@ pub(crate) fn first_triangles(
         let on = (is_around && v.is_finite()).then(|| geometry.on_face(face, [ranges[0].low, v]))?;
         (length(on.du) <= 1e-9 * length(on.dv)).then_some((on, Polar { v, inwards, low: ranges[0].low }))
     });
-    let from = |polar: Polar| laid(geometry, sizes, skin, face, by_edge, Some(polar)).ok();
+    let from = |polar: Polar| laid(geometry, sizes, skin, face, by_edge, View::Polar(polar)).ok();
     // Rows of parameters end in a node at the pole. Next to an edge, it would only be in the way.
     let edges = || geometry.topology().faces[face].loops.iter().flat_map(|ring| &ring.edges).flat_map(|step| by_edge[step.edge.index()].iter().flatten());
     let is_close = |on: &SurfacePoint| {
@@ -138,16 +224,17 @@ pub(crate) fn first_triangles(
     if let Some(patch) = polars.iter().flatten().filter(|(on, _)| is_close(on)).find_map(|&(_, polar)| from(polar)) {
         return Ok(patch);
     }
-    let first = laid(geometry, sizes, skin, face, by_edge, None);
+    let first = laid(geometry, sizes, skin, face, by_edge, View::Parameters);
     if !matches!(&first, Err(fault) if fault.reason == TOO_LONG) {
         return first;
     }
     // Beside a pole, a short segment leads through many values of u, and is far from straight in the parameters.
-    polars.iter().flatten().find_map(|&(_, polar)| from(polar)).map_or(first, Ok)
+    let last = || laid(geometry, sizes, skin, face, by_edge, View::Mercator(Mercator::new(geometry, face)?)).ok();
+    polars.iter().flatten().find_map(|&(_, polar)| from(polar)).or_else(last).map_or(first, Ok)
 }
 
 fn laid(
-    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>], polar: Option<Polar>,
+    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>], view: View,
 ) -> Result<Patch, Fault> {
     let subject = Subject::Face(face.number());
     let mut ranges = geometry.face_range(face);
@@ -173,16 +260,23 @@ fn laid(
     if !(stretch[0] > 0.0 && stretch[1] > 0.0 && stretch[0].is_finite() && stretch[1].is_finite()) {
         return Err(Fault::new(NOT_SUPPORTED, subject, String::from("its parameters don't span a surface")));
     }
-    let ends = if polar.is_some() { None } else { ends_of_v(geometry, face, ranges, stretch[0], &loops, skin)? };
-    if polar.is_some() {
-        stretch[0] = stretch[1];
-        ranges = [Range { low: f64::NEG_INFINITY, high: f64::INFINITY, period: None }; 2];
+    let ends = if let View::Parameters = view { ends_of_v(geometry, face, ranges, stretch[0], &loops, skin)? } else { None };
+    match &view {
+        View::Parameters => {}
+        View::Polar(_) => {
+            stretch[0] = stretch[1];
+            ranges = [Range { low: f64::NEG_INFINITY, high: f64::INFINITY, period: None }; 2];
+        }
+        View::Mercator(map) => {
+            stretch[1] = stretch[0];
+            ranges[1] = map.range();
+        }
     }
+    let seen: Vec<[f64; 2]> = loops.uv.iter().map(|&uv| view.at(uv)).collect();
 
     // The box of the grid
     let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-    for &uv in &loops.uv {
-        let own = polar.map_or(uv, |polar| polar.at(uv));
+    for own in &seen {
         for k in 0..2 {
             low[k] = low[k].min(own[k]);
             high[k] = high[k].max(own[k]);
@@ -207,13 +301,13 @@ fn laid(
     }
     for k in 0..2 {
         if let Some(period) = ranges[k].period {
-            low[k] += clear_of(loops.uv.iter().map(|uv| uv[k] - low[k]), period / COLUMNS as f64);
+            low[k] += clear_of(seen.iter().map(|own| own[k] - low[k]), period / COLUMNS as f64);
             high[k] = low[k] + period;
         }
     }
 
     let extent = ((high[0] - low[0]) * stretch[0]).max((high[1] - low[1]) * stretch[1]);
-    let mut chart = Chart { polar, origin: low, scale: [0.0; 2], period: [None; 2] };
+    let mut chart = Chart { view, origin: low, scale: [0.0; 2], period: [None; 2] };
     for k in 0..2 {
         chart.scale[k] = EXTENT / extent * stretch[k];
         if let Some(period) = ranges[k].period {
@@ -398,22 +492,36 @@ fn straighten(
         };
         let longest = (0..3).filter(|&k| !here.fixed[k]).max_by(|&j, &k| span(j).total_cmp(&span(k)));
         let along = along(nodes, here.nodes);
-        let is_fine = along >= CLOSELY || along >= ALONG && longest.is_none_or(|side| {
+        let is_small = |side: usize| {
             let on = geometry.on_face(face, nodes[here.nodes[after(side)] as usize].uv);
             span(side) < LARGE * sizes.on_face(face, &on)
-        });
+        };
+        let middle_of = |side: usize| {
+            let (a, b) = (here.places[after(side)], here.places[before(side)]);
+            [(a[0] + b[0]).div_euclid(2), (a[1] + b[1]).div_euclid(2)]
+        };
+        // Where a surface leans out and comes back, the normals at the corners say nothing of what is between them.
+        let off = |side: usize| {
+            let [a, b] = [after(side), before(side)].map(|corner| nodes[here.nodes[corner] as usize].at);
+            let way = sub(geometry.on_face(face, chart.uv(middle_of(side))).point, a);
+            length(cross(way, sub(b, a))) / distance(a, b).powi(2).max(f64::MIN_POSITIVE)
+        };
+        let is_fine = longest.is_none_or(|side| along >= ALONG && is_small(side));
+        let furthest = if is_fine || along < CLOSELY { None } else {
+            (0..3).filter(|&k| !here.fixed[k]).map(|side| (off(side), side)).max_by(|a, b| a.0.total_cmp(&b.0)).filter(|side| side.0 > BULGE)
+        };
+        let is_fine = is_fine || along >= CLOSELY && furthest.is_none();
         if is_fine {
             clean += 1;
             cell += 1;
             continue;
         }
         clean = 0;
-        let Some(side) = longest else {
+        let Some(side) = furthest.map(|side| side.1).or(longest) else {
             let at = nodes[here.nodes[0] as usize].at;
             return Err(Fault::new(TOO_LONG, subject.clone(), String::from("three segments make a triangle")).at(at));
         };
-        let (a, b) = (here.places[after(side)], here.places[before(side)]);
-        let middle = [(a[0] + b[0]).div_euclid(2), (a[1] + b[1]).div_euclid(2)];
+        let (a, b, middle) = (here.places[after(side)], here.places[before(side)], middle_of(side));
         let too_long = || {
             let normals = here.nodes.map(|node| nodes[node as usize].normal.unwrap_or([0.0; 3]));
             if span(side) < 1e-6 * extent && (0..3).any(|k| dot(normals[k], normals[after(k)]) < 0.99) {

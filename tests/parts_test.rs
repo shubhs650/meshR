@@ -1,6 +1,6 @@
 //! crates: section arena fault geom_api geom_model prep idealise pipeline io mesh_core survey meshcheck checked job
 //! build: release
-//! Parts of the collection that once were broken, refused or never done, cut and meshed with hexahedra again. `tests/corpus/run.py` judges the
+//! Parts of the collection that once were broken, refused or never done, cut and meshed again. `tests/corpus/run.py` judges the
 //! whole collection by other means. This is what has to stay as it is in the few that each showed a fault of its own.
 
 use checked::Trouble;
@@ -14,7 +14,8 @@ struct Part {
     pieces: usize,
     /// How many elements are too few and too many
     elements: [usize; 2],
-    /// What the worst corner's scaled Jacobian has to reach, in the first and in the second order
+    /// What the worst corner's scaled Jacobian has to reach, in the first and in the second order: about 95% of what it was when this was written, as the
+    /// least change of a net moves it a little
     worst: [f64; 2],
 }
 
@@ -24,31 +25,39 @@ const fn part(file: &'static str, size: u32, pieces: usize, elements: [usize; 2]
 
 const PARTS: [Part; 11] = [
     // Five ridges that turn by 54 degrees: layers follow the ridges, and the ends are no discs.
-    part("freeform/star_column", 10, 1, [8937, 10923], [0.697, 0.697]),
+    part("freeform/star_column", 10, 1, [8937, 10923], [0.66, 0.66]),
     // A steep move of the hole from one end to the other
-    part("pierced/plate_slanted_hole", 10, 1, [1462, 1786], [0.257, 0.255]),
+    part("pierced/plate_slanted_hole", 10, 1, [1462, 1786], [0.24, 0.24]),
     // A groove that only inner nodes can give way to. In the second order the elements at its bottom are only just valid.
-    part("turned/pulley", 10, 4, [5976, 7304], [0.169, 0.0]),
+    part("turned/pulley", 10, 4, [5976, 7304], [0.16, 0.00]),
     // Two equal pipes meet in halves of ellipses, whose planes are the only good cuts.
-    part("combined/tee_equal", 12, 3, [221, 271], [0.487, 0.487]),
+    part("combined/tee_equal", 12, 3, [221, 271], [0.46, 0.46]),
     // No edge says where to cut a ring. It takes a plane through its axis.
-    part("turned/torus", 5, 2, [907, 1109], [0.8, 0.8]),
-    part("turned/napkin_ring", 10, 2, [178, 218], [0.341, 0.341]),
+    part("turned/torus", 5, 2, [907, 1109], [0.76, 0.76]),
+    part("turned/napkin_ring", 10, 2, [178, 218], [0.32, 0.32]),
     // Only the inside of a face bends, not its edges.
-    part("freeform/bump", 10, 1, [130, 158], [0.673, 0.673]),
-    part("freeform/rod_bent", 10, 1, [2016, 2464], [0.577, 0.577]),
-    part("freeform/twist_whole", 10, 1, [157, 191], [0.67, 0.67]),
-    part("turned/bearing_ring", 10, 2, [1782, 2178], [0.639, 0.639]),
-    part("prisms/washer_eccentric_200", 10, 1, [117, 143], [0.589, 0.592]),
+    part("freeform/bump", 10, 1, [130, 158], [0.64, 0.64]),
+    part("freeform/rod_bent", 10, 1, [2016, 2464], [0.54, 0.54]),
+    part("freeform/twist_whole", 10, 1, [157, 191], [0.63, 0.63]),
+    part("turned/bearing_ring", 10, 2, [1782, 2178], [0.60, 0.60]),
+    part("prisms/washer_eccentric_200", 10, 1, [117, 143], [0.56, 0.56]),
 ];
 
 /// Parts that can't be cut into sweeps, with what the reason says
-const REFUSED: [(&str, u32, &str, &str); 5] = [
+const REFUSED: [(&str, u32, &str, &str); 4] = [
     ("polyhedra/sponge_2", 12, "no-cuts-found", "after as much work as one search may do"),
     ("pierced/rod_cross_hole", 10, "no-cuts-found", "2 cuts at inner corners leave a piece"),
     ("turned/ball_half", 10, "no-cuts-found", "the source and the target touch"),
     ("polyhedra/octahedron", 10, "no-cuts-found", "between two others"),
-    ("turned/torus_fat", 10, "segments-too-long", ""),
+];
+
+/// Faces that were hard to cover with triangles: the file, what the job says beside the geometry, and what the smallest angle has to reach
+const TETS: [(&str, &str, f64); 3] = [
+    // It leans out and comes back, so both of its ends look the same way and its middle is far off.
+    ("freeform/rod_bent", "size 1/10\nturn 20", 29.0),
+    ("freeform/tube_bent", "size 1/10", 15.0),
+    // Its hole is 0.1 wide, and its tube 20.
+    ("turned/torus_fat", "size 1/10", 29.0),
 ];
 
 /// How many times as many elements there may be as the plan says, and the other way round
@@ -56,8 +65,12 @@ const ABOUT: f64 = 1.6;
 
 /// The number of pieces, the number of elements that the plan says, and what the checker found
 fn meshed(file: &str, size: u32, elements: &str) -> Result<(usize, f64, meshcheck::Accepted), Trouble> {
+    done(file, &format!("size 1/{}\ncut corners\nelements {}", size, elements))
+}
+
+fn done(file: &str, lines: &str) -> Result<(usize, f64, meshcheck::Accepted), Trouble> {
     let text = std::fs::read(&format!("tests/corpus/parts/{}.step", file)).expect("the tests run in the repository");
-    let job = read(&format!("meshr-job 1\ngeometry part.step\nsize 1/{}\ncut corners\nelements {}\n", size, elements)).expect("a good job");
+    let job = read(&format!("meshr-job 1\ngeometry part.step\n{}\n", lines)).expect("a good job");
     let ready = prepare(&job, &text).map_err(Trouble::Fault)?;
     let checked = mesh(&job, &ready)?;
     Ok((ready.model().topology().bodies.ids().count(), checked.made.estimate, checked.accepted))
@@ -104,6 +117,21 @@ fn main() {
             }
         }
     }
+    for (file, lines, least) in TETS {
+        for elements in ["tet4", "tet10"] {
+            let angle = match done(file, &format!("{}\nelements {}", lines, elements)) {
+                Ok((_, _, accepted)) => accepted.solid.expect("it has solids").quality.smallest_angle.value,
+                Err(trouble) => panic!("{} {}: {}", file, elements, trouble),
+            };
+            if angle < least {
+                println!("{} {}: an angle of {:.1} degrees", file, elements, angle);
+                wrong += 1;
+            }
+        }
+    }
+    // A ridge within a face has a name of its own, however meshing ends there.
+    let ridge = done("freeform/roof_in_one_face", "size 1/10\nelements tet4").err().expect("no triangle can lie on it");
+    assert!(matches!(&ridge, Trouble::Fault(fault) if fault.reason.0 == "creased-surface" && fault.detail.contains("70 degrees")), "{}", ridge);
     assert!(wrong == 0, "{} results have changed", wrong);
-    println!("parts: ok, {} meshed twice with {} elements, {} refused for the right reason", PARTS.len(), all, REFUSED.len());
+    println!("parts: ok, {} meshed twice with {} elements, {} refused for the right reason", PARTS.len() + TETS.len(), all, REFUSED.len() + 1);
 }

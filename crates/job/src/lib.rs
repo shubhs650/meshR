@@ -331,9 +331,23 @@ fn explained(model: &Model, trouble: Trouble) -> Trouble {
             let detail = format!("the surface of {} folds back over itself here, and meshing ended with: {}", all.faces[face].name, trouble);
             Trouble::Fault(Fault::new(prep::CREASED_SURFACE, Subject::Face(face.number()), detail).at(at))
         }
-        (_, Trouble::Fault(fault)) => Trouble::Fault(named(model, fault)),
+        (_, Trouble::Fault(fault)) => Trouble::Fault(ridged(model, &fault).unwrap_or_else(|| named(model, fault))),
         (_, trouble) => trouble,
     }
+}
+
+/// A ridge that turns by this many degrees can't be within a triangle.
+const RIDGE: f64 = 40.0;
+
+/// What is wrong with the face of a fault, if it has a sharp ridge where its file should have an edge
+fn ridged(model: &Model, fault: &Fault) -> Option<Fault> {
+    let face = model.topology().faces.ids().find(|face| fault.subject == Subject::Face(face.number()))?;
+    let (at, turn) = prep::ridge(model, face).filter(|ridge| ridge.1 > RIDGE)?;
+    let detail = format!(
+        "the surface of {} turns by {:.0} degrees at once here, where the file should have an edge between two faces, and meshing ended with: {}",
+        model.topology().faces[face].name, turn, fault
+    );
+    Some(Fault::new(prep::CREASED_SURFACE, fault.subject.clone(), detail).at(at))
 }
 
 /// Whether the shape of something was in the way, and not the request

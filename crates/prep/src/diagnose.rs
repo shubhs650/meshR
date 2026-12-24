@@ -2,7 +2,7 @@
 
 use arena::Id;
 use fault::{Fault, Reason, Subject};
-use geom_api::vector::{Vector, add, distance, dot, length};
+use geom_api::vector::{Vector, add, distance, dot, length, unit};
 use geom_api::{BodyKind, Edge, Face, Geometry, Range, Vertex};
 use geom_model::Model;
 use geom_shape::Surface;
@@ -305,6 +305,37 @@ pub fn crease(model: &Model, face: Id<Face>) -> Option<Vector> {
         cells = next;
     }
     cells.into_iter().find(|cell| cell.is_folded()).map(|cell| surface.at(cell.corners[0]).point)
+}
+
+/// How many places of a line are looked at for a ridge
+const ALONG_RIDGE: usize = 17;
+
+/// The sharpest ridge within a face, by a place on it and how many degrees the surface turns there at once. Only a spline can have one, along a line
+/// where two of its pieces meet. ISO 10303-42 wants an edge there.
+pub fn ridge(model: &Model, face: Id<Face>) -> Option<(Vector, f64)> {
+    let shape = model.shape(face);
+    let surface = &shape.surface;
+    let mut best: Option<(Vector, f64)> = None;
+    let extent = shape.trace.extent(surface.range());
+    for (k, breaks) in surface.breaks().into_iter().enumerate() {
+        let ([from, to], [low, high]) = (extent[k], extent[1 - k]);
+        if !(low.is_finite() && high > low) {
+            continue;
+        }
+        let near = 1e-7 * (to - from);
+        for line in breaks.into_iter().filter(|&line| line > from + 10.0 * near && line < to - 10.0 * near) {
+            for step in 0..ALONG_RIDGE {
+                let across = low + (high - low) * (step as f64 + 0.5) / ALONG_RIDGE as f64;
+                let at = |own: f64| if k == 0 { [own, across] } else { [across, own] };
+                let [one, other] = [line - near, line + near].map(|own| unit(surface.at(at(own)).normal).unwrap_or([0.0; 3]));
+                let turn = dot(one, other).clamp(-1.0, 1.0).acos().to_degrees();
+                if best.is_none_or(|best| turn > best.1) && shape.trace.contains(surface, at(line)) {
+                    best = Some((surface.at(at(line)).point, turn));
+                }
+            }
+        }
+    }
+    best
 }
 
 /// A box around a face's edges and places within it
