@@ -26,7 +26,7 @@ fn parted(model: &Model, surface: &Surface, from: &dyn Fn(Vector) -> bool) -> Re
         let range = model.edge_range(edge);
         from(model.on_edge(edge, (range.low + range.high) / 2.0).point)
     }).map(|edge| edge.index()).collect();
-    let plan = Cut { surface: surface.clone(), from: edges };
+    let plan = Cut { edges, ..Cut::through(surface.clone()) };
     work.apply("cut", &mut |draft| cut(draft, 0, &plan).map(|_| Deviation::default()))?;
     Ok(work)
 }
@@ -210,7 +210,7 @@ fn neighbours_stay_closed() {
     let block = solid("block", &|maker| maker.boxes("block", &[[[0.0; 3], [2.0, 1.0, 0.5]]]));
     let mut work = Work::new(block, Vec::new());
     let mut once = |surface: Surface, body: usize| {
-        let plan = Cut { surface, from: Vec::new() };
+        let plan = Cut::through(surface);
         work.apply("cut", &mut |draft| cut(draft, body, &plan).map(|_| Deviation::default())).unwrap_or_else(|fault| panic!("{}", fault));
         fits("shared", work.model());
         assert!(work.open().is_empty());

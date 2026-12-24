@@ -9,7 +9,7 @@ mod select;
 
 pub use hints::hints;
 pub use list::{describe, sections, summary, words};
-pub use parse::{BAD_JOB, Job, Kinds, Length, Step, read};
+pub use parse::{BAD_JOB, Cutter, Job, Kinds, Length, Step, read};
 pub use select::{Kind, NOTHING_SELECTED, NOT_CLEAR, Rule, Selection, place_of, select};
 
 use checked::{Checked, Trouble, mesh_checked};
@@ -17,6 +17,7 @@ use fault::{BAD_REQUEST, Fault, Subject};
 use geom_api::{BodyKind, Geometry};
 use geom_api::vector::distance;
 use geom_model::Model;
+use geom_shape::{Basic, Place, Surface};
 use mesh_core::{Entity, Group};
 use pipeline::Request;
 use prep::Work;
@@ -65,6 +66,15 @@ fn faults<T>(failed: Vec<(T, Fault)>) -> Vec<Fault> {
     failed.into_iter().map(|(_, fault)| fault).collect()
 }
 
+/// A length, which may be a part of the model's diagonal
+fn in_model(length: Length, model: &Model) -> f64 {
+    let [low, high] = model.bounds();
+    match length {
+        Length::Own(length) => length,
+        Length::Part(part) => part * distance(low, high),
+    }
+}
+
 /// The bodies that a step means, or all solids
 fn solids(work: &Work, selection: Option<&Selection>) -> Result<Vec<usize>, Fault> {
     let bodies: Vec<u32> = match selection {
@@ -80,8 +90,20 @@ fn solids(work: &Work, selection: Option<&Selection>) -> Result<Vec<usize>, Faul
     Ok(bodies.into_iter().map(|body| body as usize).collect())
 }
 
-/// Does one step, and says what came of it.
-fn act(work: &mut Work, step: &Step) -> Result<(String, Vec<Fault>), Fault> {
+/// The surface of a cut
+fn surface_of(cutter: &Cutter) -> Result<Surface, Fault> {
+    let (origin, z, kind) = match *cutter {
+        Cutter::Plane { point, normal } => (point, normal, geom_shape::Kind::Plane),
+        Cutter::Cylinder { point, axis, radius } => (point, axis, geom_shape::Kind::Cylinder { radius }),
+    };
+    // Any direction across will do.
+    let x = if z[0].abs() <= z[1].abs().min(z[2].abs()) { [1.0, 0.0, 0.0] } else if z[1].abs() <= z[2].abs() { [0.0, 1.0, 0.0] } else { [0.0, 0.0, 1.0] };
+    let place = Place::along(origin, z, x).ok_or_else(|| Fault::new(BAD_REQUEST, Subject::Request, String::from("the cut has no direction")))?;
+    Ok(Surface::Basic(Basic { place, kind }))
+}
+
+/// Does one step, and says what came of it. `size` is that of the elements, where it matters.
+fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Vec<Fault>), Fault> {
     let before = work.changes().len();
     if !matches!(step, Step::Group { .. } | Step::Shells { .. } | Step::Beams { .. }) {
         work.can_change()?;
@@ -136,6 +158,23 @@ fn act(work: &mut Work, step: &Step) -> Result<(String, Vec<Fault>), Fault> {
             idealise::beams(work, &bodies, &idealise::Limits::default())?;
             Vec::new()
         }
+        Step::Cut { by, selection } => {
+            let bodies = solids(work, selection.as_ref())?;
+            let what = if let Cutter::Plane { .. } = by { "cut by a plane" } else { "cut by a cylinder" };
+            partition::cut_through(work, &bodies, &surface_of(by)?, what)?;
+            Vec::new()
+        }
+        Step::CutAlong(selection) => {
+            let faces: Vec<usize> = select(work.model(), work.groups(), selection)?.into_iter().map(|face| face as usize).collect();
+            partition::cut_along(work, &faces)?;
+            Vec::new()
+        }
+        Step::CutCorners { selection } => {
+            let bodies = solids(work, selection.as_ref())?;
+            let size = in_model(size.unwrap_or(Length::Part(0.05)), work.model());
+            partition::decompose(work, &bodies, &|model, body| pipeline::lean(model, body, size))?;
+            Vec::new()
+        }
     };
     let changes: Vec<String> = work.changes()[before..].iter().map(|change| change.to_string()).collect();
     Ok((if changes.is_empty() { String::from("nothing to do") } else { changes.join("; ") }, left))
@@ -145,7 +184,7 @@ fn act(work: &mut Work, step: &Step) -> Result<(String, Vec<Fault>), Fault> {
 pub fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Fault> {
     let mut prepared = load(geometry, job.unit.as_ref().map(|unit| (unit.0.as_str(), unit.1)))?;
     for (line, step) in &job.steps {
-        let (what, left) = act(&mut prepared.work, step).map_err(|fault| Fault { detail: format!("line {} of the job: {}", line, fault.detail), ..fault })?;
+        let (what, left) = act(&mut prepared.work, step, job.size).map_err(|fault| Fault { detail: format!("line {} of the job: {}", line, fault.detail), ..fault })?;
         prepared.done.push(Done { line: *line, what, left });
     }
     Ok(prepared)
@@ -154,11 +193,7 @@ pub fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Fault> {
 /// What the mesh should be like, by the job's sizes for the model as it is now
 pub fn request(job: &Job, prepared: &Prepared) -> Result<Request, Fault> {
     let model = prepared.model();
-    let [low, high] = model.bounds();
-    let length = |length: Length| match length {
-        Length::Own(length) => length,
-        Length::Part(part) => part * distance(low, high),
-    };
+    let length = |length: Length| in_model(length, model);
     let Some(size) = job.size else {
         return Err(Fault::new(BAD_REQUEST, Subject::Request, String::from("the job has no `size` for the elements")));
     };

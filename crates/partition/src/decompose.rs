@@ -1,0 +1,279 @@
+//! Looks for cuts until each solid can be swept
+
+use arena::Id;
+use fault::{Fault, Reason, Subject};
+use geom_api::vector::{Vector, distance, dot, scale, unit};
+use geom_api::{Body, BodyKind, Geometry};
+use geom_model::{Draft, Model};
+use geom_shape::{Basic, Curve, Kind, Path, Place, Surface};
+use prep::Work;
+use virtual_topo::Deviation;
+
+use crate::lines::{Cutter, middle};
+use crate::{Cut, cut};
+
+/// No cuts were found that make all pieces simple.
+pub const NO_CUTS: Reason = Reason("no-cuts-found");
+
+/// Says of a solid how badly its layers would lean, or why it can't be swept.
+pub type Judge<'a> = &'a dyn Fn(&Model, Id<Body>) -> Result<f64, Fault>;
+
+/// An edge has an inner corner if there is more material around it than this, in degrees.
+pub(crate) const INNER: f64 = 205.0;
+
+/// Two faces are square if the cosine between their normals is less than this: 5 degrees.
+const SQUARE: f64 = 0.087;
+
+/// Layers that lean more than this are worth another cut, as the tangent of an angle: 20 degrees.
+const LEAN: f64 = 0.36;
+
+/// Edges that turn less than this at a vertex, in degrees, go straight on.
+const SMOOTH: f64 = 1.0;
+
+/// The most cuts of a model
+const MOST: usize = 200;
+
+/// A place to cut from: an edge that had an inner corner, and the surface of one of its faces or one that is square to it
+struct Start {
+    surface: Surface,
+    paths: Vec<Path>,
+    /// What the surface is, for the report
+    what: String,
+}
+
+/// How far a model is from one that can be swept: the volume of the solids that can't, how many edges with inner corners those have, and the
+/// volume of those whose layers lean too much
+#[derive(Clone, Copy, Debug)]
+struct Rest {
+    volume: f64,
+    corners: usize,
+    leaning: f64,
+}
+
+impl Rest {
+    fn is_less(&self, other: &Rest, whole: f64) -> bool {
+        let tiny = 1e-6 * whole;
+        if (self.volume - other.volume).abs() > tiny {
+            return self.volume < other.volume;
+        }
+        if self.corners != other.corners {
+            return self.corners < other.corners;
+        }
+        self.leaning < other.leaning - tiny
+    }
+
+    fn is_done(&self) -> bool {
+        self.volume == 0.0 && self.leaning == 0.0
+    }
+}
+
+/// The greatest angle of material at an edge of a solid, at some places along it
+pub(crate) fn angle_at(draft: &Draft, sides: &[(usize, bool)], edge: usize) -> Option<(f64, [usize; 2])> {
+    let mut faces = Vec::new();
+    for &(face, is_out) in sides {
+        faces.extend(draft.faces[face].loops.iter().flatten().filter(|step| step.0 == edge).map(|&step| (face, is_out, step)));
+    }
+    let [one, other] = faces[..] else { return None };
+    let path = &draft.edges[edge].path;
+    let range = path.range();
+    let most = (0..5).filter_map(|k| {
+        let t = range.low + (range.high - range.low) * (k as f64 + 0.5) / 5.0;
+        let beside = |(face, _, (_, is_forward)): (usize, bool, (usize, bool))| {
+            let on = path.at(t);
+            let surface = &draft.faces[face].surface;
+            let normal = unit(surface.at(surface.project(on.point).uv).normal)?;
+            let inward = unit(geom_api::vector::cross(normal, on.first))?;
+            Some((normal, if is_forward { inward } else { scale(inward, -1.0) }))
+        };
+        let ((normal, a), (_, b)) = (beside(one)?, beside(other)?);
+        let into = scale(normal, if one.1 { -1.0 } else { 1.0 });
+        let angle = dot(b, into).atan2(dot(b, a)).to_degrees();
+        Some(if angle < 0.0 { angle + 360.0 } else { angle })
+    }).fold(0.0, f64::max);
+    Some((most, [one.0, other.0]))
+}
+
+/// The surface that goes through a circle or a line square to a plane
+fn square_to(normal: Vector, path: &Path) -> Option<Surface> {
+    let plain = path.plain(1e-6 * path_size(path))?;
+    let at = plain.at(plain.range().low);
+    match plain.curve() {
+        Curve::Line { .. } => {
+            let z = geom_api::vector::cross(normal, at.first);
+            Some(Surface::Basic(Basic { place: Place::along(at.point, z, at.first)?, kind: Kind::Plane }))
+        }
+        Curve::Ellipse { place, radii: [a, b] } if a == b && dot(place.z, normal).abs() > 0.999_999 => {
+            Some(Surface::Basic(Basic { place: place.clone(), kind: Kind::Cylinder { radius: *a } }))
+        }
+        _ => None,
+    }
+}
+
+fn path_size(path: &Path) -> f64 {
+    path.parameters().windows(2).map(|pair| distance(path.at(pair[0]).point, path.at(pair[1]).point)).sum()
+}
+
+/// Whether another surface goes along paths on this one
+fn is_same(surface: &Surface, other: &Surface, paths: &[Path], near: f64) -> bool {
+    let normal = |surface: &Surface, at: Vector| unit(surface.at(surface.project(at).uv).normal);
+    paths.iter().all(|path| path.parameters().into_iter().map(|t| path.at(t).point).all(|at| {
+        other.project(at).distance <= near && matches!((normal(surface, at), normal(other, at)), (Some(a), Some(b)) if dot(a, b).abs() > 0.999_999)
+    }))
+}
+
+/// All places to cut from in some solids
+fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
+    let mut starts: Vec<Start> = Vec::new();
+    for &body in bodies {
+        let sides: Vec<(usize, bool)> = draft.bodies[body].shells.iter().flatten().copied().collect();
+        // Any surface will do to learn about edges and sizes.
+        let Some(first) = sides.first() else { continue };
+        let cutter = Cutter::new(draft, body, &draft.faces[first.0].surface);
+        for edge in cutter.edges() {
+            let Some((angle, faces)) = angle_at(draft, &sides, edge) else { continue };
+            if angle < INNER {
+                continue;
+            }
+            let path = &draft.edges[edge].path;
+            let at = path.at(middle(path)).point;
+            let normals = faces.map(|face| unit(draft.faces[face].surface.at(draft.faces[face].surface.project(at).uv).normal).unwrap_or([0.0; 3]));
+            let is_square = dot(normals[0], normals[1]).abs() < SQUARE;
+            let is_plane = |face: usize| matches!(&draft.faces[face].surface, Surface::Basic(Basic { kind: Kind::Plane, .. }));
+            for side in 0..2 {
+                let (own, other) = (faces[side], faces[1 - side]);
+                // A slope that goes on under a flat face makes sharp elements there. One that is square to it doesn't.
+                let square = if !is_square && is_plane(other) && !is_plane(own) { square_to(normals[1 - side], path) } else { None };
+                let what = match &square {
+                    Some(_) => format!("square to {} at {}", draft.faces[other].name, draft.edges[edge].name),
+                    None => format!("along {}", draft.faces[own].name),
+                };
+                let surface = square.unwrap_or_else(|| draft.faces[own].surface.clone());
+                let is_known = |start: &&mut Start| is_same(&surface, &start.surface, std::slice::from_ref(path), cutter.near) && is_same(&start.surface, &surface, &start.paths[..1], cutter.near);
+                match starts.iter_mut().find(is_known) {
+                    Some(start) => start.paths.push(path.clone()),
+                    None => starts.push(Start { surface, paths: vec![path.clone()], what }),
+                }
+            }
+        }
+    }
+    starts
+}
+
+/// A model with what is left to do in each solid
+struct Judged {
+    draft: Draft,
+    /// None if a solid can't be swept, or how much its layers lean
+    lean: Vec<Option<f64>>,
+    volumes: Vec<f64>,
+    rest: Rest,
+}
+
+fn judged(mut draft: Draft, bodies: &dyn Fn(&str) -> bool, judge: Judge) -> Option<Judged> {
+    draft.settle().ok()?;
+    // The draft goes on knowing what everything stands for in the model before all cuts.
+    let finished = draft.clone().finish().ok()?;
+    if !finished.open.is_empty() {
+        return None;
+    }
+    let model = finished.model;
+    let mut all = Judged { draft, lean: Vec::new(), volumes: Vec::new(), rest: Rest { volume: 0.0, corners: 0, leaning: 0.0 } };
+    let topology = model.topology();
+    for body in topology.bodies.ids() {
+        let volume = model.volume(body).value;
+        let is_mine = topology.bodies[body].kind == BodyKind::Solid && bodies(&topology.bodies[body].name);
+        let lean = if is_mine { judge(&model, body).ok() } else { Some(0.0) };
+        match lean {
+            None => {
+                all.rest.volume += volume;
+                let sides: Vec<(usize, bool)> = all.draft.bodies[body.index()].shells.iter().flatten().copied().collect();
+                let mut edges: Vec<usize> = sides.iter().flat_map(|side| all.draft.faces[side.0].loops.iter().flatten()).map(|step| step.0).collect();
+                edges.sort();
+                edges.dedup();
+                all.rest.corners += edges.into_iter().filter(|&edge| angle_at(&all.draft, &sides, edge).is_some_and(|found| found.0 >= INNER)).count();
+            }
+            Some(lean) if lean > LEAN => all.rest.leaning += volume,
+            _ => {}
+        }
+        all.lean.push(lean);
+        all.volumes.push(volume);
+    }
+    Some(all)
+}
+
+/// Cuts solids until each one can be swept, by one step of the work, and says what it did. Solids whose names begin with that of one of `bodies` are
+/// its pieces. What can be swept already stays as it is.
+pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<String>, Fault> {
+    if bodies.iter().all(|&body| judge(work.model(), Id::new(body)).is_ok_and(|lean| lean <= LEAN)) {
+        return Ok(Vec::new());
+    }
+    // Files often have vertices on curves that go straight on there. Nothing is across from them.
+    work.merge_smooth_edges(SMOOTH);
+    let draft = work.model().draft();
+    let names: Vec<String> = bodies.iter().map(|&body| draft.bodies[body].name.clone()).collect();
+    let is_mine = |name: &str| names.iter().any(|own| name.strip_prefix(own.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
+    let starts = starts(&draft, bodies);
+    let mut now = judged(draft, &is_mine, judge).ok_or_else(|| Fault::new(NO_CUTS, Subject::Request, String::from("the model isn't closed")))?;
+    let whole: f64 = now.volumes.iter().sum();
+    let mut done: Vec<String> = Vec::new();
+    while !now.rest.is_done() && done.len() < MOST {
+        let mut best: Option<(Judged, String)> = None;
+        for body in 0..now.lean.len() {
+            let is_bad = now.lean[body].is_none();
+            if !is_bad && now.lean[body].is_some_and(|lean| lean <= LEAN) {
+                continue;
+            }
+            for start in &starts {
+                let cutter = Cutter::new(&now.draft, body, &start.surface);
+                let is_from = |edge: &usize| {
+                    let path = &now.draft.edges[*edge].path;
+                    let places = [0.2, 0.5, 0.8].map(|part| path.at(path.range().low + part * (path.range().high - path.range().low)).point);
+                    start.paths.iter().any(|from| places.iter().all(|&at| from.project(at).distance <= cutter.near))
+                };
+                let edges: Vec<usize> = cutter.edges().into_iter().filter(is_from).collect();
+                // Or from where it ended, on what a cut before this one parted from it
+                let is_end = |vertex: &usize| {
+                    let at = now.draft.vertices[*vertex].point;
+                    let ends = start.paths.iter().filter(|path| path.range().period.is_none()).flat_map(|path| [path.range().low, path.range().high].map(|t| path.at(t).point));
+                    ends.into_iter().any(|end| distance(end, at) <= cutter.near)
+                };
+                let mut vertices: Vec<usize> = if edges.is_empty() { cutter.edges().into_iter().flat_map(|edge| now.draft.edges[edge].ends).filter(is_end).collect() } else { Vec::new() };
+                vertices.sort();
+                vertices.dedup();
+                if edges.is_empty() && vertices.is_empty() {
+                    continue;
+                }
+                let mut draft = now.draft.clone();
+                if cut(&mut draft, body, &Cut { surface: start.surface.clone(), edges, vertices }).is_err() {
+                    continue;
+                }
+                let Some(next) = judged(draft, &is_mine, judge) else { continue };
+                let is_better = match &best {
+                    Some((best, _)) => next.rest.is_less(&best.rest, whole),
+                    // A body that can't be swept may need several cuts before that shows.
+                    None => is_bad || next.rest.is_less(&now.rest, whole),
+                };
+                if is_better {
+                    best = Some((next, start.what.clone()));
+                }
+            }
+        }
+        let Some((next, what)) = best else { break };
+        now = next;
+        done.push(what);
+    }
+    if now.rest.volume > 0.0 {
+        let body = now.lean.iter().position(|lean| lean.is_none()).expect("one can't be swept");
+        let finished = now.draft.clone().finish()?;
+        let fault = judge(&finished.model, Id::new(body)).err().expect("it can't be swept");
+        let detail = format!("{} cuts at inner corners leave a piece that can't be swept: {}", done.len(), fault.detail);
+        return Err(Fault { reason: NO_CUTS, detail, ..fault });
+    }
+    if !done.is_empty() {
+        let mut result = Some(now.draft);
+        work.apply("cut-corners", &mut |draft| {
+            *draft = result.take().expect("it runs once");
+            Ok(Deviation::default())
+        })?;
+    }
+    Ok(done)
+}

@@ -37,6 +37,19 @@ pub enum Step {
     Shells { taper: Option<f64>, selection: Option<Selection> },
     /// Wires for straight members of a frame
     Beams { selection: Option<Selection> },
+    /// Cuts through solids, or through all if there is no selection
+    Cut { by: Cutter, selection: Option<Selection> },
+    /// The surfaces of faces go on into the material
+    CutAlong(Selection),
+    /// Cuts at inner corners until everything can be swept
+    CutCorners { selection: Option<Selection> },
+}
+
+/// What cuts all through a solid
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cutter {
+    Plane { point: Vector, normal: Vector },
+    Cylinder { point: Vector, axis: Vector, radius: f64 },
 }
 
 /// A file to write
@@ -263,6 +276,15 @@ impl Line<'_> {
         Ok((order, cells, filling))
     }
 
+    /// A selection of bodies, if the line goes on
+    fn bodies(&mut self, statement: &str) -> Result<Option<Selection>, Fault> {
+        let selection = if self.at < self.words.len() { Some(self.selection()?) } else { None };
+        if selection.as_ref().is_some_and(|selection| selection.kind != Kind::Body) {
+            return Err(self.wrong(format!("`{}` needs bodies", statement)));
+        }
+        Ok(selection)
+    }
+
     fn profile(&mut self) -> Result<Profile, Fault> {
         let name = String::from(self.word("a profile")?);
         let profile = match name.as_str() {
@@ -427,11 +449,34 @@ pub fn read(text: &str) -> Result<Job, Fault> {
                     }
                 };
                 let taper = if !is_beams && line.has("taper") { Some(line.positive("a part of the thickness")?) } else { None };
-                let selection = if line.at < line.words.len() { Some(line.selection()?) } else { None };
-                if selection.as_ref().is_some_and(|selection| selection.kind != Kind::Body) {
-                    return Err(line.wrong(String::from("`idealise` needs bodies")));
-                }
+                let selection = line.bodies("idealise")?;
                 step = Some(if is_beams { Step::Beams { selection } } else { Step::Shells { taper, selection } });
+            }
+            "cut" => {
+                let way = String::from(line.word("`plane`, `cylinder`, `along` or `corners`")?);
+                step = Some(match way.as_str() {
+                    "plane" => {
+                        let (point, normal) = (line.vector("a point of the plane")?, line.direction("the plane's normal")?);
+                        Step::Cut { by: Cutter::Plane { point, normal }, selection: line.bodies("cut")? }
+                    }
+                    "cylinder" => {
+                        let (point, axis) = (line.vector("a point on the axis")?, line.direction("the axis")?);
+                        let radius = line.positive("a radius")?;
+                        Step::Cut { by: Cutter::Cylinder { point, axis, radius }, selection: line.bodies("cut")? }
+                    }
+                    "along" => {
+                        let selection = line.selection()?;
+                        if selection.kind != Kind::Face {
+                            return Err(line.wrong(String::from("`cut along` needs faces")));
+                        }
+                        Step::CutAlong(selection)
+                    }
+                    "corners" => Step::CutCorners { selection: line.bodies("cut corners")? },
+                    other => {
+                        let detail = format!("`{}` is where `plane`, `cylinder`, `along` or `corners` should be", other);
+                        return Err(line.wrong(detail));
+                    }
+                });
             }
             "limit" => {
                 let limit = line.number("a number of elements")?;

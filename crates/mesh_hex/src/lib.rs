@@ -4,6 +4,7 @@ mod arc;
 mod counts;
 mod faces;
 mod layers;
+mod lean;
 mod spread;
 mod sweep;
 mod turn;
@@ -11,6 +12,7 @@ mod view;
 
 pub use counts::{COUNTS_DISAGREE, VERTICES_DISAGREE};
 pub use layers::ENDS_DISAGREE;
+pub use lean::lean;
 pub use sweep::{Band, NOT_SWEPT, Pair, Rim, Sweep, sweep};
 pub use turn::Turn;
 

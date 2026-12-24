@@ -17,7 +17,7 @@ use mesh_core::{Frame, Group, MATERIAL, Mesh, Section};
 use mesh_tet::{Options, TOO_MANY};
 use survey::{Survey, Thinnest, Wishes};
 
-pub use bricks::{Way, mesh_bricks, ways};
+pub use bricks::{Way, lean, mesh_bricks, ways};
 pub use sheets::{NO_SECTION, mesh_sheets};
 pub use solids::{Filled, mesh_solids};
 

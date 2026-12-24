@@ -1,13 +1,17 @@
 //! Cuts solids along surfaces, so that each piece can be swept. The pieces share the new faces. `docs/algorithms/cut.md` has the method.
 
+mod decompose;
 mod follow;
 mod lines;
 mod pieces;
+mod steps;
 
 use fault::Reason;
 use geom_shape::Surface;
 
+pub use decompose::{Judge, NO_CUTS, decompose};
 pub use pieces::cut;
+pub use steps::{cut_along, cut_through};
 
 /// The surface doesn't go through the solid.
 pub const NOTHING_TO_CUT: Reason = Reason("nothing-to-cut");
@@ -20,6 +24,18 @@ pub const CUT_UNCLEAR: Reason = Reason("cut-unclear");
 #[derive(Clone, Debug)]
 pub struct Cut {
     pub surface: Surface,
-    /// Edges of the draft. Only the parts of the surface that touch them are used, or all if there are none.
-    pub from: Vec<usize>,
+    /// Edges and vertices of the draft. Only the parts of the surface that touch some of them are used, or all if there are none.
+    pub edges: Vec<usize>,
+    pub vertices: Vec<usize>,
+}
+
+impl Cut {
+    /// All through a solid
+    pub fn through(surface: Surface) -> Cut {
+        Cut { surface, edges: Vec::new(), vertices: Vec::new() }
+    }
+
+    fn is_everywhere(&self) -> bool {
+        self.edges.is_empty() && self.vertices.is_empty()
+    }
 }

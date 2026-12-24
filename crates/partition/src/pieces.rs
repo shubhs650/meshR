@@ -105,7 +105,8 @@ fn new_faces(cutter: &Cutter, meeting: &Meeting, cut: &Cut) -> Result<(Surface, 
     let (surface, parts) = cells(&all, &cut.surface, &used, CUT_UNCLEAR, "the lines where the surface meets the solid")?;
     let mut found = Vec::new();
     for rings in parts {
-        if !cut.from.is_empty() && !rings.iter().flatten().any(|step| cut.from.contains(&step.0)) {
+        let is_wanted = |edge: usize| cut.edges.contains(&edge) || all.edges[edge].ends.iter().any(|end| cut.vertices.contains(end));
+        if !cut.is_everywhere() && !rings.iter().flatten().any(|step| is_wanted(step.0)) {
             continue;
         }
         let mut sides = [0, 0];
@@ -300,7 +301,7 @@ pub fn cut(draft: &mut Draft, body: usize, cut: &Cut) -> Result<Vec<usize>, Faul
     let meeting = cutter.meeting()?;
     let (surface, parts) = new_faces(&cutter, &meeting, cut)?;
     if parts.is_empty() {
-        let detail = format!("the surface doesn't go through {}{}", name, if cut.from.is_empty() { "" } else { " from these edges" });
+        let detail = format!("the surface doesn't go through {}{}", name, if cut.is_everywhere() { "" } else { " from there" });
         return Err(Fault::new(NOTHING_TO_CUT, Subject::Body(body as u32), detail));
     }
     let rings: BTreeSet<usize> = cutter.edges().into_iter().filter(|&edge| cutter.is_ring(edge)).collect();
