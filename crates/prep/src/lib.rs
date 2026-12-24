@@ -9,10 +9,12 @@ mod features;
 mod fillets;
 mod repair;
 mod sew;
+mod standing;
 mod work;
 
 pub use diagnose::{CREASED_SURFACE, Finding, Limits, crease, diagnose};
 pub use features::Kind;
+pub use standing::Standing;
 pub use work::{Change, Group, Named, Work};
 
 use fault::Reason;

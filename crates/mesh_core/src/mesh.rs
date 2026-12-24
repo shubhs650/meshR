@@ -1,9 +1,9 @@
 //! Nodes, elements and their tags.
 
 use exact::Point;
+use section::Section;
 
 use crate::frame::Frame;
-use crate::profile::Profile;
 use crate::shape::Shape;
 
 /// The CAD entity that an element or a group stands for, by its number in the geometry.
@@ -15,22 +15,6 @@ pub enum Entity {
     Vertex(u32),
     /// The side of a face of a sheet that its normal points away from, in groups alone. `Face` is the other side there.
     Back(u32),
-}
-
-/// What an element's cross-section adds to its nodes.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Section {
-    Solid,
-    /// `offset` is how far the reference surface lies from the middle one, along the normal, in thicknesses.
-    Shell { thickness: f64, offset: f64 },
-    /// `direction` is the section's first axis. The second one is the direction of the element times the first. `offset` is how far the
-    /// middle of the section is from the element's line, along these axes.
-    Beam { profile: Profile, direction: [f64; 3], offset: [f64; 2] },
-    /// A bar with joints at its ends, which takes no bending
-    Truss { area: f64 },
-    PlaneStress { thickness: f64 },
-    PlaneStrain { thickness: f64 },
-    Axisymmetric,
 }
 
 /// The name of the material if nobody gave one

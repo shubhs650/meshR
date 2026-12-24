@@ -1,14 +1,18 @@
-//! crates: arena fault geom_api geom_shape geom_model virtual_topo prep idealise mesh_core model_samples
+//! crates: section arena fault geom_api geom_shape geom_model virtual_topo prep idealise model_samples
 //! build: release
 //! Thin solids become the sheets that they should, and others are refused.
 
 use std::f64::consts::TAU;
 
-use geom_api::Geometry;
+use arena::Id;
+use fault::Subject;
 use geom_api::vector::{Vector, add, cross, dot, length, scale, sub};
-use geom_model::Draft;
+use geom_api::{BodyKind, Edge, Geometry};
+use geom_model::{Draft, Model};
 use idealise::{Limits, Region, Thinned, thin};
 use model_samples::{Maker, ThinSample, reversed, thick_solids, thin_solids};
+use prep::Work;
+use section::Section;
 
 /// Free edges, and edges with three or more sides of faces
 fn counts(thinned: &Thinned) -> [usize; 2] {
@@ -150,7 +154,120 @@ fn regions() -> usize {
     count
 }
 
+/// The numbers of the faces, or edges if there is no such face, that lie at a value of one coordinate
+fn lying(model: &Model, along: usize, value: f64) -> [Vec<u32>; 2] {
+    let all = model.topology();
+    let is_on = |edge: Id<Edge>| {
+        let range = model.edge_range(edge);
+        (0..=4).all(|k| (model.on_edge(edge, range.low + (range.high - range.low) * k as f64 / 4.0).point[along] - value).abs() < 1e-9)
+    };
+    let edges = all.edges.ids().filter(|&edge| is_on(edge)).map(|edge| edge.number()).collect();
+    let faces = all.faces.ids().filter(|&face| all.faces[face].loops.iter().flat_map(|ring| &ring.edges).all(|step| is_on(step.edge)));
+    [faces.map(|face| face.number()).collect(), edges]
+}
+
+/// A thin plate beside a cube: only the plate becomes a sheet, and groups keep their places.
+fn steps() {
+    let mut maker = Maker::default();
+    maker.boxes("cube", &[[[5.0; 3], [6.0; 3]]]);
+    maker.boxes("plate", &[[[0.0, 0.0, -0.01], [2.0, 1.0, 0.01]], [[2.0, 0.0, -0.01], [2.5, 1.0, 0.02]], [[0.5, 0.4, 0.0], [0.51, 0.6, 0.3]]]);
+    let mut work = model_samples::work(maker);
+    let add = |work: &mut Work, name: &str, subject: fn(u32) -> Subject, numbers: Vec<u32>| {
+        assert!(!numbers.is_empty(), "nothing for {}", name);
+        work.add_to_group(name, &numbers.into_iter().map(subject).collect::<Vec<Subject>>()).unwrap_or_else(|fault| panic!("{}", fault));
+    };
+    let model = work.model().clone();
+    for (name, along, value) in [("LOWER", 2, -0.01), ("UPPER", 2, 0.01), ("END", 0, 0.0), ("CUBE", 2, 6.0)] {
+        add(&mut work, name, Subject::Face, lying(&model, along, value)[0].clone());
+    }
+    add(&mut work, "RIM", Subject::Edge, lying(&model, 0, 2.5)[1].clone());
+    add(&mut work, "ALL", Subject::Body, vec![0, 1]);
+    add(&mut work, "FOOT", Subject::Edge, model.topology().edges.ids().map(|edge| edge.number()).filter(|&edge| {
+        // Where the narrow end of the rib stands on the plate
+        let range = model.edge_range(Id::new(edge as usize));
+        let at = model.on_edge(Id::new(edge as usize), (range.low + range.high) / 2.0).point;
+        length(sub(at, [0.505, 0.4, 0.01])) < 1e-9
+    }).collect());
+    let before = (model_samples::counts(&model), work.groups().to_vec());
+    let volume = model_samples::volume(&model);
+
+    let fault = idealise::shells(&mut work, &[0], &Limits::default()).expect_err("a cube is no sheet");
+    assert_eq!((fault.reason.0, fault.subject), ("not-thin", Subject::Face(0)));
+    assert_eq!((model_samples::counts(work.model()), work.groups().to_vec()), before, "a step that is refused changes nothing");
+
+    let change = idealise::shells(&mut work, &[1], &Limits::default()).unwrap_or_else(|fault| panic!("{}", fault)).clone();
+    let model = work.model().clone();
+    assert!((change.volume[0] - volume).abs() < 1e-12 && (change.volume[1] - volume).abs() < 1e-3 * volume, "{}", change);
+    assert!(change.removed.is_empty() && change.added.is_empty(), "something stands for all that was there: {:?}", change.removed);
+    // Each of the plate's 3 faces stands for two sides, and all lines and corners for some that were there. The cube is as before.
+    let cube = change.joined.iter().filter(|(new, _)| matches!(new.subject, Subject::Face(face) if face < 6)).count();
+    assert_eq!((change.joined.iter().filter(|(new, _)| matches!(new.subject, Subject::Face(_))).count(), cube), (3, 0));
+    // The flush step is 0.03 thick, and its surface 0.005 below its middle.
+    assert!((change.deviation.distance - 0.005).abs() < 1e-9 && change.deviation.at[0] > 2.0, "{}", change);
+    let all = model.topology();
+    assert_eq!(all.bodies.ids().map(|body| all.bodies[body].kind).collect::<Vec<BodyKind>>(), [BodyKind::Solid, BodyKind::Sheet]);
+    let members = |name: &str| work.groups().iter().find(|group| group.name == name).expect("it is kept").members.clone();
+    for (name, along, value, normal) in [("LOWER", 2, 0.0, -1.0), ("UPPER", 2, 0.0, 1.0), ("CUBE", 2, 6.0, 1.0)] {
+        let mut found: Vec<u32> = members(name).into_iter().map(|member| {
+            let (face, side) = match member {
+                Subject::Face(face) => (face, 1.0),
+                Subject::Back(face) => (face, -1.0),
+                other => panic!("{} has {}", name, other),
+            };
+            let face = Id::new(face as usize);
+            let ranges = model.face_range(face);
+            let way = model.on_face(face, ranges.map(|range| (range.low + range.high) / 2.0)).normal;
+            // As its body uses it
+            let sides = all.bodies.ids().flat_map(|body| &all.bodies[body].shells).flat_map(|&shell| &all.shells[shell].faces);
+            let is_outward = sides.into_iter().find(|own| own.face == face).expect("it is used").is_outward;
+            assert_eq!(way[along] * side * if is_outward { 1.0 } else { -1.0 }, normal, "{}: {}", name, member);
+            face.number()
+        }).collect();
+        found.sort();
+        let wanted = lying(&model, along, value)[0].clone();
+        // The step is flush below, so the thick part is below as well, and has another face above.
+        assert_eq!(found, if name == "UPPER" { wanted.into_iter().filter(|&face| model.area(Id::new(face as usize)).value > 1.0).collect() } else { wanted }, "{}", name);
+    }
+    for (name, along, value) in [("END", 0, 0.0), ("RIM", 0, 2.5)] {
+        let mut wanted: Vec<Subject> = lying(&model, along, value)[1].iter().map(|&edge| Subject::Edge(edge)).collect();
+        assert_eq!(wanted.len(), 1);
+        if name == "RIM" {
+            // Two of its edges lead across the thickness.
+            let ends = all.vertices.ids().filter(|&vertex| (all.vertices[vertex].point[along] - value).abs() < 1e-9);
+            wanted.extend(ends.map(|vertex| Subject::Vertex(vertex.number())));
+            assert_eq!(wanted.len(), 3);
+        }
+        let mut found = members(name);
+        found.sort_by_key(|member| if let Subject::Vertex(vertex) = member { 1000 + vertex } else { 0 });
+        assert_eq!(found, wanted, "{}", name);
+    }
+    // Nothing is left of the narrow foot but the point where the slit ends.
+    let foot = members("FOOT");
+    let [Subject::Vertex(foot)] = foot[..] else { panic!("{:?}", foot) };
+    assert!(length(sub(all.vertices[Id::new(foot as usize)].point, [0.505, 0.4, 0.0])) < 1e-9);
+    assert_eq!(members("ALL"), [Subject::Body(0), Subject::Body(1)]);
+    for face in all.faces.ids() {
+        let is_of_cube = face.index() < 6;
+        let is_thick = all.faces[face].loops[0].edges.iter().all(|step| model.on_edge(step.edge, model.edge_range(step.edge).low).point[0] >= 2.0 - 1e-9);
+        let wanted = match (is_of_cube, is_thick, model.area(face).value < 0.1) {
+            (true, ..) => None,
+            (_, true, _) => Some(0.03),
+            (.., true) => Some(0.01),
+            _ => Some(0.02),
+        };
+        let found = work.section_of_face(face.index()).map(|section| if let Section::Shell { thickness, .. } = section { *thickness } else { 0.0 });
+        assert!(match (found, wanted) { (Some(a), Some(b)) => (a - b).abs() < 1e-9, (a, b) => a == b }, "{}: {:?} in place of {:?}", all.faces[face].name, found, wanted);
+    }
+    // The model can't change any more, but it can go back.
+    let fault = work.remove_features_of(&[0]).expect_err("sections would be lost");
+    assert_eq!(fault.reason, fault::NOT_SUPPORTED, "{}", fault);
+    assert!(work.undo());
+    assert_eq!((model_samples::counts(work.model()), work.groups().to_vec()), before);
+    assert!(work.section_of_face(6).is_none());
+}
+
 fn main() {
+    steps();
     let count = regions();
     let samples = thin_solids();
     samples.iter().for_each(check);

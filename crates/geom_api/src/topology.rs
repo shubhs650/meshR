@@ -85,6 +85,15 @@ pub struct Topology {
 }
 
 impl Topology {
+    /// All bodies, faces, edges and vertices
+    pub fn subjects(&self) -> Vec<Subject> {
+        let mut all: Vec<Subject> = self.bodies.ids().map(|body| Subject::Body(body.number())).collect();
+        all.extend(self.faces.ids().map(|face| Subject::Face(face.number())));
+        all.extend(self.edges.ids().map(|edge| Subject::Edge(edge.number())));
+        all.extend(self.vertices.ids().map(|vertex| Subject::Vertex(vertex.number())));
+        all
+    }
+
     /// The bodies that a face bounds: the one that its normal points out of, and the one that it points into.
     pub fn sides(&self, face: Id<Face>) -> [Option<Id<Body>>; 2] {
         let mut sides = [None, None];

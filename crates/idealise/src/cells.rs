@@ -23,6 +23,8 @@ pub struct Cell {
     /// The solid's faces to which the leaf's normal points, and those behind
     pub front: Vec<usize>,
     pub back: Vec<usize>,
+    /// A place in it
+    pub at: Vector,
 }
 
 /// A step of a ring in the plane of u and v, with the ring's number
@@ -324,5 +326,5 @@ fn judged(draft: &Draft, walls: &Walls, surface: &Surface, leaf: usize, loops: V
         faces.dedup();
         faces
     };
-    Ok(Some(Cell { leaf, loops, wall, front: list(0), back: list(1) }))
+    Ok(Some(Cell { leaf, loops, wall, front: list(0), back: list(1), at: places[0].1 }))
 }

@@ -8,6 +8,7 @@ rattle_library(
     deps = [
         "//crates/exact",
         "//crates/fault",
+        "//crates/section",
         "@rattle//library/std",
     ],
 )

@@ -3,15 +3,18 @@
 mod cells;
 mod lines;
 mod region;
+mod step;
 mod walls;
 
 use std::collections::BTreeMap;
 
 use fault::{Fault, Reason, Subject};
+use geom_api::vector::Vector;
 use geom_api::{BodyKind, Geometry};
 use geom_model::{Draft, DraftBody, DraftFace, Model};
 
 pub use crate::region::Region;
+pub use crate::step::shells;
 
 use crate::lines::Lines;
 use crate::walls::{Wall, Walls};
@@ -55,6 +58,8 @@ pub struct Plate {
     /// The solid's faces on the side to which that normal points, and on the other one
     pub front: Vec<usize>,
     pub back: Vec<usize>,
+    /// A place on it
+    pub at: Vector,
 }
 
 /// A sheet in place of a solid. The faces, edges and vertices of the draft have the numbers of these lists.
@@ -121,7 +126,7 @@ pub fn thin(model: &Model, body: usize, limits: &Limits) -> Result<Thinned, Faul
         let offset = if offset.abs() < 1e-9 { 0.0 } else if is_turned { -offset } else { offset };
         let (front, back) = (cell.front.clone(), cell.back.clone());
         let [front, back] = if is_turned { [back, front] } else { [front, back] };
-        Plate { thickness, range, offset, front, back }
+        Plate { thickness, range, offset, front, back, at: cell.at }
     }).collect();
     let area = |face: usize| sheet.faces[face].known.as_ref().map_or(0.0, |known| known.area.value);
     let own: f64 = plates.iter().enumerate().map(|(face, plate)| area(face) * plate.thickness).sum();

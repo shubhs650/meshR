@@ -1,0 +1,130 @@
+//! Steps after which other kinds of entities stand for those before, as a sheet does for a thin solid
+
+use std::collections::BTreeMap;
+
+use fault::{Fault, NOT_SUPPORTED, Subject};
+use geom_api::Geometry;
+use geom_model::{Draft, Origins};
+use section::Section;
+use virtual_topo::Deviation;
+
+use crate::work::{Change, Group, Named, State, Work, name_of, place_of, sums};
+use crate::{GROUP_LOST, GROUP_MIXED};
+
+/// What a step makes of the model
+pub struct Standing {
+    /// Its entities have their own numbers in `from`.
+    pub draft: Draft,
+    /// Entities of the model before, each with one of the draft that stands for it
+    pub pairs: Vec<(Subject, Subject)>,
+    /// By the numbers of faces and edges in the draft
+    pub faces: BTreeMap<usize, Section>,
+    pub edges: BTreeMap<usize, Section>,
+    pub deviation: Deviation,
+}
+
+/// The number that an entity of a draft has in the finished model, or None if nothing needed it
+fn finished_as(subject: &Subject, origins: &Origins) -> Option<Subject> {
+    let find = |from: &[Vec<usize>], number: u32| from.iter().position(|from| from.contains(&(number as usize))).map(|at| at as u32);
+    match *subject {
+        Subject::Body(number) => find(&origins.bodies, number).map(Subject::Body),
+        Subject::Face(number) => find(&origins.faces, number).map(Subject::Face),
+        Subject::Back(number) => find(&origins.faces, number).map(Subject::Back),
+        Subject::Edge(number) => find(&origins.edges, number).map(Subject::Edge),
+        Subject::Vertex(number) => find(&origins.vertices, number).map(Subject::Vertex),
+        _ => None,
+    }
+}
+
+/// The groups with what stands for their members
+fn led_on(groups: &[Group], pairs: &[(Subject, Subject)], name: &dyn Fn(&Subject) -> String) -> Result<Vec<Group>, Fault> {
+    let mut all = Vec::new();
+    for group in groups {
+        let mut members: Vec<Subject> = Vec::new();
+        for member in &group.members {
+            let before = members.len();
+            let mut is_kept = false;
+            for (_, new) in pairs.iter().filter(|pair| pair.0 == *member) {
+                is_kept = true;
+                // A load on a face mustn't grow. An edge at the end of a wall stands for the whole end, and so does each part of it.
+                let is_wide = matches!(new, Subject::Body(_) | Subject::Face(_) | Subject::Back(_));
+                let other = pairs.iter().find(|(old, other)| other == new && !group.members.contains(old));
+                if let Some((old, _)) = other.filter(|_| is_wide) {
+                    let detail = format!("{} and {} would become one, and only the first is in the group {}", name(member), name(old), group.name);
+                    return Err(Fault::new(GROUP_MIXED, member.clone(), detail));
+                }
+                if !members.contains(new) {
+                    members.push(new.clone());
+                }
+            }
+            if !is_kept {
+                let detail = format!("nothing would stand for {}, and the group {} needs it", name(member), group.name);
+                return Err(Fault::new(GROUP_LOST, member.clone(), detail));
+            }
+            members[before..].sort_by_key(place_of);
+        }
+        all.push(Group { name: group.name.clone(), members });
+    }
+    Ok(all)
+}
+
+impl Work {
+    /// Does a step after which other entities stand for those before. They may be of another kind: an edge for the end of a wall.
+    pub fn stand_in(&mut self, what: &str, standing: Standing) -> Result<&Change, Fault> {
+        if let Some(fault) = self.open().first() {
+            return Err(fault.clone());
+        }
+        let finished = standing.draft.finish()?;
+        if let Some(fault) = finished.open.first() {
+            return Err(fault.clone());
+        }
+        let (old, new) = (self.model(), &finished.model);
+        let pairs: Vec<(Subject, Subject)> =
+            standing.pairs.into_iter().filter_map(|(old, new)| Some((old, finished_as(&new, &finished.origins)?))).collect();
+        let section = |own: BTreeMap<usize, Section>, origins: &[Vec<usize>]| -> BTreeMap<usize, Section> {
+            let find = |number: usize| origins.iter().position(|from| from.contains(&number));
+            own.into_iter().filter_map(|(number, section)| Some((find(number)?, section))).collect()
+        };
+        let faces = section(standing.faces, &finished.origins.faces);
+        let edges = section(standing.edges, &finished.origins.edges);
+        let groups = led_on(self.groups(), &pairs, &|subject| name_of(old, subject))?;
+
+        let named = |model, subject: &Subject| Named { subject: subject.clone(), name: name_of(model, subject) };
+        let (mut joined, mut added) = (Vec::new(), Vec::new());
+        for subject in new.topology().subjects() {
+            let is_same = |other: &Subject| *other == subject || matches!((other, &subject), (Subject::Back(a), Subject::Face(b)) if a == b);
+            let from: Vec<Named> = pairs.iter().filter(|(old, new)| is_same(new) && !matches!(old, Subject::Back(_))).map(|pair| named(old, &pair.0)).collect();
+            match from.len() {
+                0 => added.push(named(new, &subject)),
+                1 => {}
+                _ => joined.push((named(new, &subject), from)),
+            }
+        }
+        let is_gone = |subject: &Subject| !pairs.iter().any(|pair| pair.0 == *subject);
+        let removed = old.topology().subjects().into_iter().filter(is_gone).map(|subject| named(old, &subject)).collect();
+        let ([volume, area], [new_volume, new_area]) = (self.sums(), sums(new, &faces, &edges));
+        let change = Change {
+            what: String::from(what), volume: [volume, new_volume], area: [area, new_area], deviation: standing.deviation, joined, removed, added,
+        };
+        Ok(self.record(State { model: finished.model, groups, open: Vec::new(), faces, edges }, change))
+    }
+
+    /// The thickness of what a face of a sheet stands for, if a step found it
+    pub fn section_of_face(&self, face: usize) -> Option<&Section> {
+        self.state().faces.get(&face)
+    }
+
+    /// The section of the member that an edge stands for, if a step found it
+    pub fn section_of_edge(&self, edge: usize) -> Option<&Section> {
+        self.state().edges.get(&edge)
+    }
+
+    /// Steps that change faces and edges don't know yet what becomes of sections.
+    pub(crate) fn can_change(&self) -> Result<(), Fault> {
+        if self.state().faces.is_empty() && self.state().edges.is_empty() {
+            return Ok(());
+        }
+        let detail = String::from("solids have become shells or beams already, and the model can't change any more. Such steps have to come first");
+        Err(Fault::new(NOT_SUPPORTED, Subject::Request, detail))
+    }
+}

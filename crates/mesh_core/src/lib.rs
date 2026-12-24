@@ -6,11 +6,10 @@
 mod adjacency;
 mod frame;
 mod mesh;
-mod profile;
 mod shape;
 
 pub use adjacency::{Neighbours, Side};
 pub use frame::{Frame, OFF_GRID};
-pub use mesh::{Block, Corner, Entity, Facet, Group, Joint, MATERIAL, Measure, Mesh, Region, Section, Segment};
-pub use profile::Profile;
+pub use mesh::{Block, Corner, Entity, Facet, Group, Joint, MATERIAL, Measure, Mesh, Region, Segment};
+pub use section::{Profile, Section};
 pub use shape::{SHAPES, Shape};
