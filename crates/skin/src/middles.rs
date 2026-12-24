@@ -2,9 +2,10 @@
 
 use std::collections::HashMap;
 
+use arena::Id;
 use fault::Fault;
-use geom_api::vector::{Vector, add, between, cross, distance, dot, length, scale, sub};
-use geom_api::{BodyKind, Geometry};
+use geom_api::vector::{Vector, add, between, cross, distance, dot, length, scale, sub, unit};
+use geom_api::{BodyKind, Face, Geometry};
 use mesh_core::{Entity, Measure};
 
 use crate::Skin;
@@ -103,7 +104,8 @@ impl Skin {
                 geometry.on_edge(segment.edge, t).point
             });
         }
-        let mut add = |nodes: &[u32], face: arena::Id<geom_api::Face>| {
+        self.follow_strips(geometry, &mut middles);
+        let mut add = |nodes: &[u32], face: Id<Face>| {
             for k in 0..nodes.len() {
                 let (a, b) = (nodes[k], nodes[(k + 1) % nodes.len()]);
                 let on_face = || geometry.project_to_face(face, self.middle(a, b)).point;
@@ -113,6 +115,77 @@ impl Skin {
         self.triangles.iter().for_each(|triangle| add(&triangle.nodes, triangle.face));
         self.quads.iter().for_each(|quad| add(&quad.nodes, quad.face));
         Ok(Middles(middles))
+    }
+
+    /// Puts the middles of sides inside of faces where the ends of their strip of quadrilaterals ask for them. A side with a curved edge a layer
+    /// away has to bend like that edge, or the layer folds where it is thinner than the edge's arch is high.
+    fn follow_strips(&self, geometry: &dyn Geometry, middles: &mut HashMap<[u32; 2], Vector>) {
+        let key = |[a, b]: [u32; 2]| [a.min(b), a.max(b)];
+        let mut beside: HashMap<[u32; 2], [Option<(usize, usize)>; 2]> = HashMap::new();
+        for (number, quad) in self.quads.iter().enumerate() {
+            for k in 0..4 {
+                let side = [quad.nodes[k], quad.nodes[(k + 1) % 4]];
+                let places = beside.entry(key(side)).or_insert([None; 2]);
+                places[places[0].is_some() as usize] = Some((number, k));
+            }
+        }
+        let is_end = |side: [u32; 2], middles: &HashMap<[u32; 2], Vector>| middles.contains_key(&key(side));
+        for (number, quad) in self.quads.iter().enumerate() {
+            for k in 0..4 {
+                let first = [quad.nodes[k], quad.nodes[(k + 1) % 4]];
+                let next = [quad.nodes[(k + 3) % 4], quad.nodes[(k + 2) % 4]];
+                if !is_end(first, middles) || is_end(next, middles) {
+                    continue;
+                }
+                // All sides across the strip, each in the direction of the first one
+                let mut sides = vec![first, next];
+                let (mut at, mut from) = (number, (k + 2) % 4);
+                loop {
+                    let last = sides[sides.len() - 1];
+                    let beyond = beside[&key(last)].into_iter().flatten().find(|&place| place != (at, from));
+                    let Some((quad, k)) = beyond.filter(|_| !is_end(last, middles)) else { break };
+                    let nodes = self.quads[quad].nodes;
+                    let ends = [nodes[(k + 3) % 4], nodes[(k + 2) % 4]];
+                    sides.push(if nodes[k] == last[0] { ends } else { [ends[1], ends[0]] });
+                    (at, from) = (quad, (k + 2) % 4);
+                }
+                self.bend(geometry, quad.face, &sides, middles);
+            }
+        }
+    }
+
+    /// Sets the middles between the first and the last side of a strip. How far these are off the place over their straight middle, as parts of their
+    /// lengths, goes over from the one to the other.
+    fn bend(&self, geometry: &dyn Geometry, face: Id<Face>, sides: &[[u32; 2]], middles: &mut HashMap<[u32; 2], Vector>) {
+        let count = sides.len();
+        let places: Vec<[Vector; 2]> = sides.iter().map(|side| side.map(|node| self.position(node))).collect();
+        let straight: Vec<Vector> = places.iter().map(|&[a, b]| between(a, b, 0.5)).collect();
+        let mut ways = vec![0.0];
+        for pair in straight.windows(2) {
+            ways.push(ways[ways.len() - 1] + distance(pair[0], pair[1]));
+        }
+        // Along the side and across it on the face, both as long as the side
+        let axes = |k: usize| {
+            let along = sub(places[k][1], places[k][0]);
+            let (low, high) = (k.saturating_sub(1), (k + 1).min(count - 1));
+            let normal = unit(cross(along, sub(straight[high], straight[low])))?;
+            Some([along, cross(normal, along)])
+        };
+        let off = |k: usize| {
+            let [a, b] = sides[k];
+            let (Some(axes), Some(&truth)) = (axes(k), middles.get(&[a.min(b), a.max(b)])) else { return [0.0; 2] };
+            let off = sub(truth, geometry.project_to_face(face, straight[k]).point);
+            axes.map(|axis| dot(off, axis) / dot(axis, axis))
+        };
+        let [first, last] = [off(0), off(count - 1)];
+        for k in 1..count - 1 {
+            let part = ways[k] / ways[count - 1];
+            let Some([along, across]) = axes(k) else { continue };
+            let [a, b] = [0, 1].map(|k| first[k] + (last[k] - first[k]) * part);
+            let place = add(straight[k], add(scale(along, a), scale(across, b)));
+            let [a, b] = sides[k];
+            middles.insert([a.min(b), a.max(b)], geometry.project_to_face(face, place).point);
+        }
     }
 
     /// What the geometry says of volumes and areas, and how much those of the mesh should differ from it. `middles` are the true ones,

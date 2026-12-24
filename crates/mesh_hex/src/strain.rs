@@ -15,7 +15,7 @@ const LEAN: f64 = 0.36;
 /// or if the ends or the layers are off a right angle with the sides by this many degrees,
 const SLANT: f64 = 50.0;
 /// or if the body is this many times as thick at one place as at another,
-const UNEVEN: f64 = 3.0;
+const UNEVEN: f64 = 5.0;
 /// or if two of its sides are this many times as far apart at one end as at the other.
 const PINCH: f64 = 2.2;
 
