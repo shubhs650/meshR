@@ -213,7 +213,9 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
 
 /// Reads the geometry and does all steps. If one can't be done, the fault names its line.
 pub fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Fault> {
+    crew::begin("reading the geometry");
     let mut prepared = load(geometry, job.unit.as_ref().map(|unit| (unit.0.as_str(), unit.1)))?;
+    crew::begin("the steps of the job");
     for (line, step) in &job.steps {
         let done = match step {
             Step::Auto { within, selection } => auto::choose(&mut prepared, *line, *within, selection.as_ref()),

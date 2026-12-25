@@ -82,6 +82,7 @@ pub fn mesh_checked(geometry: &dyn Geometry, request: &Request) -> Result<Checke
     let mut made = mesh(geometry, request).map_err(Trouble::Fault)?;
     let mut asked: Vec<[u32; 2]> = Vec::new();
     for rounds in 0.. {
+        crew::begin("the check of the mesh");
         let text = io::native(&made.mesh);
         let found = match meshcheck::check(text.as_bytes()) {
             Ok(accepted) => return Ok(Checked { made, text, accepted, rounds }),

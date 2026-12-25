@@ -193,6 +193,7 @@ fn put(whole: &mut Mesh, view: &View, piece: &mut Piece) {
 /// Meshes all bodies.
 pub(crate) fn mesh(geometry: &dyn Geometry, request: &Request) -> Result<Made, Fault> {
     let mut clock = Clock::new();
+    crew::begin("the sizes of the elements");
     let sized = sized(geometry, request)?;
     clock.done("sizes");
     let frame = frame(geometry, request)?;
@@ -256,6 +257,7 @@ fn one_piece(sized: &Sized, family: Family, view: &View, sweeps: &[Sweep], whole
     let mut mesh = match family {
         Family::Hexes => {
             let triangles: Vec<f64> = view.topology().faces.ids().map(|face| sized.sizes.on_faces[view.face(face).index()]).collect();
+            crew::begin("hexahedra and wedges");
             let mesh = bricks::fill(view, &sizes, whole.frame.clone(), request, sized.has_wedges, sweeps, &triangles)?;
             clock.done("sweeps");
             mesh
@@ -263,6 +265,7 @@ fn one_piece(sized: &Sized, family: Family, view: &View, sweeps: &[Sweep], whole
         Family::Tets => {
             let (volume, mut taken) = solids::fill(view, &sizes, whole.frame.clone(), request, whole, clock)?;
             piece.same = std::mem::take(&mut taken.nodes);
+            crew::begin("the nodes of the tetrahedra");
             let (mesh, curved) = solids::elements(view, &volume, request, &[])?;
             let mesh = if volume.skin.pairs.is_empty() { mesh } else { mesh_mixed::pyramids(&mesh, &volume.skin.pairs)? };
             (piece.volume, piece.curved) = (Some(volume), curved);

@@ -9,7 +9,10 @@
 //!   meshr check MESH [INPUT]                                   check a native mesh file, and an Abaqus file against it
 //!   meshr convert MESH OUTPUT [SOLVER]                         check a native mesh file, and write it as an output of a job would be
 //!
-//! `meshr --threads N COMMAND ...` works on so many threads, and on all processors without it.
+//! These come before the command. None of them changes what a run makes:
+//!   --threads N     work on so many threads, in place of all processors
+//!   --time S        end the run after so many seconds, with `out-of-time`
+//!   --memory MB     end the run when it needs more, with `too-much-memory`. Without this, that is what the machine has free, less a twentieth.
 //!
 //! It exits with 0 if all went well, 1 if something is refused, 2 if a command or a file can't be used, and 3 if the checker refuses what the
 //! engine made, which is a bug. What it prints is the same each time, and how long each part took goes to the standard error.
@@ -17,7 +20,8 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use checked::{Kept, Trouble};
-use fault::Fault;
+use crew::Over;
+use fault::{Fault, OUT_OF_TIME, Subject, TOO_MUCH_MEMORY};
 use geom_api::{BodyKind, Geometry};
 use geom_api::vector::distance;
 use job::{Job, Kind, Kinds, Prepared};
@@ -30,7 +34,10 @@ const USAGE: &str = "usage: meshr inspect FILE [bodies] [faces] [edges] [vertice
        meshr mesh JOB
        meshr check MESH [INPUT]
        meshr convert MESH OUTPUT [abaqus|calculix]
-Before the command, `--threads N` says how many may work. Without it, all processors do. The result is the same.";
+Before the command:
+       --threads N    how many may work, in place of all processors. The result is the same.
+       --time S       the most seconds. A run that needs more ends with `out-of-time`.
+       --memory MB    the most memory, in place of what the machine has free. A run that needs more ends with `too-much-memory`.";
 
 /// Why there is no result
 enum Stop {
@@ -205,6 +212,7 @@ fn mesh(path: &str, job: &Job, prepared: &Prepared) -> Result<(), Stop> {
         };
         files.push((output, text));
     }
+    crew::finish();
     for (output, text) in files {
         write(&beside(path, output), &text)?;
         println!("wrote {}", output);
@@ -278,6 +286,7 @@ fn run(words: &[String]) -> Result<(), Stop> {
                 Kinds::Vtk => job::vtk(&kept.mesh),
                 Kinds::Native => return Err(Stop::Usage(String::from("the mesh is in our own format already"))),
             };
+            crew::finish();
             write(output, &text)?;
             println!("wrote {}", output);
         }
@@ -286,21 +295,39 @@ fn run(words: &[String]) -> Result<(), Stop> {
     Ok(())
 }
 
+/// What stands before the command: the number of threads and the limits
+fn options(words: &mut Vec<String>) -> Option<(usize, crew::Limits)> {
+    let mut threads = crew::processors();
+    let mut limits = crew::Limits { seconds: None, megabytes: crew::free().map(|free| 0.95 * free) };
+    while words.first().is_some_and(|word| word.starts_with("--")) {
+        let value = words.get(1)?;
+        match words[0].as_str() {
+            "--threads" => threads = value.parse().ok().filter(|&count| count > 0)?,
+            "--time" => limits.seconds = Some(value.parse().ok().filter(|&most: &f64| most > 0.0)?),
+            "--memory" => limits.megabytes = Some(value.parse().ok().filter(|&most: &f64| most > 0.0)?),
+            _ => return None,
+        }
+        words.drain(..2);
+    }
+    Some((threads, limits))
+}
+
+fn ended(over: Over) -> Fault {
+    let (reason, detail) = match over {
+        Over::Time(most, stage) => (OUT_OF_TIME, format!("the run had {} s, and they were over at {}", most, stage)),
+        Over::Memory(most, stage) => (TOO_MUCH_MEMORY, format!("the run had {:.0} MB, and they were used up at {}. Larger elements need less", most, stage)),
+    };
+    Fault::new(reason, Subject::Request, detail)
+}
+
 fn main() -> ExitCode {
     let mut words: Vec<String> = std::env::args().skip(1).collect();
-    // The result never depends on it, so it is no part of the job.
-    let threads = if words.first().is_some_and(|word| word == "--threads") {
-        let count = words.get(1).and_then(|word| word.parse::<usize>().ok()).filter(|&count| count > 0);
-        words.drain(..words.len().min(2));
-        count
-    } else {
-        Some(crew::processors())
-    };
     let start = Instant::now();
-    let found = if let Some(threads) = threads {
+    // The result never depends on these, so they are no part of the job.
+    let found = if let Some((threads, limits)) = options(&mut words) {
         crew::use_threads(threads);
         meshcheck::use_threads(threads);
-        run(&words)
+        crew::watched(limits, move || run(&words)).unwrap_or_else(|over| Err(Stop::from(ended(over))))
     } else {
         Err(Stop::Usage(String::from(USAGE)))
     };

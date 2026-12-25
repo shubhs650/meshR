@@ -1,5 +1,9 @@
 //! Work that several threads share. What comes out never depends on how many there are, or on which one was faster. `docs/algorithms/threads.md` has the method.
 
+mod watch;
+
+pub use watch::{Limits, Over, begin, finish, free, used, watched};
+
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;

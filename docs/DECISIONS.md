@@ -142,3 +142,7 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 80. **The planner gives up all bodies that can't be joined at once.** One by one, an exchanger with 19 tubes took 50 s to plan and lost its beams.
 81. **The checker measures with a table of 64 places.** Finding what the control points count there took longer than measuring a facet. The numbers of the rule are constants now and tests compare
     areas and volumes with known ones.
+82. **Limits for time and memory belong to the command and not to the job.** They depend on the machine, and the same job has to give the same bytes. They are looked at from outside of the work, every
+    20 ms, since a count of nodes inside would miss whatever nobody thought of. A run without a word on it stops before the system would kill it, for then nobody would know why.
+83. **Within a flat face, the skin takes the triangles that the tetrahedra have.** Which ones a flat face has was only somebody's choice, and four nodes in one plane are off it by rounding, with flat
+    elements between them. Forcing one's own choice there cost nodes on the surface, or failed. A curved face keeps its triangles, as they are its shape.

@@ -4,6 +4,8 @@
 
 use crew::{map, processors, try_map, use_threads};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 /// Work that takes longer for some numbers than for others
 fn spin(number: usize) -> u64 {
@@ -44,7 +46,17 @@ fn main() {
             assert_eq!(sums, wanted, "tasks in tasks on {} threads", threads);
         }
         let most = most.load(Ordering::SeqCst);
-        assert!(most <= threads.max(1) && (threads < 2 || most > 1), "{} at once on {} threads", most, threads);
+        assert!(most <= threads.max(1), "{} at once on {} threads", most, threads);
+        // Each of these waits for the others, so they only end if all of them are at work at once.
+        let begun = AtomicUsize::new(0);
+        map(threads.max(1), &|_| {
+            begun.fetch_add(1, Ordering::SeqCst);
+            let start = Instant::now();
+            while begun.load(Ordering::SeqCst) < threads.max(1) {
+                assert!(start.elapsed().as_secs() < 60, "only {} at once on {} threads", begun.load(Ordering::SeqCst), threads);
+                sleep(Duration::from_millis(1));
+            }
+        });
     }
     assert!(processors() >= 1);
     println!("crew: ok, {} processors here", processors());

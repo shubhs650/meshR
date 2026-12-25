@@ -26,6 +26,12 @@ threads at work than allowed. Which list gets how many depends on time, and noth
 
 `meshcheck` uses nothing of the engine but `exact`, so it has its own few lines for this.
 
+## Limits
+
+`watched(limits, work)` does the work on a thread of its own. The calling one looks every 20 ms at the clock and at how much memory the program has, and gives up when either is over. The work can't be
+stopped, so the caller then has to end the program. `begin(stage)` says what comes now, and `finish()` that the run may no longer be ended, which comes before the first output is written. If the run is
+over at that moment, `finish()` never returns, so nothing is half written.
+
 ## Where it fails
 
 - A panic in a task ends the whole program, as everywhere in Rattle.
@@ -35,7 +41,7 @@ threads at work than allowed. Which list gets how many depends on time, and noth
 
 ## Tests
 
-`crew_test`: results, failures and nested work on 1 to 40 threads. `tests/outside/thread_files.py`: the files that come from all STEP files are the same with one and with four threads.
+`watch_test`: which runs are ended, and that one that is over writes nothing. `crew_test`: results, failures and nested work on 1 to 40 threads. `tests/outside/thread_files.py`: the files that come from all STEP files are the same with one and with four threads.
 
 ## Sources
 
