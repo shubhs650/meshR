@@ -1,6 +1,6 @@
 # Files
 
-## The native mesh file, version 4
+## The native mesh file, version 5
 
 Text in ASCII, except that names may be any UTF-8. It is what `meshcheck` reads, so it holds all that a check needs:
 the mesh, its tags, its surface, and what the geometry says of volumes and areas.
@@ -11,7 +11,7 @@ a writer has no choice in how it writes a number: integers have no leading zero 
 shortest text that reads back as the same `f64`, with an exponent, as in `1.5e0`.
 
 ```
-meshr-mesh 4
+meshr-mesh 5
 frame OX OY OZ STEP             node (i, j, k) is at (OX, OY, OZ) + STEP * (i, j, k); STEP is a power of two
 nodes COUNT
 I J K                           integers from -2^40 to 2^40
@@ -22,7 +22,7 @@ solid | shell THICKNESS OFFSET | plane-stress THICKNESS | plane-strain THICKNESS
       | beam DX DY DZ O1 O2 PROFILE COUNT SIZE...
 regions COUNT
 BODY KIND ENTITY MATERIAL SECTION      KIND is body for solids, face for shells and 2D elements, edge for beams
-elements SHAPE COUNT            once for each shape that the mesh has
+elements SHAPE COUNT            once for each shape that the mesh has: tetrahedra first, then other solids, then shells, 2D elements and beams
 REGION NODE...                  in the order that crates/mesh_core/src/shape.rs defines
 facets COUNT
 FACE FRONT BACK CORNERS NODE... FRONT and BACK are bodies or `-`; the nodes turn counterclockwise seen from the front
@@ -34,6 +34,15 @@ VERTEX NODE                     the node at a CAD vertex
 joints COUNT                    for shells, 2D elements and beams: what the geometry has at each edge that has segments
 EDGE COUNT (FACE +|-)...        the faces that meet there, and whether their elements run along the edge; a face that goes on behind
                                 the edge is there twice
+ties COUNT
+TOLERANCE COUNT FACE... COUNT FACE...      nodes on the first faces follow the second ones, from which they are no further than the tolerance
+links COUNT
+rigid|distributing NODE nodes|faces COUNT ID...     the node holds these, or all nodes on these faces. If it is in no element, it is a point for loads
+springs COUNT
+NODE NODE|- KX KY KZ            to another node or the ground, with a stiffness in each direction, or 0 for none
+masses COUNT
+NODE MASS
+parts N|-                       how many parts there should be that nothing joins, if the geometry says so
 measures COUNT
 KIND ENTITY VALUE DIFFERENCE ALLOWANCE     a volume, area or length by the geometry, what the mesh should have more
                                 because its elements are flat, and how far it may be from the sum of both
@@ -63,8 +72,11 @@ are how far the middle of the section lies from the nodes, along these axes. Siz
 | i | height along axis 2, widths of the lower and the upper flange, their thicknesses, web |
 | path | an open strip such as an angle or a channel: the first point, and then for each wall its end and its thickness |
 
-Version 1 had no DIFFERENCE, version 2 no segments and points, and version 3 no materials, joints and sizes of beams. Nothing reads them any
-more.
+All elements are of one order. `pyramid5` goes with the first one only. Shells and beams have no nodes, faces or bodies in common with solids; links join
+them. [joined-check.md](algorithms/joined-check.md) has the rules.
+
+Version 1 had no DIFFERENCE, version 2 no segments and points, version 3 no materials, joints and sizes of beams, and version 4 no ties, links, springs, masses and
+parts. Nothing reads them any more.
 
 ## The job file, version 1
 
@@ -102,7 +114,9 @@ output vessel.vtk
 | `turn DEGREES` | how far a surface may turn along an edge, up to 60 | 30 |
 | `through N` | elements through a wall, or 0 to leave walls alone | 1 |
 | `across N` | elements across a gap between two loops of a face, or 0 | 1 |
-| `elements SHAPE...` | up to one shape for each kind of body, all with middle nodes or all without: `tet4`, `tet10`, `hex8` or `hex20` for solids, `tri3`, `tri6`, `quad4` or `quad8` for sheets, `line2` or `line3` for wires. A body whose kind has no shape in the line is refused. Quadrilaterals leave some triangles where none fit; `quad8 only` refuses instead. Hexahedra fill only solids that can be swept, and all others are refused with a reason. `wedge6` or `wedge15` beside them allows wedges where a net of the ends has triangles. `pyramid5` is `not-supported` until its phase | `tet10 quad8 line3` |
+| `elements SHAPE...` | up to one shape for each kind of body, all with middle nodes or all without: `tet4`, `tet10`, `hex8` or `hex20` for solids, `tri3`, `tri6`, `quad4` or `quad8` for sheets, `line2` or `line3` for wires. A body whose kind has no shape in the line is refused. Quadrilaterals leave some triangles where none fit; `quad8 only` refuses instead. Hexahedra fill only solids that can be swept, and all others are refused with a reason. `wedge6` or `wedge15` beside them allows wedges where a net of the ends has triangles. `pyramid5` can't be asked for: pyramids come where hexahedra and tetrahedra share a face | `tet10 quad8 line3` |
+| `elements SHAPE bodies ...` | other shapes for some solids, as often as needed. All lines have middle nodes, or none has. A solid of hexahedra may share faces with one of tetrahedra only without middle nodes, since no solver has a pyramid with them. Otherwise it has to be tied | |
+| `elements auto [first-order]` | each solid gets hexahedra, with wedges beside them, if it can be swept, and tetrahedra if not. Sheets get quadrilaterals and wires lines. The output says what each solid got and why. In second order, solids that share faces all get tetrahedra if one of them needs them. `elements SHAPE bodies ...` still counts for its bodies. If hexahedra turn out not to work, the solid gets tetrahedra, and the output says that too | |
 | `material NAME` | the name of the material of all that no other line names one for | `MATERIAL` |
 | `limit N` | the most elements | 5000000 |
 | `output PATH [SOLVER]` | a file to write, as often as there are files. The ending says what: `.inp`, `.vtk` or `.mesh`, the native one. For `.inp`, SOLVER is `abaqus` or `calculix`, which differ in some shells and beams | nothing is written, and for Abaqus |
@@ -141,6 +155,26 @@ counts. A body in a selection means its faces or edges.
 | `cut corners [SELECTION]` | find such cuts for each solid until all pieces can be swept with elements of the job's `size`, or refuse |
 | `idealise shells [taper T] [SELECTION]` | make sheets of thin solids, with thickness and offset. Walls may be thinner at one end by a part T of their thickness, or 0.1. Without a selection it means all solids |
 | `idealise beams [SELECTION]` | make wires of straight members, with profile, direction and offset, that share a point where they meet. All members of a frame have to come in one such step |
+| `share [within T] [SELECTION]` | solids that touch get common faces where they do, so that their elements share nodes there. Faces count as touching if they are up to T apart, or as far as the file is exact. Without a selection it means all solids |
+| `unite [within T] [SELECTION]` | solids that touch or share faces become one solid, as if they were welded all over their common faces. It has the names of all, and one material. `merge-faces` afterwards takes away the lines between them, which `idealise shells` needs where walls meet |
+| `tie [within T] SELECTION to SELECTION` | solids that touch, or some of their faces, keep nodes of their own, and the outputs say that those of one side follow the other. Beside a tie, stresses are wrong by up to a half, and `share` is better where they matter |
+| `auto [within T] [SELECTION]` | the planner chooses beams, shells or solid elements for each solid, and joins all that touch, by `share`, `unite`, `idealise` and `link`. The output says why, and shows the lines that would do the same, so that they can be written here instead and changed. How it chooses is in `algorithms/planner.md`. Bodies that touch without being joined need lines of their own. Without a selection it means all solids |
+
+**Joints** hold shells, beams and points to what is beside them in the model after all steps. The nodes on one side then follow a node of the other one.
+
+| Statement | Meaning |
+|---|---|
+| `link [within T]` | each free edge of a shell and each free end of a beam that rests on faces of another body holds what it stands on, as a stiff plate would. An end rests on a solid if it is on it as far as the file is exact, and on a shell if it is up to half of the wall away, or up to T in both cases |
+| `link [within T] SELECTION to SELECTION` | the same for ends of these bodies, or for these edges and vertices, on these bodies or faces |
+| `point NAME X Y Z` | a node in no element, which needs a `couple` or a `spring`. It is a group of its name |
+| `couple rigid NAME to SELECTION` | the point holds these faces so that they can't change their shape |
+| `couple distributing NAME to SELECTION` | the point's loads spread over these faces, which stay free to change their shape. For CalculiX such a point can't have a mass or springs |
+| `mass M NAME` | a mass at a point, in the unit of the solver's input |
+| `spring KX KY KZ NAME [to NAME]` | a spring from a point to the ground or to another point, with its stiffness along the three axes |
+
+Bodies that touch in a face and aren't united, shared, tied or linked are refused as `touching-bodies`, so that no gap or free face goes unnoticed. That also holds for solids that
+touched before they became shells or beams. If they are meant to be apart, the geometry has to
+say so.
 
 After `idealise` no step but another `idealise` can follow, since changes would lose what it found.
 
@@ -153,7 +187,7 @@ starts with a letter and has up to 50 letters, digits, `_` and `-`. Capitals mak
 |---|---|
 | `all` | all of them |
 | `3 5 8-12` | by number, as `inspect` and `prepare` list them. Steps change the numbers, and groups keep up with them. So name groups first |
-| `named TEXT` | those with this name in the STEP file |
+| `named TEXT` | those with this name in the STEP file. If several have it, `inspect` lists them as `TEXT`, `TEXT:2` and so on, and each of these picks one |
 | `at X Y Z` | the nearest one. It is refused if that is further away than a thousandth of the model's diagonal, or if another one is less than twice as far |
 | `in box X Y Z X Y Z` | those that are wholly between two corners |
 | `on plane X Y Z NX NY NZ` | those that lie on the plane through a point with this normal |

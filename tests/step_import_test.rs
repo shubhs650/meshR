@@ -556,6 +556,89 @@ fn piece(step: &mut Step, surface: Entity, is_outward: bool, part: f64, [rim, ti
     ]
 }
 
+/// How a file tells on which half of a turned ellipse an edge is drawn
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Sketch {
+    /// The rim as a straight line, along the turn
+    Rim,
+    /// An edge up to the pole as a straight line, along the ellipse
+    Slope,
+    /// The same as a spline from one end to the other, over a seam of the angles
+    Spline,
+}
+
+/// A piece of a dome that touches its drawn ellipse nowhere. Only curves that are drawn on the surface say which half of it counts, and with it the side of the surface that is
+/// outside. `sketches` has the edges that have one, and whether it is on the half beyond the axis.
+fn drawn_piece(seed: u64, degrees: bool, sketches: &[(Sketch, bool)]) -> Result<Import, fault::Fault> {
+    let (radius, height, part) = (2.0, 1.0, 0.3);
+    let mut step = Step::new(seed, true);
+    step.turn = if degrees { 360.0 } else { TAU };
+    // The ellipse is in the plane at 0.4 and 0.9 turns, and the piece goes from 0 to 0.3.
+    let start = 0.4;
+    let (sin, cos) = (TAU * start).sin_cos();
+    let axes = step.axes([0.0; 3], [sin, -cos, 0.0], [cos, sin, 0.0]);
+    let ellipse = step.add(format!("ELLIPSE('',#{},{:?},{:?})", axes, radius, height));
+    let is_up = !step.coin();
+    let (origin, z) = (step.point([0.0; 3]), step.way(if is_up { Z } else { opposite(Z) }));
+    let axis = step.add(format!("AXIS1_PLACEMENT('',#{},#{})", origin, z));
+    let surface = step.add(format!("SURFACE_OF_REVOLUTION('',#{},#{})", ellipse, axis));
+    // On the half beyond the axis, the normal points the other way.
+    let is_beyond = sketches.first().is_some_and(|sketch| sketch.1);
+    let faces = piece(&mut step, surface, is_up != is_beyond, part, [[radius, 0.0, 0.0], [0.0, 0.0, height]], [radius, height]);
+    for &(sketch, is_beyond) in sketches {
+        // In turns: how far the ellipse has turned to get to a place, and where on it that is
+        let place = |around: f64, up: f64| {
+            let (around, up) = if is_beyond { (around - start + 0.5, 0.5 - up) } else { (around - start, up) };
+            [if is_up { around } else { -around } * step.turn, up * step.turn]
+        };
+        let (edge, ends) = match sketch {
+            Sketch::Rim => (0, [place(0.0, 0.0), place(part, 0.0)]),
+            Sketch::Slope => (1, [place(0.0, 0.0), place(0.0, 0.25)]),
+            Sketch::Spline => (2, [place(part + 1.0, 0.0), place(part + 1.0, 0.25)]),
+        };
+        let at = find(&step, "EDGE_CURVE", edge);
+        let [from, to] = ends.map(|[u, v]| step.add(format!("CARTESIAN_POINT('',({:?},{:?}))", u, v)));
+        let curve = if sketch == Sketch::Spline {
+            step.add(format!("B_SPLINE_CURVE_WITH_KNOTS('',1,(#{},#{}),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.)", from, to))
+        } else {
+            let way = step.add(format!("DIRECTION('',({:?},{:?}))", ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]));
+            let way = step.add(format!("VECTOR('',#{},1.)", way));
+            step.add(format!("LINE('',#{},#{})", from, way))
+        };
+        let space = step.add(String::from("(GEOMETRIC_REPRESENTATION_CONTEXT(2)PARAMETRIC_REPRESENTATION_CONTEXT()REPRESENTATION_CONTEXT('',''))"));
+        let shape = step.add(format!("DEFINITIONAL_REPRESENTATION('',(#{}),#{})", curve, space));
+        let on = step.add(format!("PCURVE('',#{},#{})", surface, shape));
+        let text = step.entities[at].clone();
+        let words: Vec<&str> = text.split(',').collect();
+        let both = step.add(format!("SURFACE_CURVE('',{},(#{}),.CURVE_3D.)", words[3], on));
+        step.entities[at] = format!("{},{},{},#{},{}", words[0], words[1], words[2], both, words[4]);
+    }
+    let solid = step.solid(&faces, "");
+    let context = if degrees { step.imperial() } else { step.metric() };
+    step.representation(&[solid], context);
+    read(step.text().as_bytes())
+}
+
+/// Pieces of domes with edges that are drawn on the surface, or not
+fn drawn(seed: u64) {
+    let truth = 0.3 * 2.0 / 3.0 * PI * 4.0;
+    for sketch in [Sketch::Rim, Sketch::Slope, Sketch::Spline] {
+        for (is_beyond, degrees) in [(false, false), (true, true), (false, true), (true, false)] {
+            let name = format!("a piece with {:?} drawn, beyond {}, degrees {}, seed {}", sketch, is_beyond, degrees, seed);
+            let import = drawn_piece(seed, degrees, &[(sketch, is_beyond)]).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
+            is_close(&name, volume(&name, &import, 0), truth);
+            check(&name, &import, [4, 6, 4]);
+        }
+    }
+    let all = [Sketch::Rim, Sketch::Slope, Sketch::Spline].map(|sketch| (sketch, true));
+    is_close("a piece with all edges drawn", volume("a piece", &drawn_piece(seed, false, &all).expect("all drawn"), 0), truth);
+    // Nothing tells the side, or the file contradicts itself.
+    for sketches in [&[][..], &[(Sketch::Rim, false), (Sketch::Slope, true)][..]] {
+        let result = drawn_piece(seed, false, sketches);
+        assert!(matches!(&result, Err(fault) if fault.reason == fault::NOT_SUPPORTED), "{:?} with seed {}: {:?}", sketches, seed, result.err());
+    }
+}
+
 /// Faces whose loops pass through a tip, go around a tube, or bound most of a closed surface
 fn pieces(seed: u64) {
     let read = |name: &str, step: Step, faces: Vec<Entity>| {
@@ -937,10 +1020,10 @@ fn refusals(seed: u64) {
 
 fn main() {
     let first: u64 = std::env::args().nth(1).and_then(|seed| seed.parse().ok()).unwrap_or(1);
-    let parts: [fn(u64); 5] = [|seed| solids(seed, true), prisms, domes, files, pieces];
+    let parts: [fn(u64); 6] = [|seed| solids(seed, true), prisms, domes, files, pieces, drawn];
     let threads: Vec<_> = (0..4u64).map(|k| std::thread::spawn(move || {
-        for number in (0..30).filter(|number| number % 4 == k) {
-            parts[number as usize % 5](first + number / 5);
+        for number in (0..36).filter(|number| number % 4 == k) {
+            parts[number as usize % 6](first + number / 6);
         }
     })).collect();
     solids(first, false);

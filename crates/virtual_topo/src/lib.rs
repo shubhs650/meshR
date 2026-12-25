@@ -4,11 +4,13 @@
 //! result. `docs/algorithms/virtual-topology.md` has the rules.
 
 mod cells;
+mod divide;
 mod edges;
 mod faces;
 mod region;
 
 pub use cells::{Ring, cells};
+pub use divide::divide_face;
 pub use edges::{EdgeMerge, merge_edges, plan_edge_merge, split_edge, split_ring};
 pub use faces::{FaceMerge, is_tip_or_pole, merge_faces, places, plan_face_merge, split_face};
 pub use region::Region;

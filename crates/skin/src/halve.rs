@@ -13,7 +13,7 @@ use crate::{Quad, Segment, Skin, Spot, thin};
 impl Skin {
     /// The same skin with half as long sides, and with quadrilaterals alone. New nodes are on the true curves and surfaces.
     pub fn halved(&self, geometry: &dyn Geometry) -> Result<Skin, Fault> {
-        let mut fine = Skin { segments: Vec::new(), triangles: Vec::new(), quads: Vec::new(), ..self.clone() };
+        let mut fine = Skin { segments: Vec::new(), triangles: Vec::new(), quads: Vec::new(), pairs: Vec::new(), ..self.clone() };
         let mut middles: HashMap<[u32; 2], u32> = HashMap::new();
         for &segment in &self.segments {
             let [a, b] = segment.nodes;

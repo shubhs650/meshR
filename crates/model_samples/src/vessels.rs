@@ -26,7 +26,7 @@ pub struct Neck {
 }
 
 /// Where a line leaves a surface of a vessel
-fn exit(surface: &Surface, from: Vector, way: Vector) -> Vector {
+pub(crate) fn exit(surface: &Surface, from: Vector, way: Vector) -> Vector {
     // Inside is behind the surface's normal, so bisection finds the last place.
     let is_inside = |t: f64| {
         let at = add(from, scale(way, t));
@@ -46,7 +46,7 @@ fn exit(surface: &Surface, from: Vector, way: Vector) -> Vector {
 
 impl Maker {
     /// The curve in which a pipe leaves a surface, around the pipe's way by the right hand
-    fn junction(&mut self, surface: &Surface, from: Vector, way: Vector, radius: f64) -> Step {
+    pub(crate) fn junction(&mut self, surface: &Surface, from: Vector, way: Vector, radius: f64) -> Step {
         let side = if way[1].abs() < 0.9 { Y } else { X };
         let guide = Curve::Ellipse { place: place(exit(surface, from, way), way, side), radii: [radius; 2] };
         let surfaces = [surface.clone(), cylinder(from, way, radius)];

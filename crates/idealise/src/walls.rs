@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use fault::{Fault, Subject};
-use geom_api::vector::{Vector, dot, length, scale, sub};
+use geom_api::vector::{Vector, add, cross, dot, length, scale, sub};
 use geom_model::Draft;
 use geom_shape::Surface;
 use virtual_topo::Region;
@@ -196,6 +196,50 @@ fn height_of([a, b]: [&Side; 2], [on_a, on_b]: [Vector; 2]) -> (f64, f64) {
     (height, (up - height).abs().max((down + height).abs()))
 }
 
+/// Where two walls lie flat on each other and both go on beyond that, as a skirt that laps over a shell, what is there is a third wall. It is small beside both of its
+/// faces, so few of their places see it. But the two walls have faces on one surface there, with the material on opposite sides, and the third one begins at an edge of such
+/// a face.
+fn laps(draft: &Draft, sides: &BTreeMap<usize, Side>, walls: &[Wall]) -> Vec<Wall> {
+    let mut found: Vec<Wall> = Vec::new();
+    for (k, one) in walls.iter().enumerate() {
+        for other in &walls[k + 1..] {
+            for (a, b) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                // `x` and `y` are on one surface, and `p` and `q` are the sides of what is on both sides of it.
+                let ([x, p], [y, q]) = ([one.faces[a], one.faces[1 - a]], [other.faces[b], other.faces[1 - b]]);
+                let small = SAME * one.thickness.min(other.thickness);
+                let is_flat_on = |place: &Vector| sides[&y].surface.project(*place).distance <= small && dot(sides[&x].normal(*place), sides[&y].normal(*place)) < -GOES_ON;
+                if p == q || !sides[&x].places.iter().take(3).all(is_flat_on) || walls.iter().chain(&found).any(|wall| wall.faces == [p, q] || wall.faces == [q, p]) {
+                    continue;
+                }
+                let mut far: Vec<f64> = Vec::new();
+                for &(edge, _) in [x, y].iter().flat_map(|face| draft.faces[*face].loops.iter().flatten()) {
+                    let at = middle_of(draft, edge);
+                    let near = draft.edges[edge].path.project(at);
+                    let along = draft.edges[edge].path.at(near.t).first;
+                    let aside = cross(sides[&x].normal(at), along);
+                    for by in [-0.5, 0.5].map(|by| by * one.thickness.min(other.thickness) / length(aside)) {
+                        let place = add(at, scale(aside, by));
+                        // Seen from one side and from the other one
+                        let ways = [[p, q], [q, p]].map(|[from, to]| {
+                            let on = sides[&from].surface.project(place);
+                            across(sides, from, on.point).filter(|seen| sides[&from].region.has(on.uv) && seen.0 == to).map(|seen| seen.1)
+                        });
+                        if let [Some(there), Some(back)] = ways {
+                            far.extend([there, back]);
+                        }
+                    }
+                }
+                if !far.is_empty() {
+                    let range = far.iter().fold([f64::INFINITY, 0.0f64], |[low, high], &far| [low.min(far), high.max(far)]);
+                    let thickness = far.iter().sum::<f64>() / far.len() as f64;
+                    found.push(Wall { faces: [p, q], thickness, range, depth: thickness / 2.0, base: p, run: walls.len() + found.len(), way: 1.0 });
+                }
+            }
+        }
+    }
+    found
+}
+
 impl<'a> Walls<'a> {
     /// `faces` are those of one solid, and whether the normal of each points out.
     pub fn find(draft: &'a Draft, faces: &[(usize, bool)], limits: &Limits) -> Result<Walls<'a>, Fault> {
@@ -238,6 +282,9 @@ impl<'a> Walls<'a> {
             }
             walls.push(Wall { faces: [one, other], thickness, range, depth: thickness / 2.0, base: one, run: walls.len(), way: 1.0 });
         }
+
+        let laps = laps(draft, &sides, &walls);
+        walls.extend(laps);
 
         let mut beside: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for &face in sides.keys() {
@@ -428,18 +475,22 @@ impl<'a> Walls<'a> {
                 return Err(Fault::new(NO_COMMON_SURFACE, Subject::Face(face as u32), detail).at(self.sides[&face].places[0]));
             }
         }
-        // The surface of a run moves as little as it has to, so that it is within all walls.
+        // The surface of a run moves as little as it has to, so that it is within all walls. Where two plates lap over each other, there is one such place, and rounding
+        // must not take it away. Neither must a wall that is thinner on average than where it meets the others.
+        let room = |wall: &Wall| wall.range[1] - wall.range[0] + 1e-9 * wall.thickness;
         for run in 0..self.walls.len() {
-            let own = self.walls.iter().filter(|wall| wall.run == run);
-            let [low, high] = own.fold([f64::NEG_INFINITY, f64::INFINITY], |[low, high], wall| {
-                let (up, down) = (wall.thickness - wall.depth, -wall.depth);
+            let own = || self.walls.iter().filter(|wall| wall.run == run);
+            let within = |has_room: bool| own().fold([f64::NEG_INFINITY, f64::INFINITY], |[low, high], wall| {
+                let more = if has_room { room(wall) } else { 0.0 };
+                let (up, down) = (wall.thickness - wall.depth + more, -wall.depth - more);
                 if wall.way > 0.0 { [low.max(down), high.min(up)] } else { [low.max(-up), high.min(-down)] }
             });
+            let [low, high] = Some(within(false)).filter(|[low, high]| low <= high).unwrap_or_else(|| within(true));
             let by = if low > high { 0.0 } else { 0.0f64.max(low).min(high) };
             self.walls.iter_mut().filter(|wall| wall.run == run).for_each(|wall| wall.depth += wall.way * by);
         }
         for wall in &self.walls {
-            if wall.depth < -1e-9 * wall.thickness || wall.depth > wall.thickness * (1.0 + 1e-9) {
+            if wall.depth < -2.0 * room(wall) || wall.depth > wall.thickness + 2.0 * room(wall) {
                 let face = wall.faces[0];
                 let detail = format!(
                     "{}: the surface that goes on from the walls beside it is {:.6} below it, and the wall is {:.6} thick", draft.faces[face].name, wall.depth, wall.thickness

@@ -29,6 +29,7 @@ impl Kind {
     }
 }
 
+#[derive(Clone)]
 pub struct Facet {
     pub face: u32,
     /// The body on the side that the nodes turn counterclockwise for, if any
@@ -55,6 +56,7 @@ pub enum Section {
     Axisymmetric,
 }
 
+#[derive(Clone)]
 pub struct Region {
     pub body: u32,
     pub entity: (Kind, u32),
@@ -62,7 +64,7 @@ pub struct Region {
     pub section: u32,
 }
 
-/// A hexahedron or a wedge
+/// A hexahedron, a wedge or a pyramid
 #[derive(Clone, Copy, Debug)]
 pub struct Brick {
     corners: u8,
@@ -71,7 +73,7 @@ pub struct Brick {
 }
 
 impl Brick {
-    /// 6 or 8
+    /// 5, 6 or 8
     pub fn corners(&self) -> &[u32] {
         &self.nodes[..self.corners as usize]
     }
@@ -90,7 +92,7 @@ impl Brick {
 /// No node has this number.
 pub(crate) const NONE: u32 = u32::MAX;
 
-/// A facet of hexahedra or wedges as the file has it. If it has four corners, the two triangles with its number and the next one in
+/// A facet as the file has it, if the mesh has more than tetrahedra or parts that are tied. If it has four corners, the two triangles with its number and the next one in
 /// `File::facets` are its halves.
 #[derive(Clone, Copy, Debug)]
 pub struct Outline {
@@ -144,11 +146,39 @@ pub struct Line {
 }
 
 /// The faces that meet at a CAD edge, and whether their elements run along it
+#[derive(Clone)]
 pub struct Joint {
     pub edge: u32,
     pub sides: Vec<(u32, bool)>,
 }
 
+/// Faces whose nodes follow others
+#[derive(Clone)]
+pub struct Tie {
+    pub tolerance: f64,
+    pub first: Vec<u32>,
+    pub second: Vec<u32>,
+}
+
+/// A node that holds others
+#[derive(Clone)]
+pub struct Link {
+    pub is_rigid: bool,
+    pub node: u32,
+    /// Whether it holds faces with all their nodes, or nodes
+    pub has_faces: bool,
+    pub held: Vec<u32>,
+}
+
+#[derive(Clone)]
+pub struct Spring {
+    pub node: u32,
+    /// None is the ground.
+    pub other: Option<u32>,
+    pub stiffness: [f64; 3],
+}
+
+#[derive(Clone)]
 pub struct Measure {
     pub kind: Kind,
     pub entity: u32,
@@ -159,6 +189,7 @@ pub struct Measure {
 }
 
 /// Entities under a name
+#[derive(Clone)]
 pub struct Group {
     pub name: String,
     pub members: Vec<(Kind, u32)>,
@@ -176,23 +207,32 @@ pub struct File {
     pub tets: Vec<[u32; 4]>,
     /// The nodes in the middle of its edges, or nothing at all if the mesh is of first order
     pub middles: Vec<[u32; 6]>,
-    /// Hexahedra and wedges, if there are no tetrahedra
+    /// The other solid elements, whose numbers go on behind those of the tetrahedra
     pub bricks: Vec<Brick>,
-    /// The region of each solid element
+    /// The region of each solid element. All others come behind these.
     pub region: Vec<u32>,
     pub flats: Vec<Flat>,
     pub lines: Vec<Line>,
-    /// Triangles. If the mesh has bricks, those with four corners are cut in two here.
+    /// Triangles. Facets with four corners are cut in two here.
     pub facets: Vec<Facet>,
-    /// The facets as the file has them, if the mesh has bricks
+    /// The facets as the file has them, if the mesh has bricks or ties
     pub outlines: Vec<Outline>,
     /// CAD edges, each with a side of facets or elements that lies on it
     pub segments: Vec<(u32, [u32; 2])>,
     /// CAD vertices, each with its node
     pub points: Vec<(u32, u32)>,
     pub joints: Vec<Joint>,
+    pub ties: Vec<Tie>,
+    pub links: Vec<Link>,
+    pub springs: Vec<Spring>,
+    /// Nodes with their masses
+    pub masses: Vec<(u32, f64)>,
+    /// How many parts there should be, if the file says so
+    pub parts: Option<u32>,
     pub measures: Vec<Measure>,
     pub groups: Vec<Group>,
+    /// Whether it is a part of a file, whose nodes aren't all in it
+    is_part: bool,
 }
 
 impl File {
@@ -211,7 +251,63 @@ impl File {
 
     /// The corners of a solid element
     pub fn corners(&self, element: usize) -> &[u32] {
-        if self.bricks.is_empty() { &self.tets[element] } else { self.bricks[element].corners() }
+        if element < self.tets.len() { &self.tets[element] } else { self.bricks[element - self.tets.len()].corners() }
+    }
+
+    /// A solid element that isn't a tetrahedron
+    pub fn brick(&self, element: usize) -> Option<&Brick> {
+        element.checked_sub(self.tets.len()).and_then(|number| self.bricks.get(number))
+    }
+
+    /// Whether all solid elements are tetrahedra, and every two that touch share nodes
+    pub fn has_tets_alone(&self) -> bool {
+        self.outlines.is_empty()
+    }
+
+    pub fn is_part(&self) -> bool {
+        self.is_part
+    }
+
+    /// The solid elements and all others, if there are both, each with what belongs to them
+    pub fn split(&self) -> Option<[File; 2]> {
+        if self.region.is_empty() || self.region.len() == self.elements() {
+            return None;
+        }
+        let edges: BTreeSet<u32> = self.joints.iter().map(|joint| joint.edge).collect();
+        let faces: BTreeSet<u32> = self.facets.iter().map(|facet| facet.face).collect();
+        let mut is_solid = vec![false; self.nodes.len()];
+        (0..self.region.len()).flat_map(|element| self.corners(element)).for_each(|&node| is_solid[node as usize] = true);
+        let mut is_thin = vec![false; self.nodes.len()];
+        self.flats.iter().flat_map(|flat| flat.corners()).chain(self.lines.iter().flat_map(|line| &line.ends)).for_each(|&node| is_thin[node as usize] = true);
+        let part = |of_solids: bool| {
+            let segments = self.segments.iter().filter(|segment| edges.contains(&segment.0) != of_solids).copied().collect();
+            // Those in no element at all are with the solids or with nobody.
+            let points = self.points.iter().filter(|point| if of_solids { is_solid[point.1 as usize] } else { is_thin[point.1 as usize] }).copied().collect();
+            let belongs = |measure: &&Measure| {
+                of_solids == match measure.kind {
+                    Kind::Body => true,
+                    Kind::Edge => false,
+                    _ => faces.contains(&measure.entity),
+                }
+            };
+            File {
+                origin: self.origin, step: self.step, nodes: self.nodes.clone(), materials: self.materials.clone(), sections: self.sections.clone(),
+                regions: self.regions.clone(), is_second_order: self.is_second_order, segments, points,
+                measures: self.measures.iter().filter(belongs).cloned().collect(),
+                parts: None, groups: Vec::new(), springs: Vec::new(), masses: Vec::new(), links: Vec::new(), is_part: true,
+                tets: if of_solids { self.tets.clone() } else { Vec::new() },
+                middles: if of_solids { self.middles.clone() } else { Vec::new() },
+                bricks: if of_solids { self.bricks.clone() } else { Vec::new() },
+                region: if of_solids { self.region.clone() } else { Vec::new() },
+                facets: if of_solids { self.facets.clone() } else { Vec::new() },
+                outlines: if of_solids { self.outlines.clone() } else { Vec::new() },
+                ties: if of_solids { self.ties.clone() } else { Vec::new() },
+                flats: if of_solids { Vec::new() } else { self.flats.clone() },
+                lines: if of_solids { Vec::new() } else { self.lines.clone() },
+                joints: if of_solids { Vec::new() } else { self.joints.clone() },
+            }
+        };
+        Some([part(true), part(false)])
     }
 
     /// The facets as the file has them, with their corners
@@ -233,9 +329,11 @@ impl File {
         (region.entity.1, &self.sections[region.section as usize])
     }
 
-    /// Each body that has a region, once
+    /// Each body that has a region, once, or in a part of a file each one that has solid elements
     pub fn bodies(&self) -> Vec<u32> {
-        let mut bodies: Vec<u32> = self.regions.iter().map(|region| region.body).collect();
+        let mut is_used = vec![!self.is_part; self.regions.len()];
+        self.region.iter().for_each(|&region| is_used[region as usize] = true);
+        let mut bodies: Vec<u32> = self.regions.iter().zip(is_used).filter(|(_, is_used)| *is_used).map(|(region, _)| region.body).collect();
         bodies.sort_unstable();
         bodies.dedup();
         bodies
@@ -420,21 +518,19 @@ fn section(from: &mut Reader) -> Result<Section, Refusals> {
     })
 }
 
-/// Shapes that the format has and this checker can't judge yet
-const LATER: [&str; 1] = ["pyramid5"];
-
-/// What can be in one mesh
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// What a file has in this order
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Family {
     Tet,
     Brick,
     Thin,
 }
 
-/// Those that it can judge, with the numbers of corners and of middles
-const KNOWN: [(&str, Family, usize, usize); 12] = [
+/// All shapes, with the numbers of corners and of middles
+const KNOWN: [(&str, Family, usize, usize); 13] = [
     ("tet4", Family::Tet, 4, 0),
     ("tet10", Family::Tet, 4, 6),
+    ("pyramid5", Family::Brick, 5, 0),
     ("wedge6", Family::Brick, 6, 0),
     ("wedge15", Family::Brick, 6, 9),
     ("hex8", Family::Brick, 8, 0),
@@ -453,8 +549,8 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
         return Err(one("bad-header", "this is no native mesh file: it doesn't start with `meshr-mesh`".to_string()));
     }
     let version = from.item();
-    if version != b"4" {
-        return Err(from.wrong("bad-header", version, "version 4"));
+    if version != b"5" {
+        return Err(from.wrong("bad-header", version, "version 5"));
     }
 
     from.word("frame")?;
@@ -511,9 +607,6 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
     let mut item = from.item();
     while item == b"elements" {
         let shape = from.item();
-        if LATER.iter().any(|name| name.as_bytes() == shape) {
-            return Err(from.wrong("not-supported", shape, "a shape that this version checks"));
-        }
         let Some(&(name, family, corners, between)) = KNOWN.iter().find(|known| known.0.as_bytes() == shape) else {
             return Err(from.wrong("bad-structure", shape, "a shape"));
         };
@@ -521,8 +614,12 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
             return Err(from.wrong("bad-structure", shape, "a shape that didn't come before"));
         }
         let is_second_order = between > 0;
-        if seen.iter().any(|before| before.1 != family || before.2 != is_second_order) {
-            return Err(from.wrong("not-supported", shape, "a shape that this version can check together with those before"));
+        if seen.iter().any(|before| before.1 > family) {
+            return Err(from.wrong("bad-structure", shape, "a shape that comes after those before: tetrahedra, other solids, and then the rest"));
+        }
+        // A pyramid has no middle nodes in any solver.
+        if seen.iter().any(|before| before.2 != is_second_order) {
+            return Err(from.wrong("not-supported", shape, "a shape of the same order as those before"));
         }
         seen.push((name, family, is_second_order));
         for _ in 0..from.count()? {
@@ -579,9 +676,7 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
             *node = from.index(nodes.len(), "no-such-node")?;
         }
         let [a, b, c, d] = corners;
-        if !bricks.is_empty() {
-            outlines.push(Outline { corners, facet: facets.len() as u32 });
-        }
+        outlines.push(Outline { corners, facet: facets.len() as u32 });
         facets.push(Facet { face, front, back, nodes: [a, b, c] });
         if is_quad {
             facets.push(Facet { face, front, back, nodes: [c, d, a] });
@@ -621,6 +716,56 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
         joints.push(Joint { edge, sides });
     }
 
+    from.word("ties")?;
+    let count = from.count()?;
+    let faces = |from: &mut Reader| -> Result<Vec<u32>, Refusals> { (0..from.count()?).map(|_| from.tag()).collect() };
+    let mut ties = Vec::with_capacity(count);
+    for _ in 0..count {
+        ties.push(Tie { tolerance: from.float()?, first: faces(&mut from)?, second: faces(&mut from)? });
+    }
+    if bricks.is_empty() && ties.is_empty() {
+        outlines = Vec::new();
+    }
+    from.word("links")?;
+    let count = from.count()?;
+    let mut links = Vec::with_capacity(count);
+    for _ in 0..count {
+        let item = from.item();
+        if item != b"rigid" && item != b"distributing" {
+            return Err(from.wrong("bad-structure", item, "`rigid` or `distributing`"));
+        }
+        let node = from.index(nodes.len(), "no-such-node")?;
+        let what = from.item();
+        let held = match what {
+            b"faces" => faces(&mut from)?,
+            b"nodes" => (0..from.count()?).map(|_| from.index(nodes.len(), "no-such-node")).collect::<Result<_, _>>()?,
+            _ => return Err(from.wrong("bad-structure", what, "`faces` or `nodes`")),
+        };
+        links.push(Link { is_rigid: item == b"rigid", node, has_faces: what == b"faces", held });
+    }
+    from.word("springs")?;
+    let count = from.count()?;
+    let mut springs = Vec::with_capacity(count);
+    for _ in 0..count {
+        let node = from.index(nodes.len(), "no-such-node")?;
+        let start = from.at;
+        let other = if from.item() == b"-" {
+            None
+        } else {
+            from.at = start;
+            Some(from.index(nodes.len(), "no-such-node")?)
+        };
+        springs.push(Spring { node, other, stiffness: from.floats::<3>()? });
+    }
+    from.word("masses")?;
+    let count = from.count()?;
+    let mut masses = Vec::with_capacity(count);
+    for _ in 0..count {
+        masses.push((from.index(nodes.len(), "no-such-node")?, from.float()?));
+    }
+    from.word("parts")?;
+    let parts = from.side()?;
+
     from.word("measures")?;
     let count = from.count()?;
     let mut measures = Vec::with_capacity(count);
@@ -641,7 +786,7 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
     let known = |all: &mut dyn Iterator<Item = u32>| all.collect::<BTreeSet<u32>>();
     let bodies = known(&mut regions.iter().map(|region| region.body));
     let sheets = known(&mut flats.iter().map(|flat: &Flat| regions[flat.region as usize].entity.1));
-    let faces = if sheets.is_empty() { known(&mut facets.iter().map(|facet| facet.face)) } else { sheets.clone() };
+    let faces = known(&mut facets.iter().map(|facet| facet.face).chain(sheets.iter().copied()));
     let edges = known(&mut segments.iter().map(|segment| segment.0));
     let vertices = known(&mut points.iter().map(|point| point.0));
     let mut groups: Vec<Group> = Vec::with_capacity(count);
@@ -684,6 +829,6 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
     let is_second_order = seen.iter().any(|shape| shape.2);
     Ok(File {
         origin: [x, y, z], step, nodes, materials, sections, regions, is_second_order, tets, middles, bricks, region, flats, lines, facets, outlines,
-        segments, points, joints, measures, groups,
+        segments, points, joints, ties, links, springs, masses, parts, measures, groups, is_part: false,
     })
 }

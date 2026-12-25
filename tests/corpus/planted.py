@@ -86,8 +86,9 @@ def body_missing(mesh):
 
 
 def thicker(mesh):
-    kind, form, name, rows = mesh.sections[0]
-    mesh.sections[0] = kind, form, name, [["3.0"]]
+    place = next(n for n, own in enumerate(mesh.sections) if own[3])
+    kind, form, name, rows = mesh.sections[place]
+    mesh.sections[place] = kind, form, name, [["3.0"]]
 
 
 def another_section(mesh):
@@ -99,6 +100,34 @@ def straight(mesh):
     nodes = mesh.elements[0][3]
     for place, (a, b) in enumerate(solver_file.EDGES["tet"], 4):
         mesh.points[nodes[:, place]] = (mesh.points[nodes[:, a]] + mesh.points[nodes[:, b]]) / 2
+
+
+def untied(mesh):
+    mesh.ties.pop()
+
+
+def unlinked(mesh):
+    mesh.links.pop()
+
+
+def held_far_away(mesh):
+    """The first link holds the furthest node as well."""
+    node, name = mesh.links[0]
+    far = np.argmax(np.linalg.norm(mesh.points - mesh.points[node], axis=1))
+    own = mesh.surfaces[name][0][0]
+    mesh.node_sets[own] = np.append(mesh.node_sets[own], far)
+
+
+def parted(mesh):
+    """The first body gets nodes of its own."""
+    shape, name, numbers, nodes = mesh.elements[0]
+    count = len(mesh.points)
+    mesh.points = np.concatenate([mesh.points, mesh.points])
+    mesh.elements[0] = shape, name, numbers, nodes + count
+
+
+def pyramids_missing(mesh):
+    mesh.elements = [block for block in mesh.elements if block[0] != "C3D5"]
 
 
 SOLID = [("an element is left out", missing), ("two corners of an element are swapped", element(0, swap(1, 2))), ("an element is there twice", twice), ("an element has nodes of its own", torn),
@@ -113,6 +142,12 @@ PLANTED = [
     ("bracket", "size 10; elements tet10", [("the elements at the holes are straight", straight)]),
     ("tee", "size 1/15; idealise shells; elements quad4", [
         ("an element is left out", missing), ("an element is folded", element(3, swap(1, 2))), ("a wall has another thickness", thicker), ("an element has nodes of its own", torn)]),
+    ("stack", "share; size 1/10; elements tet4", [*SOLID, ("the bodies share no nodes", parted)]),
+    ("stack", "share; size 1/10; elements tet4; elements hex8 bodies named top", [("there are no pyramids", pyramids_missing), ("the last body is missing", body_missing)]),
+    ("stack", "tie bodies named base to bodies named top; size 1/10; elements tet10", [("the tie is missing", untied), ("an element is left out", missing)]),
+    ("two_posts", "size 1/12; idealise beams bodies named thin; link; elements tet10 line3", [
+        ("a link is missing", unlinked), ("a link holds something far away", held_far_away), ("an element is left out", missing), ("a body is missing", body_missing)]),
+    ("can_on_ring", "size 1/12; idealise shells bodies named thin; link; elements tet10 quad8", [("a wall has another thickness", thicker), ("there are no links", lambda mesh: mesh.links.clear())]),
     ("square", "size 1/12; plane-stress 2 faces all; elements quad8", [("an element is left out", missing), ("an element is there twice", twice), ("an element has nodes of its own", torn)]),
     ("ladder", "size 1/20; idealise beams; elements line3", [
         ("an element is left out", element(0, lambda row: None)), ("an element has nodes of its own", torn), ("a member has another section", another_section), ("the middle node comes last", element(0, swap(1, 2)))]),

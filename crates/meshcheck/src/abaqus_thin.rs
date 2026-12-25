@@ -1,16 +1,20 @@
-//! What an Abaqus input file has to say about shells, beams, 2D elements and sections. `docs/algorithms/writers.md` has the names.
+//! What an Abaqus input file has to say about sets, sections, and shells, beams and 2D elements. `docs/algorithms/writers.md` has the names.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::bricks;
+use crate::curved::EDGES;
 use crate::file::{File, Flat, Kind, Line, Section};
 
 /// The sides of a shell in a surface, beside 0 to 3 for the faces of a solid or 2D element
 pub(crate) const FRONT: u8 = 10;
 pub(crate) const BACK: u8 = 11;
 
-/// The elements of a file without tetrahedra, by their number
+/// The shells, beams and 2D elements of a file, by their number
 pub(crate) struct Elements<'a> {
     file: &'a File,
+    /// The number of the first one
+    first: u32,
     /// Each as a place in the flat ones, or among the lines behind them
     place: Vec<u32>,
 }
@@ -22,14 +26,15 @@ pub(crate) enum Element<'a> {
 
 impl<'a> Elements<'a> {
     pub fn of(file: &'a File) -> Elements<'a> {
+        let first = file.region.len() as u32;
         let mut place = vec![0; file.flats.len() + file.lines.len()];
-        file.flats.iter().enumerate().for_each(|(k, flat)| place[flat.number as usize] = k as u32);
-        file.lines.iter().enumerate().for_each(|(k, line)| place[line.number as usize] = (file.flats.len() + k) as u32);
-        Elements { file, place }
+        file.flats.iter().enumerate().for_each(|(k, flat)| place[(flat.number - first) as usize] = k as u32);
+        file.lines.iter().enumerate().for_each(|(k, line)| place[(line.number - first) as usize] = (file.flats.len() + k) as u32);
+        Elements { file, first, place }
     }
 
     fn get(&self, number: u32) -> Element<'a> {
-        let place = self.place[number as usize] as usize;
+        let place = self.place[(number - self.first) as usize] as usize;
         let flats = self.file.flats.len();
         if place < flats { Element::Flat(&self.file.flats[place]) } else { Element::Line(&self.file.lines[place - flats]) }
     }
@@ -69,6 +74,7 @@ impl<'a> Elements<'a> {
 pub(crate) struct Names {
     pub elements: BTreeMap<String, Vec<u32>>,
     pub nodes: BTreeMap<String, Vec<u32>>,
+    /// Without the sides of solids
     pub surfaces: BTreeMap<String, Vec<(u32, u8)>>,
 }
 
@@ -110,6 +116,32 @@ pub(crate) fn names(file: &File) -> Names {
             middles.insert(side(line.ends[0], line.ends[1]), middle);
         }
     }
+    let mut is_thin = vec![false; file.nodes.len()];
+    file.flats.iter().flat_map(|flat| flat.nodes()).chain(file.lines.iter().flat_map(|line| &line.ends)).for_each(|&node| is_thin[node as usize] = true);
+    // Middles are looked up between nodes that lie on something.
+    let mut is_outer = vec![false; file.nodes.len()];
+    let outer = file.facets.iter().flat_map(|facet| &facet.nodes).chain(file.outlines.iter().flat_map(|outline| outline.corners()));
+    outer.chain(file.segments.iter().flat_map(|segment| &segment.1)).for_each(|&node| is_outer[node as usize] = true);
+    for element in 0..file.region.len() {
+        regions.entry(file.region[element]).or_default().push(element as u32);
+        elements.entry((Kind::Body, file.body(element))).or_default().push(element as u32);
+        let corners = file.corners(element);
+        let (edges, between): (&[[usize; 2]], &[u32]) = match (file.brick(element), file.middles.get(element)) {
+            (Some(brick), _) => (bricks::edges_of(brick), brick.middles()),
+            (None, Some(middles)) => (&EDGES, middles),
+            _ => (&[], &[]),
+        };
+        for (&[a, b], &middle) in edges.iter().zip(between).filter(|(ends, _)| ends.iter().all(|&k| is_outer[corners[k] as usize])) {
+            middles.insert(side(corners[a], corners[b]), middle);
+        }
+    }
+    for (facet, corners) in file.panels() {
+        let on_face = nodes.entry((Kind::Face, facet.face)).or_default();
+        on_face.extend_from_slice(corners);
+        on_face.extend((0..corners.len()).filter_map(|k| middles.get(&side(corners[k], corners[(k + 1) % corners.len()]))));
+    }
+    // Edges of solids alone have no names of their own.
+    let named: BTreeSet<u32> = file.segments.iter().filter(|(_, ends)| ends.iter().all(|&node| is_thin[node as usize])).map(|segment| segment.0).collect();
     for &(edge, [a, b]) in &file.segments {
         let on_edge = nodes.entry((Kind::Edge, edge)).or_default();
         on_edge.extend([a, b]);
@@ -130,7 +162,7 @@ pub(crate) fn names(file: &File) -> Names {
     for (&(kind, entity), all) in &elements {
         names.elements.insert(format!("E_{}_{}", kind.name().to_ascii_uppercase(), entity), all.clone());
     }
-    for (&(kind, entity), all) in nodes.iter().filter(|((kind, _), _)| *kind != Kind::Vertex) {
+    for (&(kind, entity), all) in nodes.iter().filter(|((kind, entity), _)| *kind == Kind::Face || (*kind == Kind::Edge && named.contains(entity))) {
         names.nodes.insert(format!("N_{}_{}", kind.name().to_ascii_uppercase(), entity), all.clone());
     }
     for (&(kind, entity), all) in &surfaces {

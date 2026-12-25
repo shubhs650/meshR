@@ -29,6 +29,8 @@ Code: `crates/mesh_tet`. Input: a `skin::Skin` that is closed around each body, 
      skin's.
 5. **Triangles.** With its three edges there, a triangle is missing only if edges pass through it. These go in the same
    way, and if that fails, the triangle's longest edge is split.
+   - A pair of triangles that stands for a quadrilateral of hexahedra may have either diagonal. If the one that it has is missing, or one of the two triangles can't be freed, it gets the
+     other one, once.
 6. **Material.** Skin triangles are walls. Each side of a wall says which body is there, from `Topology::sides`. All that
    connects without passing a wall gets the same answer from all of its walls, and what holds a corner of the box is
    outside. Anything else is a fault. A cavity needs no special treatment. All that isn't material goes.

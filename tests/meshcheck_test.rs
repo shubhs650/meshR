@@ -147,7 +147,7 @@ fn broken_meshes_are_refused() -> usize {
     // The file
     add("another kind of file", "bad-header", text.replacen("meshr-mesh", "solid", 1));
     add("an empty file", "bad-header", String::new());
-    add("a later version", "bad-header", text.replacen("meshr-mesh 4", "meshr-mesh 5", 1));
+    add("a later version", "bad-header", text.replacen("meshr-mesh 5", "meshr-mesh 6", 1));
     add("a count beyond the file", "truncated", text.replacen(&line("nodes"), "nodes 4000000000", 1));
     add("a count that is too high", "bad-number", text.replacen(&line("nodes"), "nodes 28", 1));
     add("a count that is too low", "bad-structure", text.replacen(&line("nodes"), "nodes 26", 1));
@@ -167,7 +167,7 @@ fn broken_meshes_are_refused() -> usize {
     add("two groups with one name", "bad-group", text.replacen("groups 0", "groups 2\nload\n1 face 1\nload\n1 face 2", 1));
     add("a group without a name", "bad-group", text.replacen("groups 0", "groups 1\n\n1 face 1", 1));
     add("more after the end", "trailing-data", format!("{}end\n", text));
-    add("a pyramid", "not-supported", text.replacen("tet4", "pyramid5", 1));
+    add("a shape that nobody knows", "bad-structure", text.replacen("tet4", "tet5", 1));
     add("two kinds of elements", "not-supported", text.replacen("facets", "elements tet10 0\nfacets", 1));
     add("a shell section", "wrong-section", text.replacen("\nsolid", "\nshell 1e0 0e0", 1));
     add("no elements", "no-elements", damaged(&block, &|d| d.tets.clear()));

@@ -328,6 +328,22 @@ pub fn thin_solids() -> Vec<ThinSample> {
         // Next to these large circles, straight steps between places on them are further away than the rings are wide.
         of_hoop("narrow ring", &[[0.985, 0.0], [1.0, 0.0], [1.0, 0.005], [0.985, 0.005]], &[[0.005, 0.0, disc(1.0, 0.985)]], [2, 0]),
         of_hoop("wire ring", &[[0.997, 0.0], [1.0, 0.0], [1.0, 0.001], [0.997, 0.001]], &[[0.001, 0.0, disc(1.0, 0.997)]], [2, 0]),
+        // Two walls that lie flat on each other for a short way. The surface is where they touch, since nothing else is within both.
+        of_boxes("lap of plates", &[[[0.0, 0.0, 0.0], [2.0, 1.0, 0.02]], [[1.9, 0.0, 0.02], [4.0, 1.0, 0.04]]], &[[0.02, 0.5, 1.9], [0.04, 0.0, 0.1], [0.02, 0.5, 2.0]], [8, 0]),
+        of_boxes("lap of other plates", &[[[0.0, 0.0, 0.0], [2.0, 1.0, 0.02]], [[1.9, 0.0, 0.02], [4.0, 1.0, 0.05]]], &[[0.02, 0.5, 1.9], [0.05, 0.1, 0.1], [0.03, 0.5, 2.0]], [8, 0]),
+        of_hoop(
+            "lap of tubes", &[[0.5, 0.0], [0.51, 0.0], [0.51, -1.0], [0.52, -1.0], [0.52, 0.05], [0.51, 0.05], [0.51, 1.0], [0.5, 1.0]],
+            &[[0.01, 0.5, band(0.51, 1.0)], [0.02, 0.0, band(0.51, 0.05)], [0.01, 0.5, band(0.51, 0.95)]], [2, 0],
+        ),
+        // A skirt that laps over the end of a shell, where its head begins, which is a cone here
+        of_hoop(
+            "skirt over a shell", &[
+                [0.31 - BEVEL, BEVEL - 0.2], [0.31, -0.2], [0.51, 0.0], [0.51, -1.0], [0.52, -1.0], [0.52, 0.05], [0.51, 0.05], [0.51, 1.0], [0.5, 1.0], [0.5, 2.0 * BEVEL - 0.01],
+            ], &[
+                [0.01, 0.5, band(0.51, 1.0 + BEVEL)], [0.02, 0.0, band(0.51, 0.05 - BEVEL)], [0.01, 0.5, band(0.51, 0.95)],
+                [0.01, 0.0, band((0.82 - BEVEL / 2.0) / 2.0, (0.2 + BEVEL / 2.0) * 2f64.sqrt())],
+            ], [3, 1],
+        ),
         // A cone outside and a ring inside, which meet the tube at one line
         of_hoop(
             "cone and ring", &[

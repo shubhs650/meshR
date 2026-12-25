@@ -15,7 +15,8 @@ mod work;
 pub use diagnose::{CREASED_SURFACE, Finding, Limits, crease, diagnose, ridge};
 pub use features::Kind;
 pub use standing::Standing;
-pub use work::{Change, Group, Named, Work};
+pub use sew::zip;
+pub use work::{Change, Group, Named, Tied, Touched, Work};
 
 use fault::Reason;
 

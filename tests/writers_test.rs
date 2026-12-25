@@ -1,16 +1,19 @@
 //! crates: exact fault geom_api geom_analytic size_field mesh_core survey pipeline samples io meshcheck
 //! build: release
 //! Writes Abaqus files, lets the checker compare them with the native file, and damages them.
+use std::collections::BTreeSet;
+
 use exact::Point;
 use fault::NOT_SUPPORTED;
 use geom_analytic::Place;
 use geom_api::Geometry;
 use geom_api::vector::distance;
 use io::Solver;
-use mesh_core::{Entity, Facet, Frame, Group, Mesh, Profile, Section, Shape};
+use mesh_core::{Entity, Facet, Frame, Group, Hold, Mesh, Profile, Reach, Section, Shape, Spring};
 use meshcheck::check_with_abaqus;
 use pipeline::{Order, Request, mesh_solids};
-use samples::{Grid, Random, any_place, shapes};
+use samples::joined::{Continued, block, both, loaded, post, rolled, stack};
+use samples::{Fill, Grid, Random, any_place, shapes};
 use survey::Wishes;
 
 fn same(name: &str, mesh: &Mesh) -> usize {
@@ -242,8 +245,9 @@ fn long_numbers() {
 
 /// Every solid shape in one file: types, numbers through all of them, and the sides that the manual names
 fn each_shape() {
-    let shapes = [Shape::Hex20, Shape::Tet4, Shape::Wedge6, Shape::Pyramid5, Shape::Hex8, Shape::Wedge15, Shape::Tet10];
-    let types = ["C3D20R", "C3D4", "C3D6", "C3D5", "C3D8", "C3D15", "C3D10"];
+    // Tetrahedra come first in every mesh.
+    let shapes = [Shape::Tet4, Shape::Tet10, Shape::Hex20, Shape::Wedge6, Shape::Pyramid5, Shape::Hex8, Shape::Wedge15];
+    let types = ["C3D4", "C3D10", "C3D20R", "C3D6", "C3D5", "C3D8", "C3D15"];
     let mesh = samples::one_of_each(&shapes);
     let input = io::abaqus(&mesh, Solver::Abaqus).unwrap();
     let mut rest = input.as_str();
@@ -500,10 +504,196 @@ fn thin() -> usize {
     tee.materials[1] = String::from("material");
     assert_eq!(io::abaqus(&tee, solver).unwrap_err().reason, io::BAD_NAME);
     let mut mixed = samples::one_of_each(&[Shape::Pyramid5]);
-    assert_eq!(io::abaqus(&mixed, Solver::CalculiX).unwrap_err().reason, NOT_SUPPORTED);
     mixed.sections[0] = samples::shell(0.1);
     assert_eq!(io::abaqus(&mixed, Solver::Abaqus).unwrap_err().reason, NOT_SUPPORTED);
     count
+}
+
+/// Solids of several shapes, ties, links, springs and masses, for both solvers
+fn joints() -> [usize; 2] {
+    let mut count = 0;
+    let mut check = |what: &str, mesh: &Mesh, solver: Solver, parts: &[&str]| {
+        let input = io::abaqus(mesh, solver).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+        if let Err(found) = check_with_abaqus(io::native(mesh).as_bytes(), input.as_bytes()) {
+            panic!("{} for {:?}: {}", what, solver, found.first[0]);
+        }
+        for part in parts {
+            assert!(input.contains(part), "{} for {:?}: there is no `{}` in\n{}", what, solver, part, input);
+        }
+        assert!(input.lines().all(|line| line.len() <= 80 || line.starts_with('*')), "{}", input);
+        count += 1;
+    };
+    let wall = |is_second_order: bool| {
+        let shape = if is_second_order { Shape::Quad8 } else { Shape::Quad4 };
+        Continued { flat: Some(shape), line: None, is_second_order, start: 0.0, long: 1.0, cells: [2, 2, 2] }.mesh()
+    };
+    let beam = |start: f64| Continued { flat: None, line: Some((Shape::Line3, samples::pipe([0.0, 1.0, 0.0]))), is_second_order: true, start, long: 1.0, cells: [2, 2, 2] }.mesh();
+    let same = |at: [f64; 3]| at;
+    for is_second_order in [false, true] {
+        let tied = stack([Fill::Hex, Fill::Tets], is_second_order, [[2, 2, 1], [3, 3, 1]], 1.0, 0.0, &same);
+        let bent = {
+            let mut mesh = stack([Fill::Tets, Fill::Hex], is_second_order, [[2, 2, 1], [3, 3, 1]], 1.0, 0.0, &rolled);
+            mesh.ties[0].tolerance = 0.2;
+            mesh
+        };
+        for solver in [Solver::Abaqus, Solver::CalculiX] {
+            check("a tie", &tied, solver, &["*TIE, NAME=TIE_0, POSITION TOLERANCE=0.001\nS_TIE_0_FIRST,S_TIE_0_SECOND\n"]);
+            // The middle nodes there are 1.5 (1 - cos 0.4) from the chords.
+            check("a tie on a round face", &bent, solver, &[if is_second_order { "POSITION TOLERANCE=0.436817" } else { "POSITION TOLERANCE=0.2\n" }]);
+        }
+        check("a shell on a solid", &wall(is_second_order), Solver::Abaqus, &["*COUPLING, CONSTRAINT NAME=LINK_1, REF NODE=", "SURFACE=S_LINK_1\n*KINEMATIC\n1,3\n", "TYPE=NODE\nN_LINK_0\n"]);
+        check("a shell on a solid", &wall(is_second_order), Solver::CalculiX, &["*ELEMENT, TYPE=B31, ELSET=E_LINK_0\n", "MATERIAL=MESHR_LINK, SECTION=RECT\n", "*EQUATION\n2\n"]);
+    }
+    // Here the stiff beams lie along x, and need another direction for their section.
+    let far = Continued { flat: Some(Shape::Quad4), line: None, is_second_order: false, start: 0.6, long: 1.0, cells: [2, 2, 2] }.mesh();
+    check("a shell in front of a solid", &far, Solver::CalculiX, &["SECTION=RECT\n0.25,0.25\n0.0,1.0,0.0\n"]);
+    // All faces of a pyramid as a surface
+    let unit = 1i64 << 30;
+    let corners = vec![[-unit, -unit, 0], [unit, -unit, 0], [unit, unit, 0], [-unit, unit, 0], [0, 0, unit]];
+    let mut pyramid = samples::BrickDraft::plain(corners, vec![(0, vec![0, 1, 2, 3, 4])], 1);
+    pyramid.close_by(&|_, face| face as u32);
+    let mut pyramid = pyramid.mesh_in(samples::joined::frame(), 1.0 / unit as f64);
+    let faces: BTreeSet<Entity> = pyramid.facets.iter().map(|facet| Entity::Face(facet.face)).collect();
+    pyramid.groups = vec![Group { name: String::from("Sides"), members: faces.into_iter().collect() }];
+    check("a pyramid", &pyramid, Solver::Abaqus, &["TYPE=C3D5,", "1,S1\n1,S2\n1,S5\n1,S3\n1,S4\n"]);
+    check("a pyramid", &pyramid, Solver::CalculiX, &["TYPE=C3D8,", "1,S1\n1,S3\n1,S6\n1,S4\n1,S5\n"]);
+    check("a beam on a solid", &beam(0.05), Solver::Abaqus, &["*KINEMATIC\n1,3\n"]);
+    check("a beam on a plate", &post(0.0), Solver::Abaqus, &["*KINEMATIC\n1,6\n"]);
+    check("a beam on a plate", &{
+        let mut post = post(0.0);
+        // CalculiX has no pipes as B31.
+        let place = post.sections.iter().position(|section| matches!(section, Section::Beam { .. })).unwrap();
+        post.sections[place] = Section::Beam { profile: Profile::Rectangle { width: 0.1, height: 0.1 }, direction: [0.0, 1.0, 0.0], offset: [0.0; 2] };
+        post
+    }, Solver::CalculiX, &["TYPE=B31, ELSET=E_LINK_0\n"]);
+    let above = loaded(Hold::Rigid);
+    for solver in [Solver::Abaqus, Solver::CalculiX] {
+        check("a node above a solid", &above, solver, &[
+            "*COUPLING, CONSTRAINT NAME=LINK_0, REF NODE=19, SURFACE=S_LINK_0\n*KINEMATIC\n1,3\n", "*ELEMENT, TYPE=SPRING1, ELSET=E_SPRING_0_3\n5,19\n*SPRING, ELSET=E_SPRING_0_3\n3\n1000.0\n",
+            "*ELEMENT, TYPE=MASS, ELSET=E_MASS_0\n6,19\n*MASS, ELSET=E_MASS_0\n12.5\n",
+        ]);
+    }
+    // CalculiX would leave out the mass and the spring there.
+    let mut spread = loaded(Hold::Distributing);
+    let as_if = io::abaqus(&above, Solver::CalculiX).unwrap().replace("*KINEMATIC\n1,3\n", "*DISTRIBUTING\n1,6\n");
+    let found = check_with_abaqus(io::native(&spread).as_bytes(), as_if.as_bytes()).err().expect("the mass counts for nothing there");
+    assert_eq!(found.first[0].reason, "input-surface-differs", "no surface is needed for a link that the solver can't have");
+    // Either of them alone is lost there as well.
+    let [mut only_mass, mut only_spring] = [spread.clone(), spread.clone()];
+    only_mass.springs.clear();
+    only_spring.masses.clear();
+    for alone in [&only_mass, &only_spring] {
+        let found = check_with_abaqus(io::native(alone).as_bytes(), as_if.as_bytes()).err().expect("it counts for nothing there");
+        assert_eq!(found.first[0].reason, "input-surface-differs", "no surface is needed for a link that the solver can't have");
+        assert_eq!(io::abaqus(alone, Solver::CalculiX).unwrap_err().reason, NOT_SUPPORTED);
+    }
+    check("a node with loads", &spread, Solver::Abaqus, &["*DISTRIBUTING\n1,6\n"]);
+    assert_eq!(io::abaqus(&spread, Solver::CalculiX).unwrap_err().reason, NOT_SUPPORTED);
+    spread.masses.clear();
+    assert_eq!(io::abaqus(&spread, Solver::CalculiX).unwrap_err().reason, NOT_SUPPORTED);
+    spread.springs.clear();
+    check("a node with loads", &spread, Solver::CalculiX, &["*DISTRIBUTING\n1,6\n"]);
+    let mut soft = beam(0.0);
+    soft.links[0].hold = Hold::Distributing;
+    check("a beam that spreads its loads", &soft, Solver::Abaqus, &["*DISTRIBUTING\n1,6\n"]);
+    assert_eq!(io::abaqus(&soft, Solver::CalculiX).unwrap_err().reason, NOT_SUPPORTED);
+    let mut apart = both(&block(Fill::Hex, false, [1; 3], [0.0; 3], [1.0; 3], &same), &block(Fill::Pyramids, false, [1; 3], [0.0, 0.0, 1.5], [1.0, 1.0, 2.5], &same));
+    apart.springs.push(Spring { node: 1, other: Some(9), stiffness: [2.5, 0.0, 1e-3] });
+    apart.groups = vec![Group { name: String::from("Sides"), members: apart.facets.iter().map(|facet| Entity::Face(facet.face)).collect::<BTreeSet<_>>().into_iter().collect() }];
+    check("a spring between blocks", &apart, Solver::Abaqus, &["TYPE=C3D5,", "TYPE=SPRING2, ELSET=E_SPRING_0_1\n", "2,10\n*SPRING, ELSET=E_SPRING_0_1\n1,1\n2.5\n"]);
+    // The top of a pyramid is all four upper corners.
+    check("a spring between blocks", &apart, Solver::CalculiX, &["TYPE=C3D8,", "TYPE=SPRING2, ELSET=E_SPRING_0_3\n"]);
+    // Names of the edges of solids would clash with nothing, but aren't there either.
+    let mixed = io::abaqus(&wall(false), Solver::Abaqus).unwrap();
+    assert!(mixed.contains("NSET=N_EDGE_") && mixed.contains("NAME=S_BACK_"));
+
+    // Damage
+    let tied = stack([Fill::Hex, Fill::Tets], true, [[2, 2, 1], [3, 3, 1]], 1.0, 0.0, &same);
+    let (wall, beam, plate) = (wall(false), beam(0.0), post(0.0));
+    let mut kinds = 0;
+    let mut wrong = 0;
+    let mut add = |what: &str, mesh: &Mesh, solver: Solver, old: &str, new: &str, reason: &str| {
+        let found = damaged_thin(mesh, solver, old, new);
+        if found != reason {
+            println!("{}: expected {}, got {}", what, reason, found);
+            wrong += 1;
+        }
+        kinds += 1;
+    };
+    let joint = "input-joint-differs";
+    let (abaqus, calculix) = (Solver::Abaqus, Solver::CalculiX);
+    let tie = "*TIE, NAME=TIE_0, POSITION TOLERANCE=0.001\nS_TIE_0_FIRST,S_TIE_0_SECOND\n";
+    add("no tie", &tied, calculix, tie, "", joint);
+    add("two ties", &tied, calculix, tie, &format!("{}{}", tie, tie.replace("TIE_0,", "TIE_1,")), joint);
+    add("another tolerance", &tied, calculix, "TOLERANCE=0.001", "TOLERANCE=0.0001", joint);
+    add("a tie the other way round", &tied, calculix, "S_TIE_0_FIRST,S_TIE_0_SECOND\n", "S_TIE_0_SECOND,S_TIE_0_FIRST\n", joint);
+    add("a tie of one side", &tied, calculix, "S_TIE_0_FIRST,S_TIE_0_SECOND\n", "S_TIE_0_FIRST\n", joint);
+    add("no surface for a tie", &tied, calculix, "NAME=S_TIE_0_FIRST", "NAME=S_TIE_1_FIRST", "input-surface-differs");
+    let side = |mesh: &Mesh, solver, name: &str| {
+        let input = io::abaqus(mesh, solver).unwrap();
+        let start = input.find(&format!("*SURFACE, NAME={},", name)).unwrap();
+        input[start..].lines().take(2).fold(String::new(), |all, line| all + line + "\n")
+    };
+    let first = side(&tied, calculix, "S_TIE_0_SECOND");
+    let without = first.lines().next().unwrap().to_string() + "\n";
+    add("a surface of a tie without an element", &tied, calculix, &first, &without, "input-surface-differs");
+    add("no link", &beam, abaqus, "*COUPLING, CONSTRAINT NAME=LINK_0", "*COUPLING, CONSTRAINT NAME=LINK_7", joint);
+    add("a link at another node", &beam, abaqus, "REF NODE=", "REF NODE=1", "input-not-understood");
+    add("a link that spreads", &beam, abaqus, "*KINEMATIC", "*DISTRIBUTING", joint);
+    add("a link without a kind", &beam, abaqus, "*KINEMATIC\n1,3\n", "", joint);
+    add("a link and something else before its kind", &beam, abaqus, "*KINEMATIC\n1,3\n", "*NSET, NSET=X\n1\n*KINEMATIC\n1,3\n", "input-not-understood");
+    add("a link that is free in one direction", &beam, abaqus, "*KINEMATIC\n1,3\n", "*KINEMATIC\n1,2\n", joint);
+    add("a link that lets a plate turn", &plate, abaqus, "*KINEMATIC\n1,6\n", "*KINEMATIC\n1,3\n", joint);
+    add("a link to the nodes of another one", &wall, abaqus, "TYPE=NODE\nN_LINK_0\n", "TYPE=NODE\nN_LINK_1\n", joint);
+    let nodes = |mesh: &Mesh| match &mesh.links[0].reach {
+        Reach::Nodes(nodes) => nodes.clone(),
+        Reach::Faces(_) => panic!("it has nodes"),
+    };
+    let held = nodes(&beam);
+    add("a node of a link lost", &beam, abaqus, &format!("NSET=N_LINK_0\n{},", held[0] + 1), "NSET=N_LINK_0\n", joint);
+    let input = io::abaqus(&beam, calculix).unwrap();
+    let start = input.find("*ELEMENT, TYPE=B31, ELSET=E_LINK_0\n").unwrap();
+    let lines: Vec<&str> = input[start..].lines().take(3).collect();
+    add("a beam of a link lost", &beam, calculix, &format!("{}\n", lines[1]), "", joint);
+    add("a beam of a link twice", &beam, calculix, &format!("{}\n", lines[1]), &format!("{}\n9999{}\n", lines[1], lines[1]), joint);
+    add("two beams with one number", &beam, calculix, lines[2], &format!("{}{}", lines[1].split(',').next().unwrap(), &lines[2][lines[2].find(',').unwrap()..]), "input-element-differs");
+    let widths = |by: &str| {
+        let start = input.find("SECTION=RECT\n").unwrap();
+        let line: String = input[start..].lines().take(2).collect::<Vec<_>>().join("\n");
+        let width = line.lines().last().unwrap().split(',').next().unwrap().to_string();
+        (line, format!("SECTION=RECT\n{}{},{}{}", width, by, width, by))
+    };
+    let (old, thin) = widths("e-1");
+    add("thin beams", &beam, calculix, &old, &thin, joint);
+    add("thick beams", &beam, calculix, &old, &widths("e1").1, joint);
+    add("beams of another material", &beam, calculix, "MATERIAL=MESHR_LINK", "MATERIAL=MATERIAL", joint);
+    add("beams along their own axis", &beam, calculix, &format!("{}\n1.0,0.0,0.0", old), &format!("{}\n0.0,0.0,1.0", old), joint);
+    add("no equations", &beam, calculix, "*EQUATION\n2\n", "*EQUATION\n1\n", "input-not-understood");
+    let pair = { let start = input.find("*EQUATION").unwrap(); input[start..].lines().take(3).collect::<Vec<_>>().join("\n") + "\n" };
+    add("an equation lost", &beam, calculix, &pair, "", joint);
+    add("an equation of the opposite", &beam, calculix, &pair, &pair.replace("-1.0", "1.0"), joint);
+    add("an equation for another direction", &beam, calculix, &pair, &pair.replace(",1,", ",2,"), joint);
+    add("an equation without its terms", &beam, calculix, &pair, "*EQUATION\n2\n", "input-not-understood");
+    add("a softer spring", &above, abaqus, "3\n1000.0\n", "3\n999.0\n", joint);
+    add("a spring in another direction", &above, abaqus, "*SPRING, ELSET=E_SPRING_0_3\n3\n", "*SPRING, ELSET=E_SPRING_0_3\n2\n", joint);
+    add("a spring without a stiffness", &above, abaqus, "3\n1000.0\n", "3\n", joint);
+    add("a spring at another node", &above, abaqus, "ELSET=E_SPRING_0_3\n5,19\n", "ELSET=E_SPRING_0_3\n5,18\n", joint);
+    add("a spring that the mesh doesn't have", &above, abaqus, "*ELEMENT, TYPE=MASS", "*ELEMENT, TYPE=SPRING1, ELSET=E_SPRING_0_2\n99,19\n*SPRING, ELSET=E_SPRING_0_2\n2\n1.0\n*ELEMENT, TYPE=MASS", joint);
+    add("another mass", &above, abaqus, "12.5\n", "12.6\n", joint);
+    add("a mass at another node", &above, abaqus, "6,19\n", "6,1\n", joint);
+    add("a mass lost", &above, abaqus, "*MASS, ELSET=E_MASS_0\n12.5\n", "", joint);
+    add("a mass twice", &above, abaqus, "12.5\n", "12.5\n12.5\n", "input-not-understood");
+    add("a pyramid with another top", &apart, calculix, "TYPE=C3D8, ELSET=E_REGION_1\n2,", "TYPE=C3D8, ELSET=E_REGION_1\n2,1,", "input-not-understood");
+    let line = { let input = io::abaqus(&apart, calculix).unwrap(); let start = input.find("ELSET=E_REGION_1\n").unwrap(); input[start..].lines().take(3).collect::<Vec<_>>().join("\n") };
+    // The last corner, which is the top once more, becomes a corner of the base.
+    let (rest, _) = line.rsplit_once(',').unwrap();
+    let base = line.lines().nth(1).unwrap().split(',').nth(1).unwrap();
+    add("a pyramid that is a hexahedron", &apart, calculix, &line, &format!("{},{}", rest, base), "input-element-differs");
+    let of_pyramid = side(&apart, calculix, &format!("S_FACE_{}", apart.facets.iter().map(|facet| facet.face).max().unwrap()));
+    add("the side of a pyramid that is its top", &apart, calculix, &of_pyramid, &of_pyramid.replace(",S1", ",S2"), "input-surface-differs");
+    add("a pyramid for the other solver", &apart, abaqus, "TYPE=C3D5", "TYPE=C3D6", "input-not-understood");
+    assert_eq!(wrong, 0);
+    [count, kinds]
 }
 
 fn main() {
@@ -543,6 +733,8 @@ fn main() {
     each_shape();
     groups();
     let files = thin();
+    let [joined, broken] = joints();
+    println!("  {} files with joints and pyramids, and {} kinds of damage to them refused", joined, broken);
     println!(
         "writers: ok, {} meshes with {} elements read back the same, {} kinds of damage refused, {} changed digits noticed and {} finer than the grid, {} other changes survived; {} files of shells, beams and 2D elements",
         meshes + 1 + bricks.len(), elements, kinds + 1, digits, finer, others, files

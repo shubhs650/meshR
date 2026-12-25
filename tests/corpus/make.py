@@ -15,6 +15,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "makers"))
 
 import case
+import joined
 import solids
 import special
 import thin
@@ -35,6 +36,7 @@ def main():
     thin.all_thin()
     vessels.all_vessels()
     special.all_special()
+    joined.all_joined()
     files, lines = {}, []
     for one in case.CASES:
         path = f"parts/{one.family}/{one.name}.step"

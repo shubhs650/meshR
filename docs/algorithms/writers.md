@@ -17,7 +17,7 @@ that is the order of Abaqus, CalculiX and VTK, so the writers don't reorder anyt
 | Shape | Abaqus | VTK |
 |---|---|---|
 | tet4, tet10 | C3D4, C3D10 | 10, 24 |
-| pyramid5 | C3D5, which CalculiX doesn't have | 14 |
+| pyramid5 | C3D5; for CalculiX C3D8 with the top at all four upper corners | 14 |
 | wedge6, wedge15 | C3D6, C3D15 | 13, 26 |
 | hex8, hex20 | C3D8, C3D20R | 12, 25 |
 | tri3, quad4, quad8 | shells S3, S4, S8R; 2D elements CPS3, CPS4, CPS8, and CPE and CAX alike | 5, 9, 23 |
@@ -49,6 +49,34 @@ What a solver doesn't have is `not-supported`, and so is a file for it. From the
 files, and Abaqus's [`*BEAM SECTION`](https://ceae-server.colorado.edu/v2016/books/key/ch02abk06.html) and
 [beam section library](https://ceae-server.colorado.edu/v2016/books/usb/pt06ch29s03abm01.html).
 
+## Ties, links, springs and masses
+
+| Ours | Abaqus | CalculiX |
+|---|---|---|
+| tie k | `*TIE, NAME=TIE_k` between the surfaces `S_TIE_k_FIRST` and `S_TIE_k_SECOND` | the same |
+| rigid link k from a node in no element to faces of solids | `*COUPLING` and `*KINEMATIC` on `S_LINK_k` | the same |
+| rigid link from a node of a beam or shell | the same, with directions 1 to 3 for nodes of solids and 1 to 6 for others | stiff beams B31 in the sets `E_LINK_j`, of the material `MESHR_LINK` |
+| distributing link | `*DISTRIBUTING` | the same from a node in no element, else `not-supported` |
+| spring k in direction d | SPRING1 to the ground or SPRING2 between nodes, `E_SPRING_k_d` | the same |
+| mass k | MASS, `E_MASS_k` | the same |
+
+**Why CalculiX gets beams for links.** Version 2.21 was tried on a solid bar that goes on as a beam or shell (100 by 20 by 10, and 200 more). `*COUPLING` with
+`*KINEMATIC`, `*RIGID BODY` with the beam's node as its reference, and `*EQUATION` with the beam's rotations all solve without a warning, and the beam swings freely at the joint: the manual
+says that rotations of a node are those of the elements that CalculiX makes of the beam, and these keywords hold something else. Beams from the beam's node to the solid's nodes do join them.
+Each is half as thick as it is long, up to rounding to a power of two. A held node in the same place as the one that holds it, up to a thousandth of the longest beam, gets
+`*EQUATION` for its three displacements.
+
+Give `MESHR_LINK` 1000 times the modulus of the parts it joins and next to no density. It isn't written as a value, since the file has no materials.
+
+**The tolerance of a tie** in the file is ours and twice what the middle nodes of the second side bulge. CalculiX measures from flat triangles through the nodes there, as we saw, and Abaqus' manual doesn't say from what. CalculiX
+warns of a node that it finds too far away, and then solves with that node hanging free. The checker has seen that all nodes are near enough, so nothing is tied by mistake.
+
+**Solvers move the tied nodes onto the second side** (`ADJUST`, on by default in both, as [Abaqus' page on `*TIE`](https://ceae-server.colorado.edu/v2016/books/key/ch19abk06.html) says). Without that a turning part would strain at every node that is a bit off, and small gaps come with every round
+face. So the mesh that is solved differs there from the one that was checked, by up to the tolerance.
+
+**What a file can't have**: a link with held nodes of solids and of shells at once; in CalculiX a mass or spring at a node with a distributing link, which it ignores without a word, and two turning nodes in
+one place.
+
 ## The Abaqus file
 
 It holds the mesh, its sections and names for its parts:
@@ -58,10 +86,11 @@ It holds the mesh, its sections and names for its parts:
 | `E_REGION_r` | the elements of a region, which share body, CAD face or edge, material and section |
 | `E_BODY_b`, `E_FACE_f`, `E_EDGE_e` | the elements of a body, the shells on a CAD face, the beams on a CAD edge |
 | `N_FACE_f` | the nodes on a CAD face, with middles |
-| `N_EDGE_e` | the nodes on a CAD edge, for shells, beams and 2D elements |
+| `N_EDGE_e` | the nodes on a CAD edge, for shells, beams and 2D elements. Edges of solids have none |
 | `S_FACE_f` | the element faces on a CAD face, for pressure and contact. Between two bodies they belong to the one behind the face. For a shell it is the side SPOS, which its normal points to |
 | `S_BACK_f` | the other side of a shell, SNEG |
 | `S_EDGE_e` | the sides of 2D elements on a CAD edge |
+| `S_TIE_k_FIRST`, `S_TIE_k_SECOND`, `S_LINK_k`, `N_LINK_k`, `E_LINK_j`, `E_SPRING_k_d`, `E_MASS_k` | see above. The elements among them have numbers after all others |
 | the name of a group | the elements of its bodies, shells and beams as a set, the nodes on its faces, edges and vertices as another, and the element faces on its faces as a surface |
 
 Define the materials that the first lines name, include the file, and add supports and loads. CalculiX has to know a material before a section
@@ -153,3 +182,34 @@ MacNeal and R. L. Harder, *A proposed standard set of problems to test finite el
 **Which shells to use in CalculiX.** It makes solids of shells, so S3 becomes a wedge that is several times too stiff in bending: 0.20 of the roof's
 deflection with 2048 of them. S4 needs cells that are nearly parallelograms, since it fails the patch test of the paper by 38%, and S6 needs many.
 S8R is right with few elements, unless they are more than about 100 times as wide as thick. The planner has to say so.
+
+**Mixed and joined meshes**, on 2026-12-24 (`tests/outside/solve_joined.py`, meshes from `programs/write_joined.rs`).
+
+| Test | What it would show | Result |
+|---|---|---|
+| Crooked block of pyramids, and of hexahedra, pyramids and tetrahedra, stretched | that a pyramid may be a folded C3D8 | stress exact to 3e-7, the digits of the output |
+| The same under pressure on all sides | the names of a folded one's sides | exact |
+| Bar of 10 by 2 by 2, half hexahedra and half tetrahedra, bent | interfaces with pyramids | 0.83 and 0.94 of theory with 2 and 4 elements across; hexahedra alone 0.86 and 0.95 |
+| Pipe of radii 1 and 2 in two layers that are tied, the finer one first, pressed inside | ties on round faces | second order within 0.03%, first order within 3.7% and 0.9% |
+| The same with the coarser one first | which side should follow | second order 3.9% and 1.6% off |
+| Block on a block, tied, pulled | ties of other shapes | grows by 0.2% to 1.1% too much |
+| Bar of 1 by 0.2 by 5 that goes on as a beam or shell, pulled and bent both ways | links | within 1.8% of theory, also 0.1 in front of the solid |
+| Mass and spring at a node above a block | masses, springs, a link to faces | reactions are the weight |
+
+**A stress right beside a tie is wrong**, by 18% for hexahedra on hexahedra and by up to 54% for others, and smaller elements don't help there: a tie moves the nodes of one side only and doesn't balance the
+stress on each element. The displacements are fine. So bodies should share faces where one reads stresses, and a tie belongs a wall's thickness or two away from there.
+
+**Whole vessels**, on 2026-12-24 (`tests/outside/whole_files.py`), from STEP files of 13, 22 and 1 solids. Each is held at its lowest nodes and carries its weight, and then a pressure inside.
+
+| Vessel | Elements | The supports hold, of the weight in the file | Under pressure |
+|---|---|---|---|
+| `w01_on_legs`: S8R and S6, B32R, C3D20R, C3D15, C3D10 | 68,462 | 100.08% | the supports hold 0.26% of what presses on a head, where 0 is right. Force around the shell -0.86% on average and -2.5% at worst, along it +0.11% |
+| `w02_on_saddles`: S8R and S6 | 1,494 | 100.76% | |
+| `w03_with_zone`: C3D10 linked to S8R | 65,503 | 100.00% | grows by 100.21% of Lame's solution. Force around the shell -0.21% on average and -2.1% at worst |
+| the same, C3D10 tied to C3D20R | 67,170 | 100.00% | grows by 99.97% |
+| the same, C3D4 with pyramids to C3D8 | 70,285 | 99.99% | grows by 99.93%, and by 101.5% with elements twice as large |
+
+Walls that meet have the joint twice, which makes the drum on saddles 0.76% too heavy.
+
+**CalculiX's reactions can't be trusted at beams and shells.** For one fixed bar of B32R that is pulled by 1000 and pushed aside by 100, it prints 932 to 1038 for the pull by its section, and 111 to 599 in the third direction,
+where nothing acts. The test lets each held node stand on a short stiff beam on springs instead, and reads how far those give way.

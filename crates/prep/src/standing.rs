@@ -1,14 +1,14 @@
 //! Steps after which other kinds of entities stand for those before, as a sheet does for a thin solid
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fault::{Fault, NOT_SUPPORTED, Subject};
-use geom_api::Geometry;
-use geom_model::{Draft, Origins};
+use geom_api::{BodyKind, Geometry};
+use geom_model::{Draft, Model, Origins};
 use section::Section;
 use virtual_topo::Deviation;
 
-use crate::work::{Change, Group, Named, State, Work, name_of, place_of, sums};
+use crate::work::{Change, Group, Named, State, Tied, Touched, Work, name_of, place_of, sums};
 use crate::{GROUP_LOST, GROUP_MIXED};
 
 /// What a step makes of the model
@@ -68,6 +68,39 @@ fn led_on(groups: &[Group], pairs: &[(Subject, Subject)], name: &dyn Fn(&Subject
     Ok(all)
 }
 
+/// The ties, whose faces still have to be those of solids
+fn ties_led_on(ties: &[Tied], pairs: &[(Subject, Subject)], new: &Model, name: &dyn Fn(&Subject) -> String) -> Result<Vec<Tied>, Fault> {
+    let all = new.topology();
+    let of_solids: BTreeSet<u32> = all.bodies.ids().filter(|&body| all.bodies[body].kind == BodyKind::Solid)
+        .flat_map(|body| &all.bodies[body].shells).flat_map(|&shell| &all.shells[shell].faces).map(|side| side.face.number()).collect();
+    let mut made = Vec::new();
+    for tie in ties {
+        let mut sides = [Vec::new(), Vec::new()];
+        for (side, own) in sides.iter_mut().zip(&tie.sides) {
+            for &face in own {
+                let old = Subject::Face(face as u32);
+                let now = pairs.iter().filter(|pair| pair.0 == old).map(|pair| if let Subject::Face(face) = pair.1 { of_solids.get(&face) } else { None });
+                let now: Vec<Option<&u32>> = now.collect();
+                if now.is_empty() || now.contains(&None) {
+                    let detail = format!("{} is held by a tie, and its body would no longer be a solid. Tie or link it after this step", name(&old));
+                    return Err(Fault::new(GROUP_LOST, old, detail));
+                }
+                side.extend(now.into_iter().flatten().map(|&face| face as usize));
+            }
+        }
+        made.push(Tied { sides, tolerance: tie.tolerance });
+    }
+    Ok(made)
+}
+
+/// The bodies that touched and are no longer both solids
+fn touched_led_on(touched: &[Touched], pairs: &[(Subject, Subject)], new: &Model) -> Vec<Touched> {
+    let find = |body: usize| pairs.iter().find_map(|pair| if let (true, Subject::Body(now)) = (pair.0 == Subject::Body(body as u32), &pair.1) { Some(*now as usize) } else { None });
+    let all = touched.iter().filter_map(|one| Some(Touched { bodies: [find(one.bodies[0])?, find(one.bodies[1])?], at: one.at }));
+    let bodies = new.topology().bodies.items();
+    all.filter(|one| one.bodies.iter().any(|&body| bodies[body].kind != BodyKind::Solid)).collect()
+}
+
 impl Work {
     /// Does a step after which other entities stand for those before. They may be of another kind: an edge for the end of a wall.
     pub fn stand_in(&mut self, what: &str, standing: Standing) -> Result<&Change, Fault> {
@@ -88,6 +121,8 @@ impl Work {
         let faces = section(standing.faces, &finished.origins.faces);
         let edges = section(standing.edges, &finished.origins.edges);
         let groups = led_on(self.groups(), &pairs, &|subject| name_of(old, subject))?;
+        let touched = touched_led_on(self.touched(), &pairs, new);
+        let ties = ties_led_on(self.ties(), &pairs, new, &|subject| name_of(old, subject))?;
 
         let named = |model, subject: &Subject| Named { subject: subject.clone(), name: name_of(model, subject) };
         let (mut joined, mut added) = (Vec::new(), Vec::new());
@@ -106,7 +141,12 @@ impl Work {
         let change = Change {
             what: String::from(what), volume: [volume, new_volume], area: [area, new_area], deviation: standing.deviation, joined, removed, added,
         };
-        Ok(self.record(State { model: finished.model, groups, open: Vec::new(), faces, edges }, change))
+        let of_body = |body: usize| -> Vec<usize> {
+            let is_it = |new: &Subject| *new == Subject::Body(body as u32);
+            pairs.iter().filter(|pair| is_it(&pair.1)).filter_map(|pair| if let Subject::Body(old) = pair.0 { Some(old as usize) } else { None }).collect()
+        };
+        let followed = (0..new.topology().bodies.len()).map(|body| self.first_of(&of_body(body))).collect();
+        Ok(self.record(State { model: finished.model, groups, open: Vec::new(), faces, edges, ties, touched, followed }, change))
     }
 
     /// The thickness of what a face of a sheet stands for, if a step found it

@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use mesh_core::{Entity, Mesh, Section};
+use mesh_core::{Entity, Mesh, Reach, Section};
 
 use crate::put::digits;
 
@@ -44,7 +44,7 @@ pub fn native(mesh: &Mesh) -> String {
 
 fn write(mesh: &Mesh, out: &mut String) -> std::fmt::Result {
     let [x, y, z] = mesh.frame.origin();
-    writeln!(out, "meshr-mesh 4\nframe {:e} {:e} {:e} {:e}", x, y, z, mesh.frame.step())?;
+    writeln!(out, "meshr-mesh 5\nframe {:e} {:e} {:e} {:e}", x, y, z, mesh.frame.step())?;
 
     writeln!(out, "nodes {}", mesh.nodes().len())?;
     for node in mesh.nodes() {
@@ -124,6 +124,42 @@ fn write(mesh: &Mesh, out: &mut String) -> std::fmt::Result {
         }
         out.push('\n');
     }
+
+    let list = |out: &mut String, numbers: &[u32]| {
+        put(out, numbers.len() as i64);
+        numbers.iter().for_each(|&number| put(out, number as i64));
+    };
+    writeln!(out, "ties {}", mesh.ties.len())?;
+    for tie in mesh.ties.iter() {
+        write!(out, "{:e} ", tie.tolerance)?;
+        list(out, &tie.first);
+        list(out, &tie.second);
+        end_line(out);
+    }
+    writeln!(out, "links {}", mesh.links.len())?;
+    for link in mesh.links.iter() {
+        let (what, numbers) = match &link.reach {
+            Reach::Nodes(nodes) => ("nodes", nodes),
+            Reach::Faces(faces) => ("faces", faces),
+        };
+        write!(out, "{} {} {} ", link.hold.name(), link.node, what)?;
+        list(out, numbers);
+        end_line(out);
+    }
+    writeln!(out, "springs {}", mesh.springs.len())?;
+    for spring in mesh.springs.iter() {
+        put(out, spring.node as i64);
+        put_side(out, spring.other);
+        let [x, y, z] = spring.stiffness;
+        writeln!(out, "{:e} {:e} {:e}", x, y, z)?;
+    }
+    writeln!(out, "masses {}", mesh.masses.len())?;
+    for point in mesh.masses.iter() {
+        writeln!(out, "{} {:e}", point.node, point.mass)?;
+    }
+    out.push_str("parts ");
+    put_side(out, mesh.parts);
+    end_line(out);
 
     writeln!(out, "measures {}", mesh.measures.len())?;
     for measure in mesh.measures.iter() {

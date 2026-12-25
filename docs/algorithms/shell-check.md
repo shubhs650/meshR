@@ -1,7 +1,7 @@
 # Checking shells, beams and 2D meshes
 
 Code: `crates/meshcheck/src/{thin,bend}.rs`. This page is about files whose elements are triangles, quadrilaterals and lines. Files of
-tetrahedra go through [tet-check.md](tet-check.md). A file with both is `not-supported` until phase 5.
+tetrahedra go through [tet-check.md](tet-check.md). A file with both goes through [joined-check.md](joined-check.md) as well.
 
 ## Why the file states joints
 

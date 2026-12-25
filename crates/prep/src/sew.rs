@@ -74,9 +74,9 @@ pub(crate) fn collapse(draft: &mut Draft, edge: usize) -> Deviation {
     deviation
 }
 
-/// Makes one edge of each two in the list that lie on each other up to the tolerance, after cutting them at each other's vertices. The
-/// edges that stay alone come back.
-pub(crate) fn zip(draft: &mut Draft, mut edges: Vec<usize>, tolerance: f64) -> Result<(Vec<usize>, Deviation), Fault> {
+/// Makes one edge of each two in the list that lie on each other up to the tolerance, after cutting them at each other's vertices, or of all
+/// that do if `is_for_all`. The edges that stay alone come back.
+pub fn zip(draft: &mut Draft, mut edges: Vec<usize>, tolerance: f64, is_for_all: bool) -> Result<(Vec<usize>, Deviation), Fault> {
     let mut worst = Deviation::default();
     // Vertices that are close become one: each goes to the first one that is near.
     let vertices = ends_of(draft, &edges);
@@ -162,7 +162,7 @@ pub(crate) fn zip(draft: &mut Draft, mut edges: Vec<usize>, tolerance: f64) -> R
             left.push(edge);
             continue;
         };
-        let other = left.remove(place);
+        let other = if is_for_all { left[place] } else { left.remove(place) };
         worst = worst.or(gap);
         let is_along = runs_along(&draft.edges[edge].path, &draft.edges[other].path);
         draft.replace_edge(edge, &[(other, is_along)]);
@@ -220,7 +220,7 @@ impl Work {
                 let mut worst = Deviation::default();
                 for body in 0..draft.bodies.len() {
                     let edges = free_edges(draft, body);
-                    let (_, deviation) = zip(draft, edges, tolerance)?;
+                    let (_, deviation) = zip(draft, edges, tolerance, false)?;
                     worst = worst.or(deviation);
                     orient(draft, body);
                     if is_turned {

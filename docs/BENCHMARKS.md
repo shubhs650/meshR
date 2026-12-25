@@ -134,15 +134,27 @@ compared with.
 | A closed vessel and a tapered shell as hexahedra under pressure | forces against membrane theory | `tests/outside/solve_files.py` |
 | 147 solids of the corpus | shapes of all kinds | `tests/corpus/run.py --hex` |
 
-**Mixed meshes**, for phase 5:
+**Mixed models and assemblies**, added in phase 5:
 
-- [ ] A cylinder of hexahedra with a nozzle zone of tetrahedra, joined by pyramids, and by ties in second order
-- [ ] A shell that goes on into a solid nozzle, and a beam that ends in a solid block, under tension and bending
-- [ ] The vessel on its frame, tied, with its weight as the sum of the reactions
+| Set | What it tests | Run by |
+|---|---|---|
+| Files with bodies that share faces, ties, links, springs and pyramids, and 208 ways to break them | the checker | `tools/rt test joined_test` |
+| Patch tests of pyramids; bars of two shapes; tied blocks and pipes; beams and shells that go on from a solid; posts and plates on a block | each kind of joint in CalculiX | `tests/outside/solve_joined.py`, by `tools/rt outside` |
+| Blocks, rings, pads, balls and tubes that touch in whole, in part, at an edge, nearly and not at all | `share`, `tie`, `unite` | `tools/rt test assembly_test` |
+| Every one of those with hexahedra in some bodies and tetrahedra in the others | pyramids, and faces with common nodes | `tools/rt test mixed_test` |
+| Sheets and wires that end on blocks, plates and each other | `link` | `tools/rt test links_test` |
+| Bodies just above and below each limit of the planner | `auto` | `tools/rt test planner_test` |
+| `w01_on_legs`: two courses, heads, a lap skirt, base ring, pipe legs, nozzle, flange, cover, 13 solids. `w02_on_saddles`: a drum with wear plates, webs, ribs and base plates, 22 solids | from a STEP file with nothing but `auto` to CalculiX: the supports hold the weight, and the wall the pressure | `tests/outside/whole_files.py` |
+| `w03_with_zone`: a vessel in one piece, cut into a zone of tetrahedra around the nozzle and the rest, which is linked shells, or hexahedra with pyramids or ties | the same, with lines written by hand | the same |
+| 19 assemblies of the corpus, and all its solids with every choice left to the planner | shapes that nobody planned | `tests/corpus/run.py`, `run.py --auto` |
+
+`tests/outside/whole_parts.py` draws the whole vessels with Gmsh's CAD kernel, piece by piece as a workshop builds them.
+
+**Held back** until the gate of phase 5: `w04_on_lugs`, `w05_exchanger` and `w06_leaning_legs`. The first one passed at once and the others didn't, as `STATUS.md` says. All have been seen now.
 
 ## 10. The synthetic corpus
 
-`tests/corpus` holds 438 STEP files of our own with 1,176 jobs: shapes whose volume, area and connections are known by calculation, features to
+`tests/corpus` holds 457 STEP files of our own with 1,300 jobs: shapes whose volume, area and connections are known by calculation, features to
 remove, ways to write a file, and broken files. Unlike the sets above it is committed. `python3 tests/corpus/run.py` judges each result by what is known of
 the shape, and each file also turned, moved and with its entities in another order. `tests/corpus/README.md` has the families and what a mesh is judged by.
 

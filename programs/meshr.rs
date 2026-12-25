@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use checked::Trouble;
 use fault::Fault;
-use geom_api::Geometry;
+use geom_api::{BodyKind, Geometry};
 use geom_api::vector::distance;
 use job::{Job, Kind, Kinds, Prepared};
 use pipeline::{Cells, Filling, Makeup};
@@ -76,6 +76,7 @@ fn kinds(words: &[String]) -> Result<Vec<Kind>, Stop> {
 fn introduce(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
     println!("{}", job::summary(prepared));
     job::sections(job, prepared)?.iter().for_each(|section| println!("{}", section));
+    job::joints(job, prepared)?.iter().for_each(|joint| println!("{}", joint));
     Ok(())
 }
 
@@ -123,22 +124,33 @@ fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Stop> {
 }
 
 fn plan(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
-    let request = job::request(job, prepared)?;
-    if request.filling != Filling::Tets {
-        for way in pipeline::ways(prepared.model(), request.wishes.size) {
-            println!("body {}: {}", way.body.number(), way.what.unwrap_or_else(|fault| format!("can't be swept: {}", fault)));
-        }
+    let job::Ready { request, filled } = job::ready(job, prepared)?;
+    filled.iter().for_each(|own| println!("{}", own));
+    for way in pipeline::ways(prepared.model(), &request).into_iter().filter(|way| !filled.iter().any(|own| own.body == way.body)) {
+        println!("body {}: {}", way.body.number(), way.what.unwrap_or_else(|fault| format!("can't be swept: {}", fault)));
     }
     let plan = pipeline::plan(prepared.model(), &request)?;
-    let shapes = match (plan.makeup, request.cells) {
-        (Makeup::Solids, _) => match request.filling {
+    let mut fillings: Vec<&str> = Vec::new();
+    for body in prepared.model().topology().bodies.ids().filter(|&body| prepared.model().topology().bodies[body].kind == BodyKind::Solid) {
+        let name = match request.filling_of(body) {
             Filling::Tets => "tetrahedra",
             Filling::Hexes => "hexahedra",
             Filling::HexesAndWedges => "hexahedra, and wedges where they don't fit",
-        },
-        (Makeup::Thin, Cells::Triangles) => "triangles on faces and lines on wires",
-        (Makeup::Thin, Cells::MostlyQuads) => "quadrilaterals on faces, triangles where none fit, and lines on wires",
-        (Makeup::Thin, Cells::Quads) => "quadrilaterals on faces and lines on wires",
+        };
+        if !fillings.contains(&name) {
+            fillings.push(name);
+        }
+    }
+    let solids = fillings.join("; ");
+    let thin = match request.cells {
+        Cells::Triangles => "triangles on faces and lines on wires",
+        Cells::MostlyQuads => "quadrilaterals on faces, triangles where none fit, and lines on wires",
+        Cells::Quads => "quadrilaterals on faces and lines on wires",
+    };
+    let shapes = match plan.makeup {
+        Makeup::Solids => solids,
+        Makeup::Thin => String::from(thin),
+        Makeup::Both => format!("{}; {}", solids, thin),
     };
     let order = if job.order == pipeline::Order::First { "first" } else { "second" };
     println!("size {:.6} {}, elements of {} order: {}", request.wishes.size, prepared.unit, order, shapes);
@@ -164,7 +176,9 @@ fn offering(job: &Job, geometry: &[u8], what: impl FnOnce() -> Result<(), Stop>)
 }
 
 fn mesh(path: &str, job: &Job, prepared: &Prepared) -> Result<(), Stop> {
-    let checked = job::mesh(job, prepared).map_err(Stop::Trouble)?;
+    let (checked, filled, changed) = job::mesh_and_tell(job, prepared).map_err(Stop::Trouble)?;
+    filled.iter().for_each(|own| println!("{}", own));
+    changed.iter().for_each(|own| println!("another choice for {}", own));
     let made = &checked.made;
     println!("volume of the geometry {:?} {}^3", prepared.work.volume(), prepared.unit);
     println!("{:.3} of the elements that were expected", made.mesh.element_count() as f64 / made.estimate);
@@ -211,6 +225,7 @@ fn run(words: &[String]) -> Result<(), Stop> {
             let size = if job.size.is_some() { job::request(&job, &prepared)?.wishes.size } else { usual_size(&prepared) };
             show(&prepared, &kinds, size);
             job::sections(&job, &prepared)?.iter().for_each(|section| println!("{}", section));
+            job::joints(&job, &prepared)?.iter().for_each(|joint| println!("{}", joint));
         }
         ("plan", [path]) => {
             let (job, geometry) = read_job(path)?;

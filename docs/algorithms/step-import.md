@@ -21,7 +21,9 @@ model that answers as `geom_api` asks. Repairs use the same way (`virtual-topolo
    unrolled, and a vertex within a ten-thousandth of the shortest edge from that tip moves onto it, since a cone bends without end
    there. A B-spline surface that closes only along v gets u and v in each other's place. An ellipse that turns around an axis through
    its centre makes the whole surface with either half, but with opposite normals, and the standard doesn't say which one counts. We take
-   the half that has most of the loops' points on it, since files put their edges on the curve as it is drawn.
+   the half that has most of the loops' points on it, since files put their edges on the curve as it is drawn. A small face may touch
+   that curve nowhere. Then the half counts in which the file draws the edges on the surface: a `PCURVE` that is a line along u or v, or
+   the ends of a B-spline, is where its edge is on one half and not on the other. Without these it is `not-supported`.
 7. **Integrals** for areas, volumes and lengths, and the checks below.
 
 ## Areas and volumes

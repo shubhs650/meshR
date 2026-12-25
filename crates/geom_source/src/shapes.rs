@@ -1,5 +1,6 @@
 //! Curves and surfaces from their entities
 
+use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
 use fault::Fault;
@@ -32,6 +33,17 @@ pub(crate) enum Raw {
     Turned { place: Place, curve: Curve, range: [f64; 2] },
     Swept { curve: Curve, direction: Vector, range: [f64; 2] },
 }
+
+/// Where a curve is on a surface that turns an ellipse: the angle of the turn, and that on the ellipse
+pub(crate) enum Drawn {
+    /// It starts or ends here.
+    End([f64; 2]),
+    /// It is straight, through a place in a direction.
+    Along([f64; 2], [f64; 2]),
+}
+
+/// The names of B-spline curves
+const CURVES: [&str; 5] = ["B_SPLINE_CURVE", "UNIFORM_CURVE", "QUASI_UNIFORM_CURVE", "BEZIER_CURVE", "B_SPLINE_CURVE_WITH_KNOTS"];
 
 impl Shapes<'_> {
     pub fn point(&self, id: u64) -> Result<Vector, Fault> {
@@ -211,13 +223,38 @@ impl Shapes<'_> {
         if let Curve::Ellipse { .. } = curve { t * self.radians } else { t }
     }
 
+    /// How a file draws a curve in the coordinates of a surface that turns an ellipse, in radians. Nothing, if it doesn't, or in a way that isn't known here.
+    pub fn drawn(&self, curve: u64, surface: u64) -> Vec<Drawn> {
+        let file = self.file;
+        let own = |id: u64, names: &[&'static str]| file.get(id).and_then(|entity| part(entity, names));
+        let pair = |id: u64| -> Option<[f64; 2]> {
+            match own(id, &["CARTESIAN_POINT"])?.reals(1).ok()?[..] {
+                [u, v] => Some([u * self.radians, v * self.radians]),
+                _ => None,
+            }
+        };
+        let read = |id: u64| -> Option<Vec<Drawn>> {
+            let on = own(id, &["PCURVE"]).filter(|on| on.reference(1).ok() == Some(surface))?;
+            let shape = *own(on.reference(2).ok()?, &["DEFINITIONAL_REPRESENTATION"])?.references(1).ok()?.first()?;
+            if let Some(line) = own(shape, &["LINE"]) {
+                let way = own(own(line.reference(2).ok()?, &["VECTOR"])?.reference(1).ok()?, &["DIRECTION"])?.reals(1).ok()?;
+                let size = way.iter().map(|x| x * x).sum::<f64>().sqrt();
+                return Some(vec![Drawn::Along(pair(line.reference(1).ok()?)?, [way.first()? / size, way.get(1)? / size])]);
+            }
+            let entity = file.get(shape)?;
+            // The points are after the name and the degree, and a complex entity has no name there.
+            let points = part(entity, &CURVES)?.references(if entity.parts.len() > 1 { 1 } else { 2 }).ok()?;
+            Some([points.first(), points.last()].into_iter().flatten().filter_map(|&id| pair(id)).map(Drawn::End).collect())
+        };
+        let all = own(curve, &["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"]).and_then(|curve| curve.references(2).ok()).unwrap_or_default();
+        all.into_iter().filter_map(read).flatten().collect()
+    }
+
     fn spline_curve(&self, entity: &Entity) -> Result<Option<SplineCurve>, Fault> {
-        const KINDS: [&str; 5] =
-            ["B_SPLINE_CURVE", "UNIFORM_CURVE", "QUASI_UNIFORM_CURVE", "BEZIER_CURVE", "B_SPLINE_CURVE_WITH_KNOTS"];
-        let Some(own) = part(entity, &KINDS) else { return Ok(None) };
+        let Some(own) = part(entity, &CURVES) else { return Ok(None) };
         let is_complex = entity.parts.len() > 1;
         // A complex entity has the common values in a part of their own, without the name.
-        let common = if is_complex { part(entity, &KINDS[..1]).ok_or_else(|| content(entity, String::from("it has no points")))? } else { own };
+        let common = if is_complex { part(entity, &CURVES[..1]).ok_or_else(|| content(entity, String::from("it has no points")))? } else { own };
         let first = if is_complex { 0 } else { 1 };
         let degree = self.degree(&common, first)?;
         let points: Result<Vec<Vector>, Fault> = common.references(first + 1)?.into_iter().map(|id| self.point(id)).collect();
@@ -373,28 +410,56 @@ fn swept(curve: Curve, direction: Vector, range: [f64; 2]) -> (Raw, bool) {
 
 /// The half of an ellipse whose centre is on the axis around which it turns. Either half makes the whole surface, but with opposite
 /// normals, and the standard doesn't say which one counts. Files put edges on the curve as it is drawn, so that is the half that has
-/// most of `points` on it. None if there is no such half.
-pub(crate) fn half_of(place: &Place, curve: &Curve, points: &[Vector]) -> Option<[f64; 2]> {
+/// most of `points` on it. If neither has more, the half counts in which the file draws the edges: `edges` has two places of each, and how it is drawn.
+/// None if that doesn't tell either.
+pub(crate) fn half_of(place: &Place, curve: &Curve, points: &[Vector], edges: &[([Vector; 2], Vec<Drawn>)]) -> Option<[f64; 2]> {
     let Curve::Ellipse { place: own, radii } = curve else { return None };
     let size = radii[0].max(radii[1]);
     let centre = place.local(own.origin);
     let is_flat = dot(own.z, place.z).abs() < 1e-9 && (centre[0] * centre[0] + centre[1] * centre[1]).sqrt() <= 1e-9 * size;
-    let low = (dot(place.z, own.y) / radii[1]).atan2(dot(place.z, own.x) / radii[0]);
-    let half = |low: f64| {
-        let path = geom_shape::Path::new(curve.clone(), [low, low + TAU / 2.0], false);
-        let is_on = |point: &&Vector| {
-            // Both halves have what is on the axis.
-            let at = place.local(**point);
-            (at[0] * at[0] + at[1] * at[1]).sqrt() > 1e-3 * size && path.project(**point).distance < 1e-4 * size
-        };
-        points.iter().filter(is_on).count()
-    };
-    let counts = [half(low), half(low + TAU / 2.0)];
-    if !is_flat || counts[0] == counts[1] {
+    if !is_flat {
         return None;
     }
-    let low = if counts[0] > counts[1] { low } else { low + TAU / 2.0 };
-    Some([low, low + TAU / 2.0])
+    let start = (dot(place.z, own.y) / radii[1]).atan2(dot(place.z, own.x) / radii[0]);
+    let halves = [start, start + TAU / 2.0].map(|low| geom_shape::Path::new(curve.clone(), [low, low + TAU / 2.0], false));
+    // Both halves have what is on the axis.
+    let away = |point: Vector| {
+        let at = place.local(point);
+        (at[0] * at[0] + at[1] * at[1]).sqrt()
+    };
+    let is_off = |point: &Vector| away(*point) > 1e-3 * size;
+    let on_curve = halves.each_ref().map(|half| points.iter().filter(|point| is_off(point) && half.project(**point).distance < 1e-4 * size).count());
+    let is_drawn = |half: &geom_shape::Path, point: Vector, drawn: &Drawn| {
+        // The point's place on the surface that this half makes
+        let middle = place.local(half.point((half.range().low + half.range().high) / 2.0));
+        let (at, far) = (place.local(point), (middle[0] * middle[0] + middle[1] * middle[1]).sqrt());
+        let out = [middle[0] / far, middle[1] / far];
+        let turn = (out[0] * at[1] - out[1] * at[0]).atan2(out[0] * at[0] + out[1] * at[1]);
+        let on = half.project(place.point([out[0] * away(point), out[1] * away(point), at[2]])).t;
+        let off = |[u, v]: [f64; 2]| {
+            let near = |angle: f64| angle - TAU * (angle / TAU).round();
+            [near(turn - u) * away(point) / size, near(on - v)]
+        };
+        let off = match *drawn {
+            Drawn::End(end) => off(end),
+            Drawn::Along(start, way) if way[0].abs() < 1e-9 => [off(start)[0], 0.0],
+            Drawn::Along(start, way) if way[1].abs() < 1e-9 => [0.0, off(start)[1]],
+            Drawn::Along(..) => return false,
+        };
+        off[0].hypot(off[1]) < 1e-4
+    };
+    let as_drawn = halves.each_ref().map(|half| edges.iter().filter(|(places, drawn)| {
+        places.iter().filter(|point| is_off(point)).any(|&point| drawn.iter().any(|drawn| is_drawn(half, point, drawn)))
+    }).count());
+    let is_first = match (on_curve[0].cmp(&on_curve[1]), as_drawn) {
+        (Ordering::Greater, _) => true,
+        (Ordering::Less, _) => false,
+        (_, [first, 0]) if first > 0 => true,
+        (_, [0, second]) if second > 0 => false,
+        _ => return None,
+    };
+    let range = halves[if is_first { 0 } else { 1 }].range();
+    Some([range.low, range.high])
 }
 
 /// The surface that a line makes when it turns, if it has a common plane with the axis, and whether its normal points against that of

@@ -26,6 +26,8 @@ pub struct Sample {
     /// How much the surface bends, positive if it narrows into the material
     bends: [f64; 2],
     behind: Option<Behind>,
+    /// Whether it is seen from a solid that is swept
+    is_swept: bool,
 }
 
 /// The other side of the body
@@ -124,6 +126,7 @@ pub fn samples(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, skin: &S
                 continue;
             }
             let inwards = if side == 0 { -1.0 } else { 1.0 };
+            let is_swept = body.is_some_and(|body| wishes.swept.contains(&body));
             let own = rules.faces[face.index()];
             let mut sample = |corners: [Vector; 3]| {
                 let [a, b, c] = corners;
@@ -133,7 +136,7 @@ pub fn samples(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, skin: &S
                 let behind = body.and_then(|body| search.behind(body, face, on.point, way, longest));
                 let bends = on.bends().unwrap_or([0.0; 2]).map(|bend| inwards * bend);
                 let area = length(cross(sub(b, a), sub(c, a))) / 2.0;
-                Sample { face, at: on.point, radius: longest / 3.0f64.sqrt(), rough, way, area, corners, bends, behind }
+                Sample { face, at: on.point, radius: longest / 3.0f64.sqrt(), rough, way, area, corners, bends, behind, is_swept }
             };
             // One sample is enough for a triangle that is no larger than the sizes that it finds.
             let mut open = vec![([a, b, c], sample([a, b, c]), 0)];
@@ -183,7 +186,7 @@ impl Sample {
     fn limit(&self, wishes: &Wishes) -> f64 {
         let Some(Behind { far: thickness, bend, is_wall: true, wedge }) = self.behind else { return f64::INFINITY };
         let bend = bend.max(self.bends[0].abs()).max(self.bends[1].abs());
-        let layer = if wishes.through > 0.0 { thickness / wishes.through } else { f64::INFINITY };
+        let layer = if wishes.through > 0.0 && !self.is_swept { thickness / wishes.through } else { f64::INFINITY };
         let limit = |layer: f64| layer.max(wishes.smallest).min(chord(thickness, bend));
         match wedge {
             Some(away) if away < self.rough => limit(layer).max(WEDGE * self.rough),
@@ -264,10 +267,10 @@ fn even_parts(corners: [Vector; 3], shift: Vector, sizes: &dyn Sizes) -> Vec<([V
     even
 }
 
-/// About how many tetrahedra all solids take
-pub fn estimate(geometry: &dyn Geometry, samples: &[Sample], sizes: &dyn Sizes) -> f64 {
+/// About how many tetrahedra all solids take that aren't swept
+pub fn estimate(geometry: &dyn Geometry, wishes: &Wishes, samples: &[Sample], sizes: &dyn Sizes) -> f64 {
     let (mut count, mut total) = (0.0, 0.0);
-    for sample in samples {
+    for sample in samples.iter().filter(|sample| !sample.is_swept) {
         let Some(Behind { far, .. }) = sample.behind else { continue };
         // The triangle lies a little inside or outside of the true surface.
         let onto = sub(sample.at, middle(sample.corners));
@@ -278,7 +281,7 @@ pub fn estimate(geometry: &dyn Geometry, samples: &[Sample], sizes: &dyn Sizes) 
         }
     }
     let topology = geometry.topology();
-    let solids = topology.bodies.ids().filter(|&body| topology.bodies[body].kind == BodyKind::Solid);
+    let solids = topology.bodies.ids().filter(|body| topology.bodies[*body].kind == BodyKind::Solid && !wishes.swept.contains(body));
     let volume: f64 = solids.map(|body| geometry.volume(body).value).sum();
     if total > 0.0 { count * volume / total } else { 0.0 }
 }

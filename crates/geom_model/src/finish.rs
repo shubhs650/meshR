@@ -37,6 +37,8 @@ pub struct Origins {
 pub struct Finished {
     pub model: Model,
     pub origins: Origins,
+    /// The number in the model of each face of the draft, if something needs it
+    pub faces: Vec<Option<usize>>,
     /// Solids that aren't closed. Nobody may mesh the model if there are any.
     pub open: Vec<Fault>,
 }
@@ -197,7 +199,8 @@ impl Draft {
         if let Some(fault) = faults.find(|fault| open.is_empty() || matches!(fault.subject, Subject::Face(_))) {
             return Err(fault);
         }
-        Ok(Finished { model, origins, open })
+        let faces = faces.into_iter().map(|face| face.map(|face| face.index())).collect();
+        Ok(Finished { model, origins, faces, open })
     }
 }
 

@@ -17,8 +17,8 @@ build/meshr COMMAND       after tools/rt build meshr: inspect, prepare, plan, me
 ```
 
 After changing how geometry is read, prepared or meshed, also run all test files. `tools/fetch-benchmarks.sh`,
-`python3 tests/outside/vessel_parts.py /opt/meshr-data/vessels` and `python3 tests/outside/thin_parts.py /opt/meshr-data/thin` put them in
-`/opt/meshr-data`:
+`python3 tests/outside/vessel_parts.py /opt/meshr-data/vessels`, `python3 tests/outside/thin_parts.py /opt/meshr-data/thin` and
+`python3 tests/outside/whole_parts.py /opt/meshr-data/whole` put them in `/opt/meshr-data`:
 
 ```
 python3 tests/outside/mesh_files.py --held-out   mesh each file in both orders, 8 min; --only TEXT takes some of them
@@ -26,7 +26,9 @@ python3 tests/outside/mesh_files.py --hex --held-out   cut the vessel parts and 
 python3 tests/outside/try_files.py               every step of preparation on each file, 1 min
 python3 tests/outside/thin_files.py --held-out   vessels as shells and frames as beams, 2 min
 python3 tests/outside/solve_files.py --held-out  the same in CalculiX, against calculations by hand, 2 min
+python3 tests/outside/whole_files.py --held-out  whole vessels on supports, meshed by the planner and solved in CalculiX, 15 min and up to 11 GB
 python3 tests/corpus/run.py --hex --as drawn     its solids as hexahedra, 7 min; the 22 that it lists aren't cut yet
+python3 tests/corpus/run.py --auto --as drawn    its solids with every choice left to the planner, 25 min to an hour
 python3 tests/corpus/run.py                      our own synthetic shapes, which need no fetching, 30 min; --only NAME... takes some of them
 ```
 
@@ -69,4 +71,5 @@ There is no CI for Rattle. Run the gate locally, put its result in the pull requ
 - Round numbers are where things meet: a plane through the middle of a ring crosses it exactly at 0 and at half a period. Start grids and samples elsewhere.
 - A shell's offset is in thicknesses and a beam's in lengths. Axis 2 of a beam is its direction times axis 1.
 - CalculiX reads 20 characters of a number and drops the rest without a word.
+- `tests/corpus/run.py` needs up to 10 GB to judge its largest meshes, of 2.8 million elements. With 16 GB, give `rounded/ pierced/ vessels/` one process of their own, and run nothing large beside them.
 - A test that plants a bug can leave a program that never ends. Kill its whole process group.

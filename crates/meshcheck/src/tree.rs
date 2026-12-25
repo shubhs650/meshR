@@ -98,6 +98,22 @@ impl Tree {
         bounds
     }
 
+    /// Calls `found` with the number of each box that touches this one.
+    pub fn touching(&self, bounds: &Bounds, mut found: impl FnMut(u32)) {
+        let mut open = vec![(1, 0, self.boxes.len())];
+        while let Some((node, start, end)) = open.pop() {
+            if start == end || !self.around[node].touches(bounds) {
+                continue;
+            }
+            if end - start > LEAF {
+                let cut = (start + end) / 2;
+                open.extend([(2 * node, start, cut), (2 * node + 1, cut, end)]);
+                continue;
+            }
+            (start..end).filter(|&place| self.boxes[place].touches(bounds)).for_each(|place| found(self.order[place]));
+        }
+    }
+
     /// Calls `found` once for each pair that touches, with the numbers in increasing order.
     pub fn pairs(&self, mut found: impl FnMut(u32, u32)) {
         let mut open = Vec::new();

@@ -11,6 +11,10 @@ between them, and these go on until they meet.
 - **One thickness.** The distances of a wall's points may differ by a part (`taper`, 0.1) of their mean, which becomes the thickness. The outside of a 2:1 head whose inside
   and outside are both ellipses is 6 % closer to the inside at the knuckle than elsewhere. Walls with more taper are refused, unless the
   job allows more.
+- **Laps.** Where two walls lie flat on each other for a short way, as a skirt that laps over a shell or two plates that are welded over each other, what is there is a
+  third wall. It is small beside both of its faces, so few points of a grid see it. But the two walls have faces on one surface there, with the material on opposite
+  sides, and the third wall begins at an edge of such a face. So points beside the middles of those edges are asked, and the outer faces have to see
+  each other there from both sides.
 - **Ends.** Any other face is the end of a wall, a step between two, or the inside of a hole. It has to be about as narrow as the walls beside it are thick.
   If it isn't, the solid isn't thin there and is refused with that face.
 
@@ -39,6 +43,10 @@ the height depends on where it is measured, and two ways to a wall may differ by
 A wall whose thickness varies is parallel to its reference surface on one side only: the side by which the distance came. Its distance from the other
 side, where the next wall begins, is measured there and isn't taken from the mean thickness. For a head of 9 between two ellipses that is 0.25 of a
 difference at its rim.
+
+Then the whole surface moves as little as it has to, so that it is within all walls that share it. Where two plates lap over each other there is only one such
+place, which is where they touch. Rounding must not take that away, so if there is none, the walls may be thicker by how much their thickness varies
+and by 10^-9 of it.
 
 Two ways to a wall that lead to different distances are refused, and so is a reference surface outside of its wall. Walls that meet at a larger
 angle don't share anything but the line where their surfaces cross, so each starts again with its middle.
@@ -92,8 +100,8 @@ made the step five times as slow.
 
 - Fillets and chamfers at joints aren't walls. `remove-fillets` and `remove-chamfers` come first. The same goes for a bend whose round faces are
   narrower than the wall is thick, and it is refused as that. The end of a plate may be flat, and not half round.
-- Solid parts in a thin body, such as thick lugs: refused. They need solids beside shells, which phase 5 joins.
-- Walls of separate bodies that touch aren't joined before phase 5.
+- Solid parts in a thin body, such as thick lugs: refused. If they are cut off or drawn as a body of their own, `link` joins them (`links.md`).
+- Walls of separate bodies that touch are joined if `unite` makes one solid of them first (`touching.md`), or by links (`links.md`).
 - Whether a shell is good engineering for the part. The ratio of thickness to width is reported, and no more.
 
 ## Sources

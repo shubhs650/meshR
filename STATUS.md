@@ -1,63 +1,66 @@
 # Status
 
-**Phase 4, hexahedra: gate passed on 2026-12-24.** Next is phase 5: mixed models and assemblies. Phases 0 to 3 passed on 2026-12-23 and 24, and
+**Phase 5, mixed models and assemblies: gate passed on 2026-12-25.** Next is phase 6: scale and assurance. Phases 0 to 4 passed on 2026-12-23 and 24, and
 [docs/GATES.md](docs/GATES.md) has what was measured then.
 
-## Gate of phase 4
+## Gate of phase 5
 
-The gate asks that every recipe works across its stated range, that anything outside is refused, and that second-order hexahedra pass the check of the
-whole element. "Refused" is read as: outside of a range a part gives a mesh that passes the checker, or a refusal with a place, and never a wrong mesh.
+The gate asks for a complete vessel on supports with at least three families of elements, which passes the checker and solves without disconnected parts.
 
-| What | Command | Result |
+`python3 tests/outside/whole_files.py --held-out` meshes whole vessels from STEP files in both orders and solves them in CalculiX 2.21. For `w01`, `w02` and `w04` to `w06` the job says only
+`auto`, and the planner chooses for each body. Each vessel first carries its weight on its lowest nodes, and then a pressure inside.
+
+| Vessel | Bodies | Elements, second and first order | Weight held | Wall under pressure, around and along |
+|---|---|---|---|---|
+| `w01_on_legs` | 6 shells, 4 beams, 1 of hexahedra and wedges, 2 of tetrahedra | 68,462 and 45,577 | 100.08% of 10,982 N | 0.86% too little on average, 2.51% at worst; 0.11% too much |
+| `w02_on_saddles` | 22 plates as one shell | 1,494 and 1,486 | 100.76% of 10,156 N | no pressure in this test |
+| `w03_with_zone`, links | shells and a zone of tetrahedra | 65,503 and 65,634 | 100.00% of 2,718 N | 0.21% too little, 2.12% at worst; the vessel grows by 100.21% of theory |
+| the same, ties | hexahedra and tetrahedra | 67,170 | 100.00% | grows by 99.97% |
+| the same, pyramids | hexahedra, pyramids and tetrahedra, first order | 70,285 | 99.99% | grows by 99.93% |
+| `w04_on_lugs` | 2 shells, 4 beams, 6 of tetrahedra | 135,628 and 78,622 | 100.06% of 4,787 N | 0.66% too little, 1.28% at worst; 0.12% too much |
+| `w05_exchanger` | 3 shells, 19 beams, 1 of hexahedra and wedges, 2 of tetrahedra | 137,066 and 103,236 | 100.34% of 4,655 N, by a mesh of 92,783 | no pressure in this test |
+| `w06_leaning_legs` | 3 shells, 8 beams | 1,050 and 1,053 | 100.56% of 1,523 N | 0.16% too little, 0.19% at worst; 0.15% too much |
+
+14 runs, 0 failed. Under pressure, which is in balance, the supports are pulled by up to 0.26% of what presses on a head. No vessel moves by more than 0.06 mm under its weight, so nothing is loose.
+
+The vessel on legs, `w01_on_legs`, has 13 solids: 6 become shells (`quad8`, `tri6`), 4 legs become beams (`line3`), the base ring is swept into hexahedra and wedges, and the flange and its cover get
+tetrahedra. All of it is one connected part.
+
+**Three vessels were held back** until the engine was done: `w04_on_lugs`, `w05_exchanger` and `w06_leaning_legs`. **One of them passed at the first try**, `w04_on_lugs`.
+- `w06_leaning_legs` was refused with `not-supported`. Small pieces of its heads touch the ellipse that they turn from nowhere, and the reader couldn't tell which side is outside. The file's own drawing of
+  their edges says it. Then its legs ended beside the head that they stand on, since a pipe's end on a curved face has nothing in its middle.
+- `w05_exchanger` wasn't meshed within two minutes. A tube that stands around a hole didn't count as standing on the tube sheet, so the planner gave up 19 beams one after the other and filled them with
+  2.3 million tetrahedra. The checker was slow as well.
+
+All of it is mended (decisions 77 to 81), with tests that notice planted bugs. Both vessels pass now, in both orders. They have been seen, so phase 6 needs new ones.
+
+| Beside the gate | Command | Result |
 |---|---|---|
-| Recipes: shell, head, nozzle on a shell and on a head, weld neck and flat flange, skirt | `tools/rt test recipes_test` | 42 parts drawn from the ranges, 84 of 84 meshes valid in both orders, scaled Jacobians from 0.37 |
-| the same with other numbers | `build/recipes_test NAME 12 SEED` | 156 parts, 312 of 312 valid, from 0.33 |
-| Parts outside of the ranges | both of them | about 110 parts: a valid mesh or a refusal each. In a few very thick skirts and one head it is the checker that refuses |
-| 36 vessel parts from STEP files | `mesh_files.py --hex --held-out` | 33 meshed in both orders, up to 46,728 elements, 3 s usually and 25 s at most; **3 refused** |
-| 147 solids of the corpus, as `hex8`, `hex20` and `hex20 wedge15` | `run.py --hex --as drawn` | 123 meshed in all three ways, 24 refused, none wrong |
-| Beside the hexahedra | `mesh_files.py --held-out` | 420 runs on 210 files, 0 failed |
-| | `thin_files.py --held-out` | 112 runs, 0 failed |
-| | `try_files.py` | 201 files, 0 failed |
+| Solids from STEP files | `mesh_files.py --held-out` | 420 runs on 210 files, 0 failed |
+| Hexahedra | `mesh_files.py --hex --held-out` | 72 runs, 2 failed: `v32_support_bracket` in both orders, as in phase 4. 33 parts meshed, 2 refused rightly |
+| Shells and frames | `thin_files.py --held-out` | 112 runs, 0 failed |
+| the same in CalculiX | `solve_files.py --held-out` | 9 solved, 0 failed |
+| Every step of preparation | `try_files.py` | 201 files, 0 failed |
+| Two bodies of different elements in CalculiX, pulled, bent and twisted | `solve_joined.py` | 49 meshes, all within 5% of the same body in one piece |
 
-**Five vessel parts were held back** until the engine was done: `v23`, `v26`, `v29`, `v32` and `v35`. Four of them meshed at the first try. `v32_support_bracket`, a
-plate with two ribs on a shell, is refused, and `mesh_files.py --hex` counts it as failed, so it ends with "2 failed". No recipe covers it, but a person could cut it into blocks. One
-more way to choose cuts was tried and didn't help, so it isn't in the code. All five have been seen now.
+**Planted bugs**: in every crate that is new or that changed. A test notices each of them, but for a few that changed no result. Where such a line did nothing, it is out.
 
-**Refused**, each with a place and a hint what would work:
-
-- `v09_nozzle_tangential`: the wall between nozzle and shell gets as sharp as a knife. `v20_saddle`: webs, ribs and wear plate meet at angles for which no cuts are found.
-- In the corpus: balls, capsules, an egg, a bottle, boxes with all edges round, an equal wye, rods with cross holes, nozzles at 0.9 of the pipe or beside its axis, bellows, a cone, a pyramid, a tetrahedron and an
-  octahedron, a sponge, a maze, and a roof in one face.
-
-**From the STEP file to CalculiX**, by `python3 tests/outside/solve_files.py`: a closed vessel cut and filled with `hex20` under pressure has wall forces within
-0.24% of theory on average and 1.3% at the worst element. A shell that tapers has them within 0.01% and 1.1%.
-
-**Planted bugs**: 41 in the code for hexahedra. Four showed code that changed no result, which is out, and a test notices each of the others.
-
-`tools/rt gate 41`: proofs of all crates, 39 test programs, and 400,000 sign cases with 0 wrong passed. Its last part, `tools/rt outside`, stopped at a case from
-phase 3 that expected `elements hex8` to be `not-supported`. That case now asks for `pyramid5`, a new one meshes and checks `hex8` and `hex20`, and `tools/rt outside` passes.
+`tools/rt gate 72` ends with `gate passed`: the proofs of all crates, all 44 test programs, 400,000 random signs against big integers with 0 wrong, and every solver file in CalculiX and VTK.
 
 ## The synthetic corpus
 
-`python3 tests/corpus/run.py` meshes 438 STEP files of our own by 1,176 jobs, and most files again turned, moved and shuffled. Each result is judged by
-what is known of the shape, from the Abaqus file and without the engine or meshcheck. All 3,261 results are right, 3,034 meshes and 227 refusals, with no
-crash and no run above 300 s. It takes 26 min on four processors.
+`python3 tests/corpus/run.py` meshes 457 STEP files of our own by 1,300 jobs, and most files again turned, moved and shuffled. Each result is judged by
+what is known of the shape, from the Abaqus file and without the engine or meshcheck.
 
-It found 14 bugs since it was made, and all are fixed, so `tests/corpus/open.json` is empty. The last five:
-
-| What was wrong | What happens now |
+| Run | Result |
 |---|---|
-| Walls all around a ring weren't built as shells | they are |
-| Middle nodes at the inner knuckle of a flat head stayed 2.2 mm off the surface, because triangles went from one rim to the other | a face with such triangles is meshed again without them |
-| `elements quad8` for a solid gave tetrahedra without a word | `bad-request`, with the shapes that would do. The same goes for sheets and wires |
-| An axisymmetric face behind the axis ended with exit code 3, which stands for a bug here | `behind-axis` with exit code 1, and `off-plane` and `wrong-section` likewise |
-| A solid that hangs together at one point, or along an edge that both parts share, was meshed | `not-supported` with the place |
+| `run.py` | 3,633 results on 457 files, all right: 3,289 meshes and 344 refusals. An hour on two processes |
+| `run.py --auto --as drawn`: every choice left to the planner | 1,254 results on 316 files, all right: 1,220 meshes and 34 refusals. An hour, since the largest meshes have to come one at a time |
+| `run.py --hex --as drawn`: as hexahedra | 441 results: 369 meshes and 6 refusals that are right, and 66 refusals of 22 solids that the engine can't cut yet. None wrong |
 
-Bends whose round faces are narrower than the wall is thick are `not-supported` before `remove-fillets`.
+It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` is empty. New in this phase are 19 files of bodies that touch, by a face, a part of one, an edge or nearly.
 
-`python3 tests/corpus/planted.py`: 42 planted faults, 0 missed.
-
-`tools/rt gate 61`, with these fixes: passed whole, from the proofs to `tools/rt outside`.
+`python3 tests/corpus/planted.py`: 61 planted faults, 0 missed.
 
 ## What works
 
@@ -75,7 +78,7 @@ Bends whose round faces are narrower than the wall is thick are `not-supported` 
 | Sizes from curvature, walls, gaps and wishes for single entities, with growth, and an estimate of the elements | done; 0.40 to 1.64 of the real count, over 48 meshes |
 | Graded edges, triangles on trimmed faces, tetrahedra, optimisation | done |
 | C3D10 with middle nodes on the true surface | done. In 37 of 210 files some stay beside it, and the report says how many and how far |
-| Checker | tetrahedra, hexahedra, wedges, shells, 2D elements and beams of both orders, joints, bodies that share faces, CAD edges and vertices, and whether an Abaqus file holds the same mesh |
+| Checker | tetrahedra, hexahedra, wedges, pyramids, shells, 2D elements and beams, alone and in one file, ties, links, springs and masses, joints, bodies that share faces, CAD edges and vertices, and whether an Abaqus file holds the same mesh |
 | Hexahedra and wedges of both orders: swept, mapped and revolved bodies, layers through walls, one count of segments over the whole model | done, for bodies that are or can be cut into stacks of layers |
 | Cuts by planes, cylinders and existing faces, and automatic cuts for shells, heads, nozzles, pads, skirts and flanges | done, with the ranges in [recipes.md](docs/algorithms/recipes.md) |
 | Quadrilaterals: mapped, mostly quadrilaterals, or those alone | done |
@@ -83,10 +86,14 @@ Bends whose round faces are narrower than the wall is thick are `not-supported` 
 | Centrelines and sections of straight members, joined to frames | done, with the limits below |
 | Sections, materials, shell sides and beam axes, from a step or the job file | done |
 | 2D elements: plane stress, plane strain, axisymmetric | on flat sheets, by job file |
-| Files | native, Abaqus, CalculiX and VTK, for tetrahedra, hexahedra, wedges, shells, 2D elements and beams |
-| Assemblies, tie pairs, couplings, pyramids, mixed models, choice of method per body | none yet |
+| Bodies that touch: found, imprinted and shared, tied, or united to one solid ([touching.md](docs/algorithms/touching.md)) | done |
+| Ends of shells and beams on solids or on shells, as rigid links ([links.md](docs/algorithms/links.md)) | done. Sheets that lie flat on a body and beams along a wall are `not-supported` |
+| Hexahedra beside tetrahedra: pyramids in first order, ties in both ([mixed.md](docs/algorithms/mixed.md)) | done |
+| Rigid and distributing couplings, springs and point masses, from the job file | done |
+| Choice of beam, shell, hexahedra or tetrahedra for each body, with the reason ([planner.md](docs/algorithms/planner.md)) | done, by the word `auto`. It is a rule of thumb about shape, not a judgement of the engineering |
+| Files | native, Abaqus, CalculiX and VTK, for all of these |
 
-29 crates of the engine and the checker are proved memory-safe, and 2 more functionally: `docs/PROOF-STATUS.md`.
+32 crates of the engine and the checker are proved memory-safe, and 2 more functionally: `docs/PROOF-STATUS.md`.
 
 ## Numbers
 
@@ -124,14 +131,20 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 **Hexahedra**
 - Not every solid can be cut. Balls, capsules, equal wyes, nozzles that touch the shell at a tangent, saddles, brackets with ribs and most free-form parts are refused. The hint
   names tetrahedra, and nothing changes over by itself.
-- A model is all hexahedra and wedges, or all tetrahedra. Both in one model is `not-supported` before phase 5.
+- A body whose end carries the print of another body isn't swept, and gets tetrahedra.
 - Skirts so thick that they reach the crown give folded `hex8` elements. The checker alone notices it, so the refusal comes late.
 - C3D8 is stiff in bending. Use `hex20`, which is written as C3D20R.
-- An expansion bellows takes 54 s before it is refused.
+- An expansion bellows takes 174 s with the planner, and 2.2 GB.
+- A disc with a V groove and a hole off its centre is refused.
 
-**Shells and beams**
-- A vessel and its frame are two parts in one file. Nothing ties them before phase 5. The report says how many parts there are.
-- Nothing may follow `idealise`: remove holes before.
+**Whole models**
+- Two walls that go on into each other, like the courses of a shell, need `unite` before `idealise`. The planner does that by itself.
+- A sheet that lies flat on a body, and a beam along a wall, can't be linked. A lug or a rib on the side of a vessel makes the vessel solid too, unless it is thin itself.
+- Bodies that run into each other are noticed by the checker, not before. So the refusal comes late.
+- A link holds the nodes of the solid under it stiffly, so stresses there aren't real. Beside a tie they are wrong by up to 54%. `docs/algorithms/writers.md` has the numbers.
+- Where walls meet, their shells overlap by half a thickness. That makes `w02_on_saddles` 0.76% too heavy. The volume in the report is thickness times area on the side from which a shell is offset, 0.7% too much for `w01`.
+- CalculiX prints wrong reactions at beams and shells. `docs/algorithms/writers.md` has the way around it.
+- Nothing may follow `idealise` but `link`: remove holes before.
 
 **All**
 - The argument that the checker's rules exclude overlaps is on paper, for straight and for curved elements.
@@ -141,12 +154,13 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 - MAMBO's `M8`, with 31 free-form faces, takes 14 s alone, and Gmsh takes 5 s for as many elements. Most of it goes into nearest points of
   splines. The goal was twice Gmsh's time.
 - Thin skins that others made can leave flat tetrahedra, down to 1.4 degrees in `mesh_tet_test`. Our own surface meshes don't: 15 degrees above.
+- CalculiX runs out of 16 GB with the 273,000 nodes that the exchanger gets by itself, and its iterative solver doesn't converge with links. With `turn 45` there are 189,000, and it takes 5 minutes.
 - A crossing of faces or a fold that is smaller than the grid with which `inspect` looks isn't found. The mesher then refuses with another reason.
 - Everything runs on one thread.
 - Nothing has been read by Abaqus or Ansys, since neither is here. The file follows Abaqus's manual, and CalculiX reads it.
 
 ## Next three actions
 
-1. `docs/PLAN-5.md`: how bodies share faces or are tied, what the planner chooses from, and new parts to hold back. The five held back in this phase have been seen.
-2. Touching solids: find faces that touch, then imprint and share them, or keep the bodies apart and write tie pairs. Two solids that touch are refused today.
-3. Pyramids between hexahedra and tetrahedra in first order, and ties in second.
+1. `docs/PLAN-6.md`: what can run on several threads with the same bytes out, limits for memory and time, and which rules of the checker to prove next.
+2. Mesh faces and bodies in parallel, and compare the files with those from one thread, byte by byte.
+3. The full schedule in `docs/BENCHMARKS.md`, and `docs/MAINTAINING.md`.

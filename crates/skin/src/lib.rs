@@ -58,6 +58,8 @@ pub struct Skin {
     pub segments: Vec<Segment>,
     pub triangles: Vec<Triangle>,
     pub quads: Vec<Quad>,
+    /// Two triangles `a b c` and `a c d` that may as well be `b c d` and `b d a`
+    pub pairs: Vec<[u32; 4]>,
     /// How far rounding to the grid has moved a node at most
     pub snapped: f64,
 }
@@ -65,7 +67,7 @@ pub struct Skin {
 impl Skin {
     pub fn new(frame: Frame) -> Skin {
         let (nodes, spots) = (Vec::new(), Vec::new());
-        Skin { frame, nodes, spots, segments: Vec::new(), triangles: Vec::new(), quads: Vec::new(), snapped: 0.0 }
+        Skin { frame, nodes, spots, segments: Vec::new(), triangles: Vec::new(), quads: Vec::new(), pairs: Vec::new(), snapped: 0.0 }
     }
 
     pub fn add_node(&mut self, position: Vector, spot: Spot) -> Result<u32, Fault> {

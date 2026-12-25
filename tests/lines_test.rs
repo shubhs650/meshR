@@ -2,10 +2,11 @@
 //! Sizes grow as promised, and edges are cut to them.
 
 use geom_analytic::{Model, Nozzle, Place};
-use geom_api::Geometry;
+use arena::Id;
+use geom_api::{CurvePoint, Edge, Geometry};
 use geom_api::vector::{Vector, distance};
 use mesh_core::Frame;
-use mesh_line::{cut, mesh_edges};
+use mesh_line::{cut, mesh_edges, mesh_edges_alike};
 use samples::Random;
 use size_field::{Field, Sizes, Source, Uniform};
 use skin::Skin;
@@ -103,9 +104,50 @@ fn edges() {
     assert!(refused > 5);
 }
 
+/// Each edge has a size of its own.
+struct Each(Vec<f64>);
+
+impl Sizes for Each {
+    fn at(&self, _: Vector) -> f64 {
+        1.0
+    }
+
+    fn on_edge(&self, edge: Id<Edge>, _: &CurvePoint) -> f64 {
+        self.0[edge.index()]
+    }
+}
+
+/// Edges in pairs get the same number of segments if none has to take more than twice what it needs, and the closest pairs come first.
+fn pairs() {
+    let mut model = Model::new();
+    let cube = model.block("cube", Place::HOME, [1.0; 3]).unwrap();
+    model.add_body("cube", cube);
+    let edges: Vec<Id<Edge>> = model.topology().edges.ids().collect();
+    let cases: [(&[usize], &[[usize; 2]], &[usize]); 7] = [
+        (&[20, 40], &[[0, 1]], &[40, 40]),
+        (&[19, 40], &[[0, 1]], &[19, 40]),
+        // Two more are never too many.
+        (&[1, 3], &[[0, 1]], &[3, 3]),
+        (&[1, 4], &[[0, 1]], &[1, 4]),
+        // The first two would do together as well, but then the last one would be left alone.
+        (&[64, 32, 30], &[[0, 1], [1, 2]], &[64, 32, 32]),
+        (&[30, 32, 64], &[[0, 1], [1, 2]], &[32, 32, 64]),
+        (&[10, 12, 14, 16], &[[3, 2], [0, 1], [2, 1]], &[16; 4]),
+    ];
+    for (wanted, pairs, found) in cases {
+        let sizes = Each((0..edges.len()).map(|edge| wanted.get(edge).map_or(1.0, |&count| 1.0 / count as f64)).collect());
+        let mut skin = Skin::new(Frame::around([-1.0; 3], [2.0; 3]).unwrap());
+        let pairs: Vec<[Id<Edge>; 2]> = pairs.iter().map(|pair| pair.map(|edge| edges[edge])).collect();
+        mesh_edges_alike(&model, &sizes, &mut skin, &pairs).unwrap_or_else(|fault| panic!("{:?}: {}", wanted, fault));
+        let counts: Vec<usize> = edges[..wanted.len()].iter().map(|&edge| skin.segments.iter().filter(|segment| segment.edge == edge).count()).collect();
+        assert_eq!(counts, found, "{:?} with {:?}", wanted, pairs);
+    }
+}
+
 fn main() {
     let mut random = Random(0x6c69_6e65);
     fields(&mut random);
     edges();
+    pairs();
     println!("size_field, mesh_line: ok");
 }

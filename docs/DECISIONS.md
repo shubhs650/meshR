@@ -20,7 +20,7 @@ Newest last. Each says what was chosen, why, and what would make us think again.
    phase 1, and the checker will have to read `.inp` for "reads the written file" to hold for solver input as well.
 8. **The checker works on facets with bodies on both sides**, not on closed surfaces for each body. An interface is stated
    once, and a cavity filled by mistake shows up as `facet-inside`.
-9. **Coincident nodes and touching bodies are refused** until the format can state ties, in phase 5.
+9. **Coincident nodes and touching bodies are refused** unless a tie says that they belong together. Ties came in phase 5.
 10. **Allowances come from the engine and are printed.** The checker can't know how coarse a mesh was meant to be. For thin
     walls an allowance made of distance times area can exceed the wall's whole volume (187% for a 1% wall with 24
     elements around), so the engine should state the expected difference with its sign. Phase 1.
@@ -116,6 +116,29 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 59. **An element flatter than a millionth is refused**, although the exact signs say that it has a volume. That is the only figure of quality that decides. The synthetic
     collection had a needle whose elements nobody could have used.
 60. **`hex20` is written as C3D20R.** With full integration thin walls lock. `writers.md` has the comparison in CalculiX.
-61. **No mixing and no pyramids before phase 5.** Asking for hexahedra where a body can't be swept is refused, with a hint what would work.
+61. **No silent mixing.** Asking for hexahedra where a body can't be swept is refused, with a hint what would work.
 62. **Folds inside a body are opened by moving all nodes together.** Two rounds with one node at a time got stuck in the same groove, so the method was changed for one with a
     published proof that it ends without folds under stated conditions. The checker still decides.
+63. **Joints are data of the mesh and of its file**, and not something that a writer adds. So the checker judges them, and both solvers get the same ones.
+64. **A link becomes stiff beams in CalculiX.** All of its own ways left a hinge at the joint without a warning. The price is a material that the user has to define.
+65. **A pyramid becomes a folded C3D8 in CalculiX**, which passes the patch test. Refusing it would leave the program that we can test with without mixed meshes.
+66. **Shells and beams share no nodes with solids.** It would be a hinge in every solver. Links are the only way.
+67. **Solvers may move tied nodes**, as they do by default. Holding them off the surface strains a part that turns, and nothing would say so.
+68. **The file says how many parts the model has.** A gap between bodies is a valid mesh, and only the geometry knows that it shouldn't be there.
+69. **Touching bodies are cut along each other's edges first, whatever joins them.** Then `share` makes one face of two that are the same, and `tie` leaves both. So nothing depends on which
+    body was meshed first, and what can't be cut that way is refused before any mesh exists.
+70. **Welded parts become one solid before they become a shell.** Mid-surfaces of single plates don't meet, and someone would have to say how far each has to be moved. The mid-surface of the
+    whole finds its joints by itself.
+71. **The planner prints lines of a job, and does nothing that a user couldn't write.** So its choice can be read, copied and changed, and one test covers both ways.
+72. **The planner goes down and never up**: from beam to shell to solid, with the refusal as the reason. A round that could go back might never end.
+73. **Up to a fifth of its span, a plate that touches a shell is a shell too.** Otherwise the ribs of a saddle, 55 wide and 10 thick, made a whole drum solid, with 438,305 elements in place of 1,785.
+74. **Edges share a number of segments only if none gets more than twice what it needs.** The foot of a skirt has small elements where it is linked to its base ring, and gave them to every shell above.
+75. **Two shells that go on into each other aren't linked.** Nodes on a line hold no moment. `unite` before `idealise` is the way, and the refusal says so.
+76. **Supports in our CalculiX tests are springs under short stiff beams.** Its printed reactions are up to 7% wrong at beams, and springs right at a shell's nodes 27%.
+77. **Which half of an ellipse a file means is read from its own drawing of the edges**, if the edges themselves don't tell. A guess would turn a face around, and with it the inside and outside.
+78. **A member's line ends on the surface that its end was cut to**, flat or curved. The outermost point of a pipe on a head is beside the head, by more than files are exact, so nothing would rest
+    on it.
+79. **A pipe around a hole is an end if all of its wall rests on something.** With a part of it there is no telling what holds it.
+80. **The planner gives up all bodies that can't be joined at once.** One by one, an exchanger with 19 tubes took 50 s to plan and lost its beams.
+81. **The checker measures with a table of 64 places.** Finding what the control points count there took longer than measuring a facet. The numbers of the rule are constants now and tests compare
+    areas and volumes with known ones.

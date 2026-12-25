@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use arena::Id;
 use fault::{BAD_REQUEST, Fault, Subject};
 use geom_api::{BodyKind, Geometry};
+use geom_api::vector::Vector;
 use geom_model::{Draft, Model, Origins};
 use section::Section;
 use virtual_topo::Deviation;
@@ -17,6 +18,14 @@ pub struct Group {
     pub name: String,
     /// Bodies, faces, edges and vertices, by their numbers in the model. For a face of a sheet, `Face` and `Back` are its two sides.
     pub members: Vec<Subject>,
+}
+
+/// Faces of solids that lie on each other, and are held together without being one
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tied {
+    pub sides: [Vec<usize>; 2],
+    /// How far apart they may be
+    pub tolerance: f64,
 }
 
 /// An entity as people know it
@@ -44,6 +53,14 @@ pub struct Change {
     pub added: Vec<Named>,
 }
 
+/// Two solids that touched, of which sheets or wires have taken the place of at least one
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Touched {
+    /// By their numbers now
+    pub bodies: [usize; 2],
+    pub at: Vector,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct State {
     pub model: Model,
@@ -54,6 +71,10 @@ pub(crate) struct State {
     pub faces: BTreeMap<usize, Section>,
     /// The same for edges of wires, which stand for members of a frame
     pub edges: BTreeMap<usize, Section>,
+    pub ties: Vec<Tied>,
+    pub touched: Vec<Touched>,
+    /// For each body, those from which it came since `follow_bodies`
+    pub followed: Vec<Vec<usize>>,
 }
 
 /// A model, its groups and all steps so far
@@ -126,8 +147,9 @@ pub(crate) fn name_of(model: &Model, subject: &Subject) -> String {
     }
 }
 
-/// The groups with the entities that now stand for their members
-fn carried(groups: &[Group], kinds: &[Kind; 4]) -> Result<Vec<Group>, Fault> {
+/// The groups with the entities that now stand for their members. If several faces, edges or vertices become one only where they lie on each other, a group
+/// that has one of them has the new one. Bodies don't lie on each other.
+fn carried(groups: &[Group], kinds: &[Kind; 4], are_alike: bool) -> Result<Vec<Group>, Fault> {
     let mut all = Vec::new();
     for group in groups {
         let mut members = Vec::new();
@@ -140,7 +162,7 @@ fn carried(groups: &[Group], kinds: &[Kind; 4]) -> Result<Vec<Group>, Fault> {
                     continue;
                 }
                 // A load on a face mustn't grow onto the one beside it. A vertex has no extent, so it can take in others.
-                if within < from.len() && number != 3 {
+                if within < from.len() && number != 3 && (number == 0 || !are_alike) {
                     let detail = format!("{} would be joined with something outside of the group {}", kind.after[after], group.name);
                     return Err(Fault::new(GROUP_MIXED, (kind.subject)(from[0] as u32), detail));
                 }
@@ -157,6 +179,16 @@ fn carried(groups: &[Group], kinds: &[Kind; 4]) -> Result<Vec<Group>, Fault> {
         all.push(Group { name: group.name.clone(), members });
     }
     Ok(all)
+}
+
+/// The ties with the faces that now stand for theirs
+fn carried_ties(ties: &[Tied], kinds: &[Kind; 4], are_alike: bool) -> Result<Vec<Tied>, Fault> {
+    let one = |tie: &Tied, side: usize| {
+        let members = tie.sides[side].iter().map(|&face| Subject::Face(face as u32)).collect();
+        let carried = carried(&[Group { name: String::from("of a tie"), members }], kinds, are_alike)?;
+        Ok(carried[0].members.iter().filter_map(place_of).map(|place| place.1).collect::<Vec<usize>>())
+    };
+    ties.iter().map(|tie| Ok(Tied { sides: [one(tie, 0)?, one(tie, 1)?], tolerance: tie.tolerance })).collect()
 }
 
 /// The volume and the area of all together
@@ -210,7 +242,9 @@ fn edited<T: Clone>(draft: Draft, items: &[T], is_careful: bool, edit: &mut dyn 
 impl Work {
     /// `open` are the faults of solids that aren't closed, as an importer finds them.
     pub fn new(model: Model, open: Vec<Fault>) -> Work {
-        Work { now: State { model, groups: Vec::new(), open, faces: BTreeMap::new(), edges: BTreeMap::new() }, before: Vec::new(), changes: Vec::new() }
+        let followed = (0..model.topology().bodies.len()).map(|body| vec![body]).collect();
+        let now = State { model, groups: Vec::new(), open, faces: BTreeMap::new(), edges: BTreeMap::new(), ties: Vec::new(), touched: Vec::new(), followed };
+        Work { now, before: Vec::new(), changes: Vec::new() }
     }
 
     pub fn model(&self) -> &Model {
@@ -272,14 +306,62 @@ impl Work {
         self.can_change()?;
         let mut draft = self.now.model.draft();
         let deviation = edit(&mut draft)?;
-        let (state, change) = self.finished(what, draft, deviation)?;
+        let (state, change) = self.finished(what, draft, deviation, false)?;
         Ok(self.record(state, change))
+    }
+
+    /// Does one step that makes one of several entities only where they lie on each other, so that a load on one of them is a load on the new one. The ties
+    /// that it makes have faces of the draft.
+    pub fn apply_to_alike(&mut self, what: &str, edit: &mut dyn FnMut(&mut Draft) -> Result<(Deviation, Vec<Tied>), Fault>) -> Result<&Change, Fault> {
+        self.can_change()?;
+        let mut draft = self.now.model.draft();
+        let (deviation, ties) = edit(&mut draft)?;
+        let (state, change) = self.finished_with(what, draft, deviation, true, &ties)?;
+        Ok(self.record(state, change))
+    }
+
+    /// Faces that are held together without being one
+    pub fn ties(&self) -> &[Tied] {
+        &self.now.ties
+    }
+
+    /// Whether a tie holds two faces together
+    pub fn is_tied(&self, faces: [usize; 2]) -> bool {
+        self.now.ties.iter().any(|tie| [[0, 1], [1, 0]].iter().any(|way| (0..2).all(|k| tie.sides[way[k]].contains(&faces[k]))))
+    }
+
+    /// Remembers solids that touch. Those that are still solids after the next step of `stand_in` are forgotten there, since one can see that they touch.
+    pub fn note_touching(&mut self, touching: Vec<Touched>) {
+        self.now.touched.extend(touching);
+    }
+
+    /// From now on, `followed` says from which of the present bodies each one came.
+    pub fn follow_bodies(&mut self) {
+        self.now.followed = (0..self.now.model.topology().bodies.len()).map(|body| vec![body]).collect();
+    }
+
+    /// For each body the numbers of those from which it came, as they were when `follow_bodies` was called, or in the file
+    pub fn followed(&self) -> &[Vec<usize>] {
+        &self.now.followed
+    }
+
+    /// Bodies that touched when both were solids
+    pub fn touched(&self) -> &[Touched] {
+        &self.now.touched
     }
 
     pub(crate) fn record(&mut self, state: State, change: Change) -> &Change {
         self.before.push(std::mem::replace(&mut self.now, state));
         self.changes.push(change);
         &self.changes[self.changes.len() - 1]
+    }
+
+    /// Those that `followed` has for some present bodies together
+    pub(crate) fn first_of(&self, bodies: &[usize]) -> Vec<usize> {
+        let mut first: Vec<usize> = bodies.iter().flat_map(|&body| self.now.followed[body].iter().copied()).collect();
+        first.sort_unstable();
+        first.dedup();
+        first
     }
 
     pub(crate) fn state(&self) -> &State {
@@ -310,7 +392,7 @@ impl Work {
             // Mostly all go together. If not, a look after each one tells which one can't.
             let all = edited(draft.clone(), items, is_careful, edit);
             let is_nothing = all.works.is_empty();
-            let finished = if is_nothing { None } else { self.finished(what, all.draft, all.deviation).ok() };
+            let finished = if is_nothing { None } else { self.finished(what, all.draft, all.deviation, false).ok() };
             if is_nothing || finished.is_some() {
                 (done, failed) = (finished, all.failed);
                 break;
@@ -337,7 +419,7 @@ impl Work {
             let mut tried = good.clone();
             tried.extend_from_slice(&list);
             let all = edited(draft.clone(), &tried, true, edit);
-            match self.finished(what, all.draft, all.deviation) {
+            match self.finished(what, all.draft, all.deviation, false) {
                 Ok(state) => {
                     failed.extend(all.failed);
                     if all.works.len() > good.len() {
@@ -355,7 +437,11 @@ impl Work {
         (done, failed)
     }
 
-    fn finished(&self, what: &str, draft: Draft, deviation: Deviation) -> Result<(State, Change), Fault> {
+    fn finished(&self, what: &str, draft: Draft, deviation: Deviation, are_alike: bool) -> Result<(State, Change), Fault> {
+        self.finished_with(what, draft, deviation, are_alike, &[])
+    }
+
+    fn finished_with(&self, what: &str, draft: Draft, deviation: Deviation, are_alike: bool, new_ties: &[Tied]) -> Result<(State, Change), Fault> {
         let old = &self.now.model;
         let finished = draft.finish()?;
         let model = finished.model;
@@ -375,7 +461,12 @@ impl Work {
             }
         }
         let kinds = kinds(old, &model, &finished.origins);
-        let groups = carried(&self.now.groups, &kinds)?;
+        let groups = carried(&self.now.groups, &kinds, are_alike)?;
+        let mut ties = carried_ties(&self.now.ties, &kinds, are_alike)?;
+        ties.extend(new_ties.iter().map(|tie| {
+            let sides = tie.sides.each_ref().map(|side| side.iter().filter_map(|&face| finished.faces[face]).collect());
+            Tied { sides, tolerance: tie.tolerance }
+        }));
         let (mut joined, mut removed, mut added) = (Vec::new(), Vec::new(), Vec::new());
         for kind in &kinds {
             let old = |number: usize| Named { subject: (kind.subject)(number as u32), name: String::from(kind.before[number]) };
@@ -394,7 +485,8 @@ impl Work {
         let ([volume, area], [new_volume, new_area]) = (self.sums(), sums(&model, &BTreeMap::new(), &BTreeMap::new()));
         let change =
             Change { what: String::from(what), volume: [volume, new_volume], area: [area, new_area], deviation, joined, removed, added };
-        Ok((State { model, groups, open: finished.open, faces: BTreeMap::new(), edges: BTreeMap::new() }, change))
+        let followed = finished.origins.bodies.iter().map(|from| self.first_of(from)).collect();
+        Ok((State { model, groups, open: finished.open, faces: BTreeMap::new(), edges: BTreeMap::new(), ties, touched: Vec::new(), followed }, change))
     }
 }
 

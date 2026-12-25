@@ -29,7 +29,7 @@ pub(crate) fn bad_size(face: Id<Face>, at: Vector, size: f64) -> Fault {
     Fault::new(BAD_SIZE, Subject::Face(face.number()), format!("the wanted size is {}", size)).at(at)
 }
 
-/// Adds triangles on every face to a skin whose edges are meshed already. Its segments stay as they are.
+/// Adds triangles on every face to a skin whose edges are meshed already. Its segments stay as they are, and so do faces that have triangles.
 pub fn mesh_faces(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin) -> Result<(), Fault> {
     mesh_all(geometry, sizes, skin, false)
 }
@@ -44,7 +44,10 @@ fn mesh_all(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, has_qua
     for segment in &skin.segments {
         by_edge[segment.edge.index()].push(segment.nodes);
     }
-    for face in geometry.topology().faces.ids() {
+    let mut is_done = vec![false; geometry.topology().faces.len()];
+    let faces = skin.triangles.iter().map(|triangle| triangle.face).chain(skin.quads.iter().map(|quad| quad.face));
+    faces.for_each(|face| is_done[face.index()] = true);
+    for face in geometry.topology().faces.ids().filter(|face| !is_done[face.index()]) {
         if !has_quads {
             mesh_face(geometry, sizes, skin, face, &by_edge)?;
         } else if let Some(cells) = mapped::map(geometry, sizes, skin, face, &by_edge) {

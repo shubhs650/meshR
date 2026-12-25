@@ -34,7 +34,8 @@ pub(crate) fn element_type(solver: Solver, shape: Shape, region: &Region, sectio
     let name = match (section, shape) {
         (Section::Solid, Shape::Tet4) => "C3D4",
         (Section::Solid, Shape::Tet10) => "C3D10",
-        (Section::Solid, Shape::Pyramid5) => "C3D5",
+        // CalculiX has none. It takes a hexahedron with the top as all four upper corners.
+        (Section::Solid, Shape::Pyramid5) => if solver == Solver::CalculiX { "C3D8" } else { "C3D5" },
         (Section::Solid, Shape::Wedge6) => "C3D6",
         (Section::Solid, Shape::Wedge15) => "C3D15",
         (Section::Solid, Shape::Hex8) => "C3D8",
@@ -55,7 +56,7 @@ pub(crate) fn element_type(solver: Solver, shape: Shape, region: &Region, sectio
         (Section::Axisymmetric, _) => ["CAX3", "CAX4", "CAX6", "CAX8"][place],
         _ => "",
     };
-    if name.is_empty() || (name == "C3D5" && solver == Solver::CalculiX) {
+    if name.is_empty() {
         return Err(refuse(region, format!("{:?} has no {} for the section {:?}", solver, shape.name(), section)));
     }
     Ok(name)

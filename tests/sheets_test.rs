@@ -84,7 +84,7 @@ fn look(sample: &SheetSample, cells: Cells, order: Order, size: f64, turn: f64) 
     let request = Request { order, cells, ..request(sample, Wishes { turn, ..Wishes::new(size) }) };
     let found = mesh_checked(&sample.model, &request).unwrap_or_else(|trouble| panic!("{}: {}", what, trouble));
     let (thin, accepted) = (found.accepted.thin.expect("it is thin"), &found.accepted);
-    assert_eq!([thin.free_edges, thin.junctions, thin.free_ends, thin.parts], sample.counts, "{}", what);
+    assert_eq!([thin.free_edges, thin.junctions, thin.free_ends, accepted.parts], sample.counts, "{}", what);
     assert_eq!(accepted.is_second_order, order == Order::Second);
     for solver in [Solver::Abaqus, Solver::CalculiX] {
         match found.abaqus(solver) {
@@ -172,16 +172,21 @@ fn mapped(samples: &[SheetSample]) {
     assert_eq!(found, [[0, 32], [0, 24], [0, 32], [0, 24], [0, 48], [0, 36], [0, 48], [0, 36], [0, 48], [0, 48], [0, 48]]);
     let again = cells(chest, Wishes::new(0.1)).1;
     assert_eq!(io::native(&mesh), io::native(&again));
-    // One edge with small segments takes the opposite ones along, over three faces and more. Sizes that grow away from it need more rows.
+    // One edge with smaller segments takes the opposite ones along, over three faces and more. Sizes that grow away from it need more rows.
     let edge = |mesh: &mesh_core::Mesh, edge: u32| mesh.segments.iter().filter(|segment| segment.edge == edge).count();
     let topology = chest.model.topology();
     let (first, long) = topology.edges.ids().map(|edge| (edge, chest.model.length(edge).value)).find(|edge| (edge.1 - 0.8).abs() < 1e-9).unwrap();
     let wishes = Wishes { edges: vec![(first, long / 11.0)], ..Wishes::new(0.1) };
     let (found, mesh) = cells(chest, wishes);
-    let alike = mesh_surface::alike(&chest.model);
-    let class: Vec<usize> = (0..alike.len()).filter(|&edge| alike[edge] == alike[first.index()]).collect();
-    assert_eq!(class.len(), 6, "all edges along y are alike");
-    assert!(class.iter().all(|&own| edge(&mesh, own as u32) == 11) && found.iter().all(|found| found[0] == 0), "{:?}", found);
+    let along: Vec<u32> = topology.edges.ids().filter(|&edge| (chest.model.length(edge).value - 0.8).abs() < 1e-9).map(|edge| edge.number()).collect();
+    assert_eq!(along.len(), 6, "edges along y");
+    assert!(along.iter().all(|&own| edge(&mesh, own) == 11) && found.iter().all(|found| found[0] == 0), "{:?}", found);
+    // With segments that are so small that the others would get too many, it stays alone, and triangles go between.
+    let wishes = Wishes { edges: vec![(first, long / 60.0)], ..Wishes::new(0.1) };
+    let (found, mesh) = cells(chest, wishes);
+    let counts: Vec<usize> = along.iter().map(|&own| edge(&mesh, own)).collect();
+    assert!(edge(&mesh, first.number()) == 60 && counts.iter().filter(|&&count| count <= 30).count() >= 3, "{:?}", counts);
+    assert!(found.iter().any(|found| found[0] > 0) && found.iter().any(|found| found[0] == 0), "{:?}", found);
     // The nozzle's rings belong together, and the shell's rims don't, since the hole is between them.
     let nozzle = of("nozzle");
     let (found, mesh) = cells(nozzle, Wishes::new(0.1));
@@ -340,7 +345,7 @@ fn main() {
     let mut draft = table.model.draft();
     draft.bodies[0].kind = BodyKind::Solid;
     let mixed = SheetSample { model: draft.finish().unwrap().model, faces: Vec::new(), edges: Vec::new(), ..sheets().pop().unwrap() };
-    refused("a solid beside wires", &mixed, &whole, NOT_SUPPORTED);
+    refused("a solid whose face has a thickness", &mixed, &whole, fault::BAD_REQUEST);
     println!(
         "sheets: ok, {} models, {} elements, {:.2} to {:.2} of the estimate, up to {:.0}% triangles among quadrilaterals", samples.len(), elements, worst[0],
         worst[1], 100.0 * most

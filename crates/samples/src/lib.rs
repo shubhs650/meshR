@@ -4,6 +4,8 @@
 mod bricks;
 mod draft;
 mod flat;
+pub mod joined;
+mod mixed;
 mod shapes;
 mod sheets;
 mod skins;
@@ -23,6 +25,7 @@ use skin::Spot;
 pub use bricks::{BrickDraft, Grid};
 pub use draft::{Draft, EDGES, Random};
 pub use flat::Flat;
+pub use mixed::{Fill, Mixture};
 pub use shapes::{Sample, shapes};
 pub use sheets::Sheets;
 pub use thin::{ThinDraft, angle, pipe, plate, portal, shell, table, barrel, tee};

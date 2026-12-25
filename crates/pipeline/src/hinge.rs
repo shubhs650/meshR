@@ -5,24 +5,7 @@ use std::collections::BTreeMap;
 use arena::Id;
 use fault::{Fault, NOT_SUPPORTED, Subject};
 use geom_api::{BodyKind, Edge, Face, Geometry, Shell, Vertex};
-
-/// Groups of things that were joined two by two
-struct Groups(Vec<usize>);
-
-impl Groups {
-    fn of(&mut self, mut one: usize) -> usize {
-        while self.0[one] != one {
-            self.0[one] = self.0[self.0[one]];
-            one = self.0[one];
-        }
-        one
-    }
-
-    fn join(&mut self, one: usize, other: usize) {
-        let (one, other) = (self.of(one), self.of(other));
-        self.0[one.max(other)] = one.min(other);
-    }
-}
+use mesh_mixed::Sets;
 
 /// Refuses a solid with a vertex or an edge that alone holds two parts of its shell together. A mesh of it would be right in shape, but the parts
 /// could turn there, and a solver has no answer then.
@@ -53,9 +36,9 @@ fn hinge_of(geometry: &dyn Geometry, shell: Id<Shell>) -> Option<Subject> {
         all.faces[face].points.iter().for_each(|&point| at_vertices.entry(point).or_default().push(number));
     }
     // Two faces at an edge go on into each other. Where four meet, it isn't known which two do.
-    let mut groups = Groups((0..faces.len()).collect());
+    let mut groups = Sets::new(faces.len());
     at_edges.values().filter(|sides| sides.len() == 2).for_each(|sides| groups.join(sides[0], sides[1]));
-    let mut is_split = |sides: &Vec<usize>| sides.iter().any(|&side| groups.of(side) != groups.of(sides[0]));
+    let mut is_split = |sides: &Vec<usize>| sides.iter().any(|&side| groups.first(side) != groups.first(sides[0]));
     if let Some((edge, _)) = at_edges.iter().find(|(_, sides)| is_split(sides)) {
         return Some(Subject::Edge(edge.number()));
     }

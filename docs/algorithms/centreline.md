@@ -18,7 +18,9 @@ whose edges have a profile, the direction of its first axis and an offset, and w
 - **What was left out.** The profile's area is compared with that of the outline with its arcs, and area times length with the solid's volume. More than a
   tenth is refused.
 
-The line of a member goes through the middle of the profile's area.
+The line of a member goes through the middle of the profile's area. It ends where it meets the surface of the largest face at each end, which goes on beyond that face: a pipe leg cut to a
+head ends on the head, although nothing of the pipe is in its middle. For curved surfaces that is found by steps to the plane at the nearest place. If no face there crosses the member, the
+line ends at the outermost point.
 
 ## 2. Where members meet
 
@@ -40,7 +42,7 @@ The faces around a member and the edges along it become its edges, and everythin
 ## What it can't do
 
 - Members that are one solid together, bent members, and tapered ones.
-- Joints of members with a gap between them, or of a member and a plate: phase 5 has rigid couplings.
+- Joints of members with a gap between them. The end of a member on a plate or a solid is a link: [links.md](links.md).
 - Haunches, stiffeners and end plates are no members. Leave them out.
 - Whether a joint is stiff or hinged. All are stiff.
 

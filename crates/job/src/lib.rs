@@ -2,24 +2,31 @@
 //!
 //! Nothing here opens a file. `programs/meshr.rs` does that, and passes on the text.
 
+mod auto;
 mod hints;
+mod joints;
 mod list;
 mod parse;
 mod select;
 
 pub use hints::{hints, offers};
+pub use joints::joints;
 pub use list::{describe, sections, summary, words};
-pub use parse::{BAD_JOB, Cutter, Job, Kinds, Length, Step, read};
+pub use parse::{BAD_JOB, Cutter, Job, Joint, Kinds, Length, Role, Step, read};
 pub use select::{Kind, NOTHING_SELECTED, NOT_CLEAR, Rule, Selection, place_of, select};
 
+use arena::Id;
+use assembly::Side;
 use checked::{Checked, Trouble, mesh_checked};
 use fault::{BAD_REQUEST, Fault, Subject};
-use geom_api::{BodyKind, Geometry, located};
+use geom_api::{Body, BodyKind, Geometry, located};
 use geom_api::vector::distance;
 use geom_model::Model;
 use geom_shape::{Basic, Place, Surface};
 use mesh_core::{Entity, Group};
-use pipeline::Request;
+use mesh_tet::TOO_MANY;
+use pipeline::{Request, Tied};
+use planner::Filled;
 use prep::Work;
 use section::Section;
 use survey::Wishes;
@@ -46,6 +53,8 @@ pub struct Prepared {
     /// What the reader of the file changed or left out
     pub notes: Vec<Fault>,
     pub done: Vec<Done>,
+    /// What `auto` links, beside the job's own lines
+    pub joints: Vec<(u32, Joint)>,
 }
 
 impl Prepared {
@@ -59,7 +68,7 @@ pub fn load(geometry: &[u8], unit: Option<(&str, f64)>) -> Result<Prepared, Faul
     let import = geom_source::read_open(geometry, unit)?;
     let work = Work::new(import.model, import.open);
     let (unit, metres, uncertainty, notes) = (import.unit, import.metres, import.uncertainty, import.notes);
-    Ok(Prepared { work, unit, metres, uncertainty, notes, done: Vec::new() })
+    Ok(Prepared { work, unit, metres, uncertainty, notes, done: Vec::new(), joints: Vec::new() })
 }
 
 fn faults<T>(failed: Vec<(T, Fault)>) -> Vec<Fault> {
@@ -150,11 +159,13 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
             let mut limits = idealise::Limits::default();
             limits.taper = taper.unwrap_or(limits.taper);
             let bodies = solids(work, selection.as_ref())?;
+            assembly::note_touching(work, &bodies);
             idealise::shells(work, &bodies, &limits)?;
             Vec::new()
         }
         Step::Beams { selection } => {
             let bodies = solids(work, selection.as_ref())?;
+            assembly::note_touching(work, &bodies);
             idealise::beams(work, &bodies, &idealise::Limits::default())?;
             Vec::new()
         }
@@ -175,6 +186,26 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
             partition::decompose(work, &bodies, &|model, body| pipeline::strain(model, body, size))?;
             Vec::new()
         }
+        Step::Share { within, selection } => {
+            let bodies = solids(work, selection.as_ref())?;
+            assembly::share(work, &bodies, within.unwrap_or_else(|| assembly::tolerance_of(work.model())))?;
+            Vec::new()
+        }
+        Step::Unite { within, selection } => {
+            let bodies = solids(work, selection.as_ref())?;
+            assembly::unite(work, &bodies, within.unwrap_or_else(|| assembly::tolerance_of(work.model())))?;
+            Vec::new()
+        }
+        Step::Auto { .. } => return Err(Fault::new(BAD_REQUEST, Subject::Request, String::from("`auto` stands for other steps"))),
+        Step::Tie { within, sides } => {
+            let side = |selection: &Selection| -> Result<Side, Fault> {
+                let found = select(work.model(), work.groups(), selection)?.into_iter().map(|number| number as usize).collect();
+                Ok(if selection.kind == Kind::Body { Side { bodies: found, faces: Vec::new() } } else { Side { bodies: Vec::new(), faces: found } })
+            };
+            let [one, other] = [side(&sides[0])?, side(&sides[1])?];
+            assembly::tie(work, [&one, &other], within.unwrap_or_else(|| assembly::tolerance_of(work.model())))?;
+            Vec::new()
+        }
     };
     let changes: Vec<String> = work.changes()[before..].iter().map(|change| change.to_string()).collect();
     Ok((if changes.is_empty() { String::from("nothing to do") } else { changes.join("; ") }, left))
@@ -184,8 +215,11 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
 pub fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Fault> {
     let mut prepared = load(geometry, job.unit.as_ref().map(|unit| (unit.0.as_str(), unit.1)))?;
     for (line, step) in &job.steps {
-        let (what, left) = act(&mut prepared.work, step, job.size).map_err(|fault| Fault { detail: format!("line {} of the job: {}", line, fault.detail), ..fault })?;
-        prepared.done.push(Done { line: *line, what, left });
+        let done = match step {
+            Step::Auto { within, selection } => auto::choose(&mut prepared, *line, *within, selection.as_ref()),
+            _ => act(&mut prepared.work, step, job.size).map(|(what, left)| vec![Done { line: *line, what, left }]),
+        };
+        prepared.done.extend(done.map_err(|fault| Fault { detail: format!("line {} of the job: {}", line, fault.detail), ..fault })?);
     }
     Ok(prepared)
 }
@@ -193,7 +227,6 @@ pub fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Fault> {
 /// What the mesh should be like, by the job's sizes for the model as it is now
 pub fn request(job: &Job, prepared: &Prepared) -> Result<Request, Fault> {
     let model = prepared.model();
-    check_shapes(job, model)?;
     let length = |length: Length| in_model(length, model);
     let Some(size) = job.size else {
         return Err(Fault::new(BAD_REQUEST, Subject::Request, String::from("the job has no `size` for the elements")));
@@ -225,19 +258,44 @@ pub fn request(job: &Job, prepared: &Prepared) -> Result<Request, Fault> {
     };
     let groups = prepared.work.groups().iter().map(|group| Group { name: group.name.clone(), members: group.members.iter().filter_map(entity).collect() });
     let mut request = Request { order: job.order, cells: job.cells, filling: job.filling, limit: job.limit, groups: groups.collect(), ..Request::with(wishes) };
+    for (line, filling, selection) in &job.fillings {
+        request.fillings.extend(found(prepared, *line, selection)?.into_iter().map(|number| (body(number), *filling)));
+    }
+    check_shapes(job, model, &request)?;
+    let numbers = |side: &Vec<usize>| side.iter().map(|&face| face as u32).collect::<Vec<u32>>();
+    request.ties = prepared.work.ties().iter().map(|tie| Tied { sides: tie.sides.each_ref().map(numbers), tolerance: tie.tolerance }).collect();
     give_sections(job, prepared, &mut request)?;
+    joints::give_joints(job, prepared, &mut request)?;
     Ok(request)
 }
 
+/// What to ask of the pipeline
+pub struct Ready {
+    pub request: Request,
+    /// What the planner chose to fill solids with, if the job leaves that to it
+    pub filled: Vec<Filled>,
+}
+
+/// The same, once nothing touches of which one doesn't know whether it is joined, with the planner's choices
+pub fn ready(job: &Job, prepared: &Prepared) -> Result<Ready, Fault> {
+    assembly::check_joined(&prepared.work)?;
+    let mut request = request(job, prepared)?;
+    joints::check_ends(prepared, &request)?;
+    joints::check_touched(prepared, &request)?;
+    let filled = if job.is_auto { planner::fill(prepared.model(), &mut request)? } else { Vec::new() };
+    Ok(Ready { request, filled })
+}
+
 /// Whether `elements` has a shape for every body. Another one in its place would be a surprise.
-fn check_shapes(job: &Job, model: &Model) -> Result<(), Fault> {
+fn check_shapes(job: &Job, model: &Model, request: &Request) -> Result<(), Fault> {
     let bodies = &model.topology().bodies;
     let shapes = |kind: BodyKind| match kind {
         BodyKind::Solid => (0, "a solid", "`tet4`, `tet10`, `hex8` or `hex20`"),
         BodyKind::Sheet => (1, "a sheet", "`tri3`, `tri6`, `quad4` or `quad8`"),
         BodyKind::Wire => (2, "a wire", "`line2` or `line3`"),
     };
-    let Some(body) = bodies.ids().find(|&body| !job.shaped[shapes(bodies[body].kind).0]) else { return Ok(()) };
+    let has_own = |body: Id<Body>| request.fillings.iter().any(|own| own.0 == body);
+    let Some(body) = bodies.ids().find(|&body| !job.shaped[shapes(bodies[body].kind).0] && !has_own(body)) else { return Ok(()) };
     let (_, what, shapes) = shapes(bodies[body].kind);
     let detail = format!("{} is {}, and `elements` has no shape for it. Those are {}", bodies[body].name, what, shapes);
     Err(located(model, Fault::new(BAD_REQUEST, Subject::Body(body.number()), detail)))
@@ -316,8 +374,28 @@ fn set<T: PartialEq>(sizes: &mut Vec<(T, f64)>, entity: T, size: f64) {
 
 /// Meshes the prepared model. Only what the checker accepts comes back.
 pub fn mesh(job: &Job, prepared: &Prepared) -> Result<Checked, Trouble> {
-    let request = request(job, prepared).map_err(Trouble::Fault)?;
-    mesh_checked(prepared.model(), &request).map_err(|trouble| explained(prepared.model(), trouble))
+    mesh_and_tell(job, prepared).map(|made| made.0)
+}
+
+/// The same, with what the planner chose to fill solids with, and those of its choices that had to change because the first one couldn't be meshed
+pub fn mesh_and_tell(job: &Job, prepared: &Prepared) -> Result<(Checked, Vec<Filled>, Vec<Filled>), Trouble> {
+    let model = prepared.model();
+    let Ready { mut request, mut filled } = ready(job, prepared).map_err(Trouble::Fault)?;
+    let first = filled.clone();
+    loop {
+        let trouble = match mesh_checked(model, &request) {
+            Ok(checked) => {
+                let changed = filled.into_iter().filter(|own| !first.contains(own)).collect();
+                return Ok((checked, first, changed));
+            }
+            Err(trouble) => explained(model, trouble),
+        };
+        let subject = if let Trouble::Fault(fault) = &trouble { Some(&fault.subject) } else { None };
+        let is_too_much = matches!(&trouble, Trouble::Fault(fault) if fault.reason == TOO_MANY);
+        if is_too_much || !planner::fill_otherwise(model, &mut request, &mut filled, subject, &trouble.to_string()) {
+            return Err(trouble);
+        }
+    }
 }
 
 /// The mesh as a VTK file

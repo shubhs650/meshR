@@ -39,7 +39,7 @@ fn remove_sliver(draft: &mut Draft, face: usize, width: f64) -> Result<Deviation
     let (before, area) = (volume(draft), draft.faces[face].known.as_ref().map_or(0.0, |known| known.area.value));
     draft.remove_face(face);
     draft.faces[face].loops.clear();
-    let (left, deviation) = zip(draft, edges.clone(), width)?;
+    let (left, deviation) = zip(draft, edges.clone(), width, false)?;
     if !left.is_empty() {
         return Err(no(NOT_SEWN, &format!("its neighbours don't come together within {:.3e}", width)));
     }

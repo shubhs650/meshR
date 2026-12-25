@@ -38,6 +38,8 @@ class Input:
 
     def __init__(self, text):
         self.points, self.elements, self.sections, self.surfaces, self.sets, self.materials = np.zeros((0, 3)), [], [], {}, {}, set()
+        # Pairs of surfaces, and nodes with the set of those that they hold
+        self.ties, self.links, self.node_sets = [], [], {}
         for block in re.split(r"\n\*(?!\*)", "\n" + text)[1:]:
             head, _, body = block.partition("\n")
             words = [word.strip() for word in head.split(",")]
@@ -57,6 +59,12 @@ class Input:
                 self.sections.append((kind.split()[0], values.get("SECTION", ""), values["ELSET"], [line.split(",") for line in body.split("\n") if line]))
             elif kind == "ELSET":
                 self.sets[values["ELSET"]] = [word for word in re.split(r"[,\s]+", body) if word]
+            elif kind == "NSET":
+                self.node_sets[values["NSET"]] = numbers(body).astype(np.int64) - 1
+            elif kind == "TIE":
+                self.ties.append([word.strip() for word in body.strip().split(",")])
+            elif kind == "COUPLING":
+                self.links.append((int(values["REF NODE"]) - 1, values["SURFACE"]))
             elif kind == "SURFACE":
                 self.surfaces[values["NAME"].upper()] = [tuple(word.strip() for word in line.split(",")) for line in body.split("\n") if line.strip()]
 
@@ -70,6 +78,17 @@ class Input:
                 corners = {"S1": (0, 1, 2), "S2": (0, 3, 1), "S3": (1, 3, 2), "S4": (2, 3, 0)}[side]
                 total += float(areas(self.points, nodes[own][:, with_middles(SOLIDS[shape][0], nodes.shape[1], corners)]).sum())
         return total
+
+
+def held(mesh, name):
+    """The nodes of a surface that names a set of them"""
+    return np.concatenate([mesh.node_sets[row[0]] for row in mesh.surfaces[name]])
+
+
+def owners(mesh, name):
+    """The nodes of all elements that a surface has sides of"""
+    wanted = {int(row[0]) for row in mesh.surfaces[name]}
+    return np.concatenate([nodes[[number in wanted for number in numbers.tolist()]].ravel() for _, _, numbers, nodes in mesh.elements])
 
 
 def basis(kind, count, places):

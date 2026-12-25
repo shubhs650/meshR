@@ -17,26 +17,53 @@ const MOST: usize = 10_000_000;
 const FINE: f64 = 6.0;
 
 /// Adds a node for each vertex and nodes along each edge, evenly in terms of the wanted size. An edge has at least one
-/// segment, and a closed one three, so that no two segments have the same ends.
+/// segment, and a closed one three, so that no two segments have the same ends. Vertices and edges that the skin has already stay as they are.
 pub fn mesh_edges(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin) -> Result<(), Fault> {
-    let each: Vec<usize> = (0..geometry.topology().edges.len()).collect();
-    mesh_edges_alike(geometry, sizes, skin, &each)
+    mesh_edges_alike(geometry, sizes, skin, &[])
 }
 
-/// The same, with as many segments on all edges of a class as the one that needs the most
-pub fn mesh_edges_alike(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, classes: &[usize]) -> Result<(), Fault> {
-    let topology = geometry.topology();
-    let mut counts = vec![0usize; topology.edges.len()];
-    let courses = topology.edges.ids().map(|edge| Course::of(geometry, sizes, edge)).collect::<Result<Vec<Course>, Fault>>()?;
-    for (course, &class) in courses.iter().zip(classes) {
-        counts[class] = counts[class].max(course.count);
+/// As many segments as each edge of a group will have, for edges with these numbers of segments of their own and pairs that should have the same. All edges of a
+/// group get as many as the one that needs the most. The pairs whose numbers are the closest come first, and those that would give an edge more than twice
+/// what it needs stay apart: cells that are so much longer than wide are worse than a few triangles between them.
+fn together(wanted: &[usize], pairs: &[[Id<Edge>; 2]]) -> Vec<usize> {
+    let mut group: Vec<usize> = (0..wanted.len()).collect();
+    let mut range: Vec<[usize; 2]> = wanted.iter().map(|&count| [count, count]).collect();
+    let mut pairs: Vec<[usize; 2]> = pairs.iter().map(|pair| pair.map(|edge| edge.index())).collect();
+    let closeness = |[a, b]: [usize; 2]| wanted[a].max(wanted[b]) as f64 / wanted[a].min(wanted[b]) as f64;
+    pairs.sort_by(|one, other| closeness(*one).total_cmp(&closeness(*other)));
+    for [one, other] in pairs {
+        let (one, other) = (group[one], group[other]);
+        let [least, most] = [range[one][0].min(range[other][0]), range[one][1].max(range[other][1])];
+        if one != other && most <= (2 * least).max(least + 2) {
+            range[one] = [least, most];
+            group.iter_mut().filter(|own| **own == other).for_each(|own| *own = one);
+        }
     }
+    group.into_iter().map(|own| range[own][1]).collect()
+}
+
+/// The same, with as many segments on both edges of a pair, if they need about as many
+pub fn mesh_edges_alike(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, pairs: &[[Id<Edge>; 2]]) -> Result<(), Fault> {
+    let topology = geometry.topology();
+    let courses = topology.edges.ids().map(|edge| Course::of(geometry, sizes, edge)).collect::<Result<Vec<Course>, Fault>>()?;
+    let counts = together(&courses.iter().map(|course| course.count).collect::<Vec<usize>>(), pairs);
+    let mut known = vec![None; topology.vertices.len()];
+    for (node, spot) in skin.spots.iter().enumerate() {
+        if let Spot::Vertex(vertex) = spot {
+            known[vertex.index()] = Some(node as u32);
+        }
+    }
+    let mut is_done = vec![false; topology.edges.len()];
+    skin.segments.iter().for_each(|segment| is_done[segment.edge.index()] = true);
     let mut vertices = Vec::new();
     for id in topology.vertices.ids() {
-        vertices.push(skin.add_node(topology.vertices[id].point, Spot::Vertex(id))?);
+        vertices.push(match known[id.index()] {
+            Some(node) => node,
+            None => skin.add_node(topology.vertices[id].point, Spot::Vertex(id))?,
+        });
     }
-    for id in topology.edges.ids() {
-        let parameters = courses[id.index()].cut(counts[classes[id.index()]]);
+    for id in topology.edges.ids().filter(|id| !is_done[id.index()]) {
+        let parameters = courses[id.index()].cut(counts[id.index()]);
         let ends = topology.edges[id].ends.map(|ends| ends.map(|vertex| vertices[vertex.index()]));
         let mut nodes = Vec::new();
         for (place, &t) in parameters.iter().enumerate() {

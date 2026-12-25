@@ -12,7 +12,7 @@ use step_file::Entity;
 
 use crate::bodies::Found;
 use crate::entities::{Part, content, expect, get, not_supported, part};
-use crate::shapes::{Raw, Shapes, half_of, turned_line};
+use crate::shapes::{Drawn, Raw, Shapes, half_of, turned_line};
 
 /// A vertex is far from the curve of its edge.
 pub const EDGE_OFF_CURVE: Reason = Reason("edge-off-curve");
@@ -110,6 +110,8 @@ impl<'a> Builder<'a> {
             return Err(not_supported(entity, "a face that a body uses twice"));
         }
         let (mut loops, mut inner) = (Vec::new(), Vec::new());
+        // The edges with the file's numbers
+        let mut uses: Vec<(usize, u64)> = Vec::new();
         for id in face.references(1)? {
             let entity = get(self.shapes.file, id)?;
             let Some(bound) = part(entity, &["FACE_BOUND", "FACE_OUTER_BOUND"]) else {
@@ -128,6 +130,7 @@ impl<'a> Builder<'a> {
             for id in edges.references(1)? {
                 let oriented = expect(self.shapes.file, id, "ORIENTED_EDGE")?;
                 let (edge, is_same) = self.edge(oriented.reference(3)?, draft)?;
+                uses.push((edge, oriented.reference(3)?));
                 ring.push((edge, oriented.flag(4)? == is_same));
             }
             if ring.is_empty() {
@@ -139,7 +142,7 @@ impl<'a> Builder<'a> {
             loops.push(ring);
         }
         let (raw, is_flipped) = self.shapes.surface(face.reference(2)?)?;
-        let (surface, is_turned) = self.fit(entity, raw, &loops, draft)?;
+        let (surface, is_turned) = self.fit(entity, raw, face.reference(2)?, &uses, draft)?;
         let is_same = same_sense != (is_flipped != is_turned);
         if !is_same {
             loops.iter_mut().for_each(|ring| turn_around(ring));
@@ -246,14 +249,9 @@ impl<'a> Builder<'a> {
         Ok((Path::new(Curve::Chain(pieces), [0.0, 2.0], is_ring), true))
     }
 
-    /// Our surface for a face, and whether its normal points against that of the raw one
-    fn fit(&mut self, entity: &Entity, raw: Raw, loops: &[Vec<(usize, bool)>], draft: &Draft) -> Result<(Surface, bool), Fault> {
-        let on_loops = || {
-            loops.iter().flatten().flat_map(|&(edge, _)| {
-                let path = &draft.edges[edge].path;
-                path.points().into_iter()
-            })
-        };
+    /// Our surface for a face, and whether its normal points against that of the raw one, which has the number `id` in the file. `uses` has the edges on it, ours and the file's.
+    fn fit(&mut self, entity: &Entity, raw: Raw, id: u64, uses: &[(usize, u64)], draft: &Draft) -> Result<(Surface, bool), Fault> {
+        let on_loops = || uses.iter().flat_map(|&(edge, _)| draft.edges[edge].path.points().into_iter());
         match raw {
             Raw::Basic(basic) => Ok((fitted(basic, &on_loops().collect::<Vec<Vector>>()), false)),
             Raw::Spline(spline) => {
@@ -300,7 +298,12 @@ impl<'a> Builder<'a> {
                 let mut range = range;
                 if is_whole && crosses(&around, range) {
                     let points: Vec<Vector> = on_loops().collect();
-                    range = half_of(&place, &curve, &points)
+                    let drawn: Result<Vec<([Vector; 2], Vec<Drawn>)>, Fault> = uses.iter().map(|&(edge, own)| {
+                        let path = &draft.edges[edge].path;
+                        let curve = expect(self.shapes.file, own, "EDGE_CURVE")?.reference(3)?;
+                        Ok(([path.range().low, path.range().high].map(|t| path.point(t)), self.shapes.drawn(curve, id)))
+                    }).collect();
+                    range = half_of(&place, &curve, &points, &drawn?)
                         .ok_or_else(|| not_supported(entity, "an ellipse that turns around an axis that it crosses"))?;
                 } else if crosses(&around, range) {
                     return Err(not_supported(entity, "a curve that turns around an axis that it crosses"));
