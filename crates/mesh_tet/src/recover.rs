@@ -8,6 +8,7 @@ use mesh_core::Frame;
 use skin::{Skin, Triangle};
 
 use crate::flips::{LARGEST_RING, best_fill};
+use crate::inside::{before, deepest};
 use crate::material::OPEN_SKIN;
 use crate::table::Table;
 use crate::tets::{BOX, Found, NONE, Ring, Tets};
@@ -557,35 +558,12 @@ impl Work<'_> {
                 return true;
             }
         }
-        // From the middle of the edge that goes away, a little towards the polygon, one can see all of the border. The node
-        // stays close to it, and as far from the border's faces as possible, so that others find room later.
-        let (from, to) = (self.position(p), self.position(q));
-        let edge = distance(from, to);
-        let middle = between(from, to, 0.5);
-        let places: Vec<Vector> = polygon.iter().map(|&node| self.position(node)).collect();
-        let sum = places.iter().fold([0.0; 3], |sum, &place| add(sum, place));
-        let towards = sub(scale(sum, 1.0 / count as f64), middle);
-        let up = cross(sub(to, from), sub(places[count - 1], places[0]));
-        let up = if dot(up, towards) < 0.0 { scale(up, -1.0) } else { up };
-        let mut best = (0.0, None);
-        for way in [unit(towards), unit(up)].into_iter().flatten() {
-            for part in [1.0, 0.6, 0.35, 0.2, 0.1, 0.03, 0.01] {
-                let Ok(point) = self.frame().snap(add(middle, scale(way, part * edge.min(length(towards))))) else { continue };
-                let place = self.frame().position(point);
-                let height = |[a, b, c]: [Vector; 3]| {
-                    let normal = cross(sub(b, a), sub(c, a));
-                    dot(normal, sub(place, a)) / length(normal)
-                };
-                let least = (0..count).fold(f64::INFINITY, |least, k| {
-                    let (u, v) = (places[k], places[(k + 1) % count]);
-                    least.min(height([from, u, v])).min(height([to, v, u]))
-                });
-                if least > best.0 {
-                    best = (least, Some(point));
-                }
-            }
-        }
-        let Some(point) = best.1 else { return false };
+        // The point that is furthest from all faces of the border, so that others find room later
+        let sides = (0..count).flat_map(|k| {
+            let (u, v) = (polygon[k], polygon[(k + 1) % count]);
+            [[p, u, v], [q, v, u]]
+        });
+        let Some(point) = self.deepest(p, sides) else { return false };
         let node = self.tets.add_node(point);
         let sides = (0..count).map(|k| (polygon[k], polygon[(k + 1) % count]));
         let cells: Vec<[u32; 4]> = sides.flat_map(|(u, v)| [[p, u, v, node], [q, v, u, node]]).collect();
@@ -596,6 +574,20 @@ impl Work<'_> {
         self.names.push(NONE);
         new.extend(cells);
         true
+    }
+
+    /// The point that is furthest from the planes of the faces, whose corners turn counterclockwise seen from there. `near` is a node close by.
+    fn deepest(&self, near: u32, faces: impl Iterator<Item = [u32; 3]>) -> Option<Point> {
+        let origin = self.position(near);
+        let mut reach = 0.0f64;
+        let mut halves = Vec::new();
+        for face in faces {
+            let corners = face.map(|node| sub(self.position(node), origin));
+            reach = corners.iter().fold(reach, |most, &corner| most.max(length(corner)));
+            halves.push(before(corners)?);
+        }
+        let (point, depth) = deepest(&halves, 2.0 * reach)?;
+        if depth > 0.0 { self.frame().snap(add(origin, point)).ok() } else { None }
     }
 
     fn lost(&self, [a, b]: [u32; 2], what: &str) -> Fault {

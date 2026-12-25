@@ -1,6 +1,7 @@
 //! Fills a closed skin with tetrahedra. `docs/algorithms/tet-mesh.md` describes the method and its limits.
 
 mod flips;
+mod inside;
 mod material;
 mod order;
 mod recover;
@@ -10,6 +11,7 @@ mod tets;
 mod volume;
 
 pub use flips::{LARGEST_RING, best_fill};
+pub use inside::{Half, before, deepest};
 pub use material::{OPEN_SKIN, SIDES_DISAGREE};
 pub use order::insertion_order;
 pub use recover::{COINCIDENT, NOT_RECOVERED, Recovery, SKIN_CROSSES, TOO_COARSE};
