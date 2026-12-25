@@ -1,6 +1,7 @@
-//! crates: arena exact fault geom_api geom_analytic size_field mesh_core skin mesh_line mesh_surface survey mesh_tet optimise high_order fit pipeline samples io tet_rules meshcheck
+//! crates: arena exact fault crew geom_api geom_analytic size_field mesh_core skin mesh_line mesh_surface survey mesh_tet optimise high_order fit pipeline samples io tet_rules meshcheck
 //! build: release
 //! Models go in, and meshes come out that the checker accepts, or a refusal with a name.
+use crew::{Limits, watched};
 use fault::{BAD_REQUEST, NOT_SUPPORTED};
 use geom_analytic::{Bolts, Model, Place};
 use geom_api::{BodyKind, Geometry};
@@ -90,6 +91,13 @@ fn refusals() {
     assert!(((at[0] * at[0] + at[1] * at[1]).sqrt() - 1.0).abs() < 0.002);
     // Before meshing, since the count is an estimate
     assert!(fault.detail.starts_with("about "), "{}", fault);
+
+    // A size that nobody can mean: refused without counting through the solid in steps of that size
+    let hopeless = watched(Limits { seconds: Some(5.0), ..Limits::default() }, || {
+        let block = shapes(Place::HOME).into_iter().next().unwrap().model;
+        mesh_solids(&block, &Request::new(1e-9)).err().map(|fault| fault.reason)
+    });
+    assert_eq!(hopeless, Ok(Some(TOO_MANY)));
 
     let Err(fault) = mesh_solids(&Model::new(), &Request::new(0.1)) else { panic!("no refusal") };
     assert_eq!(fault.reason, BAD_REQUEST);

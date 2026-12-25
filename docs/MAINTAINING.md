@@ -36,6 +36,7 @@ Nothing runs in GitHub's CI, so a pull request has to say what was run and what 
 | Which method a body gets | `crates/planner` | `planner.md` | `planner_test`, `run.py --auto` |
 | What counts as a valid mesh | `crates/meshcheck` | `tet-check.md`, `hex-check.md`, `shell-check.md`, `joined-check.md` | the tests with planted damage |
 | What several threads do, and when a run is ended | `crates/crew` | `threads.md` | `crew_test`, `watch_test`, `thread_files.py` |
+| What bad files lead to | `crates/step_file`, `crates/geom_source`, `crates/job` | `step-file.md`, `step-import.md` | `step_file_test`, `step_import_test`, `job_test`, `damage_files.py` |
 | A file for a solver | `crates/io`, and its reader in `crates/meshcheck/src/abaqus*.rs` | `writers.md` | `tools/rt outside` |
 
 ## Five rules that hold the rest up

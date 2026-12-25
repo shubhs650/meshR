@@ -28,6 +28,7 @@ python3 tests/outside/thin_files.py --held-out   vessels as shells and frames as
 python3 tests/outside/solve_files.py --held-out  the same in CalculiX, against calculations by hand, 2 min
 python3 tests/outside/whole_files.py --held-out  whole vessels on supports, meshed by the planner and solved in CalculiX, 15 min and up to 11 GB
 python3 tests/outside/thread_files.py            the same bytes on one thread and on four, 10 min; --against PROGRAM compares with an older build
+python3 tests/outside/damage_files.py            files damaged at random, which have to end with a result or a reason; --count and --seed, --kind step|mesh|job|native
 python3 tests/outside/facet_files.py ...         closed surfaces of triangles from Thingi10K, after tests/outside/fetch_thingi10k.py; its docstring has the options
 python3 tests/corpus/run.py --hex --as drawn     its solids as hexahedra, 7 min; the 22 that it lists aren't cut yet
 python3 tests/corpus/run.py --auto --as drawn    its solids with every choice left to the planner, 25 min to an hour

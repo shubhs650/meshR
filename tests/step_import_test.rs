@@ -1079,6 +1079,19 @@ fn refusals(seed: u64) {
         step.entities[at] = format!("PLANE('',#{})", axes);
     });
     refused("an axis without direction", flat_axes, content);
+    // The squares of such lengths run over. Everything is close enough to everything else then, and nothing is found to be off.
+    let endless = block_with(&|step, _| {
+        let at = find(step, "LINE", 0);
+        let points = [[0.0; 3], [2.0, 1e300, 0.0], [4.0, 0.0, 0.0]].map(|point| step.point(point));
+        step.entities[at] =
+            format!("B_SPLINE_CURVE_WITH_KNOTS('',2,(#{},#{},#{}),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.)", points[0], points[1], points[2]);
+    });
+    refused("a coordinate of 1e300", endless, content);
+    let wide = block_with(&|step, _| {
+        let at = find(step, "CYLINDRICAL_SURFACE", 0);
+        replace(step, at, ",1.0)", ",1.E300)");
+    });
+    refused("a radius of 1e300", wide, content);
     let unknown = block_with(&|step, _| {
         let at = find(step, "PLANE", 0);
         step.entities[at] = String::from("OFFSET_SURFACE('',#1,1.,.F.)");

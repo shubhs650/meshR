@@ -250,6 +250,9 @@ pub fn add_sources(
 const PER_CUBE: f64 = 9.5;
 const PER_LAYER: f64 = 6.9;
 
+/// A wall of up to so many sizes has one layer.
+const LAYER: f64 = 1.5;
+
 /// Triangles are counted in parts where the sizes on them differ by more than `UNEVEN`. Parts are cut again up to so many times.
 const FINER: u32 = 5;
 
@@ -286,8 +289,18 @@ pub fn estimate(geometry: &dyn Geometry, wishes: &Wishes, samples: &[Sample], si
     let behind = |&(sample, far): &(&Sample, f64)| {
         // The triangle lies a little inside or outside of the true surface.
         let onto = sub(sample.at, middle(sample.corners));
-        even_parts(sample.corners, onto, sizes).into_iter().map(|(corners, _)| column(sample, corners.map(|corner| add(corner, onto)), far, sizes)).collect::<Vec<[f64; 2]>>()
+        even_parts(sample.corners, onto, sizes).into_iter().map(|(corners, _)| {
+            column(sample, corners.map(|corner| add(corner, onto)), far, sizes, ENOUGH * wishes.limit)
+        }).collect::<Vec<[f64; 2]>>()
     };
+    let topology = geometry.topology();
+    let solids = topology.bodies.ids().filter(|body| topology.bodies[*body].kind == BodyKind::Solid && !wishes.swept.contains(body));
+    let volume: f64 = solids.map(|body| geometry.volume(body).value).sum();
+    // No size is larger than the general one. Where even that one asks for too many, the columns would have more steps than anyone waits for.
+    let cubes = volume / wishes.size.powi(3);
+    if PER_LAYER / LAYER * cubes > ENOUGH * wishes.limit {
+        return PER_CUBE * cubes;
+    }
     let tasks: Vec<&[(&Sample, f64)]> = samples.chunks(TASK).collect();
     let (mut count, mut total) = (0.0, 0.0);
     for turn in tasks.chunks(TURN) {
@@ -301,9 +314,6 @@ pub fn estimate(geometry: &dyn Geometry, wishes: &Wishes, samples: &[Sample], si
             return count;
         }
     }
-    let topology = geometry.topology();
-    let solids = topology.bodies.ids().filter(|body| topology.bodies[*body].kind == BodyKind::Solid && !wishes.swept.contains(body));
-    let volume: f64 = solids.map(|body| geometry.volume(body).value).sum();
     if total > 0.0 { count * volume / total } else { 0.0 }
 }
 
@@ -312,8 +322,8 @@ fn middle([a, b, c]: [Vector; 3]) -> Vector {
 }
 
 /// How many tetrahedra there are behind a part of the surface, half of the way to the other side, and their volume. The other half belongs to
-/// the side across.
-fn column(sample: &Sample, corners: [Vector; 3], thickness: f64, sizes: &dyn Sizes) -> [f64; 2] {
+/// the side across. It stops where there are more than `enough`.
+fn column(sample: &Sample, corners: [Vector; 3], thickness: f64, sizes: &dyn Sizes, enough: f64) -> [f64; 2] {
     let area = |[a, b, c]: [Vector; 3]| length(cross(sub(b, a), sub(c, a))) / 2.0;
     let at = middle(corners);
     let (mut count, mut total) = (0.0, 0.0);
@@ -330,13 +340,13 @@ fn column(sample: &Sample, corners: [Vector; 3], thickness: f64, sizes: &dyn Siz
         // The way may lead through a narrow place that has nothing to do with the sizes beside it.
         let shift = scale(sample.way, inside);
         for (part, size) in even_parts(corners, shift, sizes) {
-            let is_layer = thickness < 1.5 * size;
+            let is_layer = thickness < LAYER * size;
             count += area(part) * step * narrowed * if is_layer { PER_LAYER / thickness } else { PER_CUBE / size } / (size * size);
         }
         total += area(corners) * step * narrowed;
         depth += step;
         // The rest is less than rounding.
-        if end - depth < 1e-9 * end {
+        if end - depth < 1e-9 * end || count > enough {
             break;
         }
     }

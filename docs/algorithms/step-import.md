@@ -59,7 +59,7 @@ those between edges and their vertices.
 
 | Reason | When |
 |---|---|
-| `step-content` | an entity is missing, or has other values than its place asks for |
+| `step-content` | an entity is missing, or has other values than its place asks for, or a number above 1e15, whose squares may run over |
 | `not-supported` | a kind of curve, surface or solid that nobody has written |
 | `no-bodies` | the file has no solid and no sheet |
 | `edge-off-curve` | a vertex is far from the curve of its edge |

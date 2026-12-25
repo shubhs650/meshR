@@ -163,6 +163,7 @@ A later gate needs new ones.
 | Thingi10K at a fixed version. 5,113 models are closed and don't cross themselves, by the measures that come with the set, and 500 more are picked by chance from all | triangles that others made, as the surface that tetrahedra have to keep: needles, sheets a ten-thousandth as thick as they are wide, and broken ones that have to be refused | `tests/outside/fetch_thingi10k.py`, then `tests/outside/facet_files.py` |
 | HexMe's 63 CAD models | from a file to a checked mesh, in both orders | `tools/fetch-benchmarks.sh`, then `tests/outside/mesh_files.py` |
 | All STEP files on one and on four threads, and with an older build | the same bytes | `tests/outside/thread_files.py` |
+| Our corpus's files, jobs and meshes with random damage: a number, a reference, a word or a line changed, lost or doubled | no crash, no run without an end, and a reason for each refusal | `tests/outside/damage_files.py`, with another `--seed` each time |
 | 52 gears of very thin layers, and shapes from files with facets | surfaces like the worst of Thingi10K | `tools/rt test facets_test` |
 
 `facet_files.py` asks for one mesh of C3D4 for each surface and keeps the surface's shape: a triangle may be divided, and nothing else. So a triangle too flat for a valid element is refused, and with it the model.
