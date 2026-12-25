@@ -1,6 +1,7 @@
 //! All kinds of surfaces behind one type
 
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
 use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
 use geom_api::{OnSurface, Range, SurfacePoint};
@@ -61,10 +62,10 @@ pub struct Free {
     spline: SplineSurface,
     range: [Range; 2],
     /// The parameters of a grid
-    lines: [Vec<f64>; 2],
+    lines: [Arc<Vec<f64>>; 2],
     /// The points there, those of the first u first
-    samples: Vec<Sample>,
-    blocks: Vec<Block>,
+    samples: Arc<Vec<Sample>>,
+    blocks: Arc<Vec<Block>>,
 }
 
 /// Samples that are beside each other, with the numbers of their lines
@@ -322,7 +323,7 @@ impl Free {
             }
         }
         let blocks = blocks([lines[0].len(), lines[1].len()], &samples);
-        Free { spline, range, lines, samples, blocks }
+        Free { spline, range, lines: lines.map(Arc::new), samples: Arc::new(samples), blocks: Arc::new(blocks) }
     }
 
     fn wrapped(&self, uv: [f64; 2]) -> [f64; 2] {

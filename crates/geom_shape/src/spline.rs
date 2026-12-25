@@ -1,6 +1,7 @@
 //! B-spline curves and surfaces, with weights or not
 
 use std::simd::f64x4;
+use std::sync::Arc;
 
 use geom_api::vector::Vector;
 
@@ -12,7 +13,7 @@ type Weighted = [f64; 4];
 struct Knots {
     degree: usize,
     /// In order, each as often as it counts. There are `degree + 1` more than control points.
-    values: Vec<f64>,
+    values: Arc<Vec<f64>>,
 }
 
 /// So many functions, those of degree 7, need no memory of their own.
@@ -42,7 +43,7 @@ impl Knots {
         let grows = values.windows(2).all(|pair| pair[0] <= pair[1]) && values.iter().all(|value| value.is_finite());
         // A knot that counts more often would leave a gap in the curve.
         let holds = fits && (1..points).all(|k| values[k] < values[k + degree]);
-        (grows && holds && values[degree] < values[points]).then_some(Knots { degree, values })
+        (grows && holds && values[degree] < values[points]).then_some(Knots { degree, values: Arc::new(values) })
     }
 
     fn range(&self) -> [f64; 2] {
@@ -142,13 +143,13 @@ fn weighted(points: &[Vector], weights: Option<&[f64]>) -> Option<Vec<Weighted>>
 #[derive(Clone, Debug, PartialEq)]
 pub struct SplineCurve {
     knots: Knots,
-    points: Vec<Weighted>,
+    points: Arc<Vec<Weighted>>,
 }
 
 impl SplineCurve {
     /// `knots` has each knot as often as it counts. None if the numbers don't fit each other.
     pub fn new(degree: usize, knots: Vec<f64>, points: &[Vector], weights: Option<&[f64]>) -> Option<SplineCurve> {
-        Some(SplineCurve { knots: Knots::new(degree, knots, points.len())?, points: weighted(points, weights)? })
+        Some(SplineCurve { knots: Knots::new(degree, knots, points.len())?, points: Arc::new(weighted(points, weights)?) })
     }
 
     /// Straight from point to point, with a knot at each
@@ -187,7 +188,7 @@ impl SplineCurve {
     }
 
     pub fn map(&self, change: impl Fn(Vector) -> Vector) -> SplineCurve {
-        SplineCurve { knots: self.knots.clone(), points: mapped(&self.points, change) }
+        SplineCurve { knots: self.knots.clone(), points: Arc::new(mapped(&self.points, change)) }
     }
 }
 
@@ -203,7 +204,7 @@ fn mapped(points: &[Weighted], change: impl Fn(Vector) -> Vector) -> Vec<Weighte
 pub struct SplineSurface {
     knots: [Knots; 2],
     /// Those of the first u first
-    points: Vec<Weighted>,
+    points: Arc<Vec<Weighted>>,
     /// How many there are along v
     row: usize,
 }
@@ -221,7 +222,7 @@ impl SplineSurface {
         let all: Vec<Vector> = points.iter().flatten().copied().collect();
         let [u, v] = knots;
         let knots = [Knots::new(degrees[0], u, points.len())?, Knots::new(degrees[1], v, row)?];
-        Some(SplineSurface { knots, points: weighted(&all, weights.map(|_| &flat[..]))?, row })
+        Some(SplineSurface { knots, points: Arc::new(weighted(&all, weights.map(|_| &flat[..]))?), row })
     }
 
     pub fn range(&self) -> [[f64; 2]; 2] {
@@ -262,12 +263,12 @@ impl SplineSurface {
     /// With u and v in each other's place, so the normal points the other way.
     pub fn turned_over(&self) -> SplineSurface {
         let lines = self.points.len() / self.row;
-        let points = (0..self.row).flat_map(|j| (0..lines).map(move |i| (i, j))).map(|(i, j)| self.points[i * self.row + j]).collect();
+        let points = (0..self.row).flat_map(|j| (0..lines).map(move |i| (i, j))).map(|(i, j)| self.points[i * self.row + j]).collect::<Vec<Weighted>>();
         let [u, v] = self.knots.clone();
-        SplineSurface { knots: [v, u], points, row: lines }
+        SplineSurface { knots: [v, u], points: Arc::new(points), row: lines }
     }
 
     pub fn map(&self, change: impl Fn(Vector) -> Vector) -> SplineSurface {
-        SplineSurface { points: mapped(&self.points, change), ..self.clone() }
+        SplineSurface { points: Arc::new(mapped(&self.points, change)), ..self.clone() }
     }
 }

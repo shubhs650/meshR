@@ -1,6 +1,7 @@
 //! Lines, conics, B-splines and chains of them
 
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
 use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
 use geom_api::{CurvePoint, OnCurve, Range};
@@ -276,7 +277,7 @@ pub struct Path {
     range: Range,
     seen: Seen,
     /// As seen
-    samples: Vec<(f64, Vector)>,
+    samples: Arc<Vec<(f64, Vector)>>,
     /// The samples at corners
     corners: Vec<usize>,
 }
@@ -369,7 +370,7 @@ impl Path {
     pub(crate) fn seen(curve: Curve, range: [f64; 2], closes: bool, seen: Seen) -> Path {
         let [low, high] = range;
         let period = if closes { Some(high - low) } else { None };
-        let mut path = Path { curve, range: Range { low, high, period }, seen, samples: Vec::new(), corners: Vec::new() };
+        let mut path = Path { curve, range: Range { low, high, period }, seen, samples: Arc::new(Vec::new()), corners: Vec::new() };
         if path.has_formula() {
             return path;
         }
@@ -386,7 +387,7 @@ impl Path {
         };
         let is_break = |t: f64| breaks[if closes { 0 } else { 1 }..breaks.len() - 1].contains(&t);
         path.corners = (0..samples.len()).filter(|&k| is_break(samples[k]) && is_corner(samples[k])).collect();
-        path.samples = samples.iter().map(|&t| (t, path.seen.point(path.point(t)))).collect();
+        path.samples = Arc::new(samples.iter().map(|&t| (t, path.seen.point(path.point(t)))).collect());
         path
     }
 

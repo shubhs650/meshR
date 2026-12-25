@@ -1,6 +1,7 @@
 //! From a draft to a model: what is still needed, what it measures, and whether it fits together
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use arena::Id;
 use fault::{Fault, Reason, Subject};
@@ -113,7 +114,7 @@ impl Draft {
                     }
                 }
             }
-            self.faces[number].known = Some(shape);
+            self.faces[number].known = Some(Arc::new(shape));
             if let Some(rough) = &mut self.rough {
                 rough.push(number);
             }
@@ -160,8 +161,11 @@ impl Draft {
                 continue;
             }
             let mut shape = face.known.take().expect("it is measured");
-            for place in shape.trace.loops.iter_mut().flatten().filter_map(|stretch| stretch.edge.as_mut()) {
-                *place = edges[*place].expect("it is needed");
+            // Models share what was measured, for as long as the edges keep their numbers.
+            if shape.trace.loops.iter().flatten().filter_map(|stretch| stretch.edge).any(|edge| edges[edge] != Some(edge)) {
+                for place in Arc::make_mut(&mut shape).trace.loops.iter_mut().flatten().filter_map(|stretch| stretch.edge.as_mut()) {
+                    *place = edges[*place].expect("it is needed");
+                }
             }
             let of_ring = |ring: &Vec<(usize, bool)>| ring.iter().map(|&(edge, is_forward)| (edges[edge].expect("it is needed"), is_forward)).collect();
             let loops: Vec<Vec<(usize, bool)>> = face.loops.iter().map(of_ring).collect();
