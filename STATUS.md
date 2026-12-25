@@ -108,11 +108,13 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 - Skirts so thick that they reach the crown give folded `hex8` elements. The checker alone notices it, so the refusal comes late.
 - C3D8 is stiff in bending. Use `hex20`, which is written as C3D20R.
 - An expansion bellows takes 174 s with the planner, and 2.2 GB.
-- A disc with a V groove and a hole off its centre is refused.
+- A disc with a V groove and a hole off its centre is refused. So are a lifting lug on a pad (`v42`) and a hand hole with straight sides (`v43`): a cut follows one surface, and the wall of such a pipe has four.
 
 **Whole models**
 - Two walls that go on into each other, like the courses of a shell, need `unite` before `idealise`. The planner does that by itself.
-- A sheet that lies flat on a body, and a beam along a wall, can't be linked. A lug or a rib on the side of a vessel makes the vessel solid too, unless it is thin itself.
+- A sheet that lies flat on a body, and a beam along a wall, can't be linked. A lug, a rib or a skirt on the side of a vessel makes the course that it touches solid too, unless one shell can stand for both. The other
+  courses and the heads stay shells.
+- CalculiX needs 10 GB for `w09_on_table`, with 228,000 elements. The mesh of the column `w07` has 918,000 nodes, which is too many for it here, so its test solves a coarser one.
 - Bodies that run into each other are noticed by the checker, not before. So the refusal comes late.
 - A link holds the nodes of the solid under it stiffly, so stresses there aren't real. Beside a tie they are wrong by up to 54%. `docs/algorithms/writers.md` has the numbers.
 - Where walls meet, their shells overlap by half a thickness. That makes `w02_on_saddles` 0.76% too heavy. The volume in the report is thickness times area on the side from which a shell is offset, 0.7% too much for `w01`.
