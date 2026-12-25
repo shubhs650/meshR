@@ -280,7 +280,7 @@ pub fn survey<'a>(geometry: &'a dyn Geometry, wishes: &Wishes) -> Result<Survey<
 const AROUND_GAP: [f64; 2] = [20.0, 2.0];
 
 /// Two edges touch if they are closer than this part of the model's diagonal. No file is as exact.
-const TOUCH: f64 = 1e-9;
+const TOUCH: f64 = 1e-10;
 
 /// Refuses a model with faces so narrow that following them takes too many elements, before any time goes into counting them.
 fn check_gaps(geometry: &dyn Geometry, wishes: &Wishes, gaps: &[gaps::Narrow]) -> Result<(), Fault> {

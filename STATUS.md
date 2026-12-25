@@ -17,6 +17,22 @@ It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` i
 
 `python3 tests/corpus/planted.py`: 61 planted faults, 0 missed.
 
+## Triangles from 3D printing
+
+`python3 tests/outside/facet_files.py` fills closed surfaces of triangles from Thingi10K with C3D4 and keeps their shape. These triangles weren't made for elements, and a triangle may be divided, but nothing else.
+
+| Models that are closed and don't cross themselves | Result |
+|---|---|
+| 3,339 of up to 30,000 triangles | 3,096 mesh, 92.7%. 243 are refused, each with a name and a place: 200 because a triangle or an element is flatter than the checker allows (`flat-triangle`, `flat-element`), 23 because four triangles meet at an edge (`not-closed`), 7 `skin-crosses`, 6 `boundary-not-recovered`, 6 `skin-too-coarse`, and 1 for a bug that is mended. 1.4 s is usual and 203 s the most, on one thread |
+LARGE| 1,022 | held back until the last gate |
+
+Diazzi et al. (2023) fill all 4,408 of a similar set, so on such surfaces meshR is behind the best published method. No vessel, part or frame has shown one of these refusals.
+
+## Damaged files
+
+`python3 tests/outside/damage_files.py --seed 31` changed 4,000 STEP files, 1,500 jobs, 1,000 meshes and 500 more STEP files with their jobs at random: no crash, no run without an end, and a named reason for each refusal.
+About 17,000 before that found two faults, which are mended.
+
 ## What works
 
 | Part | State |
@@ -117,6 +133,6 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 
 ## Next three actions
 
-1. `docs/PLAN-6.md`: what can run on several threads with the same bytes out, limits for memory and time, and which rules of the checker to prove next.
-2. Mesh faces and bodies in parallel, and compare the files with those from one thread, byte by byte.
-3. The full schedule in `docs/BENCHMARKS.md`, and `docs/MAINTAINING.md`.
+1. The rest of the 748 models of Thingi10K with more than 30,000 triangles, and the 500 that are picked by chance.
+2. 1,000 parts of ABC by a fixed list, a fifth of them held back, once its server is up again.
+3. The last gate: all of `docs/BENCHMARKS.md`, with the 17 vessels, parts and frames and the 1,022 models of Thingi10K that were held back.
