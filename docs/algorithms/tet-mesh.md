@@ -88,7 +88,7 @@ each shell over all edges that have two of them. If faces that aren't joined sha
 | `coincident-nodes` | two nodes are in one place |
 | `skin-crosses` | an edge of the skin passes through a triangle, or a node lies on one. If recovery fails for another reason, an exact search over the given skin still looks for this one, so the reason doesn't depend on the numbering |
 | `skin-too-coarse` | a split on the true surface would fold the triangles beside it |
-| `boundary-not-recovered` | more splits than 1,000 and a tenth of the skin's nodes. No test skin that is otherwise good ends here |
+| `boundary-not-recovered` | more splits than 5,000 and three for each of the skin's nodes, or on a skin of more than 5,000 nodes, than 20,000 or a tenth of them. After the first 1,000 and a tenth an exact search looks whether the skin crosses itself, and if so there is no point in going on. With 1,000 and a tenth for all, 38 of 2,610 models of Thingi10K ended here, and 31 of those needed no more than this |
 | `sides-disagree` | two triangles say different things about the space between them |
 | `skin-folds` | a triangle looks away from its surface (from `into_mesh`) |
 | `bad-size` | the wanted size somewhere isn't a positive number |

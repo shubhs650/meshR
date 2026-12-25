@@ -48,6 +48,8 @@ struct Work<'a> {
     goal: f64,
     /// A step of a node has to raise the worst sine by this.
     gain: f64,
+    /// Whether smaller gains do where all is close to flat
+    takes_little: bool,
     ring: Ring,
     star: Vec<u32>,
     places: Vec<[Vector; 3]>,
@@ -71,6 +73,9 @@ struct Bad {
     corners: [u32; 4],
 }
 
+/// Where an element is worse than this, nothing around it may reach the usual gains.
+const THIN: f64 = 2e-3;
+
 /// Improves the elements until they are as good as the goal, or nothing here makes them better. The worst never gets worse,
 /// and nodes and triangles of the skin stay as they are.
 pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
@@ -81,6 +86,7 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
         first_inside,
         goal: goals.angle.to_radians().sin(),
         gain: 0.01,
+        takes_little: false,
         ring: Ring::default(),
         star: Vec::new(),
         places: Vec::new(),
@@ -125,35 +131,14 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
             }
             tried.resize(tried.len().max(bad.tet as usize + 1), 0);
             let is_new = tried[bad.tet as usize] < last;
-            if is_new && work.swap(bad.tet) {
-                outcome.swaps += 1;
-                continue;
-            }
-            let mut has_changed = false;
-            for node in bad.corners {
-                if node >= first_inside && work.smooth(node) {
-                    outcome.moves += 1;
-                    has_changed = true;
-                    if work.quality_of(bad.corners) >= work.goal {
-                        break;
-                    }
-                }
-            }
             // Its quality is from the start of the round.
             let is_worst = bad.quality < half;
-            if !has_changed && is_worst && is_last_part {
-                has_changed = true;
-                if is_new && work.drop_node(bad.tet) || work.refill_without_node(bad.tet) {
-                    outcome.nodes[1] += 1;
-                } else if is_new && work.add_node(bad.tet) {
-                    outcome.nodes[0] += 1;
-                } else if work.refill(bad.tet) {
-                    outcome.swaps += 1;
-                } else if work.dig_node(bad.tet) {
-                    outcome.nodes[0] += 1;
-                } else {
-                    has_changed = false;
-                }
+            let mut has_changed = work.improve(bad, is_new, is_worst && is_last_part, &mut outcome);
+            if !has_changed && is_last_part && bad.quality < THIN {
+                // A little is better than nothing, but only where nothing else helps: after it, what helps more may not go any longer.
+                work.takes_little = true;
+                has_changed = work.improve(bad, is_new, true, &mut outcome);
+                work.takes_little = false;
             }
             if !has_changed && (is_worst || !is_last_part) {
                 tried[bad.tet as usize] = work.clock;
@@ -170,12 +155,6 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
     }
     outcome.worst[1] = work.worst();
     outcome
-}
-
-/// How much a change has to raise the worst sine to be worth it. In a layer of a ten-thousandth of its width no sine is above 1e-4, and what
-/// is flat there still has to go.
-fn step(worst: f64, usual: f64) -> f64 {
-    usual.min(1e-6 + 0.5 * worst.abs())
 }
 
 impl Work<'_> {
@@ -198,6 +177,47 @@ impl Work<'_> {
             return None;
         }
         Point::new(x as i64, y as i64, z as i64).map(|point| (point, [x, y, z]))
+    }
+
+    /// Tries on one element what may help, the cheapest first, until something does. `is_new` says that something at its nodes has changed since the last time, and
+    /// `with_nodes` allows more elements and what is slow.
+    fn improve(&mut self, bad: Bad, is_new: bool, with_nodes: bool, outcome: &mut Outcome) -> bool {
+        if is_new && self.swap(bad.tet) {
+            outcome.swaps += 1;
+            return true;
+        }
+        let mut has_changed = false;
+        for node in bad.corners {
+            if node >= self.first_inside && self.smooth(node) {
+                outcome.moves += 1;
+                has_changed = true;
+                if self.quality_of(bad.corners) >= self.goal {
+                    break;
+                }
+            }
+        }
+        if has_changed || !with_nodes {
+            return has_changed;
+        }
+        if is_new && self.drop_node(bad.tet) || self.refill_without_node(bad.tet) {
+            outcome.nodes[1] += 1;
+        } else if is_new && self.add_node(bad.tet) {
+            outcome.nodes[0] += 1;
+        } else if self.refill(bad.tet) {
+            outcome.swaps += 1;
+        } else if self.dig_node(bad.tet) {
+            outcome.nodes[0] += 1;
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// How much a change has to raise the worst sine to be worth it. In a layer of a ten-thousandth of its width no sine is above 1e-4, and what is flat there
+    /// still has to go.
+    #[inline]
+    fn step(&self, worst: f64, usual: f64) -> f64 {
+        if self.takes_little { usual.min(1e-6 + 0.1 * worst.abs()) } else { usual }
     }
 
     fn note_change(&mut self, corners: [u32; 4]) {

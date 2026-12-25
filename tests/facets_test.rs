@@ -186,7 +186,7 @@ fn main() {
         let name = format!("gear {} with {} teeth, {:.3} deep, {} high, turned by {}", k, teeth, deep, height, angle);
 filled(&name, points, triangles, height * area(&outline));
     }
-    // Gears in layers, one of them of a ten-thousandth of the width or less. Of 52, without small steps in `optimise` 13 keep a flat element, 4, 7, 13, 16, 28 and 33 among them.
+    // Gears in layers, one of them of a ten-thousandth of the width or less. Of 52, without small gains in `optimise` 13 keep a flat element, 4, 7, 13, 16, 28 and 33 among them.
     // Gear 22 keeps one if edges come back in the order of their numbers.
     for k in [3, 4, 7, 13, 16, 22, 28, 33] {
         let teeth = 5 + k * 5 % 23;

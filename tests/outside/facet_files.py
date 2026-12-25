@@ -66,10 +66,14 @@ def main():
     paths = [path for path in paths if path.exists() and args.least < triangles(path) <= args.most][::args.every]
     # The largest first, so that none is left over at the end
     paths.sort(key=triangles, reverse=True)
-    rows, start = {}, time.time()
+    rows, start, last = {}, time.time(), 0
     with concurrent.futures.ThreadPoolExecutor(args.processes) as pool:
         for path, row in zip(paths, pool.map(lambda path: run(args.program, path, args.time, args.memory, ['skin'] if args.skin else []), paths)):
             rows[path.stem] = {'triangles': triangles(path), **row}
+            # Whoever stops a run of hours still has what it found.
+            if args.log and time.time() > last + 20:
+                args.log.write_text(json.dumps(rows, indent=1))
+                last = time.time()
     counts = collections.Counter(row['outcome'] for row in rows.values())
     print(f'{len(rows)} models in {time.time() - start:.0f} s, {len(absent)} absent: ' + ', '.join(f'{count} {name}' for name, count in counts.most_common()))
     reasons = collections.defaultdict(list)

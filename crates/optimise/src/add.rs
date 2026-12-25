@@ -3,7 +3,7 @@
 use geom_api::vector::{Vector, add, between, scale};
 use mesh_tet::EDGES;
 
-use crate::{Work, step};
+use crate::Work;
 
 /// How many elements `dig_node` takes away at the most
 const DEPTH: usize = 60;
@@ -15,15 +15,15 @@ const FLAT: f64 = 1e-5;
 const LEAST: f64 = 2e-6;
 
 /// How good the elements at a new node have to be. They are more than before, so it has to be worth it: twice as good, or 3 degrees better.
-fn worth(old: f64) -> f64 {
-    if old < FLAT { (10.0 * old).max(LEAST) } else { old + old.clamp(1e-3, 0.05) }
+fn worth(old: f64, takes_little: bool) -> f64 {
+    if old >= FLAT { old + old.clamp(1e-3, 0.05) } else if takes_little { (10.0 * old).max(LEAST) } else { 10.0 * FLAT }
 }
 
 impl Work<'_> {
     /// Takes away one of the element's edges and fills the space around it with elements at a new node.
     pub(crate) fn add_node(&mut self, tet: u32) -> bool {
         let corners = self.tets.corners(tet);
-        let mut best = (worth(self.quality_of(corners)), None);
+        let mut best = (worth(self.quality_of(corners), self.takes_little), None);
         for [i, j, _, _] in EDGES {
             let (a, b) = (corners[i], corners[j]);
             if !self.tets.ring(tet, a, b, &mut self.ring) {
@@ -69,7 +69,7 @@ impl Work<'_> {
     /// neighbour behind the worst face, for as long as there is one. The best of all these spaces is filled from the node.
     pub(crate) fn dig_node(&mut self, tet: u32) -> bool {
         let old = self.quality_of(self.tets.corners(tet));
-        let mut best = (if old < FLAT { worth(old) } else { worth(old).max(WORTH * self.goal) }, None);
+        let mut best = (if old < FLAT { worth(old, self.takes_little) } else { worth(old, false).max(WORTH * self.goal) }, None);
         let mut around = vec![tet];
         for _ in 0..2 {
             let nodes: Vec<Vector> = around.iter().flat_map(|&tet| self.tets.corners(tet)).map(|node| self.place(node)).collect();
@@ -150,7 +150,7 @@ impl Work<'_> {
         let first_inside = self.first_inside;
         for node in corners.into_iter().filter(|&node| node >= first_inside) {
             let worst = self.look_around(node);
-            let least_gain = step(worst, 0.01);
+            let least_gain = self.step(worst, 0.01);
             for onto in corners.into_iter().filter(|&onto| onto != node) {
                 let place = self.place(onto);
                 let mut least = f64::INFINITY;

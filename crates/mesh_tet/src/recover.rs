@@ -76,7 +76,14 @@ struct Work<'a> {
     list: Vec<u32>,
     ring: Ring,
     report: Recovery,
+    most_splits: usize,
     dice: u64,
+}
+
+/// How many nodes a skin of so many may get before recovery gives up. Long narrow strips need a node for each of their widths, which is often more than the skin had. On a large
+/// skin that many mean that something is wrong, and there it would take minutes to find out.
+fn most_splits(nodes: usize) -> usize {
+    (5_000 + 3 * nodes).min(20_000).max(1_000 + nodes / 10)
 }
 
 /// A node is pushed by 1 step of the grid at first, and by twice as many each time, so often at most
@@ -108,6 +115,7 @@ pub(crate) fn recover(geometry: &dyn Geometry, skin: Skin) -> Result<(Skin, Tets
     }
     let count = skin.triangles.len();
     let triangles = skin.triangles.clone();
+    let given = skin.nodes.len();
     let mut work = Work {
         geometry,
         sides: geometry.topology().all_sides(),
@@ -125,9 +133,16 @@ pub(crate) fn recover(geometry: &dyn Geometry, skin: Skin) -> Result<(Skin, Tets
         list: Vec::new(),
         ring: Ring::default(),
         report: Recovery::default(),
+        most_splits: 1_000 + given / 10,
         dice: 1,
     };
-    if let Err(fault) = work.start().and_then(|()| work.finish()).and_then(|()| work.peel()) {
+    let mut done = work.start().and_then(|()| work.finish());
+    if done.is_err() && work.report.splits == work.most_splits && find_crossing(&work.tets, &triangles).is_none() {
+        // Nothing is wrong with the skin, so more nodes may do.
+        work.most_splits = most_splits(given);
+        done = work.finish();
+    }
+    if let Err(fault) = done.and_then(|()| work.peel()) {
         // A skin that crosses itself fails in many ways. This is the one that helps.
         let is_vague = fault.reason == NOT_RECOVERED || fault.reason == TOO_COARSE;
         let found = if is_vague { find_crossing(&work.tets, &triangles) } else { None };
@@ -1100,12 +1115,12 @@ impl Work<'_> {
     /// Puts a node on the true curve or surface in the middle of the edge, and splits all that has the edge.
     fn split(&mut self, edge: u32) -> Result<(), Fault> {
         let [a, b] = self.edges[edge as usize].nodes;
-        self.report.splits += 1;
         let first = self.edges[edge as usize].first;
-        if self.report.splits > self.skin.nodes.len() / 10 + 1000 {
-            let detail = format!("{} new nodes on the skin weren't enough to bring all of it back", self.report.splits - 1);
+        if self.report.splits == self.most_splits {
+            let detail = format!("{} new nodes on the skin weren't enough to bring all of it back", self.report.splits);
             return Err(Fault::new(NOT_RECOVERED, Subject::Node(self.name(a)), detail).at(self.position(a)));
         }
+        self.report.splits += 1;
         let segment = self.edges[edge as usize].segment;
         let new = if segment != NONE {
             self.skin.add_on_segment(self.geometry, self.skin.segments[segment as usize], 0.5)?

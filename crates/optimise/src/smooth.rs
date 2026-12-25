@@ -4,7 +4,7 @@ use exact::{Point, orient};
 use geom_api::vector::{Vector, add, distance, dot, length, scale};
 
 use crate::shape::{quality, sines, uphill};
-use crate::{Work, step};
+use crate::Work;
 
 /// The largest number of steps that a node takes in one go
 const STEPS: usize = 6;
@@ -73,7 +73,7 @@ impl Work<'_> {
     pub(crate) fn smooth(&mut self, node: u32) -> bool {
         // An element is tried for each of its nodes, and each node for many elements.
         self.settled.resize(self.changed.len(), 0);
-        if self.settled[node as usize] >= self.changed[node as usize] {
+        if self.settled[node as usize] >= self.changed[node as usize] && !self.takes_little {
             return false;
         }
         let worst = self.look_around(node);
@@ -123,12 +123,12 @@ impl Work<'_> {
                     far = far.min((sine - worst) / closing);
                 }
             }
-            if speed * far < step(worst, self.gain) {
+            if speed * far < self.step(worst, self.gain) {
                 break;
             }
             let better = [1.0, 0.4, 0.16, 0.064, 0.0256].into_iter().find_map(|part| {
                 let (point, there) = self.on_grid(add(place, scale(way, part * far)))?;
-                self.quality_at(point, there, worst + step(worst, self.gain)).map(|quality| (point, there, quality))
+                self.quality_at(point, there, worst + self.step(worst, self.gain)).map(|quality| (point, there, quality))
             });
             let Some((point, there, quality)) = better else { break };
             (place, worst) = (there, quality);
