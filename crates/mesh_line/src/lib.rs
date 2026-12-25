@@ -10,11 +10,35 @@ use skin::{Segment, Skin, Spot};
 /// The wanted size isn't a positive number at some point of an edge, or needs too many segments.
 pub const BAD_SIZE: Reason = Reason("bad-size");
 
+/// An edge is much too short for the elements beside it.
+pub const SHORT_EDGE: Reason = Reason("short-edge");
+
 /// The most segments of one edge
 const MOST: usize = 10_000_000;
 
+/// An element on an edge that is shorter than this part of the wanted size is as thin as that, and the checker takes everything below a millionth
+/// for flat.
+const TOO_SHORT: f64 = 2e-6;
+
 /// How many pieces of an edge the integral uses for one segment
 const FINE: f64 = 6.0;
+
+/// Refuses a model with an edge beside which no element could be anything but flat.
+pub fn check_lengths(geometry: &dyn Geometry, sizes: &dyn Sizes) -> Result<(), Fault> {
+    for edge in geometry.topology().edges.ids() {
+        let range = geometry.edge_range(edge);
+        let middle = geometry.on_edge(edge, (range.low + range.high) / 2.0);
+        let (long, size) = (geometry.length(edge).value, sizes.on_edge(edge, &middle));
+        if long < TOO_SHORT * size {
+            let detail = format!(
+                "it is {:.2e} long, and the elements there would be {:.2e} large, so they would be flat: `remove-short-edges` makes a vertex of such an edge",
+                long, size
+            );
+            return Err(Fault::new(SHORT_EDGE, Subject::Edge(edge.number()), detail).at(middle.point));
+        }
+    }
+    Ok(())
+}
 
 /// Adds a node for each vertex and nodes along each edge, evenly in terms of the wanted size. An edge has at least one
 /// segment, and a closed one three, so that no two segments have the same ends. Vertices and edges that the skin has already stay as they are.

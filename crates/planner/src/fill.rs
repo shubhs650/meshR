@@ -7,7 +7,7 @@ use arena::Id;
 use fault::{Fault, Subject};
 use geom_api::{Body, BodyKind, Geometry};
 use mesh_tet::TOO_MANY;
-use pipeline::{Filling, Order, Request, plan, strain, ways};
+use pipeline::{Filling, Order, Request, plan, ways};
 
 /// What fills one solid
 #[derive(Clone, Debug, PartialEq)]
@@ -76,7 +76,7 @@ pub fn fill(geometry: &dyn Geometry, request: &mut Request) -> Result<Vec<Filled
     let own: Vec<Id<Body>> = request.fillings.iter().map(|own| own.0).collect();
     let hopeful = Request { filling: Filling::HexesAndWedges, fillings: own.iter().map(|&body| (body, Filling::Tets)).collect(), ..request.clone() };
     let mut filled: Vec<Filled> = ways(geometry, &hopeful).into_iter().map(|way| {
-        let (filling, why) = match way.what.and_then(|what| Ok((what, strain(geometry, way.body, request.wishes.size)?))) {
+        let (filling, why) = match way.what {
             Ok((what, strain)) if strain <= 1.0 => (Filling::HexesAndWedges, what),
             Ok((_, strain)) => (Filling::Tets, format!("the elements of a sweep would lean too much, {:.1} times as far as they may", strain)),
             Err(fault) => (Filling::Tets, format!("it can't be swept: {}", fault)),

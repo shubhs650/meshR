@@ -1,0 +1,139 @@
+//! How faces with four corners fit together, by the argument of `tet_rules`: take the faces of all elements and those of the boundary,
+//! reversed so that they look at their element. Then all of them are different, and each has its reverse among them.
+
+ghost { from std.List use map };
+
+/// Four nodes that turn counterclockwise if one looks at the front
+pub type Quad = (u32, u32, u32, u32);
+
+/// Where to look. First come the faces of the elements, and then the reversed ones of the boundary.
+#[derive(Clone, Copy)]
+pub struct Hints<'a> {
+    /// The numbers of all faces in increasing order of what `turned` makes of them
+    pub order: &'a [u32],
+    /// The place of each face in `order`
+    pub rank: &'a [u32],
+    /// The number of each face's reverse
+    pub mate: &'a [u32],
+}
+
+/// The same face with its least node first, or none if two nodes are the least.
+#[inline]
+pub fn turned(q: Quad) -> Option<Quad>
+    ensures { (s : specs.Quad) → result ≡ Some s → specs.Same q s × specs.Leads s }
+{
+    let (a, b, c, d) = q;
+    if a < b && a < c && a < d {
+        return Some((a, b, c, d));
+    }
+    if b < a && b < c && b < d {
+        return Some((b, c, d, a));
+    }
+    if c < a && c < b && c < d {
+        return Some((c, d, a, b));
+    }
+    if d < a && d < b && d < c {
+        return Some((d, a, b, c));
+    }
+    None
+}
+
+#[inline]
+fn is_before(s: Quad, t: Quad) -> bool
+    ensures { result ≡ true → specs.Before s t }
+{
+    s.0 < t.0 || (s.0 == t.0 && (s.1 < t.1 || (s.1 == t.1 && (s.2 < t.2 || (s.2 == t.2 && s.3 < t.3)))))
+}
+
+/// Adds a face, turned. The caller has given up already if `is_fine` is false.
+#[inline]
+fn add(list: &mut Vec<Quad>, q: Quad) -> bool
+    ensures { result ≡ true → (s : specs.Quad) × (list.new ≡ list.old ++ [ s ]) × specs.Same q s × specs.Leads s }
+{
+    match turned(q) {
+        Some(s) => {
+            list.push(s);
+            true
+        }
+        None => false,
+    }
+}
+
+/// All faces, turned.
+fn listed(inner: &[Quad], outer: &[Quad]) -> Option<Vec<Quad>>
+    ensures {
+        (list : List specs.Quad)
+          → result ≡ Some list → specs.Turned (inner.now ++ map specs.reversed outer.now) list
+    }
+{
+    let mut list = Vec::new();
+    for one in inner {
+        if !add(&mut list, *one) {
+            return None;
+        }
+    }
+    for q in outer {
+        if !add(&mut list, (q.0, q.3, q.2, q.1)) {
+            return None;
+        }
+    }
+    Some(list)
+}
+
+/// Whether no face is there twice. The order is strict, and each face has a place in it.
+fn are_distinct(list: &[Quad], order: &[u32], rank: &[u32]) -> bool
+    ensures { result ≡ true → specs.Distinct list.now }
+{
+    let count = list.len();
+    if order.len() != count || rank.len() != count {
+        return false;
+    }
+    let mut place = 1;
+    while place < count {
+        let (i, j) = (order[place - 1] as usize, order[place] as usize);
+        if i >= count || j >= count || !is_before(list[i], list[j]) {
+            return false;
+        }
+        place += 1;
+    }
+    let mut number = 0;
+    while number < count {
+        let place = rank[number] as usize;
+        if place >= count || order[place] as usize != number {
+            return false;
+        }
+        number += 1;
+    }
+    true
+}
+
+/// Whether each face's reverse is there too, and one of the two is among the first `inner`.
+fn are_mated(list: &[Quad], inner: usize, mate: &[u32]) -> bool
+    ensures { result ≡ true → specs.Mated inner list.now }
+{
+    let count = list.len();
+    if mate.len() != count {
+        return false;
+    }
+    let mut number = 0;
+    while number < count {
+        let other = mate[number] as usize;
+        if other >= count || (number >= inner && other >= inner) {
+            return false;
+        }
+        let (s, t) = (list[number], list[other]);
+        if t.0 != s.0 || t.1 != s.3 || t.2 != s.2 || t.3 != s.1 {
+            return false;
+        }
+        number += 1;
+    }
+    true
+}
+
+/// Whether the elements that have the faces `inner` meet face to face there, with the facets `outer` where nothing is in front.
+pub fn fit_quads(inner: &[Quad], outer: &[Quad], hints: Hints<'_>) -> bool
+    ensures { result ≡ true → specs.Fit inner.now outer.now }
+{
+    let Some(list) = listed(inner, outer) else { return false };
+    are_distinct(&list, hints.order, hints.rank) && are_mated(&list, inner.len(), hints.mate)
+}

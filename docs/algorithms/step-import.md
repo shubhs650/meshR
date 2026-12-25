@@ -24,6 +24,8 @@ model that answers as `geom_api` asks. Repairs use the same way (`virtual-topolo
    the half that has most of the loops' points on it, since files put their edges on the curve as it is drawn. A small face may touch
    that curve nowhere. Then the half counts in which the file draws the edges on the surface: a `PCURVE` that is a line along u or v, or
    the ends of a B-spline, is where its edge is on one half and not on the other. Without these it is `not-supported`.
+   A torus whose tube is wider than its ring crosses itself, and is two surfaces that meet on the axis. The face's edges tell which one it
+   is on, and that part is read as an arc that turns. A face with edges on both is `not-supported`.
 7. **Integrals** for areas, volumes and lengths, and the checks below.
 
 ## Areas and volumes
@@ -46,8 +48,9 @@ torus, loops that run around the tube need u and v in each other's place.
   have.
 - **Edges beside their surface.** The volume includes the strip between an edge and its nearest points on the surface. The strips of both
   faces end at the edge, so the faces close there. Without them, a gap of g would change the volume by its area times the distance from
-  the centre. The nearest point moves along the surface as the edge does, corrected for the surface's curvature. At vertices, holes of
-  about g² stay open.
+  the centre. The nearest point moves along the surface as the edge does, corrected for the surface's curvature. Where the surface ends, it
+  stays at the end: near a side that is drawn together to a point, it would otherwise seem to run far along u. At vertices, holes of about g²
+  stay open.
 
 The error says how much the last halving changed, plus the strips between edges and surfaces that don't meet exactly in the file, and
 those between edges and their vertices.
@@ -56,7 +59,7 @@ those between edges and their vertices.
 
 | Reason | When |
 |---|---|
-| `step-content` | an entity is missing, or has other values than its place asks for |
+| `step-content` | an entity is missing, or has other values than its place asks for, or a number above 1e15, whose squares may run over |
 | `not-supported` | a kind of curve, surface or solid that nobody has written |
 | `no-bodies` | the file has no solid and no sheet |
 | `edge-off-curve` | a vertex is far from the curve of its edge |

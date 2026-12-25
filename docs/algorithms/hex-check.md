@@ -32,7 +32,17 @@ three directions, and a coefficient counts as positive only above 1e-12 of that.
 
 The mean of all coefficients is the volume.
 
+**The same once more, proved.** `brick_rules::{is_whole_hex, is_whole_wedge, is_whole_pyramid}` have to say yes as well about each first-order element that
+was accepted without a cut, or the reason is `internal-disagreement`. They work in whole numbers. Their contract is about each place in the element with rational coordinates: these are given as weights
+of opposite sides, so 3 and 1 stand for a quarter of the way. The determinant of the map's derivatives there, times the sums of the weights, is a sum of products of weights, each times one of the
+coefficients. The proof expands the determinant into that sum. So positive coefficients make it positive. The determinant is continuous, so at the other places it is at least 0, and as
+the coefficients are bounds, it isn't 0 either. This last sentence is argued here and not proved.
+
+An element that has to be cut is judged in `f64` alone. That takes a badly bent one.
+
 **Faces.** Each face is written from its least node on, towards the lesser neighbour. Faces with the same nodes in another order cross each other, and are refused.
+In the end the proved `brick_rules::fit_together` has to say yes as well, or the reason is `internal-disagreement`. Its contract is that of `tet_rules`, which
+`tet-check.md` explains, for faces with three corners and once more for those with four.
 
 **Boundary.** Each facet with four corners is cut in two triangles. A bilinear facet with corners a, b, c, d is a polynomial of degree 2 on each of them, whose control point
 between a and c is (b + d) / 2. A facet with 8 nodes is of degree 3 there: its control points, times 6, are whole combinations of the nodes. So all facets are curved triangles, as in
@@ -61,7 +71,7 @@ each piece and 1 behind it. Every place where W changes is on some piece.
 
 Those of tet-check.md, and:
 
-- `element-not-shown-valid`: nothing was decided after three cuts.
+- `element-not-shown-valid`: nothing was decided after three cuts, or an element is longer than half of the grid. No frame of ours is that tight.
 - `flat-element`: the height of an element at one of its corners is less than a millionth of its longest side, as for tetrahedra.
 - `faces-disagree`: the same nodes in another order.
 - `facets-not-shown-apart`: two facets cross, or nearly do. There is no `boundary-crosses` here.
@@ -70,7 +80,8 @@ Those of tet-check.md, and:
 
 ## What it doesn't cover
 
-As in tet-check.md. The steps are argued on paper and tested, not proved. The figures of quality decide nothing.
+As in tet-check.md. The proved rules cover the faces, and the inside of first-order elements that need no cut. All other steps are argued on paper and tested, not proved. The figures of quality
+decide nothing.
 
 ## Sources
 

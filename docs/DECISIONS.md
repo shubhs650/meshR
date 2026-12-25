@@ -142,3 +142,17 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 80. **The planner gives up all bodies that can't be joined at once.** One by one, an exchanger with 19 tubes took 50 s to plan and lost its beams.
 81. **The checker measures with a table of 64 places.** Finding what the control points count there took longer than measuring a facet. The numbers of the rule are constants now and tests compare
     areas and volumes with known ones.
+82. **Limits for time and memory belong to the command and not to the job.** They depend on the machine, and the same job has to give the same bytes. They are looked at from outside of the work, every
+    20 ms, since a count of nodes inside would miss whatever nobody thought of. A run without a word on it stops before the system would kill it, for then nobody would know why.
+83. **Within a flat face, the skin takes the triangles that the tetrahedra have.** Which ones a flat face has was only somebody's choice, and four nodes in one plane are off it by rounding, with flat
+    elements between them. Forcing one's own choice there cost nodes on the surface, or failed. A curved face keeps its triangles, as they are its shape.
+84. **Missing edges come back longest first.** A long edge crosses the most tetrahedra, and nodes that short ones got before are in its way. On 89 surfaces from Thingi10K that had failed, 47 mesh in this order and
+    42 in the opposite one.
+85. **A surface may get 1,000 nodes more, and a tenth of what it has, before the search for a crossing.** That search is exact and takes long, and a surface that crosses itself can swallow any number of nodes. One that
+    doesn't cross itself may then have 5,000 more and three times what it has, up to 20,000.
+86. **The optimiser takes a gain that hardly counts only where nothing else is left**, for elements that the checker would refuse. Taking such gains from the start led into corners: a model that had meshed before didn't any more.
+87. **Curves, surfaces and measured faces are shared between copies of a model.** Each step of preparation works on a copy so that it can be undone, and most of a copy is what the step doesn't touch.
+88. **The proved rule for the inside of an element stands beside the sums in `f64` and doesn't replace them.** It can't cut an element, and it says no more than yes. Asking it takes 3% of the checker's time.
+89. **A number above 1e15 in a STEP file is refused.** Tolerances grow with a model's size. One coordinate of 1e300 made them infinite, and then every face fitted every edge and the file passed as a good one.
+90. **The last rounds of the optimiser may try as many elements as there were at the start and 500,000 more**, and then only the worst ones. A limit in seconds would give other bytes on another machine. On a surface with
+    173,000 triangles they took 140 s in place of 400 s, and 24,828 of 1.7 million elements have an angle below 10 degrees in place of 21,885.

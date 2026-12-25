@@ -123,12 +123,13 @@ pub fn mesh(
         }
         mesh.add_element(shape, &nodes, regions[body.index()]);
     }
+    let sides = topology.all_sides();
     for triangle in &skin.triangles {
-        let [behind, before] = topology.sides(triangle.face).map(|body| body.map(|body| body.number()));
+        let [behind, before] = sides[triangle.face.index()].map(|body| body.map(|body| body.number()));
         mesh.facets.push(Facet::triangle(triangle.nodes, triangle.face.number(), before, behind));
     }
     for quad in &skin.quads {
-        let [behind, before] = topology.sides(quad.face).map(|body| body.map(|body| body.number()));
+        let [behind, before] = sides[quad.face.index()].map(|body| body.map(|body| body.number()));
         mesh.facets.push(Facet::quadrilateral(quad.nodes, quad.face.number(), before, behind));
     }
     mesh.segments.extend(skin.segments.iter().map(|segment| Segment { edge: segment.edge.number(), nodes: segment.nodes }));

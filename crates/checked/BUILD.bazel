@@ -4,9 +4,11 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 rattle_library(
     name = "checked",
     deps = [
+        "//crates/crew",
         "//crates/fault",
         "//crates/geom_api",
         "//crates/io",
+        "//crates/mesh_core",
         "//crates/meshcheck",
         "//crates/pipeline",
         "@rattle//library/std",

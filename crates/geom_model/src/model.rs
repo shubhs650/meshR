@@ -1,5 +1,7 @@
 //! A finished model, which answers as `geom_api` asks
 
+use std::sync::Arc;
+
 use arena::Id;
 use geom_api::vector::{Vector, distance, sub};
 use geom_api::{
@@ -36,7 +38,7 @@ pub(crate) struct EdgeShape {
 #[derive(Clone, Debug, Default)]
 pub struct Model {
     pub(crate) topology: Topology,
-    pub(crate) faces: Vec<FaceShape>,
+    pub(crate) faces: Vec<Arc<FaceShape>>,
     pub(crate) edges: Vec<EdgeShape>,
     pub(crate) volumes: Vec<Extent>,
     pub(crate) bounds: [Vector; 2],
@@ -195,7 +197,7 @@ pub(crate) fn bounds_of(surface: &Surface, trace: &Trace, range: [Range; 2], aro
 }
 
 /// The volume that shells enclose, seen from a common centre
-pub(crate) fn volume(topology: &Topology, faces: &[FaceShape], body: Id<Body>) -> Extent {
+pub(crate) fn volume(topology: &Topology, faces: &[Arc<FaceShape>], body: Id<Body>) -> Extent {
     let mut sum = Extent { value: 0.0, error: 0.0 };
     if topology.bodies[body].kind != BodyKind::Solid {
         return sum;

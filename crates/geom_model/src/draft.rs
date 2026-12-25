@@ -1,5 +1,7 @@
 //! A model while it changes
 
+use std::sync::Arc;
+
 use fault::Subject;
 use geom_api::vector::{Vector, distance};
 use geom_api::{BodyKind, Extent};
@@ -43,7 +45,7 @@ pub struct DraftFace {
     pub inner: Vec<usize>,
     pub from: Vec<usize>,
     /// What was measured, if neither its surface nor any of its edges changed since then
-    pub known: Option<FaceShape>,
+    pub known: Option<Arc<FaceShape>>,
 }
 
 #[derive(Clone, Debug)]

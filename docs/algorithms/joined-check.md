@@ -17,7 +17,9 @@ corners, and all others are facets. A quadrilateral against two triangles theref
 
 where b is the base. The first factor is positive but at the top itself. The rest is of degree 2 in u and in v: a product of degree (0,1), (1,0) and (1,1).
 Its nine Bernstein coefficients are bounds, and the base is halved up to three times if they don't decide. So the sign holds for all of the pyramid, and not at
-corners only. Second-order pyramids are `not-supported`: there is no common one.
+corners only. In first order the corners do decide: with the top at the origin and P for a place in the base, the determinant is the triple product of P and
+its two derivatives. In one direction P goes from A to B, so P and its derivative there span the same parallelogram as A and B, and what is left is linear in that direction. The same holds for the other one.
+`brick_rules::is_whole_pyramid` proves the sign as it does for hexahedra. Second-order pyramids are `not-supported`: there is no common one.
 
 ## Ties
 

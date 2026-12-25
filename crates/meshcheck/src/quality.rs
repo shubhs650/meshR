@@ -1,5 +1,8 @@
 //! Figures about the shapes of elements. They decide whether a mesh is valid only for elements that are all but flat.
 
+use std::ops::Range;
+
+use crate::at_once::in_parts;
 use crate::faces::FACES;
 use crate::file::File;
 use crate::refusal::Refusals;
@@ -9,6 +12,17 @@ use crate::refusal::Refusals;
 pub struct Extreme {
     pub value: f64,
     pub element: u32,
+}
+
+impl Extreme {
+    /// The lesser one, and the first if both are the same
+    pub(crate) fn least(self, next: Extreme) -> Extreme {
+        if next.value < self.value { next } else { self }
+    }
+
+    pub(crate) fn most(self, next: Extreme) -> Extreme {
+        if next.value > self.value { next } else { self }
+    }
 }
 
 /// Over all solid elements. Hexahedra and wedges are measured with straight edges: at each corner, by the three edges that meet there.
@@ -62,6 +76,24 @@ pub(crate) fn length(a: Vector) -> f64 {
 
 pub(crate) fn measure(file: &File) -> Result<Quality, Refusals> {
     let mut flat = Refusals::new();
+    let (mut quality, _) = measure_part(file, 0..0);
+    for (part, more) in in_parts(file.tets.len(), &|numbers| measure_part(file, numbers)) {
+        flat.append(more);
+        quality = Quality {
+            smallest_angle: quality.smallest_angle.least(part.smallest_angle),
+            largest_angle: quality.largest_angle.most(part.largest_angle),
+            scaled_jacobian: quality.scaled_jacobian.least(part.scaled_jacobian),
+            aspect: quality.aspect.most(part.aspect),
+            radius_ratio: quality.radius_ratio.zip(part.radius_ratio).map(|(all, part)| all.least(part)),
+            ..quality
+        };
+    }
+    flat.finish()?;
+    Ok(quality)
+}
+
+fn measure_part(file: &File, numbers: Range<usize>) -> (Quality, Refusals) {
+    let mut flat = Refusals::new();
     let none = |value| Extreme { value, element: 0 };
     let mut quality = Quality {
         smallest_angle: none(f64::INFINITY),
@@ -73,8 +105,8 @@ pub(crate) fn measure(file: &File) -> Result<Quality, Refusals> {
         evenness: None,
     };
     let mut radius_ratio = none(f64::INFINITY);
-    for (element, tet) in file.tets.iter().enumerate() {
-        let element = element as u32;
+    for number in numbers {
+        let (element, tet) = (number as u32, &file.tets[number]);
         // Steps, relative to the first corner, so that a mesh far from its origin loses nothing
         let first = file.nodes[tet[0] as usize];
         let corners = tet.map(|node| {
@@ -125,7 +157,6 @@ pub(crate) fn measure(file: &File) -> Result<Quality, Refusals> {
             add_flat(&mut flat, element, file.middle(tet), part);
         }
     }
-    flat.finish()?;
     quality.radius_ratio = Some(radius_ratio);
-    Ok(quality)
+    (quality, flat)
 }

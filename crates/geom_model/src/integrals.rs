@@ -4,7 +4,7 @@ use std::f64::consts::TAU;
 
 use geom_api::vector::{Vector, add, cross, dot, length, scale, sub};
 use geom_api::{Extent, Range};
-use geom_shape::{Basic, Kind, Path, Surface, speed};
+use geom_shape::{Basic, Kind, Path, Surface};
 
 use crate::trace::{Stretch, Trace, unwrapped};
 
@@ -278,6 +278,8 @@ pub(crate) fn enclosed<'a>(
     let sign = if along == 1 { -1.0 } else { 1.0 };
     for stretch in trace.loops.iter().flatten() {
         let samples = &stretch.samples;
+        // An edge along the lines of integration sweeps nothing. Its rate is only rounding, and less than the rounding of the sum.
+        let still = 1e-15 * (other.high - other.low) / (samples[samples.len() - 1].0 - samples[0].0).abs();
         let near = |t: f64| near(stretch, t);
         let path = stretch.edge.map(path_of);
         let mut f = |t: f64| {
@@ -293,7 +295,7 @@ pub(crate) fn enclosed<'a>(
                     let at = near.uv;
                     let uv = [0, 1].map(|k| unwrapped(at[k], beside[k], ranges[k]));
                     let place = surface.at(at);
-                    let rates = speed(&place, on.first, sub(on.point, place.point));
+                    let rates = surface.moves(at, &place, on.first, sub(on.point, place.point));
                     if let Density::Volume(centre) = density {
                         let moves = add(scale(place.du, rates[0]), scale(place.dv, rates[1]));
                         let share = strip(place.point, moves, on.point, on.first, centre);
@@ -310,6 +312,9 @@ pub(crate) fn enclosed<'a>(
                 return if area.is_finite() { [area, area * share + beside_it] } else { [0.0; 2] };
             }
             let rate = rates[1 - along];
+            if rate.abs() < still {
+                return [0.0, beside_it];
+            }
             let part = column.up_to(uv[1 - along], uv[along]);
             let rate = if rate.is_finite() { rate } else { 0.0 };
             [sign * rate * part[0], sign * rate * part[1] + beside_it]

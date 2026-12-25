@@ -239,9 +239,9 @@ fn middles_of_shells(mesh: &Mesh) -> BTreeMap<[u32; 2], u32> {
     found
 }
 
-fn ground(mesh: &Mesh, faces: &[u32]) -> Ground {
+/// `between` has the middle nodes of the sides of its facets.
+fn ground(mesh: &Mesh, faces: &[u32], between: &BTreeMap<[u32; 2], u32>) -> Ground {
     let faces: BTreeSet<u32> = faces.iter().copied().collect();
-    let between = middles(mesh, &faces);
     let mut ground = Ground::default();
     let mut put = |nodes: Vec<u32>, corners: &[u32]| {
         ground.nodes.extend(nodes.iter().copied());
@@ -271,7 +271,8 @@ fn ground(mesh: &Mesh, faces: &[u32]) -> Ground {
 /// Lets the nodes near the ends of shells and beams follow those. Gives all that are held.
 pub fn link(mesh: &mut Mesh, geometry: &dyn Geometry, wanted: &[Linked], section_of: &dyn Fn(Entity) -> Option<Section>) -> Result<BTreeSet<u32>, Fault> {
     let prints = wanted.iter().map(|linked| Print::of(geometry, linked.end, section_of)).collect::<Result<Vec<Print>, Fault>>()?;
-    let grounds: Vec<Ground> = wanted.iter().map(|linked| ground(mesh, &linked.faces)).collect();
+    let between = middles(mesh, &wanted.iter().flat_map(|linked| linked.faces.iter().copied()).collect());
+    let grounds: Vec<Ground> = wanted.iter().map(|linked| ground(mesh, &linked.faces, &between)).collect();
     let between = middles_of_shells(mesh);
     // The sides of elements along each edge, or the one node at a vertex
     let sides: Vec<Vec<Vec<u32>>> = wanted.iter().map(|linked| match linked.end {
@@ -407,11 +408,12 @@ fn gather(mesh: &Mesh, sides: &[Vec<u32>], held: &mut BTreeMap<u32, BTreeSet<u32
 /// have. Gives all nodes that are held.
 pub fn points(mesh: &mut Mesh, geometry: &dyn Geometry, points: &[Point], springs: &[Sprung]) -> Result<BTreeSet<u32>, Fault> {
     let first = geometry.topology().vertices.len() as u32;
+    let between = middles(mesh, &points.iter().filter_map(|point| point.holds.as_ref()).flat_map(|(_, faces)| faces.iter().copied()).collect());
     let mut held = BTreeSet::new();
     let mut nodes = Vec::new();
     for (number, point) in points.iter().enumerate() {
         if let Some((_, faces)) = &point.holds {
-            held.extend(ground(mesh, faces).nodes);
+            held.extend(ground(mesh, faces, &between).nodes);
         }
         let place = mesh.frame.snap(point.at)?;
         let node = mesh.add_node(place);

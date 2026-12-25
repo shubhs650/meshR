@@ -159,13 +159,13 @@ impl Work<'_> {
         let mut nodes: Vec<u32> = front.iter().flatten().copied().collect();
         nodes.sort_unstable();
         nodes.dedup();
-        if self.budget == 0 || front.len() > LARGEST_BORDER {
+        if self.budgets[self.purse] == 0 || front.len() > LARGEST_BORDER {
             return false;
         }
         let worst = space.iter().fold(f64::INFINITY, |worst, &tet| worst.min(self.quality_of(self.tets.corners(tet))));
-        let mut least = worst + self.gain;
+        let mut least = worst + self.step(worst, self.gain);
         let mut best = Vec::new();
-        let mut budget = self.budget;
+        let mut budget = self.budgets[self.purse];
         // The first way is seldom the best one.
         loop {
             let mut search = Search { work: self, nodes: &nodes, front: front.clone(), new: Vec::new(), least, steps: STEPS, budget };
@@ -176,9 +176,10 @@ impl Work<'_> {
                 break;
             }
             best = new;
-            least = self.gain + best.iter().fold(f64::INFINITY, |least, &tet| least.min(self.quality_of(tet)));
+            let reached = best.iter().fold(f64::INFINITY, |least, &tet| least.min(self.quality_of(tet)));
+            least = reached + self.step(reached, self.gain);
         }
-        self.budget = budget;
+        self.budgets[self.purse] = budget;
         if best.is_empty() {
             return false;
         }

@@ -1,0 +1,328 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Meaning
+pub mod Whole
+
+from Rattle.brick_rules.crate.needs use
+    cells-quads-loop-hex-init-goal, cells-quads-loop-hex-preserved-goal, cells-quads-loop-pyramid-preserved-goal,
+    cells-quads-loop-wedge-init-goal, cells-quads-loop-wedge-preserved-goal, cells-quads-returns-goal,
+    cells-triangles-loop-pyramid-init-goal, cells-triangles-loop-pyramid-preserved-goal, cells-triangles-loop-tet-preserved-goal,
+    cells-triangles-loop-wedge-init-goal, cells-triangles-loop-wedge-preserved-goal, cells-triangles-returns-goal,
+    quads-are_distinct-loop-number-preserved-goal, quads-are_distinct-returns-goal, quads-are_mated-returns-goal, quads-fit_quads-returns-goal,
+    quads-listed-loop-one-preserved-goal, quads-listed-loop-q-init-goal, quads-listed-loop-q-preserved-goal, quads-listed-returns-goal
+from Rattle.brick_rules.crate.needs use whole-is_whole_hex-returns-goal, whole-is_whole_pyramid-returns-goal, whole-is_whole_wedge-returns-goal
+from Rattle.brick_rules.crate.proofs.Whole use shown-hex, shown-pyramid, shown-wedge
+from Rattle.brick_rules.crate.proofs.Meaning use
+    Completes, added, below, completed, conclude, corner, ended, irreflexive, pushed, quad, started, triangle, turned-both
+from Rattle.brick_rules.specs use
+    Before, Distinct, Mated, Quad, Turned, all, hex-quads, pyramid-quads, pyramid-triangles, reversed, wedge-quads, wedge-triangles
+from Rattle.tet_rules.specs use faces
+from Rattle.core.specs.Lemmas.Auto use auto
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+pub quads-are_distinct-loop-number-preserved {𝓁} : quads-are_distinct-loop-number-preserved-goal {𝓁}
+quads-are_distinct-loop-number-preserved known =
+  let so-far = known.loop-number.invariant in
+  let number = known.loop-number.number in
+  let here : get_elem? known.args.order.now known.place.result ≡ Some number =
+        known.element-order.is ∙ ap Some known.if-order-number.is in
+  (so-far.0, so-far.1, so-far.2, so-far.3,
+    λ k small.
+      let cases : (k < number) ⊎ (k ≡ number) = let is = known.number.is in omega in
+      elim cases [
+        | inl before ↦ so-far.4 k before
+        | inr equal ↦ (known.place.result, subst (λ n. get_elem? known.args.order.now known.place.result ≡ Some n) (sym equal) here)
+      ])
+
+pub quads-are_distinct-returns {𝓁} : quads-are_distinct-returns-goal {𝓁}
+quads-are_distinct-returns known _ i j t at-i at-j =
+  let so-far = known.loop-number.invariant in
+  let small-i : i < known.loop-number.number = let low = below _ i t at-i in omega in
+  let small-j : j < known.loop-number.number = let low = below _ j t at-j in omega in
+  let place-i = so-far.4 i small-i in
+  let place-j = so-far.4 j small-j in
+  let low-i : place-i.0 < known.len-count.result = grind (at_bound) in
+  let low-j : place-j.0 < known.len-count.result = grind (at_bound) in
+  let cases : (place-i.0 < place-j.0) ⊎ (place-j.0 < place-i.0) ⊎ (place-i.0 ≡ place-j.0) = omega in
+  elim cases [
+    | inl less ↦ absurd (irreflexive t (so-far.3 _ _ i j t t less low-j place-i.1 place-j.1 at-i at-j))
+    | inr (inl more) ↦ absurd (irreflexive t (so-far.3 _ _ j i t t more low-i place-j.1 place-i.1 at-j at-i))
+    | inr (inr equal) ↦ grind only (place-i.1, place-j.1, equal)
+  ]
+
+pub quads-are_mated-returns {𝓁} : quads-are_mated-returns-goal {𝓁}
+quads-are_mated-returns known _ i t at-i =
+  let so-far = known.loop-number.invariant in
+  so-far.2 i t (let low = below _ i t at-i in omega) at-i
+
+pub quads-listed-loop-one-preserved {𝓁} : quads-listed-loop-one-preserved-goal {𝓁}
+quads-listed-loop-one-preserved known =
+  let q = known.in-Some.field-0.now in
+  let whole = known.args.inner.now in
+  let next : known.loop-one.one-iterator ≡ q ∷ known.borrow-next.new = grind in
+  let start : Completes whole (q ∷ known.borrow-next.new) known.loop-one.list =
+        subst (λ left. Completes whole left known.loop-one.list) next known.loop-one.invariant in
+  added whole _ _ _ q (known.add.ensures.value known.if-not-add.is) start
+
+pub quads-listed-loop-q-init {𝓁} : quads-listed-loop-q-init-goal {𝓁}
+quads-listed-loop-q-init known rest is =
+  let done : known.loop-one.one-iterator ≡ [] = grind in
+  let all : known.into_iter-2.result ≡ known.args.outer.now = grind in
+  let first = completed _ known.loop-one.list
+        (subst (λ left. Completes known.args.inner.now left known.loop-one.list) done known.loop-one.invariant) in
+  turned-both _ _ _ _ first (subst (λ t. Turned (map reversed t) rest) all is)
+
+pub quads-listed-loop-q-preserved {𝓁} : quads-listed-loop-q-preserved-goal {𝓁}
+quads-listed-loop-q-preserved known =
+  let q = known.in-Some-next.field-0.now in
+  let whole = known.args.inner.now ++ map reversed known.args.outer.now in
+  let next : known.loop-q.q-iterator ≡ q ∷ known.borrow-next-2.new = grind in
+  let start : Completes whole (reversed q ∷ map reversed known.borrow-next-2.new) known.loop-q.list =
+        subst (λ left. Completes whole (map reversed left) known.loop-q.list) next known.loop-q.invariant in
+  added whole _ _ _ (reversed q) (known.add-2.ensures.value known.if-not-add-2.is) start
+
+pub quads-listed-returns {𝓁} : quads-listed-returns-goal {𝓁}
+quads-listed-returns known list is =
+  let whole = known.args.inner.now ++ map reversed known.args.outer.now in
+  let done : known.loop-q.q-iterator ≡ [] = grind in
+  let equal : known.loop-q.list ≡ list = grind only (is) in
+  subst (Turned whole) equal
+    (completed whole known.loop-q.list
+      (subst (λ left. Completes whole (map reversed left) known.loop-q.list) done known.loop-q.invariant))
+
+pub quads-fit_quads-returns {𝓁} : quads-fit_quads-returns-goal {𝓁}
+quads-fit_quads-returns known fits =
+  elim known.after-if-are_distinct.branch [
+    | inl way ↦
+        let list = known.in-Some.field-0 in
+        let is = known.listed-list.ensures.value list known.in-Some.is in
+        let same : known.deref.result.now ≡ list = grind in
+        let same-again : way.deref-then-are_distinct.result.now ≡ list = grind in
+        let distinct : Distinct list = subst Distinct same (known.are_distinct.ensures.value way.if-are_distinct.is) in
+        let count : way.len.result ≡ length known.args.inner.now = grind (lengths) in
+        let mated : Mated (length known.args.inner.now) list =
+              subst (λ n. Mated n list) count (subst (Mated _) same-again (way.are_mated.ensures.value way.if-are_mated.is)) in
+        conclude known.args.inner.now known.args.outer.now list is distinct mated
+    | inr way ↦ absurd (grind only (fits, way.value-is))
+  ]
+
+pub cells-triangles-loop-tet-preserved {𝓁} : cells-triangles-loop-tet-preserved-goal {𝓁}
+cells-triangles-loop-tet-preserved known =
+  let cell = known.in-Some.field-0.now in
+  let left = faces known.borrow-next.new in
+  let next : known.loop-tet.tet-iterator ≡ cell ∷ known.borrow-next.new = grind in
+  let a = corner cell 0 _ known.element-tet.is in
+  let b = corner cell 1 _ known.element-tet-2.is in
+  let c = corner cell 2 _ known.element-tet-3.is in
+  let d = corner cell 3 _ known.element-tet-4.is in
+  let start = (ap (λ cells. known.loop-tet.list ++ faces cells) (sym next) ∙ known.loop-tet.invariant) in
+  let one = pushed _ _ _ _ _ _ known.push.ensures.value (triangle _ _ _ _ _ _ a c b) start in
+  let two = pushed _ _ _ _ _ _ known.push-2.ensures.value (triangle _ _ _ _ _ _ a b d) one in
+  let three = pushed _ _ _ _ _ _ known.push-3.ensures.value (triangle _ _ _ _ _ _ b c d) two in
+  pushed _ _ _ _ _ _ known.push-4.ensures.value (triangle _ _ _ _ _ _ a d c) three
+
+pub cells-triangles-loop-pyramid-init {𝓁} : cells-triangles-loop-pyramid-init-goal {𝓁}
+cells-triangles-loop-pyramid-init known =
+  let done : known.loop-tet.tet-iterator ≡ [] = grind in
+  let all-here : known.into_iter-2.result ≡ known.args.pyramids.now = grind in
+  ap (λ cells. known.loop-tet.list ++ all pyramid-triangles cells) all-here
+    ∙ started known.loop-tet.list (faces known.loop-tet.tet-iterator) _ _ (ap faces done) known.loop-tet.invariant
+
+pub cells-triangles-loop-pyramid-preserved {𝓁} : cells-triangles-loop-pyramid-preserved-goal {𝓁}
+cells-triangles-loop-pyramid-preserved known =
+  let cell = known.in-Some-next.field-0.now in
+  let left = all pyramid-triangles known.borrow-next-2.new in
+  let next : known.loop-pyramid.pyramid-iterator ≡ cell ∷ known.borrow-next-2.new = grind in
+  let a = corner cell 0 _ known.element-pyramid.is in
+  let b = corner cell 1 _ known.element-pyramid-2.is in
+  let c = corner cell 2 _ known.element-pyramid-3.is in
+  let d = corner cell 3 _ known.element-pyramid-4.is in
+  let top = corner cell 4 _ known.element-pyramid-5.is in
+  let start = (ap (λ cells. known.loop-pyramid.list ++ all pyramid-triangles cells) (sym next) ∙ known.loop-pyramid.invariant) in
+  let one = pushed _ _ _ _ _ _ known.push-5.ensures.value (triangle _ _ _ _ _ _ a b top) start in
+  let two = pushed _ _ _ _ _ _ known.push-6.ensures.value (triangle _ _ _ _ _ _ b c top) one in
+  let three = pushed _ _ _ _ _ _ known.push-7.ensures.value (triangle _ _ _ _ _ _ c d top) two in
+  pushed _ _ _ _ _ _ known.push-8.ensures.value (triangle _ _ _ _ _ _ d a top) three
+
+pub cells-triangles-loop-wedge-init {𝓁} : cells-triangles-loop-wedge-init-goal {𝓁}
+cells-triangles-loop-wedge-init known =
+  let done : known.loop-pyramid.pyramid-iterator ≡ [] = grind in
+  let all-here : known.into_iter-3.result ≡ known.args.wedges.now = grind in
+  ap (λ cells. known.loop-pyramid.list ++ all wedge-triangles cells) all-here
+    ∙ started known.loop-pyramid.list (all pyramid-triangles known.loop-pyramid.pyramid-iterator) _ _
+        (ap (all pyramid-triangles) done) known.loop-pyramid.invariant
+
+pub cells-triangles-loop-wedge-preserved {𝓁} : cells-triangles-loop-wedge-preserved-goal {𝓁}
+cells-triangles-loop-wedge-preserved known =
+  let cell = known.in-Some-next-2.field-0.now in
+  let left = all wedge-triangles known.borrow-next-3.new in
+  let next : known.loop-wedge.wedge-iterator ≡ cell ∷ known.borrow-next-3.new = grind in
+  let a = corner cell 0 _ known.element-wedge.is in
+  let b = corner cell 1 _ known.element-wedge-2.is in
+  let c = corner cell 2 _ known.element-wedge-3.is in
+  let d = corner cell 3 _ known.element-wedge-4.is in
+  let e = corner cell 4 _ known.element-wedge-5.is in
+  let f = corner cell 5 _ known.element-wedge-6.is in
+  let start = (ap (λ cells. known.loop-wedge.list ++ all wedge-triangles cells) (sym next) ∙ known.loop-wedge.invariant) in
+  let one = pushed _ _ _ _ _ _ known.push-9.ensures.value (triangle _ _ _ _ _ _ a c b) start in
+  pushed _ _ _ _ _ _ known.push-10.ensures.value (triangle _ _ _ _ _ _ d e f) one
+
+pub cells-triangles-returns {𝓁} : cells-triangles-returns-goal {𝓁}
+cells-triangles-returns known =
+  let done : known.loop-wedge.wedge-iterator ≡ [] = grind in
+  ended known.loop-wedge.list (all wedge-triangles known.loop-wedge.wedge-iterator) _ (ap (all wedge-triangles) done)
+    known.loop-wedge.invariant
+
+pub cells-quads-loop-pyramid-preserved {𝓁} : cells-quads-loop-pyramid-preserved-goal {𝓁}
+cells-quads-loop-pyramid-preserved known =
+  let cell = known.in-Some.field-0.now in
+  let left = all pyramid-quads known.borrow-next.new in
+  let next : known.loop-pyramid.pyramid-iterator ≡ cell ∷ known.borrow-next.new = grind in
+  let a = corner cell 0 _ known.element-pyramid.is in
+  let b = corner cell 1 _ known.element-pyramid-2.is in
+  let c = corner cell 2 _ known.element-pyramid-3.is in
+  let d = corner cell 3 _ known.element-pyramid-4.is in
+  let start = (ap (λ cells. known.loop-pyramid.list ++ all pyramid-quads cells) (sym next) ∙ known.loop-pyramid.invariant) in
+  pushed _ _ _ _ _ _ known.push.ensures.value (quad _ _ _ _ _ _ _ _ a d c b) start
+
+pub cells-quads-loop-wedge-init {𝓁} : cells-quads-loop-wedge-init-goal {𝓁}
+cells-quads-loop-wedge-init known =
+  let done : known.loop-pyramid.pyramid-iterator ≡ [] = grind in
+  let all-here : known.into_iter-2.result ≡ known.args.wedges.now = grind in
+  ap (λ cells. known.loop-pyramid.list ++ all wedge-quads cells) all-here
+    ∙ started known.loop-pyramid.list (all pyramid-quads known.loop-pyramid.pyramid-iterator) _ _
+        (ap (all pyramid-quads) done) known.loop-pyramid.invariant
+
+pub cells-quads-loop-wedge-preserved {𝓁} : cells-quads-loop-wedge-preserved-goal {𝓁}
+cells-quads-loop-wedge-preserved known =
+  let cell = known.in-Some-next.field-0.now in
+  let left = all wedge-quads known.borrow-next-2.new in
+  let next : known.loop-wedge.wedge-iterator ≡ cell ∷ known.borrow-next-2.new = grind in
+  let a = corner cell 0 _ known.element-wedge.is in
+  let b = corner cell 1 _ known.element-wedge-2.is in
+  let c = corner cell 2 _ known.element-wedge-3.is in
+  let d = corner cell 3 _ known.element-wedge-4.is in
+  let e = corner cell 4 _ known.element-wedge-5.is in
+  let f = corner cell 5 _ known.element-wedge-6.is in
+  let start = (ap (λ cells. known.loop-wedge.list ++ all wedge-quads cells) (sym next) ∙ known.loop-wedge.invariant) in
+  let one = pushed _ _ _ _ _ _ known.push-2.ensures.value (quad _ _ _ _ _ _ _ _ a b e d) start in
+  let two = pushed _ _ _ _ _ _ known.push-3.ensures.value (quad _ _ _ _ _ _ _ _ b c f e) one in
+  pushed _ _ _ _ _ _ known.push-4.ensures.value (quad _ _ _ _ _ _ _ _ c a d f) two
+
+pub cells-quads-loop-hex-init {𝓁} : cells-quads-loop-hex-init-goal {𝓁}
+cells-quads-loop-hex-init known =
+  let done : known.loop-wedge.wedge-iterator ≡ [] = grind in
+  let all-here : known.into_iter-3.result ≡ known.args.hexes.now = grind in
+  ap (λ cells. known.loop-wedge.list ++ all hex-quads cells) all-here
+    ∙ started known.loop-wedge.list (all wedge-quads known.loop-wedge.wedge-iterator) _ _
+        (ap (all wedge-quads) done) known.loop-wedge.invariant
+
+pub cells-quads-loop-hex-preserved {𝓁} : cells-quads-loop-hex-preserved-goal {𝓁}
+cells-quads-loop-hex-preserved known =
+  let cell = known.in-Some-next-2.field-0.now in
+  let left = all hex-quads known.borrow-next-3.new in
+  let next : known.loop-hex.hex-iterator ≡ cell ∷ known.borrow-next-3.new = grind in
+  let a = corner cell 0 _ known.element-hex.is in
+  let b = corner cell 1 _ known.element-hex-2.is in
+  let c = corner cell 2 _ known.element-hex-3.is in
+  let d = corner cell 3 _ known.element-hex-4.is in
+  let e = corner cell 4 _ known.element-hex-5.is in
+  let f = corner cell 5 _ known.element-hex-6.is in
+  let g = corner cell 6 _ known.element-hex-7.is in
+  let h = corner cell 7 _ known.element-hex-8.is in
+  let start = (ap (λ cells. known.loop-hex.list ++ all hex-quads cells) (sym next) ∙ known.loop-hex.invariant) in
+  let one = pushed _ _ _ _ _ _ known.push-5.ensures.value (quad _ _ _ _ _ _ _ _ a d c b) start in
+  let two = pushed _ _ _ _ _ _ known.push-6.ensures.value (quad _ _ _ _ _ _ _ _ e f g h) one in
+  let three = pushed _ _ _ _ _ _ known.push-7.ensures.value (quad _ _ _ _ _ _ _ _ a b f e) two in
+  let four = pushed _ _ _ _ _ _ known.push-8.ensures.value (quad _ _ _ _ _ _ _ _ b c g f) three in
+  let five = pushed _ _ _ _ _ _ known.push-9.ensures.value (quad _ _ _ _ _ _ _ _ c d h g) four in
+  pushed _ _ _ _ _ _ known.push-10.ensures.value (quad _ _ _ _ _ _ _ _ d a e h) five
+
+pub cells-quads-returns {𝓁} : cells-quads-returns-goal {𝓁}
+cells-quads-returns known =
+  let done : known.loop-hex.hex-iterator ≡ [] = grind in
+  ended known.loop-hex.list (all hex-quads known.loop-hex.hex-iterator) _ (ap (all hex-quads) done) known.loop-hex.invariant
+
+pub whole-is_whole_hex-returns {𝓁} : whole-is_whole_hex-returns-goal {𝓁}
+whole-is_whole_hex-returns known good =
+  shown-hex known.args.a known.args.b known.args.c known.args.d known.args.e known.args.f known.args.g known.args.h
+    known.in-Some.field-0
+    known.in-Some-2.field-0
+    known.in-Some-3.field-0
+    known.in-Some-4.field-0
+    known.in-Some-5.field-0
+    known.in-Some-6.field-0
+    known.in-Some-7.field-0
+    known.in-Some-8.field-0
+    known.in-Some-9.field-0
+    known.in-Some-10.field-0
+    known.in-Some-11.field-0
+    known.in-Some-12.field-0
+    (known.arrow.ensures.value _ known.in-Some.is)
+    (known.arrow-2.ensures.value _ known.in-Some-2.is)
+    (known.arrow-3.ensures.value _ known.in-Some-3.is)
+    (known.arrow-4.ensures.value _ known.in-Some-4.is)
+    (known.arrow-5.ensures.value _ known.in-Some-5.is)
+    (known.arrow-6.ensures.value _ known.in-Some-6.is)
+    (known.arrow-7.ensures.value _ known.in-Some-7.is)
+    (known.arrow-8.ensures.value _ known.in-Some-8.is)
+    (known.arrow-9.ensures.value _ known.in-Some-9.is)
+    (known.arrow-10.ensures.value _ known.in-Some-10.is)
+    (known.arrow-11.ensures.value _ known.in-Some-11.is)
+    (known.arrow-12.ensures.value _ known.in-Some-12.is)
+    (known.is_shown.ensures.value good)
+
+pub whole-is_whole_wedge-returns {𝓁} : whole-is_whole_wedge-returns-goal {𝓁}
+whole-is_whole_wedge-returns known good =
+  shown-wedge known.args.a known.args.b known.args.c known.args.d known.args.e known.args.f
+    known.in-Some.field-0
+    known.in-Some-2.field-0
+    known.in-Some-3.field-0
+    known.in-Some-4.field-0
+    known.in-Some-5.field-0
+    known.in-Some-6.field-0
+    known.in-Some-7.field-0
+    (known.arrow.ensures.value _ known.in-Some.is)
+    (known.arrow-2.ensures.value _ known.in-Some-2.is)
+    (known.arrow-3.ensures.value _ known.in-Some-3.is)
+    (known.arrow-4.ensures.value _ known.in-Some-4.is)
+    (known.arrow-5.ensures.value _ known.in-Some-5.is)
+    (known.arrow-6.ensures.value _ known.in-Some-6.is)
+    (known.arrow-7.ensures.value _ known.in-Some-7.is)
+    (known.is_shown_wedge.ensures.value good)
+
+pub whole-is_whole_pyramid-returns {𝓁} : whole-is_whole_pyramid-returns-goal {𝓁}
+whole-is_whole_pyramid-returns known good =
+  shown-pyramid known.args.a known.args.b known.args.c known.args.d known.args.tip
+    known.in-Some.field-0
+    known.in-Some-2.field-0
+    known.in-Some-3.field-0
+    known.in-Some-4.field-0
+    known.in-Some-5.field-0
+    known.in-Some-6.field-0
+    known.in-Some-7.field-0
+    known.in-Some-8.field-0
+    (known.arrow.ensures.value _ known.in-Some.is)
+    (known.arrow-2.ensures.value _ known.in-Some-2.is)
+    (known.arrow-3.ensures.value _ known.in-Some-3.is)
+    (known.arrow-4.ensures.value _ known.in-Some-4.is)
+    (known.arrow-5.ensures.value _ known.in-Some-5.is)
+    (known.arrow-6.ensures.value _ known.in-Some-6.is)
+    (known.arrow-7.ensures.value _ known.in-Some-7.is)
+    (known.arrow-8.ensures.value _ known.in-Some-8.is)
+    (known.is_shown_pyramid.ensures.value good)

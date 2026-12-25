@@ -57,6 +57,14 @@ impl Frame {
         Ok(Frame { origin, step })
     }
 
+    /// The frame that a file states. None if no frame of ours is like that
+    pub fn from_parts(origin: [f64; 3], step: f64) -> Option<Frame> {
+        let is_step = step.is_normal() && step > 0.0 && power_below(step) == step;
+        // The same bound as above, by which each position is a number exactly
+        let is_exact = origin.iter().all(|at| at.abs() / step <= (1u64 << 52) as f64 && (at / step).fract() == 0.0);
+        (is_step && is_exact).then_some(Frame { origin, step })
+    }
+
     pub fn origin(&self) -> [f64; 3] {
         self.origin
     }

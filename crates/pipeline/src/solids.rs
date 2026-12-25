@@ -24,11 +24,14 @@ pub(crate) fn fill(view: &View, sizes: &dyn Sizes, frame: Frame, request: &Reque
         );
         return Err(Fault::new(NOT_SUPPORTED, Subject::Body(0), detail));
     }
+    crew::begin("triangles on the surface");
     mesh_line::mesh_edges(view, sizes, &mut skin)?;
     mesh_surface::mesh_faces(view, sizes, &mut skin)?;
     clock.done("surfaces");
+    crew::begin("tetrahedra");
     let mut volume = mesh_tet::fill(view, skin, sizes, Options { limit: request.limit })?;
     clock.done("volumes");
+    crew::begin("the quality of the tetrahedra");
     optimise::optimise(&mut volume, Goals::default());
     if let Some([a, b, c]) = taken.lost(&volume.skin) {
         let at = geom_api::vector::scale(geom_api::vector::add(geom_api::vector::add(volume.skin.position(a), volume.skin.position(b)), volume.skin.position(c)), 1.0 / 3.0);

@@ -1,0 +1,17 @@
+//! The checker's rules for hexahedra, wedges and pyramids, proved: how their faces with four corners fit together, where `tet_rules` has the
+//! same for three corners, and that an element of first order isn't folded anywhere. A yes means what the contract says, and `specs/Lib.antt` has the words that it uses. A no means nothing: it can
+//! also come from a wrong hint.
+//!
+//! Only the checker may use this crate, so that it stays independent of the engine.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod arrow;
+mod cells;
+mod quads;
+mod whole;
+
+pub use cells::{Cells, fit_together, quads, triangles};
+pub use quads::{Hints, Quad, fit_quads, turned};
+pub use whole::{is_whole_hex, is_whole_pyramid, is_whole_wedge};

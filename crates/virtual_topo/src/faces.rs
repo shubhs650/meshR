@@ -62,10 +62,23 @@ pub fn is_tip_or_pole(surface: &Surface, v: f64) -> bool {
     length(at.du) * period < 1e-6 * (length(at.dv) + length(at.du) * period) || is_tip(surface, at.point)
 }
 
-/// How far a face is from another surface: its edges and places within it
-fn away(draft: &Draft, face: &DraftFace, surface: &Surface) -> Deviation {
+/// How far a face is from another surface: its edges and places within it. If that is more than `most`, it is only somewhere where that is so.
+fn away(draft: &Draft, face: &DraftFace, surface: &Surface, most: f64) -> Deviation {
+    // Mostly the middles of the edges tell, and following the edges on the surface takes much longer.
+    let mut worst = Deviation::default();
+    for &(edge, _) in face.loops.iter().flatten() {
+        let path = &draft.edges[edge].path;
+        let point = path.point((path.range().low + path.range().high) / 2.0);
+        worst = worst.or(Deviation { distance: surface.project(point).distance, at: point });
+        if worst.distance > most {
+            return worst;
+        }
+    }
     let on_edges = draft.trace(&face.loops, surface);
-    let mut worst = Deviation { distance: on_edges.off, at: on_edges.off_at };
+    worst = worst.or(Deviation { distance: on_edges.off, at: on_edges.off_at });
+    if worst.distance > most {
+        return worst;
+    }
     let trace = draft.trace(&face.loops, &face.surface);
     for uv in places(&face.surface, &trace, 12) {
         let point = face.surface.at(uv).point;
@@ -123,10 +136,10 @@ pub fn plan_face_merge(draft: &Draft, one: usize, other: usize, tolerance: f64) 
     }
     let areas = [one, other].map(|face| draft.faces[face].known.as_ref().map_or(0.0, |known| known.area.value));
     let order = if areas[1] > areas[0] { [(other, one), (one, other)] } else { [(one, other), (other, one)] };
-    let tried = order.map(|(kept, gone)| (kept, gone, away(draft, &draft.faces[gone], &draft.faces[kept].surface)));
+    let tried = order.map(|(kept, gone)| (kept, gone, away(draft, &draft.faces[gone], &draft.faces[kept].surface, tolerance)));
     let Some(&(kept, gone, deviation)) = tried.iter().find(|(_, _, deviation)| deviation.distance <= tolerance) else {
         let least = if tried[0].2.distance <= tried[1].2.distance { tried[0].2 } else { tried[1].2 };
-        let why = format!("{} is up to {:.3e} from its surface, and {:.3e} is allowed", draft.faces[other].name, least.distance, tolerance);
+        let why = format!("{} is {:.3e} from its surface, and {:.3e} is allowed", draft.faces[other].name, least.distance, tolerance);
         return Err(no(draft, one, why).at(least.at));
     };
     // Where the surfaces are the same, they have to look the same way too. A part that folds back lies on the surface as well.

@@ -463,6 +463,136 @@ def saddle(radius, wall, length, height, plate):
     return part, None
 
 
+def in_steps(profile, count=4000):
+    """A profile with arcs as one of straight lines alone, for its volume"""
+    found = []
+    for k, item in enumerate(profile):
+        if not isinstance(item[0], str):
+            found.append(item)
+            continue
+        kind, (x, z), *_ = item
+        (a, b), (c, d) = profile[k - 1], profile[(k + 1) % len(profile)]
+        assert kind == "arc" and abs(math.hypot(a - x, b - z) - math.hypot(c - x, d - z)) < 1e-9
+        start, turn = math.atan2(b - z, a - x), math.atan2(d - z, c - x) - math.atan2(b - z, a - x)
+        turn = (turn + math.pi) % TAU - math.pi
+        found += [(x + math.hypot(a - x, b - z) * math.cos(start + turn * i / count), z + math.hypot(a - x, b - z) * math.sin(start + turn * i / count)) for i in range(1, count)]
+    return found
+
+
+def round_part(profile, holes=()):
+    """A part of straight lines and arcs, turned, with bolt holes: the count, their circle and radius, and from where to where they go"""
+    part = Part()
+    body = part.turned(profile)
+    volume = rings(in_steps(profile))
+    if holes:
+        count, circle, hole, low, high = holes
+        part.cut(body, *bolts(part, count, circle, hole, low - 1, high + 1))
+        volume -= count * math.pi * hole ** 2 * (high - low)
+    return part, volume
+
+
+def dished_cover(bore, plate, thick, crown, wall, holes):
+    """A cover that is a piece of a ball, whose rim is welded into a ring with bolt holes"""
+    low = 10.0
+    centre = low - math.sqrt(crown ** 2 - bore ** 2)
+    high = centre + math.sqrt((crown + wall) ** 2 - bore ** 2)
+    profile = [(bore, 0), (plate, 0), (plate, thick), (bore, thick), (bore, high), ("arc", (0, centre)), (0, centre + crown + wall), (0, centre + crown), ("arc", (0, centre)), (bore, low)]
+    return round_part(profile, (*holes, 0, thick))
+
+
+def flared_joint(radius, wall, bend, out, flat):
+    """An expansion joint of a shell that turns outwards, goes on as wide as `out`, and turns back again. All bends have the same radius on their hollow side."""
+    first, second = (radius + wall + bend, 0), (radius + wall + bend + out, 2 * bend + wall)
+    r, x, y = radius + wall, first[0], second[0]
+    inside = [(radius, -200), (radius, 0), ("arc", first), (x, bend + wall), (y, bend + wall), ("arc", second), (y + bend, second[1])]
+    outside = [(r, -200), (r, 0), ("arc", first), (x, bend), (y, bend), ("arc", second), (y + bend + wall, second[1])]
+    middle = second[1] + flat / 2
+    over = lambda at: (at[0], 2 * middle - at[1])
+    above = lambda half: [("arc", over(item[1])) if item[0] == "arc" else over(item) for item in reversed(half)]
+    return round_part(inside + above(inside) + (outside + above(outside))[::-1])
+
+
+def mitred_bend(bore, wall, bend, pieces, ends):
+    """A quarter bend of straight pieces of pipe, cut at the planes half way between them, with straight ends"""
+    part = Part()
+    step = math.pi / 2 / pieces
+    long = 2 * bend * math.tan(step / 2)
+    # The corners of the middle line in the plane of x and z, which starts at the origin along z
+    ways = [(math.sin(k * step), math.cos(k * step)) for k in range(pieces + 1)]
+    corners = [(0.0, 0.0)]
+    for k, (x, z) in enumerate(ways):
+        far = ends if k in (0, pieces) else long
+        corners.append((corners[-1][0] + far * x, corners[-1][1] + far * z))
+
+    def solid(radius, more):
+        found = []
+        for k, (x, z) in enumerate(ways):
+            (a, c), (b, d) = corners[k], corners[k + 1]
+            reach = 2 * radius
+            piece = part.cylinder((a - reach * x, 0, c - reach * z), ((b - a) + 2 * reach * x, 0, (d - c) + 2 * reach * z), radius)
+            # What is beyond each end's plane goes. At the two open ends it is square, and between two pieces it leans.
+            for (u, w), turn, sign in ((corners[k], k * step - (step / 2 if k else 0), -1), (corners[k + 1], k * step + (step / 2 if k < pieces else 0), 1)):
+                past = more if (k == 0 and sign < 0) or (k == pieces and sign > 0) else 0
+                box = part.box((u - 4 * reach, -4 * reach, w + (past if sign > 0 else -past - 8 * reach)), (8 * reach, 8 * reach, 8 * reach))
+                part.lines.append(f"Rotate{{{{0,1,0}},{{{u!r},0,{w!r}}},{turn!r}}}{{Volume{{{box}}};}}")
+                piece = part.cut(piece, box)
+            found.append(piece)
+        return part.join(*found)
+    part.cut(solid(bore + wall, 0), solid(bore, 1))
+    return part, tube_volume(bore, wall, 2 * ends + (pieces - 1) * long)
+
+
+def lug(radius, wall, length, pad, plate, wide, high, eye):
+    """A lifting lug on a pad on a shell: a plate along the axis with a round top and a hole"""
+    part = Part()
+    middle, outer = length / 2, radius + wall
+    tall = pad[2]
+    under = part.common(part.cylinder((0, 0, middle - tall / 2), (0, 0, tall), outer + pad[1]), part.box((radius / 2, -pad[0] / 2, middle - tall / 2), (radius, pad[0], tall)))
+    stand = part.box((radius + wall / 2, -plate / 2, middle - wide / 2), (wall / 2 + high, plate, wide))
+    top = part.cylinder((outer + high, -plate / 2, middle), (0, plate, 0), wide / 2)
+    whole = part.join(part.cylinder((0, 0, 0), (0, 0, length), outer), under, stand, top)
+    part.cut(whole, part.cylinder((0, 0, 0), (0, 0, length), radius), part.cylinder((outer + high, -plate, middle), (0, 2 * plate, 0), eye))
+    return part, None
+
+
+def long_hole(radius, wall, length, bore, straight, neck, out):
+    """A hand hole whose neck is two half circles with straight sides between them, along the shell"""
+    part = Part()
+    def solid(r, far):
+        ends = [part.cylinder((0, 0, length / 2 + z), (far, 0, 0), r) for z in (-straight / 2, straight / 2)]
+        return part.join(*ends, part.box((0, -r, length / 2 - straight / 2), (far, 2 * r, straight)))
+    whole = part.join(part.cylinder((0, 0, 0), (0, 0, length), radius + wall), solid(bore + neck, out))
+    part.cut(whole, part.cylinder((0, 0, 0), (0, 0, length), radius), solid(bore, out + 1))
+    return part, None
+
+
+def baffle(radius, thick, cut, hole, pitch, rods):
+    """A baffle of an exchanger: a disc without a segment, with holes for the tubes and four larger ones for the rods between baffles"""
+    part = Part()
+    disc = part.cut(part.cylinder((0, 0, 0), (0, 0, thick), radius), part.box((cut, -2 * radius, -1), (2 * radius, 4 * radius, thick + 2)))
+    count = int(radius / pitch) + 1
+    at = [(pitch * (i + (j % 2) / 2), pitch * j * math.sqrt(3) / 2) for i in range(-count, count + 1) for j in range(-count, count + 1)]
+    around = [(0.86 * radius * math.cos(a), 0.86 * radius * math.sin(a)) for a in map(math.radians, (75, 135, 225, 285))]
+    free = [(x, y) for x, y in at if math.hypot(x, y) < radius - 2 * hole and x < cut - 2 * hole and all(math.dist((x, y), rod) > rods + 2 * hole for rod in around)]
+    part.cut(disc, *(part.cylinder((x, y, -1), (0, 0, thick + 2), hole) for x, y in free), *(part.cylinder((x, y, -1), (0, 0, thick + 2), rods) for x, y in around))
+    lost = radius ** 2 * math.acos(cut / radius) - cut * math.sqrt(radius ** 2 - cut ** 2)
+    return part, thick * (math.pi * radius ** 2 - lost - len(free) * math.pi * hole ** 2 - 4 * math.pi * rods ** 2)
+
+
+def leaning_head_nozzle(radius, wall, skirt, bore, neck, out, aside, lean):
+    """A nozzle that stands square on a 2:1 head, away from its axis"""
+    part = Part()
+    head = part.turned(ellipse_head(radius, wall, skirt))
+    height = math.sqrt(radius ** 2 - aside ** 2) / 2
+    way = (math.sin(lean), 0, math.cos(lean))
+    start = tuple(p - 80 * w for p, w in zip((aside, 0, height), way))
+    pipe = part.cylinder(start, tuple((out + 80) * w for w in way), bore + neck)
+    inside = part.turned([(0, -skirt), (radius, -skirt), (radius, 0), ("ellipse", (0, 0), (radius, 0)), (0, radius / 2)])
+    whole = part.join(head, part.cut(pipe, inside))
+    part.cut(whole, part.cylinder(start, tuple((out + 81) * w for w in way), bore))
+    return part, None
+
+
 D = math.radians
 PARTS = {
     "v01_shell": lambda: shell(500, 10, 1500),
@@ -502,10 +632,24 @@ PARTS = {
     "v34_slip_on_flange": lambda: weld_on(100, 8, 300, 170, 24, 9, 8, 140, 11),
     "v35_trunnion": lambda: nozzle(400, 12, 900, 90, 12, 700, pad=(60, 12), turn=0.4),
     "v36_thick_cylinder": lambda: turned_part([(300, 0), (450, 0), (450, 120), (420, 150), (420, 800), (300, 800), (300, 420), (290, 410), (290, 300), (300, 290)]),
+    "v37_half_ball_taper": lambda: round_part([(600, -250), (630, -250), (630, -42), (616, 0), ("arc", (0, 0)), (0, 616), (0, 600), ("arc", (0, 0)), (600, 0)]),
+    "v38_dished_cover": lambda: dished_cover(300, 380, 50, 480, 14, (16, 345, 13)),
+    "v39_flange_ring_groove": lambda: round_part([(80, -8), (107, -8), (110, 0), (118, 0), (121, -8), (150, -8), (150, 0), (185, 0), (185, 40), (122, 40), (95, 110), (95, 130), (80, 130)],
+                                                 (8, 165, 14, 0, 40)),
+    "v40_flared_joint": lambda: flared_joint(400, 12, 36, 60, 90),
+    "v41_mitred_bend": lambda: mitred_bend(150, 10, 450, 3, 260),
+    "v42_lifting_lug": lambda: lug(500, 14, 700, (160, 12, 260), 25, 120, 110, 22),
+    "v43_hand_hole": lambda: long_hole(400, 14, 800, 60, 100, 16, 520),
+    "v44_baffle": lambda: baffle(290, 12, 140, 12.8, 34, 8),
+    "v45_forged_skirt_ring": lambda: round_part([(470, 0), (500, 0), (500, 150), ("arc", (515, 150)), (515, 165), ("arc", (515, 150)), (530, 150), (530, 40), (560, 40), (560, 330), (540, 400), (530, 400), (530, 260),
+                                                 ("arc", (470, 260)), (470, 200)]),
+    "v46_leaning_head_nozzle": lambda: leaning_head_nozzle(600, 14, 50, 75, 10, 230, 330, math.atan2(330, 4 * math.sqrt(600 ** 2 - 330 ** 2) / 2)),
 }
 # Nobody may tune the code to these. They are run at a phase's gate and not in between.
 HELD_OUT = {"v08_nozzle_hillside", "v12_cone_knuckle", "v16_head_nozzle", "v17_manway",
-            "v23_reducer", "v26_nozzle_welded", "v29_nozzle_forged", "v32_support_bracket", "v35_trunnion"}
+            "v23_reducer", "v26_nozzle_welded", "v29_nozzle_forged", "v32_support_bracket", "v35_trunnion",
+            "v37_half_ball_taper", "v38_dished_cover", "v39_flange_ring_groove", "v40_flared_joint", "v41_mitred_bend", "v42_lifting_lug", "v43_hand_hole", "v44_baffle", "v45_forged_skirt_ring",
+            "v46_leaning_head_nozzle"}
 
 
 def main():

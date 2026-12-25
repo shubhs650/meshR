@@ -78,6 +78,7 @@ impl Taken {
                 _ => {}
             }
         }
+        putting.skin.is_shared = !triangles.is_empty() || !putting.skin.pairs.is_empty();
         Taken { nodes: putting.nodes, triangles }
     }
 

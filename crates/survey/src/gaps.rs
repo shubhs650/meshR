@@ -42,6 +42,10 @@ pub struct Narrow {
     pub source: Source,
     /// The size that keeps chords apart, which is enough for a rough skin
     pub rough: f64,
+    /// How much of the edge this stands for, if that is all of what it says
+    pub long: f64,
+    /// How far the edge across is, if that is the reason
+    pub width: f64,
     /// Whether only the rough skin has to know
     pub is_layered: bool,
 }
@@ -49,9 +53,10 @@ pub struct Narrow {
 /// The rules here are those of the rough skin.
 pub fn find(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules) -> Result<Vec<Narrow>, Fault> {
     let topology = geometry.topology();
-    let mut sources = Vec::new();
-    let mut courses = Vec::new();
-    for edge in topology.edges.ids() {
+    let edges: Vec<Id<Edge>> = topology.edges.ids().collect();
+    let along = crew::try_map(edges.len(), &|number| {
+        let edge = edges[number];
+        let mut sources = Vec::new();
         let cuts = cut(geometry, &Rough(rules), edge)?;
         let middles: Vec<CurvePoint> = cuts.windows(2).map(|pair| geometry.on_edge(edge, (pair[0] + pair[1]) / 2.0)).collect();
         let nodes: Vec<Vector> = cuts.iter().map(|&t| geometry.on_edge(edge, t).point).collect();
@@ -62,7 +67,7 @@ pub fn find(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules) -> Result<V
             let size = if topology.edges[edge].ends.is_none() { length / 3.0 } else { length };
             let size = size.max(rules.smallest);
             let is_layered = wishes.layered.1.contains(&edge);
-            sources.extend(ends.map(|point| Narrow { edge, source: Source { point, radius: 0.0, size }, rough: size, is_layered }));
+            sources.extend(ends.map(|point| Narrow { edge, source: Source { point, radius: 0.0, size }, rough: size, long: 0.0, width: f64::INFINITY, is_layered }));
         }
         let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
         for at in nodes.iter().copied().chain(middles.iter().map(|at| at.point)) {
@@ -71,20 +76,19 @@ pub fn find(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules) -> Result<V
                 high[k] = high[k].max(at[k]);
             }
         }
-        courses.push(Course { cuts, middles, low, high });
-    }
-    for face in topology.faces.ids() {
-        between_edges(geometry, wishes, rules, face, &courses, &mut sources);
-    }
+        Ok((sources, Course { cuts, middles, low, high }))
+    })?;
+    let (sources, courses): (Vec<Vec<Narrow>>, Vec<Course>) = along.into_iter().unzip();
+    let mut sources: Vec<Narrow> = sources.into_iter().flatten().collect();
+    let faces: Vec<Id<Face>> = topology.faces.ids().collect();
+    sources.extend(crew::map(faces.len(), &|number| between_edges(geometry, wishes, rules, faces[number], &courses)).into_iter().flatten());
     Ok(sources)
 }
 
 /// Sources in the gaps between the edges of a face
-fn between_edges(
-    geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, face: Id<Face>, courses: &[Course],
-    sources: &mut Vec<Narrow>,
-) {
+fn between_edges(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, face: Id<Face>, courses: &[Course]) -> Vec<Narrow> {
     let topology = geometry.topology();
+    let mut sources = Vec::new();
     let is_layered = wishes.layered.0.contains(&face);
     let uses: Vec<_> = topology.faces[face].loops.iter().flat_map(|ring| ring.edges.iter()).collect();
     // The direction into the face, at a point of one of its edges
@@ -138,13 +142,14 @@ fn between_edges(
             let is_halved = long > 1.5 * size && depth < DEEP;
             // The halves cover their own parts of the gap. It may be narrowest right here between them, so this place keeps its size.
             let radius = if is_halved { size.min(long) / 2.0 } else { long / 2.0 };
-            sources.push(Narrow { edge: one.edge, source: Source { point: at.point, radius, size }, rough, is_layered });
+            sources.push(Narrow { edge: one.edge, source: Source { point: at.point, radius, size }, rough, long: if is_halved { 0.0 } else { long }, width, is_layered });
             if is_halved {
                 open.push((low, middle, depth + 1));
                 open.push((middle, high, depth + 1));
             }
         }
     }
+    sources
 }
 
 /// Whether two points of edges look at each other across the face

@@ -88,6 +88,23 @@ pub enum Kinds {
     Native,
 }
 
+impl Kinds {
+    /// What a file with this name holds, by its ending. `solver` may say for whom an input file is.
+    pub fn of(path: &str, solver: Option<&str>) -> Result<Kinds, Fault> {
+        let kinds = [(".inp", Kinds::Input(Solver::Abaqus)), (".vtk", Kinds::Vtk), (".mesh", Kinds::Native)];
+        let Some(&(_, kind)) = kinds.iter().find(|kind| path.ends_with(kind.0)) else {
+            let detail = format!("`{}` ends with none of `.inp`, `.vtk` and `.mesh`", path);
+            return Err(Fault::new(NOT_SUPPORTED, Subject::Request, detail));
+        };
+        match solver {
+            None => Ok(kind),
+            Some("abaqus") if kind == Kinds::Input(Solver::Abaqus) => Ok(kind),
+            Some("calculix") if kind == Kinds::Input(Solver::Abaqus) => Ok(Kinds::Input(Solver::CalculiX)),
+            Some(other) => Err(Fault::new(BAD_JOB, Subject::Request, format!("`{}` is where `abaqus` or `calculix` should be", other))),
+        }
+    }
+}
+
 /// What a job file says. Settings that it leaves out are none.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Job {
@@ -639,21 +656,9 @@ pub fn read(text: &str) -> Result<Job, Fault> {
             }
             "output" => {
                 let path = String::from(line.word("a file's name")?);
-                let kinds = [(".inp", Kinds::Input(Solver::Abaqus)), (".vtk", Kinds::Vtk), (".mesh", Kinds::Native)];
-                let Some(&(_, mut kind)) = kinds.iter().find(|kind| path.ends_with(kind.0)) else {
-                    let detail = format!("`{}` ends with none of `.inp`, `.vtk` and `.mesh`", path);
-                    return Err(Fault::new(NOT_SUPPORTED, Subject::Line(number), detail));
-                };
-                if matches!(kind, Kinds::Input(_)) && line.at < line.words.len() {
-                    kind = match line.word("a solver")? {
-                        "abaqus" => Kinds::Input(Solver::Abaqus),
-                        "calculix" => Kinds::Input(Solver::CalculiX),
-                        other => {
-                            let detail = format!("`{}` is where `abaqus` or `calculix` should be", other);
-                            return Err(line.wrong(detail));
-                        }
-                    };
-                }
+                let is_input = matches!(Kinds::of(&path, None), Ok(Kinds::Input(_)));
+                let solver = if is_input && line.at < line.words.len() { Some(line.word("a solver")?) } else { None };
+                let kind = Kinds::of(&path, solver).map_err(|fault| Fault { subject: Subject::Line(number), ..fault })?;
                 if job.outputs.iter().any(|output| output.0 == path) {
                     return Err(line.wrong(format!("`{}` is an output already", path)));
                 }

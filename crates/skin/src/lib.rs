@@ -6,8 +6,10 @@
 mod halve;
 mod middles;
 mod thin;
+mod turn;
 
 pub use middles::Middles;
+pub use turn::{Turn, turn, turn_diagonals};
 
 use arena::Id;
 use exact::Point;
@@ -60,6 +62,8 @@ pub struct Skin {
     pub quads: Vec<Quad>,
     /// Two triangles `a b c` and `a c d` that may as well be `b c d` and `b d a`
     pub pairs: Vec<[u32; 4]>,
+    /// Whether something else has the same triangles, so that no two of them may take another diagonal
+    pub is_shared: bool,
     /// How far rounding to the grid has moved a node at most
     pub snapped: f64,
 }
@@ -67,7 +71,7 @@ pub struct Skin {
 impl Skin {
     pub fn new(frame: Frame) -> Skin {
         let (nodes, spots) = (Vec::new(), Vec::new());
-        Skin { frame, nodes, spots, segments: Vec::new(), triangles: Vec::new(), quads: Vec::new(), pairs: Vec::new(), snapped: 0.0 }
+        Skin { frame, nodes, spots, segments: Vec::new(), triangles: Vec::new(), quads: Vec::new(), pairs: Vec::new(), is_shared: false, snapped: 0.0 }
     }
 
     pub fn add_node(&mut self, position: Vector, spot: Spot) -> Result<u32, Fault> {

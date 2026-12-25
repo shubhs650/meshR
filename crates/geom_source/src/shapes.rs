@@ -5,7 +5,7 @@ use std::f64::consts::TAU;
 
 use fault::Fault;
 use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
-use geom_shape::{Basic, Curve, Kind, Piece, Place, SplineCurve, SplineSurface};
+use geom_shape::{Basic, Curve, Kind, Piece, Place, SplineCurve, SplineSurface, Surface, Turned};
 use step_file::{Entity, File, Value};
 
 use crate::entities::{Part, content, expect, get, not_supported, part, reference};
@@ -326,11 +326,7 @@ impl Shapes<'_> {
                 basic(Kind::Cone { radius, slope: angle.tan() })
             }
             "TOROIDAL_SURFACE" => {
-                let [major, minor] = [self.radius(&only, 2)?, self.radius(&only, 3)?];
-                if major <= minor {
-                    return Err(not_supported(entity, "a torus that crosses itself"));
-                }
-                basic(Kind::Torus { major, minor })
+                basic(Kind::Torus { major: self.radius(&only, 2)?, minor: self.radius(&only, 3)? })
             }
             "SURFACE_OF_REVOLUTION" => {
                 let Traced { curve, ends, is_reversed } = self.curve(only.reference(1)?)?;
@@ -460,6 +456,27 @@ pub(crate) fn half_of(place: &Place, curve: &Curve, points: &[Vector], edges: &[
     };
     let range = halves[if is_first { 0 } else { 1 }].range();
     Some([range.low, range.high])
+}
+
+/// The part of a torus that crosses itself, because its tube is as wide as its ring or wider. There it is two surfaces in one another that meet on
+/// the axis, and the circle's part on either side of the axis makes one of them. `points` are of the face's edges. None if they aren't all on one.
+pub(crate) fn part_of_torus(place: &Place, [major, minor]: [f64; 2], points: &[Vector]) -> Option<Surface> {
+    // How much nearer the points are to the inner part than to the outer one, but for those on the axis, which both have
+    let nearer = points.iter().map(|&point| {
+        let [x, y, z] = place.local(point);
+        let around = x.hypot(y);
+        ((around - major).hypot(z) - minor).abs() - ((around + major).hypot(z) - minor).abs()
+    });
+    let nearer: Vec<f64> = nearer.filter(|by| by.abs() > 1e-6 * minor).collect();
+    let is_inner = nearer.first()? > &0.0;
+    if nearer.iter().any(|by| (*by > 0.0) != is_inner) {
+        return None;
+    }
+    // The inner part is that of the circle beyond the axis, and it is the same after half a turn.
+    let [centre, half] = if is_inner { [-major, (major / minor).acos()] } else { [major, (-major / minor).acos()] };
+    let own = Place { origin: place.point([centre, 0.0, 0.0]), x: place.x, y: place.z, z: scale(place.y, -1.0) };
+    let circle = Curve::Ellipse { place: own, radii: [minor; 2] };
+    Some(Surface::Turned(Box::new(Turned::new(*place, circle, [-half, half], false))))
 }
 
 /// The surface that a line makes when it turns, if it has a common plane with the axis, and whether its normal points against that of

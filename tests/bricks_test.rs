@@ -613,6 +613,15 @@ fn broken_meshes_are_refused(random: &mut Random) -> usize {
         if reason(&between(middle).text()) == "inverted-element" { poor = middle } else { good = middle }
     }
     kinds.push(("an element that is hardly turned over".to_string(), "element-not-shown-valid", between(good).text()));
+    // One cube on all of the grid is twice as long as the proof can take. No file of ours is like that.
+    let cube = |half: i64| {
+        let nodes = HEX[..8].iter().map(|at| at.map(|x| if x > 0.0 { half } else { -half })).collect();
+        let mut draft = BrickDraft::plain(nodes, vec![(0, (0..8).collect())], 1);
+        draft.close_by(&|_, face| face as u32);
+        draft.text()
+    };
+    assert_eq!(reason(&cube(1 << 39)), "valid");
+    kinds.push(("an element on all of the grid".to_string(), "element-not-shown-valid", cube(1 << 40)));
 
     let mut wrong = 0;
     for (what, expected, text) in &kinds {

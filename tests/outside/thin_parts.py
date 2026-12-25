@@ -83,6 +83,8 @@ class Frame(Part):
             radius, wall = section["pipe"]
             solid = self.cut(self.cylinder(start, way, radius), self.cylinder(start, way, radius - wall))
             return solid
+        if "rod" in section:
+            return self.cylinder(start, way, section["rod"])
         self.last = (self.last // 1000 + 1) * 1000
         at = lambda p: tuple(s + p[0] * a + p[1] * b for s, a, b in zip(start, x, y))
         rings = []
@@ -332,6 +334,71 @@ def stepped_column():
     return part, {"walls": [4, 7, 9, 10]}
 
 
+def silo():
+    """A shell with a roof and a hopper that are cones, a pipe under the hopper, and a manhole"""
+    radius, wall, outlet, length = 900.0, 8.0, 100.0, 1600.0
+    low_turn, high_turn = math.radians(45), math.radians(65)
+    drop = (radius - outlet) / math.tan(low_turn)
+    by, small_by, roof_by = (wall * math.tan(turn / 2) for turn in (low_turn, low_turn, high_turn))
+
+    def low(is_out):
+        t = wall if is_out else 0
+        return [(0, -drop - 200), (outlet + t, -drop - 200), (outlet + t, -drop - (small_by if is_out else 0)), (radius + t, -by if is_out else 0)]
+
+    def high(is_out):
+        t = wall if is_out else 0
+        rim = length + (roof_by if is_out else 0)
+        return [(radius + t, rim), (0, rim + (radius + t) / math.tan(high_turn))]
+    part, _ = around(radius, wall, length, low, high, [((0, 0, 700), (1150, 0, 0), 250.0, 6.0)])
+    return part, {"walls": [6, 8]}
+
+
+def ringed_vessel():
+    """A vessel for vacuum: rings around its shell, half balls as heads, a nozzle between two rings and one in a head"""
+    radius, wall, length = 500.0, 10.0, 2000.0
+
+    def ball(z, side):
+        def profile(is_out):
+            a = radius + (wall if is_out else 0)
+            ends = [("arc", (0, z)), (a, z)]
+            return [(0, z - a)] + ends if side < 0 else ends[::-1] + [(0, z + a)]
+        return profile
+
+    def rings(part):
+        return [part.cylinder((0, 0, z), (0, 0, 8), radius + wall + 60) for z in (300, 750, 1250, 1700)]
+    nozzles = [((0, 0, 1000), (0, 680, 0), 80.0, 7.0), ((150, 0, length + 200), (0, 0, 420), 40.0, 5.0)]
+    part, _ = around(radius, wall, length, ball(0, -1), ball(length, 1), nozzles, rings)
+    return part, {"walls": [5, 7, 8, 10]}
+
+
+def ladder():
+    """Two flat tubes with rods between them"""
+    part = Frame()
+    side = box_section(30, 60, 3, 4.5)
+    for y in (-215, 215):
+        part.member(side, (0, y, 0), (0, y, 3000), X, [(0, y, 0), (0, y, 3000)])
+    for k in range(10):
+        z = 150 + 300 * k
+        part.member({"rod": 10, "name": "circle", "sizes": [10]}, (0, -200, z), (0, 200, z), Z, [(0, -215, z), (0, 215, z)])
+    return part
+
+
+def flush_floor():
+    """Four columns, two deep beams between them, and joists between those whose tops are level with theirs, so that their middles are higher"""
+    part = Frame()
+    long, wide, top = 5000, 3000, 3500
+    for x in (0, long):
+        for y in (0, wide):
+            part.member(HEB160, (x, y, 0), (x, y, top), X, [(x, y, 0), (x, y, top - 150)])
+    for y in (0, wide):
+        part.member(IPE300, (80, y, top - 150), (long - 80, y, top - 150), Z, [(0, y, top - 150), (long, y, top - 150)])
+    for k in range(4):
+        x = 1000 + 1000 * k
+        notches = [part.block((x - 60, y - 76, top - 30), (x + 60, y + 76, top + 5)) for y in (0, wide)]
+        part.member(IPE200, (x, 3.55, top - 100), (x, wide - 3.55, top - 100), Z, None, notches)
+    return part
+
+
 def on_frame():
     """The gate of phase 3: the standing vessel on the support, in one file"""
     part = support(Frame(), half=600.0, high=2500.0)
@@ -355,9 +422,13 @@ PARTS = {
     "f05_rack": lambda: frame_of(rack),
     "f06_pipe_frame": lambda: frame_of(pipe_frame),
     "g01_vessel_on_frame": on_frame,
+    "t04_silo": silo,
+    "t05_ringed_vessel": ringed_vessel,
+    "f07_ladder": lambda: frame_of(ladder),
+    "f08_flush_floor": lambda: frame_of(flush_floor),
 }
 # Nobody may tune the code to these. They are run at a phase's gate and not in between.
-HELD_OUT = {"t02_drum", "t03_stepped_column", "f05_rack", "f06_pipe_frame"}
+HELD_OUT = {"t02_drum", "t03_stepped_column", "f05_rack", "f06_pipe_frame", "t04_silo", "t05_ringed_vessel", "f07_ladder", "f08_flush_floor"}
 
 
 def main():

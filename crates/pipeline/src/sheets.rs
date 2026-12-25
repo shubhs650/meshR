@@ -76,6 +76,7 @@ pub(crate) fn estimate(sizes: &Survey, cells: Cells) -> f64 {
 /// Covers every sheet of a view with shells, and every wire with beams. `request` has the sections of the view's own faces and edges.
 pub(crate) fn cover(geometry: &View, sizes: &dyn Sizes, frame: Frame, request: &Request, clock: &mut Clock) -> Result<(Mesh, Option<Outcome>), Fault> {
     let (faces, edges) = tags(geometry, request)?;
+    crew::begin("shells and beams");
     let mut skin = Skin::new(frame);
     if request.cells == Cells::Triangles {
         mesh_line::mesh_edges(geometry, sizes, &mut skin)?;

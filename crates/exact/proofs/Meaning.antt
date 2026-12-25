@@ -1,38 +1,20 @@
 -- That the polynomials of `specs/` mean what their names claim. No code relies on this.
 
 from Prim.Native.Nat use suc, zero, ℕ
-from Rattle.exact.crate.proofs.Casts use int-add, int-mul, int-neg
+from Rattle.exact.specs.Casts use int-add, int-injective, int-mul, int-neg
 from Rattle.exact.specs use
     Vector, Vote, decided, in_sphere, in_sphere_moved, minus, normal, orient, sign, stronger
 from RattleFloats.Proofs.Whole use int
-from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌
+from RattleFloats.Solve.Rat use alike, atom, ring
 from RattleIntegers.Integer use eqb_ℤ, neg_ℤ, negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
 from RattleIntegers.Proofs.Integer use integers
-from reals.Rational.Rat use nat, ℚ, 𝟘, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
-from reals.Rational.RatLaws use nat_mono, ℚ_algebra
-from reals.Solver.Order use ≤_of_≡
+from reals.Rational.Rat use ℚ, ◌*◌, ◌+◌, ◌-◌
 from RattleTriples.Tests use T
 from native.Bool use ltb
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 ruleset casts = (int-add, int-mul, int-neg)
-
-int-zero : (a : ℤ) → int a ≡ 𝟘 → a ≡ pos 0
-int-zero (pos zero) _ = refl
-int-zero (pos (suc n)) h =
-    absurd
-      (lin (≤_of_≡ ℚ_algebra _ _ h & nat_mono 1 (suc n) omega) (reify atom) unfold follows in tt)
-int-zero (negsuc n) h =
-    absurd
-      (lin (≤_of_≡ ℚ_algebra _ _ (sym h) & nat_mono 1 (suc n) omega) (reify atom) unfold follows
-        in tt)
-
-int-injective : (a b : ℤ) → int a ≡ int b → a ≡ b
-int-injective a b h =
-    let none : a -ℤ b ≡ pos 0 =
-      int-zero (a -ℤ b) (simp casts (rw h (ring (reify atom) unfold alike in tt))) in
-    omega (integers, none)
 
 -- ---- orient
 

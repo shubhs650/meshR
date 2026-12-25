@@ -1,0 +1,39 @@
+-- What it means that faces with four corners fit together. `Fit` is what the checker relies on.
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use List, Some, ◌≡◌, ◌⊎◌
+from native.List use get_elem?
+
+-- ---- Faces
+
+-- Four nodes that turn counterclockwise if one looks at the front.
+abbrev pub Quad : Type 0
+Quad = ℕ × ℕ × ℕ × ℕ
+
+-- The same face, whichever node comes first.
+abbrev pub Same : Quad → Quad → Type 0
+Same s t =
+    ((s.0 ≡ t.0) × (s.1 ≡ t.1) × (s.2 ≡ t.2) × (s.3 ≡ t.3)) ⊎ ((s.0 ≡ t.1) × (s.1 ≡ t.2) × (s.2 ≡ t.3) × (s.3 ≡ t.0))
+      ⊎ ((s.0 ≡ t.2) × (s.1 ≡ t.3) × (s.2 ≡ t.0) × (s.3 ≡ t.1)) ⊎ ((s.0 ≡ t.3) × (s.1 ≡ t.0) × (s.2 ≡ t.1) × (s.3 ≡ t.2))
+
+-- With front and back exchanged.
+abbrev pub reversed : Quad → Quad
+reversed q = (q.0, q.3, q.2, q.1)
+
+abbrev pub Has : List Quad → Quad → Type 0
+Has list s = (i : ℕ) × (t : Quad) × (get_elem? list i ≡ Some t) × Same t s
+
+abbrev pub Once : List Quad → Type 0
+Once list = (i j : ℕ) (s t : Quad) → get_elem? list i ≡ Some s → get_elem? list j ≡ Some t → Same s t → i ≡ j
+
+-- `inner` are the faces of all elements that have four corners, and `outer` the facets of the boundary that have, with their fronts outside.
+pub record Fit (inner outer : List Quad) : Type 0 where
+  -- No two elements are on the same side of a face.
+  pub alone : Once inner
+  -- In front of each face there is another element, or the outside.
+  pub met : (i : ℕ) (s : Quad) → get_elem? inner i ≡ Some s → Has inner (reversed s) ⊎ Has outer s
+  -- Each facet is the face of an element, and has none in front.
+  pub behind : (i : ℕ) (s : Quad) → get_elem? outer i ≡ Some s → Has inner s
+  pub before : (i : ℕ) (s : Quad) → get_elem? outer i ≡ Some s → ¬ (Has inner (reversed s))
+  -- No facet is there twice.
+  pub listed : Once outer

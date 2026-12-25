@@ -9,7 +9,7 @@ use geom_api::vector::Vector;
 use geom_api::{CurvePoint, Edge, Face, SurfacePoint};
 
 /// What generators ask. A size is positive, and changes slowly enough for elements to follow.
-pub trait Sizes {
+pub trait Sizes: Sync {
     fn at(&self, point: Vector) -> f64;
 
     /// For a point of an edge, where a rule may know more than for a point in space

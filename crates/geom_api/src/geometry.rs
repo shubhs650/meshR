@@ -80,7 +80,7 @@ pub struct Extent {
     pub error: f64,
 }
 
-pub trait Geometry {
+pub trait Geometry: Sync {
     fn topology(&self) -> &Topology;
 
     /// A box around the whole model. It may be a little too large.

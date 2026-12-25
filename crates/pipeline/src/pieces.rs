@@ -1,6 +1,7 @@
 //! Bodies of several families in one mesh. `docs/algorithms/mixed.md` describes the way.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 use arena::Id;
 use fault::{BAD_REQUEST, Fault, NOT_SUPPORTED, Subject};
@@ -137,7 +138,12 @@ pub(crate) fn sized<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result
     let layered = |wishes: Wishes| Wishes { layered: (faces.clone(), edges.clone()), swept: swept.clone(), ..wishes };
     let (sizes, coarse) = match coarse {
         Some(wishes) if is_all_thin => (look_with(wishes)?, None),
-        Some(wishes) => (look_with(layered(request.wishes.clone()))?, Some(look_with(layered(wishes))?)),
+        Some(wishes) => {
+            let both = [layered(request.wishes.clone()), layered(wishes)];
+            let mut found = crew::try_map(both.len(), &|number| look_with(both[number].clone()))?;
+            let coarse = found.pop();
+            (found.remove(0), coarse)
+        }
         None => (look_with(layered(request.wishes.clone()))?, None),
     };
     let mut estimate = sizes.in_solids;
@@ -152,6 +158,10 @@ pub(crate) fn sized<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result
     let thinnest = sizes.thinnest;
     if estimate > SURELY * request.limit as f64 {
         return Err(too_many(estimate, thinnest.filter(|_| families.contains(&Family::Tets)), request.limit));
+    }
+    for group in &groups {
+        let sizes = coarse.as_ref().filter(|_| group.family == Family::Thin).unwrap_or(&sizes);
+        mesh_line::check_lengths(&group.view, &Local { sizes, view: &group.view }).map_err(|fault| group.view.told(fault))?;
     }
     Ok(Sized { groups, has_wedges, sizes, coarse, estimate, thinnest })
 }
@@ -183,29 +193,56 @@ fn put(whole: &mut Mesh, view: &View, piece: &mut Piece) {
 /// Meshes all bodies.
 pub(crate) fn mesh(geometry: &dyn Geometry, request: &Request) -> Result<Made, Fault> {
     let mut clock = Clock::new();
+    crew::begin("the sizes of the elements");
     let sized = sized(geometry, request)?;
     clock.done("sizes");
     let frame = frame(geometry, request)?;
     let mut whole = Mesh::new(frame.clone());
     let mut pieces: Vec<Piece> = Vec::new();
-    for Group { family, view, sweeps } in &sized.groups {
-        let mut piece = one_piece(&sized, *family, view, sweeps, &whole, request, &mut clock).map_err(|fault| view.told(fault))?;
-        if sized.groups.len() == 1 {
-            whole = piece.mesh.take().unwrap_or(whole);
-        } else {
-            put(&mut whole, view, &mut piece);
-        }
-        pieces.push(piece);
-        if whole.element_count() > request.limit {
-            let detail = format!("the mesh has {} elements or more, and the limit is {}", whole.element_count(), request.limit);
-            return Err(Fault::new(TOO_MANY, Subject::Request, detail));
+    while pieces.len() < sized.groups.len() {
+        let next = apart(&sized.groups[pieces.len()..]);
+        let made = crew::map(next.len(), &|number| {
+            let Group { family, view, sweeps } = &next[number];
+            let mut clock = Clock::new();
+            let piece = one_piece(&sized, *family, view, sweeps, &whole, request, &mut clock).map_err(|fault| view.told(fault));
+            (piece, clock.steps)
+        });
+        for ((piece, steps), group) in made.into_iter().zip(next) {
+            let mut piece = piece?;
+            clock.steps.extend(steps);
+            if sized.groups.len() == 1 {
+                whole = piece.mesh.take().unwrap_or(whole);
+            } else {
+                put(&mut whole, &group.view, &mut piece);
+            }
+            pieces.push(piece);
+            if whole.element_count() > request.limit {
+                let detail = format!("the mesh has {} elements or more, and the limit is {}", whole.element_count(), request.limit);
+                return Err(Fault::new(TOO_MANY, Subject::Request, detail));
+            }
         }
     }
+    clock.last = Instant::now();
     let mut made = Made { mesh: whole, estimate: sized.estimate, thinnest: sized.thinnest, curved: None, furthest: None, steps: Vec::new(), pieces: Pieces(pieces) };
     made.finish(geometry, request)?;
     clock.done("elements");
     made.steps = clock.steps;
     Ok(made)
+}
+
+/// The first groups up to one that has a face, an edge or a vertex in common with one before it, and has to wait for the mesh there
+fn apart<'a, 'b>(groups: &'b [Group<'a>]) -> &'b [Group<'a>] {
+    let mut taken: BTreeSet<Entity> = BTreeSet::new();
+    let count = groups.iter().take_while(|group| {
+        let (view, all) = (&group.view, group.view.topology());
+        let faces = all.faces.ids().map(|face| Entity::Face(view.face(face).number()));
+        let edges = all.edges.ids().map(|edge| Entity::Edge(view.edge(edge).number()));
+        let own: Vec<Entity> = faces.chain(edges).chain(all.vertices.ids().map(|vertex| Entity::Vertex(view.vertex(vertex).number()))).collect();
+        let is_apart = !own.iter().any(|entity| taken.contains(entity));
+        taken.extend(own);
+        is_apart
+    }).count();
+    &groups[..count]
 }
 
 /// Meshes the bodies of one group, beside what there is of the whole mesh.
@@ -220,6 +257,7 @@ fn one_piece(sized: &Sized, family: Family, view: &View, sweeps: &[Sweep], whole
     let mut mesh = match family {
         Family::Hexes => {
             let triangles: Vec<f64> = view.topology().faces.ids().map(|face| sized.sizes.on_faces[view.face(face).index()]).collect();
+            crew::begin("hexahedra and wedges");
             let mesh = bricks::fill(view, &sizes, whole.frame.clone(), request, sized.has_wedges, sweeps, &triangles)?;
             clock.done("sweeps");
             mesh
@@ -227,6 +265,7 @@ fn one_piece(sized: &Sized, family: Family, view: &View, sweeps: &[Sweep], whole
         Family::Tets => {
             let (volume, mut taken) = solids::fill(view, &sizes, whole.frame.clone(), request, whole, clock)?;
             piece.same = std::mem::take(&mut taken.nodes);
+            crew::begin("the nodes of the tetrahedra");
             let (mesh, curved) = solids::elements(view, &volume, request, &[])?;
             let mesh = if volume.skin.pairs.is_empty() { mesh } else { mesh_mixed::pyramids(&mesh, &volume.skin.pairs)? };
             (piece.volume, piece.curved) = (Some(volume), curved);

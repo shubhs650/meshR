@@ -1,5 +1,8 @@
 //! B-spline curves and surfaces, with weights or not
 
+use std::simd::f64x4;
+use std::sync::Arc;
+
 use geom_api::vector::Vector;
 
 /// (wx, wy, wz, w)
@@ -10,21 +13,27 @@ type Weighted = [f64; 4];
 struct Knots {
     degree: usize,
     /// In order, each as often as it counts. There are `degree + 1` more than control points.
-    values: Vec<f64>,
+    values: Arc<Vec<f64>>,
 }
 
-/// The basis functions that aren't zero at a parameter, with two derivatives, and the first one's place
-struct Basis {
-    first: usize,
-    count: usize,
-    /// The functions, then their first derivatives, and then the second ones
-    values: Vec<f64>,
+/// So many functions, those of degree 7, need no memory of their own.
+const FEW: usize = 8;
+
+/// Room for the basis functions that aren't zero at a parameter, each with its first two derivatives
+struct Room {
+    few: [[f64; 3]; FEW],
+    many: Vec<[f64; 3]>,
 }
 
-impl Basis {
-    fn rows(&self) -> [&[f64]; 3] {
-        [0, 1, 2].map(|d| &self.values[d * self.count..(d + 1) * self.count])
+impl Room {
+    fn new() -> Room {
+        Room { few: [[0.0; 3]; FEW], many: Vec::new() }
     }
+}
+
+#[inline]
+fn add_scaled(sum: &mut f64x4, part: f64, point: f64x4) {
+    *sum += f64x4::splat(part) * point;
 }
 
 impl Knots {
@@ -34,7 +43,7 @@ impl Knots {
         let grows = values.windows(2).all(|pair| pair[0] <= pair[1]) && values.iter().all(|value| value.is_finite());
         // A knot that counts more often would leave a gap in the curve.
         let holds = fits && (1..points).all(|k| values[k] < values[k + degree]);
-        (grows && holds && values[degree] < values[points]).then_some(Knots { degree, values })
+        (grows && holds && values[degree] < values[points]).then_some(Knots { degree, values: Arc::new(values) })
     }
 
     fn range(&self) -> [f64; 2] {
@@ -48,7 +57,8 @@ impl Knots {
         breaks
     }
 
-    fn basis(&self, t: f64) -> Basis {
+    /// The place of the first function that isn't zero at a parameter, and the values of all of those
+    fn basis<'a>(&self, t: f64, room: &'a mut Room) -> (usize, &'a [[f64; 3]]) {
         let (p, knots) = (self.degree, &self.values);
         let points = knots.len() - p - 1;
         // The last span that starts at t or before it, and isn't empty
@@ -56,61 +66,67 @@ impl Knots {
         while knots[span] == knots[span + 1] {
             span -= 1;
         }
-        // This is where most of the time goes, so all rows share one place in memory.
+        // This is where most of the time goes, so it seldom asks for memory.
         let count = p + 1;
-        let mut values = vec![0.0; 3 * count];
-        let (row, others) = values.split_at_mut(count);
-        let (slopes, bends) = others.split_at_mut(count);
+        let values = if count <= FEW {
+            &mut room.few[..count]
+        } else {
+            room.many.resize(count, [0.0; 3]);
+            &mut room.many[..]
+        };
+        // The knots at which the function k of degree d lives start at k in `ends`, for the largest d.
+        let ends = &knots[span + 1 - p..=span + p];
         // The d + 1 functions of degree d start at span - d.
-        row[0] = 1.0;
+        values[0][0] = 1.0;
         for d in 1..=p {
-            if d == p {
-                slopes.copy_from_slice(row);
-            } else if d + 1 == p {
-                bends.copy_from_slice(row);
+            // What the derivatives start from
+            let place = if d == p { 1 } else if d + 1 == p { 2 } else { 0 };
+            if place > 0 {
+                values[..d].iter_mut().for_each(|value| value[place] = value[0]);
             }
             let mut carried = 0.0;
-            for k in 0..d {
+            for (value, (low, high)) in values.iter_mut().zip(ends[p - d..p].iter().zip(&ends[p..p + d])) {
                 // The function k of degree d - 1 lives from `low` on, and its share goes to two of degree d.
-                let (low, high) = (knots[span + 1 + k - d], knots[span + 1 + k]);
                 let part = (t - low) / (high - low);
-                let value = row[k];
-                row[k] = carried + (1.0 - part) * value;
-                carried = part * value;
+                let old = value[0];
+                value[0] = carried + (1.0 - part) * old;
+                carried = part * old;
             }
-            row[d] = carried;
+            values[d][0] = carried;
         }
         // Makes derivatives of the functions of degree d, from those of degree d - 1 or their derivatives.
-        let derive = |values: &mut [f64], d: usize| {
+        let mut derive = |place: usize, d: usize| {
             let mut carried = 0.0;
-            for k in 0..d {
-                let part = d as f64 * values[k] / (knots[span + 1 + k] - knots[span + 1 + k - d]);
-                values[k] = carried - part;
+            for (value, (low, high)) in values.iter_mut().zip(ends[p - d..p].iter().zip(&ends[p..p + d])) {
+                let part = d as f64 * value[place] / (high - low);
+                value[place] = carried - part;
                 carried = part;
             }
-            values[d] = carried;
+            values[d][place] = carried;
         };
-        derive(slopes, p);
+        derive(1, p);
         if p >= 2 {
-            derive(bends, p - 1);
-            derive(bends, p);
+            derive(2, p - 1);
+            derive(2, p);
         }
-        Basis { first: span - p, count, values }
+        (span - p, values)
     }
 }
 
 /// The point and derivatives of `at / w`, in the order 1, u, v, uu, uv, vv
-fn divided(sums: [Weighted; 6]) -> [Vector; 6] {
-    let [s, su, sv, suu, suv, svv] = sums;
-    let w = s[3];
-    let of = |f: &dyn Fn(usize) -> f64| [f(0) / w, f(1) / w, f(2) / w];
-    let point = of(&|k| s[k]);
-    let du = of(&|k| su[k] - su[3] * point[k]);
-    let dv = of(&|k| sv[k] - sv[3] * point[k]);
-    let duu = of(&|k| suu[k] - 2.0 * su[3] * du[k] - suu[3] * point[k]);
-    let duv = of(&|k| suv[k] - su[3] * dv[k] - sv[3] * du[k] - suv[3] * point[k]);
-    let dvv = of(&|k| svv[k] - 2.0 * sv[3] * dv[k] - svv[3] * point[k]);
-    [point, du, dv, duu, duv, dvv]
+fn divided([s, su, sv, suu, suv, svv]: [f64x4; 6]) -> [Vector; 6] {
+    let weight = |sum: f64x4| f64x4::splat(sum[3]);
+    let (w, two) = (weight(s), f64x4::splat(2.0));
+    let point = s / w;
+    let du = (su - weight(su) * point) / w;
+    let dv = (sv - weight(sv) * point) / w;
+    let duu = (suu - two * weight(su) * du - weight(suu) * point) / w;
+    let duv = (suv - weight(su) * dv - weight(sv) * du - weight(suv) * point) / w;
+    let dvv = (svv - two * weight(sv) * dv - weight(svv) * point) / w;
+    [point, du, dv, duu, duv, dvv].map(|sum| {
+        let [x, y, z, _] = sum.to_array();
+        [x, y, z]
+    })
 }
 
 fn weighted(points: &[Vector], weights: Option<&[f64]>) -> Option<Vec<Weighted>> {
@@ -127,13 +143,13 @@ fn weighted(points: &[Vector], weights: Option<&[f64]>) -> Option<Vec<Weighted>>
 #[derive(Clone, Debug, PartialEq)]
 pub struct SplineCurve {
     knots: Knots,
-    points: Vec<Weighted>,
+    points: Arc<Vec<Weighted>>,
 }
 
 impl SplineCurve {
     /// `knots` has each knot as often as it counts. None if the numbers don't fit each other.
     pub fn new(degree: usize, knots: Vec<f64>, points: &[Vector], weights: Option<&[f64]>) -> Option<SplineCurve> {
-        Some(SplineCurve { knots: Knots::new(degree, knots, points.len())?, points: weighted(points, weights)? })
+        Some(SplineCurve { knots: Knots::new(degree, knots, points.len())?, points: Arc::new(weighted(points, weights)?) })
     }
 
     /// Straight from point to point, with a knot at each
@@ -153,17 +169,15 @@ impl SplineCurve {
 
     /// The point and two derivatives, for a parameter within the range
     pub fn at(&self, t: f64) -> [Vector; 3] {
-        let basis = self.knots.basis(t);
-        let sums = basis.rows().map(|row| {
-            let mut sum = [0.0; 4];
-            for (value, point) in row.iter().zip(&self.points[basis.first..]) {
-                for k in 0..4 {
-                    sum[k] += value * point[k];
-                }
-            }
-            sum
-        });
-        let [point, first, _, second, _, _] = divided([sums[0], sums[1], [0.0; 4], sums[2], [0.0; 4], [0.0; 4]]);
+        let mut room = Room::new();
+        let (start, basis) = self.knots.basis(t, &mut room);
+        let mut sums = [f64x4::splat(0.0); 3];
+        for (values, point) in basis.iter().zip(&self.points[start..]) {
+            let point = f64x4::from_array(*point);
+            sums.iter_mut().zip(values).for_each(|(sum, &value)| add_scaled(sum, value, point));
+        }
+        let none = f64x4::splat(0.0);
+        let [point, first, _, second, _, _] = divided([sums[0], sums[1], none, sums[2], none, none]);
         [point, first, second]
     }
 
@@ -174,7 +188,7 @@ impl SplineCurve {
     }
 
     pub fn map(&self, change: impl Fn(Vector) -> Vector) -> SplineCurve {
-        SplineCurve { knots: self.knots.clone(), points: mapped(&self.points, change) }
+        SplineCurve { knots: self.knots.clone(), points: Arc::new(mapped(&self.points, change)) }
     }
 }
 
@@ -190,7 +204,7 @@ fn mapped(points: &[Weighted], change: impl Fn(Vector) -> Vector) -> Vec<Weighte
 pub struct SplineSurface {
     knots: [Knots; 2],
     /// Those of the first u first
-    points: Vec<Weighted>,
+    points: Arc<Vec<Weighted>>,
     /// How many there are along v
     row: usize,
 }
@@ -208,7 +222,7 @@ impl SplineSurface {
         let all: Vec<Vector> = points.iter().flatten().copied().collect();
         let [u, v] = knots;
         let knots = [Knots::new(degrees[0], u, points.len())?, Knots::new(degrees[1], v, row)?];
-        Some(SplineSurface { knots, points: weighted(&all, weights.map(|_| &flat[..]))?, row })
+        Some(SplineSurface { knots, points: Arc::new(weighted(&all, weights.map(|_| &flat[..]))?), row })
     }
 
     pub fn range(&self) -> [[f64; 2]; 2] {
@@ -221,25 +235,27 @@ impl SplineSurface {
 
     /// The point and the derivatives u, v, uu, uv and vv, for parameters within the ranges
     pub fn at(&self, uv: [f64; 2]) -> [Vector; 6] {
-        let [u, v] = [self.knots[0].basis(uv[0]), self.knots[1].basis(uv[1])];
+        let mut rooms = [Room::new(), Room::new()];
+        let [of_u, of_v] = &mut rooms;
+        let ((from_u, along_u), (from_v, along_v)) = (self.knots[0].basis(uv[0], of_u), self.knots[1].basis(uv[1], of_v));
         // Along v first, for each line of u that counts
-        let mut sums = [[0.0; 4]; 6];
-        let (along_u, along_v) = (u.rows(), v.rows());
-        for i in 0..u.count {
-            let line = &self.points[(u.first + i) * self.row + v.first..];
-            let mut along = [[0.0; 4]; 3];
-            for j in 0..v.count {
-                for (sum, values) in along.iter_mut().zip(along_v) {
-                    for k in 0..4 {
-                        sum[k] += values[j] * line[j][k];
-                    }
-                }
+        let mut sums = [f64x4::splat(0.0); 6];
+        for (i, &[one, slope, bend]) in along_u.iter().enumerate() {
+            let line = &self.points[(from_u + i) * self.row + from_v..];
+            let [mut point, mut first, mut second] = [f64x4::splat(0.0); 3];
+            for (&[one, slope, bend], at) in along_v.iter().zip(line) {
+                let at = f64x4::from_array(*at);
+                add_scaled(&mut point, one, at);
+                add_scaled(&mut first, slope, at);
+                add_scaled(&mut second, bend, at);
             }
-            for (sum, [du, dv]) in sums.iter_mut().zip([[0, 0], [1, 0], [0, 1], [2, 0], [1, 1], [0, 2]]) {
-                for k in 0..4 {
-                    sum[k] += along_u[du][i] * along[dv][k];
-                }
-            }
+            let [s, su, sv, suu, suv, svv] = &mut sums;
+            add_scaled(s, one, point);
+            add_scaled(su, slope, point);
+            add_scaled(sv, one, first);
+            add_scaled(suu, bend, point);
+            add_scaled(suv, slope, first);
+            add_scaled(svv, one, second);
         }
         divided(sums)
     }
@@ -247,12 +263,12 @@ impl SplineSurface {
     /// With u and v in each other's place, so the normal points the other way.
     pub fn turned_over(&self) -> SplineSurface {
         let lines = self.points.len() / self.row;
-        let points = (0..self.row).flat_map(|j| (0..lines).map(move |i| (i, j))).map(|(i, j)| self.points[i * self.row + j]).collect();
+        let points = (0..self.row).flat_map(|j| (0..lines).map(move |i| (i, j))).map(|(i, j)| self.points[i * self.row + j]).collect::<Vec<Weighted>>();
         let [u, v] = self.knots.clone();
-        SplineSurface { knots: [v, u], points, row: lines }
+        SplineSurface { knots: [v, u], points: Arc::new(points), row: lines }
     }
 
     pub fn map(&self, change: impl Fn(Vector) -> Vector) -> SplineSurface {
-        SplineSurface { points: mapped(&self.points, change), ..self.clone() }
+        SplineSurface { points: Arc::new(mapped(&self.points, change)), ..self.clone() }
     }
 }

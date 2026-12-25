@@ -1,5 +1,7 @@
 //! Finds the pairs of boxes that touch.
 
+use std::ops::Range;
+
 use exact::Point;
 
 /// A box along the axes
@@ -115,9 +117,15 @@ impl Tree {
     }
 
     /// Calls `found` once for each pair that touches, with the numbers in increasing order.
-    pub fn pairs(&self, mut found: impl FnMut(u32, u32)) {
+    pub fn pairs(&self, found: impl FnMut(u32, u32)) {
+        self.pairs_from(0..self.boxes.len(), found);
+    }
+
+    /// Those pairs of which the box that comes first in the tree is at one of these places
+    pub(crate) fn pairs_from(&self, places: Range<usize>, mut found: impl FnMut(u32, u32)) {
         let mut open = Vec::new();
-        for (place, bounds) in self.boxes.iter().enumerate() {
+        for place in places {
+            let bounds = &self.boxes[place];
             open.push((1, 0, self.boxes.len()));
             while let Some((node, start, end)) = open.pop() {
                 // Those before `place` have met it already.

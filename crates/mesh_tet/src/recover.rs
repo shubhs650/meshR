@@ -1,14 +1,19 @@
 //! Makes the tetrahedra have every edge and triangle of the skin.
 
+use std::collections::{BinaryHeap, VecDeque};
+
+use arena::Id;
 use exact::{Axis, Point, turn};
 use fault::{Fault, INTERNAL, Reason, Subject};
-use geom_api::Geometry;
+use geom_api::{Body, Geometry};
 use geom_api::vector::{Vector, add, between, cross, distance, dot, length, scale, sub, unit};
 use mesh_core::Frame;
-use skin::{Skin, Triangle};
+use skin::{Skin, Triangle, Turn};
 
 use crate::flips::{LARGEST_RING, best_fill};
+use crate::inside::{before, deepest};
 use crate::material::OPEN_SKIN;
+use crate::rows::{Rows, sorted};
 use crate::table::Table;
 use crate::tets::{BOX, Found, NONE, Ring, Tets};
 
@@ -42,12 +47,16 @@ struct SkinEdge {
     is_there: bool,
     /// Whether nodes were added beside it
     has_company: bool,
+    /// How often the skin gave it up to follow the tetrahedra
+    gone: u32,
     /// The skin's pair of triangles whose common side it is, if that may still be the other diagonal
     pair: u32,
 }
 
 struct Work<'a> {
     geometry: &'a dyn Geometry,
+    /// The bodies behind and before each face
+    sides: Vec<[Option<Id<Body>>; 2]>,
     skin: Skin,
     tets: Tets,
     /// The skin's number of each node of `tets`, or none
@@ -59,16 +68,41 @@ struct Work<'a> {
     /// A use of an edge is 3 times a triangle, plus the place where the edge starts. This is the next use of the same edge.
     next_use: Vec<u32>,
     is_wall: Vec<bool>,
-    missing_edges: Vec<u32>,
+    /// Whether Delaunay's rule holds for the triangle and those beside it in the same flat place
+    is_settled: Vec<bool>,
+    /// Those on curves of the geometry first, and then the longest
+    missing_edges: BinaryHeap<(bool, u64, u32)>,
     missing_triangles: Vec<u32>,
     list: Vec<u32>,
     ring: Ring,
     report: Recovery,
+    most_splits: usize,
     dice: u64,
 }
 
+/// How many nodes a skin of so many may get before recovery gives up. Long narrow strips need a node for each of their widths, which is often more than the skin had. On a large
+/// skin that many mean that something is wrong, and there it would take minutes to find out.
+fn most_splits(nodes: usize) -> usize {
+    (5_000 + 3 * nodes).min(20_000).max(1_000 + nodes / 10)
+}
+
+/// A node is pushed by 1 step of the grid at first, and by twice as many each time, so often at most
+const PUSHES: usize = 12;
+
+/// So often may an edge of the skin give way to follow the tetrahedra. More would only be going back and forth.
+const FOLLOWS: u32 = 12;
+
+/// A tetrahedron with less than this part of the volume of a box as long as its longest edge is flat
+const ROUNDED: f64 = 1e-6;
+
 /// How many flips that gain nothing are worth a try for one edge or triangle
 const SIDEWAYS: usize = 20;
+
+/// Whether the lines from a to b and from c to d in a plane pass through each other
+fn crosses([a, b, c, d]: [[f64; 2]; 4]) -> bool {
+    let side = |[px, py]: [f64; 2], [qx, qy]: [f64; 2], [rx, ry]: [f64; 2]| (qx - px) * (ry - py) - (qy - py) * (rx - px);
+    side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0
+}
 
 /// Also gives the number in the tetrahedra of each node of the skin.
 pub(crate) fn recover(geometry: &dyn Geometry, skin: Skin) -> Result<(Skin, Tets, Vec<u32>, Recovery), Fault> {
@@ -81,8 +115,10 @@ pub(crate) fn recover(geometry: &dyn Geometry, skin: Skin) -> Result<(Skin, Tets
     }
     let count = skin.triangles.len();
     let triangles = skin.triangles.clone();
+    let given = skin.nodes.len();
     let mut work = Work {
         geometry,
+        sides: geometry.topology().all_sides(),
         names: (0..BOX).map(|_| NONE).chain(0..skin.nodes.len() as u32).collect(),
         numbers: (BOX..BOX + skin.nodes.len() as u32).collect(),
         skin,
@@ -91,14 +127,22 @@ pub(crate) fn recover(geometry: &dyn Geometry, skin: Skin) -> Result<(Skin, Tets
         edges: Vec::with_capacity(3 * count / 2),
         next_use: vec![NONE; 3 * count],
         is_wall: vec![false; count],
-        missing_edges: Vec::new(),
+        is_settled: vec![false; count],
+        missing_edges: BinaryHeap::new(),
         missing_triangles: Vec::new(),
         list: Vec::new(),
         ring: Ring::default(),
         report: Recovery::default(),
+        most_splits: 1_000 + given / 10,
         dice: 1,
     };
-    if let Err(fault) = work.start().and_then(|()| work.finish()) {
+    let mut done = work.start().and_then(|()| work.finish());
+    if done.is_err() && work.report.splits == work.most_splits && find_crossing(&work.tets, &triangles).is_none() {
+        // Nothing is wrong with the skin, so more nodes may do.
+        work.most_splits = most_splits(given);
+        done = work.finish();
+    }
+    if let Err(fault) = done.and_then(|()| work.peel()) {
         // A skin that crosses itself fails in many ways. This is the one that helps.
         let is_vague = fault.reason == NOT_RECOVERED || fault.reason == TOO_COARSE;
         let found = if is_vague { find_crossing(&work.tets, &triangles) } else { None };
@@ -242,7 +286,7 @@ impl Work<'_> {
             return edge;
         }
         let edge = self.edges.len() as u32;
-        self.edges.push(SkinEdge { nodes: [a.min(b), a.max(b)], first: NONE, segment: NONE, is_there: false, has_company: false, pair: NONE });
+        self.edges.push(SkinEdge { nodes: [a.min(b), a.max(b)], first: NONE, segment: NONE, is_there: false, has_company: false, gone: 0, pair: NONE });
         self.table.add(a, b, edge);
         edge
     }
@@ -306,50 +350,45 @@ impl Work<'_> {
             self.edges[edge as usize].pair = number as u32;
         }
 
-        // By their lowest node, so that one look around each node is enough
-        let mut edges: Vec<(u32, u32, u32)> =
-            self.edges.iter().enumerate().map(|(k, edge)| (edge.nodes[0], edge.nodes[1], k as u32)).collect();
-        edges.sort_unstable();
-        let mut triangles: Vec<([u32; 3], u32)> = (0..count).map(|number| { let mut t = self.triangle(number); t.sort_unstable(); (t, number) }).collect();
-        triangles.sort_unstable();
-        let (mut edges, mut triangles) = (&edges[..], &triangles[..]);
-        let mut list = std::mem::take(&mut self.list);
-        while let Some(&(node, _, _)) = edges.first() {
-            let (mine, rest) = edges.split_at(edges.partition_point(|edge| edge.0 == node));
-            let (my_triangles, other_triangles) = triangles.split_at(triangles.partition_point(|entry| entry.0[0] == node));
-            (edges, triangles) = (rest, other_triangles);
-            self.tets.around_node(node, &mut list);
-            for &tet in &list {
-                let corners = self.tets.corners(tet);
-                for corner in corners {
-                    if let Ok(place) = mine.binary_search_by_key(&corner, |edge| edge.1) {
-                        self.edges[mine[place].2 as usize].is_there = true;
-                    }
+        let nodes = self.tets.home.len();
+        let edges = Rows::new(nodes, self.edges.len(), |edge| (self.edges[edge as usize].nodes[0], self.edges[edge as usize].nodes[1]));
+        let triangles = Rows::new(nodes, count as usize, |number| sorted(self.triangle(number)));
+        for tet in 0..self.tets.slots() {
+            if self.tets.is_empty_slot(tet) {
+                continue;
+            }
+            let corners = self.tets.corners(tet);
+            for (a, b) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
+                let (a, b) = (corners[a].min(corners[b]), corners[a].max(corners[b]));
+                if let Some(edge) = edges.of(a, b).next() {
+                    self.edges[edge as usize].is_there = true;
                 }
-                for corner in 0..4 {
-                    let mut face = self.tets.face(tet, corner);
-                    face.sort_unstable();
-                    if face[0] != node {
-                        continue;
-                    }
-                    if let Ok(place) = my_triangles.binary_search_by_key(&face, |entry| entry.0) {
-                        self.is_wall[my_triangles[place].1 as usize] = true;
-                        self.tets.set_wall(tet, corner, true);
-                    }
+            }
+            for corner in 0..4 {
+                let (lowest, others) = sorted(self.tets.face(tet, corner));
+                if let Some(number) = triangles.of(lowest, others).next() {
+                    self.is_wall[number as usize] = true;
+                    self.tets.set_wall(tet, corner, true);
                 }
             }
         }
-        self.list = list;
-        self.missing_edges = (0..self.edges.len() as u32).rev().filter(|&edge| !self.edges[edge as usize].is_there).collect();
+        for edge in (0..self.edges.len() as u32).filter(|&edge| !self.edges[edge as usize].is_there).collect::<Vec<u32>>() {
+            self.miss(edge);
+        }
         self.missing_triangles = (0..count).rev().filter(|&number| !self.is_wall[number as usize]).collect();
         self.report.missing_edges = self.missing_edges.len();
         self.report.missing_triangles = self.missing_triangles.len();
         Ok(())
     }
 
+    fn miss(&mut self, edge: u32) {
+        let SkinEdge { nodes: [a, b], segment, .. } = self.edges[edge as usize];
+        self.missing_edges.push((segment != NONE, distance(self.position(a), self.position(b)).to_bits(), edge));
+    }
+
     fn finish(&mut self) -> Result<(), Fault> {
         loop {
-            if let Some(edge) = self.missing_edges.pop() {
+            if let Some((_, _, edge)) = self.missing_edges.pop() {
                 let entry = &self.edges[edge as usize];
                 if entry.first == NONE && entry.segment == NONE || entry.is_there {
                     continue;
@@ -359,12 +398,15 @@ impl Work<'_> {
                 }
                 if self.flip_in_edge(self.edges[edge as usize].nodes)? {
                     self.edges[edge as usize].is_there = true;
+                } else if self.follow(edge) {
+                    self.miss(edge);
                 } else if self.add_beside(edge)? {
-                    self.missing_edges.push(edge);
+                    self.miss(edge);
                 } else if self.fill_beside(self.edges[edge as usize].nodes)? {
                     self.edges[edge as usize].is_there = true;
                 } else {
-                    self.split(edge)?;
+                    self.miss(edge);
+                    self.divide(edge)?;
                 }
             } else if let Some(number) = self.missing_triangles.pop() {
                 if self.is_wall[number as usize] {
@@ -380,12 +422,57 @@ impl Work<'_> {
                     let sizes = [size(0), size(1), size(2)];
                     let longest = (0..3).fold(0, |best, k| if sizes[k] > sizes[best] { k } else { best });
                     let edge = self.edge(nodes[longest], nodes[(longest + 1) % 3]);
-                    self.split(edge)?;
+                    self.missing_triangles.push(number);
+                    self.divide(edge)?;
                 }
             } else {
                 return Ok(());
             }
         }
+    }
+
+    /// Leaves flat tetrahedra outside that lie on a face with two of their sides. Four nodes in one plane may be off it by rounding, and with the
+    /// skin's diagonal between them one way and the other one inside, nothing but such an element fits there. The skin takes the diagonal inside.
+    fn peel(&mut self) -> Result<(), Fault> {
+        let mut open: Vec<u32> = self.tets.all().collect();
+        while let Some(tet) = open.pop() {
+            if self.tets.is_empty_slot(tet) || !self.is_flat(tet) {
+                continue;
+            }
+            let walls: Vec<usize> = (0..4).filter(|&corner| self.tets.is_wall(tet, corner)).collect();
+            let [one, other] = walls[..] else { continue };
+            // The common side of the two walls is between the corners across from the others.
+            let corners = self.tets.corners(tet);
+            let [a, b] = [0, 1, 2, 3].into_iter().filter(|&k| k != one && k != other).map(|k| corners[k]).collect::<Vec<u32>>()[..] else { continue };
+            let edge = self.edge(a, b);
+            let users = self.users(edge);
+            let is_face = |of: &u32| self.sides[self.skin.triangles[*of as usize / 3].face.index()].contains(&None);
+            if !users.iter().all(is_face) || !self.is_inside(users[0] / 3, tet) {
+                continue;
+            }
+            let Some((nodes, _)) = self.other_diagonal(edge) else { continue };
+            self.turn(edge, [users[1] / 3, users[0] / 3], nodes);
+            // The new triangles are its other two sides, and what is behind those may be flat as well.
+            self.finish()?;
+            open.extend((0..4).filter(|corner| ![one, other].contains(corner)).map(|corner| self.tets.near(tet, corner) / 4));
+        }
+        Ok(())
+    }
+
+    /// Whether the tetrahedron at a triangle of the skin is on the side where the body is, of a face with one body
+    fn is_inside(&self, number: u32, tet: u32) -> bool {
+        let nodes = self.triangle(number);
+        let top = self.tets.corners(tet).into_iter().find(|node| !nodes.contains(node));
+        let [_, before] = self.sides[self.skin.triangles[number as usize].face.index()];
+        top.is_some_and(|top| (self.tets.sign(nodes[0], nodes[1], nodes[2], top) > 0) == before.is_some())
+    }
+
+    /// Whether the tetrahedron is as flat as only rounding makes them
+    fn is_flat(&self, tet: u32) -> bool {
+        let [a, b, c, d] = self.tets.corners(tet).map(|node| self.tets.node(node)).map(|at| [at.x() as f64, at.y() as f64, at.z() as f64]);
+        let (u, v, w) = (sub(b, a), sub(c, a), sub(d, a));
+        let long = [u, v, w, sub(c, b), sub(d, b), sub(d, c)].into_iter().map(|side| dot(side, side)).fold(0.0, f64::max);
+        dot(u, cross(v, w)).abs() < ROUNDED * long * long.sqrt()
     }
 
     fn has_edge(&mut self, a: u32, b: u32) -> bool {
@@ -403,13 +490,25 @@ impl Work<'_> {
             return false;
         }
         let [a, b, c, d] = self.skin.pairs[pair as usize];
+        let [one, other] = self.users(edge)[..] else { return false };
+        self.turn(edge, [one / 3, other / 3], [a, b, c, d]);
+        self.skin.pairs[pair as usize] = [b, c, d, a];
+        true
+    }
+
+    /// The uses of an edge: 3 times a triangle, plus the place in it where the edge starts
+    fn users(&self, edge: u32) -> Vec<u32> {
         let mut users = Vec::new();
         let mut place = self.edges[edge as usize].first;
         while place != NONE {
-            users.push(place / 3);
+            users.push(place);
             place = self.next_use[place as usize];
         }
-        let [one, other] = users[..] else { return false };
+        users
+    }
+
+    /// Two triangles take the other diagonal of the quadrilateral that they make, from b to d in place of a to c. These are numbers of the skin.
+    fn turn(&mut self, edge: u32, [one, other]: [u32; 2], [a, b, c, d]: [u32; 4]) {
         for (number, nodes) in [(one, [b, c, d]), (other, [b, d, a])] {
             if std::mem::replace(&mut self.is_wall[number as usize], false) {
                 self.open_wall(number);
@@ -421,14 +520,174 @@ impl Work<'_> {
         self.add_uses(one);
         self.add_uses(other);
         self.missing_triangles.extend([one, other]);
-        self.skin.pairs[pair as usize] = [b, c, d, a];
         let [b, d] = [b, d].map(|node| self.numbers[node as usize]);
         let turned = self.edge(b, d);
         self.edges[turned as usize].is_there = self.has_edge(b, d);
         if !self.edges[turned as usize].is_there {
-            self.missing_edges.push(turned);
+            self.miss(turned);
         }
-        true
+    }
+
+    /// Makes room for an edge that flips don't bring back. One of the geometry gets a node in its middle. One within a face was only somebody's choice.
+    /// If the face is flat there, Delaunay's rule makes a better one. If the edge's middle is so close to an edge of the geometry that new triangles would be
+    /// ever flatter, that edge gets the node instead.
+    fn divide(&mut self, edge: u32) -> Result<(), Fault> {
+        let users = self.users(edge);
+        if self.edges[edge as usize].segment != NONE || users.len() != 2 {
+            return self.split(edge);
+        }
+        if self.settle(vec![edge]) {
+            return Ok(());
+        }
+        let [a, b] = self.edges[edge as usize].nodes.map(|node| self.position(node));
+        let middle = between(a, b, 0.5);
+        let mut nearest = (0.0, edge);
+        for side in self.sides_of(users[0] / 3).into_iter().chain(self.sides_of(users[1] / 3)) {
+            if side == edge || self.edges[side as usize].segment == NONE {
+                continue;
+            }
+            let [to_p, to_q] = self.edges[side as usize].nodes.map(|node| sub(self.position(node), middle));
+            let cos = dot(to_p, to_q) / (length(to_p) * length(to_q));
+            if cos < nearest.0 {
+                nearest = (cos, side);
+            }
+        }
+        self.split(nearest.1)
+    }
+
+    /// In a flat place, the nodes of the skin are off the plane by rounding, and there may be flat tetrahedra on top of each other between them. All of their diagonals are
+    /// there, but flips can't bring another one, as nothing has room. So the skin takes the lowest ones, below which the elements of the body begin: this looks for the
+    /// one of those that crosses the edge closest to one of its ends, and turns diagonals of the skin until it has that. False if there is none.
+    fn follow(&mut self, edge: u32) -> bool {
+        let Some(&[one, _]) = self.users(edge).first_chunk::<2>() else { return false };
+        if self.skin.is_shared || self.edges[edge as usize].segment != NONE || self.edges[edge as usize].gone >= FOLLOWS {
+            return false;
+        }
+        let face = self.skin.triangles[one as usize / 3].face;
+        let [behind, before] = self.sides[face.index()];
+        let [a, c] = self.edges[edge as usize].nodes;
+        let from = self.position(a);
+        let up = self.geometry.on_face(face, self.geometry.project_to_face(face, from).uv).normal;
+        let along = sub(self.position(c), from);
+        // The place in the plane, seen from in front, and how high above it
+        let (u, v) = (along, cross(up, along));
+        let place = |work: &Work, node: u32| { let at = sub(work.position(node), from); [dot(at, u), dot(at, v), dot(at, up)] };
+        let off = 1e-9 * length(along) + self.geometry.looseness(face);
+        let is_flat = |work: &Work, node: u32| work.name(node) != NONE && { let [x, y, z] = place(work, node); z.abs() <= off + 1e-9 * (x.abs() + y.abs()) / length(along) };
+        if self.users(edge).into_iter().any(|of| !self.triangle(of / 3).into_iter().all(|node| is_flat(self, node))) {
+            return false;
+        }
+        let inside = if behind.is_some() || before.is_none() { -1.0 } else { 1.0 };
+        let mut list = std::mem::take(&mut self.list);
+        let mut found = None;
+        for (at, to) in [(a, c), (c, a)] {
+            self.tets.around_node(at, &mut list);
+            for &tet in &list {
+                let others: Vec<u32> = self.tets.corners(tet).into_iter().filter(|&node| node != at).collect();
+                let (flat, top): (Vec<u32>, Vec<u32>) = others.into_iter().partition(|&node| is_flat(self, node));
+                let (&[p, q], &[top]) = (&flat[..], &top[..]) else { continue };
+                if inside * place(self, top)[2] > 0.0 && crosses([at, to, p, q].map(|node| { let [x, y, _] = place(self, node); [x, y] })) {
+                    found = Some([p, q]);
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        self.list = list;
+        let Some([p, q]) = found else { return false };
+
+        // All edges of the skin that cross it, from this one on to both sides
+        let crossing = |work: &Work, edge: u32| {
+            let [x, y] = work.edges[edge as usize].nodes;
+            crosses([x, y, p, q].map(|node| { let [x, y, _] = place(work, node); [x, y] }))
+        };
+        let mut all = vec![edge];
+        let mut k = 0;
+        while k < all.len() {
+            for of in self.users(all[k]) {
+                for side in self.sides_of(of / 3) {
+                    if !all.contains(&side) && crossing(self, side) {
+                        all.push(side);
+                    }
+                }
+            }
+            k += 1;
+        }
+        // Each turn takes one away, or makes it cross another way (Sloan 1993).
+        let (mut left, mut waits) = (100 + 20 * all.len(), 0);
+        let mut open = VecDeque::from(all);
+        while let Some(edge) = open.pop_front() {
+            let users = self.users(edge);
+            let Some((corners, _)) = self.other_diagonal(edge) else {
+                open.push_back(edge);
+                waits += 1;
+                if waits > open.len() {
+                    break;
+                }
+                continue;
+            };
+            self.turn(edge, [users[1] / 3, users[0] / 3], corners);
+            left -= 1;
+            let new = self.edge(self.numbers[corners[1] as usize], self.numbers[corners[3] as usize]);
+            if crossing(self, new) {
+                open.push_back(new);
+            }
+            waits = 0;
+            if left == 0 {
+                break;
+            }
+        }
+        let entry = &mut self.edges[edge as usize];
+        entry.gone += 1;
+        entry.first == NONE
+    }
+
+    fn sides_of(&mut self, number: u32) -> [u32; 3] {
+        let [a, b, c] = self.triangle(number);
+        [self.edge(a, b), self.edge(b, c), self.edge(c, a)]
+    }
+
+    /// Takes other diagonals beside these edges, in the flat places there, until Delaunay's rule holds. False if nothing changes.
+    fn settle(&mut self, mut open: Vec<u32>) -> bool {
+        let mut has_changed = false;
+        while let Some(edge) = open.pop() {
+            let users = self.users(edge);
+            let [one, other] = users[..] else { continue };
+            let Some((corners, turn)) = self.other_diagonal(edge) else { continue };
+            let face = self.skin.triangles[one as usize / 3].face;
+            if turn.off > 1e-9 * turn.longest + self.geometry.looseness(face) {
+                continue;
+            }
+            let numbers = [one / 3, other / 3];
+            if turn.is_better() {
+                self.turn(edge, [numbers[1], numbers[0]], corners);
+                has_changed = true;
+            } else if numbers.iter().all(|&number| self.is_settled[number as usize]) {
+                continue;
+            }
+            for number in numbers {
+                self.is_settled[number as usize] = true;
+                open.extend(self.sides_of(number).into_iter().filter(|&side| side != edge));
+            }
+        }
+        has_changed
+    }
+
+    /// For an edge between two triangles of one face: a, b, c, and d for the quadrilateral that they make, where the edge is from a to c. None if they
+    /// can't take the other diagonal.
+    fn other_diagonal(&self, edge: u32) -> Option<([u32; 4], Turn)> {
+        let [one, other] = self.users(edge)[..] else { return None };
+        let [first, second] = [one, other].map(|of| self.skin.triangles[of as usize / 3]);
+        if self.skin.is_shared || self.edges[edge as usize].segment != NONE || first.face != second.face {
+            return None;
+        }
+        // As seen from outside: one is a, c, d and the other c, a, b.
+        let [a, c, d] = [0, 1, 2].map(|k| first.nodes[(one as usize + k) % 3]);
+        let b = second.nodes[(other as usize + 2) % 3];
+        let is_known = self.table.get(self.numbers[b as usize], self.numbers[d as usize]).is_some_and(|edge| self.edges[edge as usize].first != NONE);
+        let turn = skin::turn([a, b, c, d].map(|node| self.skin.position(node)))?;
+        if is_known { None } else { Some(([a, b, c, d], turn)) }
     }
 
     /// Takes away what crosses the edge. False if that doesn't work out.
@@ -557,35 +816,12 @@ impl Work<'_> {
                 return true;
             }
         }
-        // From the middle of the edge that goes away, a little towards the polygon, one can see all of the border. The node
-        // stays close to it, and as far from the border's faces as possible, so that others find room later.
-        let (from, to) = (self.position(p), self.position(q));
-        let edge = distance(from, to);
-        let middle = between(from, to, 0.5);
-        let places: Vec<Vector> = polygon.iter().map(|&node| self.position(node)).collect();
-        let sum = places.iter().fold([0.0; 3], |sum, &place| add(sum, place));
-        let towards = sub(scale(sum, 1.0 / count as f64), middle);
-        let up = cross(sub(to, from), sub(places[count - 1], places[0]));
-        let up = if dot(up, towards) < 0.0 { scale(up, -1.0) } else { up };
-        let mut best = (0.0, None);
-        for way in [unit(towards), unit(up)].into_iter().flatten() {
-            for part in [1.0, 0.6, 0.35, 0.2, 0.1, 0.03, 0.01] {
-                let Ok(point) = self.frame().snap(add(middle, scale(way, part * edge.min(length(towards))))) else { continue };
-                let place = self.frame().position(point);
-                let height = |[a, b, c]: [Vector; 3]| {
-                    let normal = cross(sub(b, a), sub(c, a));
-                    dot(normal, sub(place, a)) / length(normal)
-                };
-                let least = (0..count).fold(f64::INFINITY, |least, k| {
-                    let (u, v) = (places[k], places[(k + 1) % count]);
-                    least.min(height([from, u, v])).min(height([to, v, u]))
-                });
-                if least > best.0 {
-                    best = (least, Some(point));
-                }
-            }
-        }
-        let Some(point) = best.1 else { return false };
+        // The point that is furthest from all faces of the border, so that others find room later
+        let sides = (0..count).flat_map(|k| {
+            let (u, v) = (polygon[k], polygon[(k + 1) % count]);
+            [[p, u, v], [q, v, u]]
+        });
+        let Some(point) = self.deepest(p, sides) else { return false };
         let node = self.tets.add_node(point);
         let sides = (0..count).map(|k| (polygon[k], polygon[(k + 1) % count]));
         let cells: Vec<[u32; 4]> = sides.flat_map(|(u, v)| [[p, u, v, node], [q, v, u, node]]).collect();
@@ -596,6 +832,20 @@ impl Work<'_> {
         self.names.push(NONE);
         new.extend(cells);
         true
+    }
+
+    /// The point that is furthest from the planes of the faces, whose corners turn counterclockwise seen from there. `near` is a node close by.
+    fn deepest(&self, near: u32, faces: impl Iterator<Item = [u32; 3]>) -> Option<Point> {
+        let origin = self.position(near);
+        let mut reach = 0.0f64;
+        let mut halves = Vec::new();
+        for face in faces {
+            let corners = face.map(|node| sub(self.position(node), origin));
+            reach = corners.iter().fold(reach, |most, &corner| most.max(length(corner)));
+            halves.push(before(corners)?);
+        }
+        let (point, depth) = deepest(&halves, 2.0 * reach)?;
+        if depth > 0.0 { self.frame().snap(add(origin, point)).ok() } else { None }
     }
 
     fn lost(&self, [a, b]: [u32; 2], what: &str) -> Fault {
@@ -744,7 +994,6 @@ impl Work<'_> {
                     first = Some((tet, x, y));
                 }
             }
-            self.list = list;
             let Some(first) = first else {
                 // The edges are gone after all: an insertion took one.
                 for k in 0..3 {
@@ -753,8 +1002,22 @@ impl Work<'_> {
                         return Err(self.lost([p, q], "it isn't there any more"));
                     }
                 }
-                return Err(self.lost([a, b], "nothing passes through its triangle"));
+                // A node lies in the triangle, exactly in its plane.
+                let Some(node) = self.lies_in(nodes, &list) else {
+                    self.list = list;
+                    return Err(self.lost([a, b], "nothing passes through its triangle"));
+                };
+                self.list = list;
+                if self.name(node) != NONE {
+                    let detail = format!("it lies in the triangle of nodes {:?}", nodes.map(|node| self.name(node)));
+                    return Err(Fault::new(SKIN_CROSSES, Subject::Node(self.name(node)), detail).at(self.position(node)));
+                }
+                if self.push_away(node, nodes) {
+                    continue;
+                }
+                return Ok(false);
             };
+            self.list = list;
             if !self.clear_triangle(nodes, first)? {
                 sideways += 1;
                 if sideways > SIDEWAYS || !self.shrink_ring(nodes, first) {
@@ -762,6 +1025,53 @@ impl Work<'_> {
                 }
             }
         }
+    }
+
+    /// The node in the plane of the triangle abc that has a tetrahedron with a and b on the side of c. `around` are the tetrahedra around a. As all three
+    /// edges of the triangle are there, and no edges cross, it lies in the triangle.
+    fn lies_in(&self, [a, b, c]: [u32; 3], around: &[u32]) -> Option<u32> {
+        around.iter().map(|&tet| self.tets.corners(tet)).filter(|corners| corners.contains(&b)).find_map(|corners| {
+            let mut others = corners.into_iter().filter(|&node| node != a && node != b);
+            let (x, y) = (others.next()?, others.next()?);
+            [(x, y), (y, x)].into_iter().find(|&(node, beside)| {
+                self.tets.sign(a, b, c, node) == 0 && self.tets.sign(a, b, c, beside) == self.tets.sign(a, b, node, beside)
+            }).map(|(node, _)| node)
+        })
+    }
+
+    /// Moves one of our own nodes that lies in a triangle a little out of its plane. False if there is no room.
+    fn push_away(&mut self, node: u32, triangle: [u32; 3]) -> bool {
+        let mut list = std::mem::take(&mut self.list);
+        self.tets.around_node(node, &mut list);
+        let old = self.tets.node(node);
+        let mut has_moved = self.push_from(node, old, triangle, &list);
+        // A node that is as close to another edge as rounding goes can't leave the plane there, but further inside it can.
+        if !has_moved {
+            let faces: Vec<[u32; 3]> = list.iter().map(|&tet| self.tets.face(tet, self.tets.place_of(tet, node).expect("a corner"))).collect();
+            has_moved = self.deepest(node, faces.into_iter()).is_some_and(|inside| self.push_from(node, inside, triangle, &list));
+        }
+        if !has_moved {
+            self.tets.move_node(node, old);
+        }
+        self.list = list;
+        has_moved
+    }
+
+    /// Tries places close to `from` for the node, first of all this one itself, until one is out of the triangle's plane and all tetrahedra
+    /// around the node are positive.
+    fn push_from(&mut self, node: u32, from: Point, [a, b, c]: [u32; 3], around: &[u32]) -> bool {
+        let steps = (0..6 * PUSHES).map(|way| {
+            let by = (1i64 << (way / 6)) * if way % 2 == 0 { 1 } else { -1 };
+            [0, 1, 2].map(|k| if k == way / 2 % 3 { by } else { 0 })
+        });
+        for [x, y, z] in std::iter::once([0; 3]).chain(steps) {
+            let Some(point) = Point::new(from.x() + x, from.y() + y, from.z() + z) else { continue };
+            self.tets.move_node(node, point);
+            if self.tets.sign(a, b, c, node) != 0 && around.iter().all(|&tet| self.tets.is_positive(self.tets.corners(tet))) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Takes away one of the edges that pass through the triangle, if one can go.
@@ -836,12 +1146,12 @@ impl Work<'_> {
     /// Puts a node on the true curve or surface in the middle of the edge, and splits all that has the edge.
     fn split(&mut self, edge: u32) -> Result<(), Fault> {
         let [a, b] = self.edges[edge as usize].nodes;
-        self.report.splits += 1;
         let first = self.edges[edge as usize].first;
-        if self.report.splits > self.skin.nodes.len() / 10 + 1000 {
-            let detail = format!("{} new nodes on the skin weren't enough to bring all of it back", self.report.splits - 1);
+        if self.report.splits == self.most_splits {
+            let detail = format!("{} new nodes on the skin weren't enough to bring all of it back", self.report.splits);
             return Err(Fault::new(NOT_RECOVERED, Subject::Node(self.name(a)), detail).at(self.position(a)));
         }
+        self.report.splits += 1;
         let segment = self.edges[edge as usize].segment;
         let new = if segment != NONE {
             self.skin.add_on_segment(self.geometry, self.skin.segments[segment as usize], 0.5)?
@@ -902,6 +1212,7 @@ impl Work<'_> {
             }
         }
         self.edges[edge as usize].is_there = false;
+        let mut around_new = Vec::new();
         for (number, start) in users {
             self.drop_uses(number);
             let Triangle { nodes, face } = self.skin.triangles[number as usize];
@@ -909,11 +1220,13 @@ impl Work<'_> {
             self.skin.triangles[number as usize].nodes = [from, new, top];
             self.skin.triangles.push(Triangle { nodes: [new, to, top], face });
             self.is_wall.push(false);
+            self.is_settled.push(self.is_settled[number as usize]);
             self.next_use.extend([NONE; 3]);
             let other = self.skin.triangles.len() as u32 - 1;
             self.add_uses(number);
             self.add_uses(other);
             self.missing_triangles.extend([number, other]);
+            around_new.extend([[to, top], [top, from]].map(|side| side.map(|node| self.numbers[node as usize])));
         }
         if segment != NONE {
             let [from, to] = self.skin.segments[segment as usize].nodes;
@@ -946,9 +1259,11 @@ impl Work<'_> {
             }
             self.edges[edge].is_there = around.binary_search(&(p ^ q ^ node)).is_ok();
             if !self.edges[edge].is_there {
-                self.missing_edges.push(edge as u32);
+                self.miss(edge as u32);
             }
         }
+        let around_new = around_new.into_iter().map(|[p, q]| self.edge(p, q)).collect();
+        self.settle(around_new);
         Ok(())
     }
 
@@ -1016,7 +1331,7 @@ impl Work<'_> {
         for edge in inner {
             self.edges[edge as usize].is_there = false;
             if self.edges[edge as usize].first != NONE || self.edges[edge as usize].segment != NONE {
-                self.missing_edges.push(edge);
+                self.miss(edge);
             }
         }
         self.tets.fill(node);

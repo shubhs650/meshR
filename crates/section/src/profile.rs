@@ -47,6 +47,22 @@ impl Profile {
         }
     }
 
+    /// The profile with this name and these sizes, as `sizes` gives them
+    pub fn from_sizes(name: &str, sizes: &[f64]) -> Option<Profile> {
+        Some(match (name, sizes) {
+            ("circle", &[radius]) => Profile::Circle { radius },
+            ("pipe", &[radius, wall]) => Profile::Pipe { radius, wall },
+            ("rectangle", &[width, height]) => Profile::Rectangle { width, height },
+            ("box", &[width, height, wall]) => Profile::Box { width, height, wall },
+            ("i", &[height, b1, b2, t1, t2, web]) => Profile::I { height, widths: [b1, b2], flanges: [t1, t2], web },
+            ("path", &[x, y, ref walls @ ..]) if walls.len() % 3 == 0 => Profile::Path {
+                points: [[x, y]].into_iter().chain(walls.chunks_exact(3).map(|wall| [wall[0], wall[1]])).collect(),
+                walls: walls.chunks_exact(3).map(|wall| wall[2]).collect(),
+            },
+            _ => return None,
+        })
+    }
+
     /// The area, and its second moments about the axes 1 and 2 through the middle of the area
     pub fn stiffness(&self) -> [f64; 3] {
         let pi = std::f64::consts::PI;

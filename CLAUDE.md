@@ -13,7 +13,7 @@ tools/rt prove [CRATE...] check proofs
 tools/rt dev CRATE        check proofs while writing them
 tools/rt outside          let CalculiX and VTK read our files (tools/setup.sh --outside installs them)
 tools/rt gate [SEED]      proofs, tests, the sign fuzz and outside; has to pass before every merge
-build/meshr COMMAND       after tools/rt build meshr: inspect, prepare, plan, mesh and check, for job files (docs/FORMAT.md)
+build/meshr COMMAND       after tools/rt build meshr: inspect, prepare, plan, mesh, check and convert, for job files (docs/FORMAT.md)
 ```
 
 After changing how geometry is read, prepared or meshed, also run all test files. `tools/fetch-benchmarks.sh`,
@@ -27,6 +27,9 @@ python3 tests/outside/try_files.py               every step of preparation on ea
 python3 tests/outside/thin_files.py --held-out   vessels as shells and frames as beams, 2 min
 python3 tests/outside/solve_files.py --held-out  the same in CalculiX, against calculations by hand, 2 min
 python3 tests/outside/whole_files.py --held-out  whole vessels on supports, meshed by the planner and solved in CalculiX, 15 min and up to 11 GB
+python3 tests/outside/thread_files.py            the same bytes on one thread and on four, 10 min; --against PROGRAM compares with an older build
+python3 tests/outside/damage_files.py            files damaged at random, which have to end with a result or a reason; --count and --seed, --kind step|mesh|job|native
+python3 tests/outside/facet_files.py ...         closed surfaces of triangles from Thingi10K, after tests/outside/fetch_thingi10k.py; its docstring has the options
 python3 tests/corpus/run.py --hex --as drawn     its solids as hexahedra, 7 min; the 22 that it lists aren't cut yet
 python3 tests/corpus/run.py --auto --as drawn    its solids with every choice left to the planner, 25 min to an hour
 python3 tests/corpus/run.py                      our own synthetic shapes, which need no fetching, 30 min; --only NAME... takes some of them
@@ -45,7 +48,7 @@ There is no CI for Rattle. Run the gate locally, put its result in the pull requ
 - No `unsafe`, no C, C++ or Rust in the engine. Other programs only in tests.
 - Never commit benchmark files or downloaded models. Scripts fetch them, and they are used locally. Only `tests/corpus` is committed: we made it.
 - Every topological decision goes through `exact`. Floating point only suggests where points go.
-- `meshcheck` and `tet_rules` use `exact` and nothing else of ours.
+- `meshcheck`, `tet_rules` and `brick_rules` use `exact` and nothing else of ours.
 - For each algorithm: a page in `docs/algorithms`, then tests, then code. Simplest correct version first, and speed only
   from a measured profile.
 - Report only what you ran, with the command and the result.

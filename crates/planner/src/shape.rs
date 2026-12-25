@@ -106,7 +106,7 @@ impl Shape {
 
 /// The measures of solids
 pub(crate) fn shapes(model: &Model, bodies: &[usize]) -> Vec<Shape> {
-    bodies.iter().map(|&body| Shape::new(model, body)).collect()
+    crew::map(bodies.len(), &|number| Shape::new(model, bodies[number]))
 }
 
 /// Whether the end of one body goes on into the end of a wall of another one

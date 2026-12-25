@@ -61,9 +61,14 @@ pub(crate) fn settle(file: &File, compared: Vec<(Kind, u32, f64)>) -> Result<Vec
     let mut found = Refusals::new();
     let mut is_met = vec![false; file.measures.len()];
     let mut all = Vec::new();
+    // In the order of what they measure, since a file may have a million of them
+    let of = |number: usize| (file.measures[number].kind, file.measures[number].entity);
+    let mut order: Vec<usize> = (0..file.measures.len()).collect();
+    order.sort_by_key(|&number| of(number));
     for (kind, entity, of_mesh) in compared {
-        let mut stated = file.measures.iter().enumerate().filter(|(_, m)| m.kind == kind && m.entity == entity);
-        let Some((number, measure)) = stated.next() else {
+        let first = order.partition_point(|&number| of(number) < (kind, entity));
+        let mut stated = order[first..].iter().copied().take_while(|&number| of(number) == (kind, entity));
+        let Some(number) = stated.next() else {
             found.add("missing-measure", None, || format!("the file doesn't say how large {} {} is", kind.name(), entity));
             continue;
         };
@@ -71,7 +76,7 @@ pub(crate) fn settle(file: &File, compared: Vec<(Kind, u32, f64)>) -> Result<Vec
             return Err(one("duplicate-measure", format!("{} {} is measured twice", kind.name(), entity)));
         }
         is_met[number] = true;
-        let Measure { value: of_geometry, difference, allowance, .. } = *measure;
+        let Measure { value: of_geometry, difference, allowance, .. } = file.measures[number];
         if !((of_mesh - of_geometry - difference).abs() <= allowance) {
             let reason = match kind {
                 Kind::Body => "wrong-volume",

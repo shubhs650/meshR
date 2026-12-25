@@ -1,7 +1,7 @@
 -- Floats near integers: the filter's steps, each beside the integer step that it stands for.
 
 from Prim.Native.Nat use suc, ℕ, ◌*◌ as ◌*ₙ◌, ◌+◌ as ◌+ₙ◌, ◌^◌, ◌≤◌ as ◌≤ₙ◌
-from Rattle.exact.crate.proofs.Casts use int-add, int-mul, int-sub
+from Rattle.exact.specs.Casts use int-add, int-mul, int-sub
 from Rattle.exact.crate.proofs.Near use Few, Near, Scale, Sized, near-add, near-mul, near-sub
 from Rattle.exact.specs.Floats use cross, float, joined, square, ◌⊕◌, ◌⊖◌, ◌⊗◌
 from RattleFloats.Ieee use Float

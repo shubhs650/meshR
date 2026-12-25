@@ -10,6 +10,7 @@ actual graph.
 | Layer | Crates | Role | State |
 |---|---|---|---|
 | 0 | `exact`, `arena`, `fault`, `section` | Exact sign tests, storage by index, named errors, and sections of shells and beams | built |
+| 0 | `crew` | Shares a list of tasks among threads and puts the results together in the order of the list; and ends a run that takes too much time or memory | built |
 | 1 | `geom_api` | The only way to reach geometry: topology, evaluation, projection, classification | built |
 | 1 | `geom_analytic` | Backend for simple shapes | built |
 | 1 | `geom_shape` | Curves and surfaces with derivatives and nearest points | built |
@@ -29,15 +30,16 @@ actual graph.
 | 7 | `pipeline` | One call from a model to a mesh, with an estimate before any meshing | all families, alone or together |
 | 7 | `planner` | Chooses what stands for each body, what joins it and what fills it, and says why | built |
 | 8 | `io` | Writers | the native, Abaqus and VTK formats |
-| apart | `meshcheck`, with its proved part `tet_rules` | Reads the written files and judges them | all shapes of both orders, pyramids of first order, and what ties, links and springs hold together |
+| apart | `meshcheck`, with its proved parts `tet_rules` and `brick_rules` | Reads the written files and judges them | all shapes of both orders, pyramids of first order, and what ties, links and springs hold together |
 | 8 | `checked` | Mesh, write, check, and mend what the checker names. The only crate that hands the engine's files to the checker | built |
-| 8 | `job` | Reads a job file and does what it says, up to the text of the outputs. `programs/meshr.rs` is the command line on top of it | built; `convert` is `not-supported` |
-| tests | `samples`, `step_samples`, `model_samples` | Meshes from a bent lattice, and drafts that a test can damage; a writer of STEP files; and models built face by face, with or without gaps | built |
+| 8 | `job` | Reads a job file and does what it says, up to the text of the outputs | built |
+| 8 | `cli` | The commands of `meshr`: it reads and writes the files, sets the limits and prints. `programs/meshr.rs` only calls it | built |
+| tests | `samples`, `step_samples`, `model_samples`, `facets` | Meshes from a bent lattice, and drafts that a test can damage; a writer of STEP files; models built face by face, with or without gaps; and triangles from STL files, which stand in for a surface mesh | built |
 
 Three rules keep the layers honest:
 
 - Generators reach geometry through the trait `geom_api::Geometry` and never name a backend.
-- `meshcheck` and `tet_rules` use `exact` and no other crate of the engine, not even its tables of faces. The engine
+- `meshcheck`, `tet_rules` and `brick_rules` use `exact` and no other crate of the engine, not even its tables of faces. The engine
   never uses them either. Only `checked`, above both, brings a written file from one to the other.
 - A crate that isn't there yet is a missing feature, and asking for it gives `not-supported`.
 

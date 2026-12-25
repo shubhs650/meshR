@@ -1,0 +1,112 @@
+//! Whether an element is folded somewhere. Its map is a polynomial, and so is the determinant of the map's derivatives. With weights for opposite sides in place of
+//! coordinates, that is a sum of products of weights, each times one of the numbers here. If all of these are positive, so is the determinant.
+
+use exact::Point;
+
+use crate::arrow::{Arrow, arrow, volume};
+
+/// Two arrows at the ends of a direction
+type Pair = (Arrow, Arrow);
+
+/// The numbers of a polynomial of degree 2: at its ends, and between them
+type Three = (i128, i128, i128);
+
+#[inline]
+fn sum(s: Three, t: Three) -> Three
+    requires { specs.Small 125 s × specs.Small 125 t }
+    ensures value { result ≡ specs.sum s t }
+    ensures small { specs.Small 124 s → specs.Small 124 t → specs.Small 125 result }
+{
+    (s.0 + t.0, s.1 + t.1, s.2 + t.2)
+}
+
+#[inline]
+fn are_positive(t: Three) -> bool
+    ensures { result ≡ true → specs.Positives t }
+{
+    t.0 > 0 && t.1 > 0 && t.2 > 0
+}
+
+/// The numbers for two arrows that change with the same weights, and one that doesn't
+#[inline]
+fn three(a: Pair, b: Pair, c: Arrow) -> Three
+    ensures value { result ≡ specs.three a.0 a.1 b.0 b.1 c }
+    ensures small { specs.Small 124 result }
+{
+    (volume(a.0, b.0, c), volume(a.0, b.1, c) + volume(a.1, b.0, c), volume(a.1, b.1, c))
+}
+
+/// The same where also the first and the last arrow change together
+#[inline]
+fn nine(a: (Pair, Pair), b: Pair, c: Pair) -> (Three, Three, Three)
+    ensures value { result ≡ specs.nine a.0.0 a.0.1 a.1.0 a.1.1 b.0 b.1 c.0 c.1 }
+    ensures small { specs.Small 125 result.0 × specs.Small 125 result.1 × specs.Small 125 result.2 }
+{
+    (three(a.0, b, c.0), sum(three(a.0, b, c.1), three(a.1, b, c.0)), three(a.1, b, c.1))
+}
+
+#[inline]
+fn are_all_positive(t: (Three, Three, Three)) -> bool
+    ensures { result ≡ true → specs.AllNine t }
+{
+    are_positive(t.0) && are_positive(t.1) && are_positive(t.2)
+}
+
+/// Whether all numbers of a hexahedron are positive
+fn is_shown(a: (Pair, Pair), b: (Pair, Pair), c: (Pair, Pair)) -> bool
+    ensures { result ≡ true → specs.Shown a.0.0 a.0.1 a.1.0 a.1.1 b.0.0 b.0.1 b.1.0 b.1.1 c.0.0 c.0.1 c.1.0 c.1.1 }
+{
+    let (s, t) = (nine(a, b.0, c.1), nine(a, b.1, c.0));
+    are_all_positive(nine(a, b.0, c.0)) && are_all_positive((sum(s.0, t.0), sum(s.1, t.1), sum(s.2, t.2))) && are_all_positive(nine(a, b.1, c.1))
+}
+
+/// Whether the determinant is positive wherever one is in a hexahedron. A no can also mean that this can't show it.
+pub fn is_whole_hex(a: Point, b: Point, c: Point, d: Point, e: Point, f: Point, g: Point, h: Point) -> bool
+    ensures { result ≡ true → specs.WholeHex a b c d e f g h }
+{
+    let (Some(ab), Some(ef), Some(dc), Some(hg)) = (arrow(a, b), arrow(e, f), arrow(d, c), arrow(h, g)) else { return false };
+    let (Some(ad), Some(eh), Some(bc), Some(fg)) = (arrow(a, d), arrow(e, h), arrow(b, c), arrow(f, g)) else { return false };
+    let (Some(ae), Some(dh), Some(bf), Some(cg)) = (arrow(a, e), arrow(d, h), arrow(b, f), arrow(c, g)) else { return false };
+    is_shown(((ab, ef), (dc, hg)), ((ad, eh), (bc, fg)), ((ae, dh), (bf, cg)))
+}
+
+/// Whether all numbers of a wedge are positive
+fn is_shown_wedge(a: Pair, b: Pair, c: (Arrow, Arrow, Arrow)) -> bool
+    ensures { result ≡ true → specs.ShownWedge a.0 a.1 b.0 b.1 c.0 c.1 c.2 }
+{
+    are_positive(three(a, b, c.0)) && are_positive(three(a, b, c.1)) && are_positive(three(a, b, c.2))
+}
+
+/// The same for a wedge. Its lower triangle is `a b c`, and `d e f` is over it.
+pub fn is_whole_wedge(a: Point, b: Point, c: Point, d: Point, e: Point, f: Point) -> bool
+    ensures { result ≡ true → specs.WholeWedge a b c d e f }
+{
+    let (Some(ab), Some(de), Some(ac), Some(df)) = (arrow(a, b), arrow(d, e), arrow(a, c), arrow(d, f)) else { return false };
+    let (Some(ad), Some(be), Some(cf)) = (arrow(a, d), arrow(b, e), arrow(c, f)) else { return false };
+    is_shown_wedge((ab, de), (ac, df), (ad, be, cf))
+}
+
+/// The numbers where the first and the last arrow change together, and the one between them doesn't
+#[inline]
+fn crossed(a: Pair, b: Arrow, c: Pair) -> Three
+    ensures value { result ≡ specs.crossed a.0 a.1 b c.0 c.1 }
+    ensures small { specs.Small 124 result }
+{
+    (volume(a.0, b, c.0), volume(a.0, b, c.1) + volume(a.1, b, c.0), volume(a.1, b, c.1))
+}
+
+/// Whether all numbers of a pyramid are positive
+fn is_shown_pyramid(a: Pair, b: Pair, c: (Pair, Pair)) -> bool
+    ensures { result ≡ true → specs.ShownPyramid a.0 a.1 b.0 b.1 c.0.0 c.0.1 c.1.0 c.1.1 }
+{
+    are_positive(crossed(a, b.0, c.0)) && are_positive(sum(crossed(a, b.0, c.1), crossed(a, b.1, c.0))) && are_positive(crossed(a, b.1, c.1))
+}
+
+/// The same for a pyramid with the base `a b c d`, everywhere but at the tip
+pub fn is_whole_pyramid(a: Point, b: Point, c: Point, d: Point, tip: Point) -> bool
+    ensures { result ≡ true → specs.WholePyramid a b c d tip }
+{
+    let (Some(ab), Some(dc), Some(ad), Some(bc)) = (arrow(a, b), arrow(d, c), arrow(a, d), arrow(b, c)) else { return false };
+    let (Some(at), Some(bt), Some(ct), Some(dt)) = (arrow(a, tip), arrow(b, tip), arrow(c, tip), arrow(d, tip)) else { return false };
+    is_shown_pyramid((ab, dc), (ad, bc), ((at, dt), (bt, ct)))
+}

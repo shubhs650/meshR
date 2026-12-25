@@ -1,0 +1,70 @@
+//! Ways from one corner of an element to another, and determinants of three of them.
+//!
+//! An arrow is at most 2^40 long in each coordinate, which is half of the grid. So a determinant is at most 3 * 2^121 in size, and a sum of eight fits in an `i128`.
+
+use core::marker::Model;
+
+use exact::Point;
+
+/// The largest difference between two coordinates, 2^40.
+const FAR: i64 = 1 << 40;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Arrow {
+    x: i64,
+    y: i64,
+    z: i64,
+    ghost short: { specs.Below 40 x × specs.Below 40 y × specs.Below 40 z },
+}
+
+impl Model for Arrow {
+    ghost Value = { specs.Vector };
+    ghost Arrow = { λ x y z. record { x = x; y = y; z = z } };
+}
+
+/// None if it is too long.
+pub(crate) fn arrow(from: Point, to: Point) -> Option<Arrow>
+    ensures { (v : specs.Vector) → result ≡ Some v → v ≡ specs.minus to from }
+{
+    let (x, y, z) = (to.x() - from.x(), to.y() - from.y(), to.z() - from.z());
+    if -FAR <= x && x <= FAR && -FAR <= y && y <= FAR && -FAR <= z && z <= FAR {
+        return Some(Arrow { x, y, z });
+    }
+    None
+}
+
+#[inline]
+fn times(a: i64, b: i64) -> i128
+    requires { specs.Below 40 a × specs.Below 40 b }
+    ensures value { result ≡ a *ℤ b }
+    ensures small { specs.Below 80 result }
+{
+    (a as i128) * (b as i128)
+}
+
+#[inline]
+fn flat(ax: i64, ay: i64, bx: i64, by: i64) -> i128
+    requires { specs.Below 40 ax × specs.Below 40 ay × specs.Below 40 bx × specs.Below 40 by }
+    ensures value { result ≡ ax *ℤ by -ℤ bx *ℤ ay }
+    ensures small { specs.Below 81 result }
+{
+    times(ax, by) - times(bx, ay)
+}
+
+#[inline]
+fn scaled(by: i64, area: i128) -> i128
+    requires { specs.Below 40 by × specs.Below 81 area }
+    ensures value { result ≡ by *ℤ area }
+    ensures small { specs.Below 121 result }
+{
+    (by as i128) * area
+}
+
+/// The determinant of three arrows
+#[inline]
+pub(crate) fn volume(a: Arrow, b: Arrow, c: Arrow) -> i128
+    ensures value { result ≡ specs.volume a b c }
+    ensures small { specs.Below 123 result }
+{
+    scaled(a.z, flat(b.x, b.y, c.x, c.y)) - scaled(b.z, flat(a.x, a.y, c.x, c.y)) + scaled(c.z, flat(a.x, a.y, b.x, b.y))
+}

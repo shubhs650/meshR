@@ -69,7 +69,8 @@ fn good_files() {
 
     // Each statement of the tables is there, and the tables have all that there is.
     let mut statements = 0;
-    let tables = &page[page.find("**Settings**").expect("the statements start there")..];
+    // After them come the options of the command, which no job may have.
+    let tables = &page[page.find("**Settings**").expect("the statements start there")..page.find("## Running it").expect("the options start there")];
     for row in tables.lines().filter(|line| line.starts_with("| `")) {
         let word = row[3..].split(['`', ' ']).next().unwrap();
         if ["all", "3", "named", "at", "in", "on"].contains(&word) {
@@ -663,7 +664,7 @@ fn meshes() -> usize {
             for name in ["*NSET, NSET=FIX\n", "*SURFACE, NAME=FIX, ", "*NSET, NSET=RIM\n", "*NSET, NSET=CORNER\n", "*ELSET, ELSET=PART\n"] {
                 assert!(input.contains(name), "there is no {}", name);
             }
-            assert!(job::vtk(&checked).contains("SCALARS CORNER int 1"));
+            assert!(job::vtk(&checked.made.mesh).contains("SCALARS CORNER int 1"));
             elements += mesh.element_count();
 
             let again = job::mesh(&job, &prepare(&job, &sample(0).1).unwrap()).unwrap_or_else(|trouble| panic!("{}", trouble));
@@ -794,6 +795,17 @@ fn joints() -> usize {
     let fault = refused("touch_whole_face", "share\nelements tet4\nelements hex8 bodies 5");
     assert!(fault.reason == NOTHING_SELECTED && fault.detail.starts_with("line 6 of the job: "), "{}", fault);
     elements
+}
+
+/// A hole that touches the edge of its plate: smaller elements don't help, so the reason has to be another one than their number.
+fn touching_edges() {
+    let text = std::fs::read("tests/corpus/parts/broken/hole_touches_edge.step").expect("the tests run in the repository");
+    let job = job("size 1/10\nelements tet4");
+    let Err(Trouble::Fault(fault)) = prepare(&job, &text).map_err(Trouble::Fault).and_then(|ready| job::mesh(&job, &ready)) else { panic!("it was meshed") };
+    assert_eq!(fault.reason.0, "loops-cross", "{}", fault);
+    // The plate goes from x = 0 to 60, and the hole's middle is at (55, 20).
+    let at = fault.place.expect("a place");
+    assert!((at[0] - 60.0).abs() < 1e-3 && (at[1] - 20.0).abs() < 1e-2, "{:?}", at);
 }
 
 /// Shells, beams and points that hold something. The files are cases of the corpus, which says how large everything is.
@@ -966,6 +978,7 @@ fn main() {
     let found = selections();
     steps();
     open_solids();
+    touching_edges();
     let elements = meshes() + thin_meshes() + cuts() + joints() + links() + choices();
     println!("job: ok, {} wrong files refused, {} entities found by their places, {} elements", bad, found, elements);
 }

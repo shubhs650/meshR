@@ -760,6 +760,70 @@ fn pieces(seed: u64) {
     }
 }
 
+/// What is above a plane through the middle of a torus that crosses itself: below its outer part, or within its inner one
+fn crossed_cap(step: &mut Step, [major, minor]: [f64; 2], is_inner: bool) -> Vec<Entity> {
+    let axes = step.axes([0.0; 3], Z, X);
+    let surface = step.add(format!("TOROIDAL_SURFACE('',#{},{:?},{:?})", axes, major, minor));
+    let (centre, height) = (if is_inner { -major } else { major }, (minor * minor - major * major).sqrt());
+    let radius = centre + minor;
+    let (rim, top) = (step.vertex([radius, 0.0, 0.0]), step.vertex([0.0, 0.0, height]));
+    let around = step.circle([rim; 2], [0.0; 3], Z, X, [radius; 2]);
+    let seam = step.circle([rim, top], [centre, 0.0, 0.0], opposite(Y), X, [minor; 2]);
+    let ring = step.ring(&[(around, true), (seam, true), (seam, false)]);
+    let above = step.face(&[ring], surface, true);
+    let floor = step.ring(&[(around, false)]);
+    vec![above, step.flat(&[floor], [0.0; 3], opposite(Z), X)]
+}
+
+/// Tori whose tube is as wide as the ring or wider
+fn crossed_tori(seed: u64) {
+    for [major, minor] in [[1.0, 1.7], [0.2, 2.0], [3.0, 3.1]] {
+        let height = (minor * minor - major * major as f64).sqrt();
+        // Both by integrals over the profile, by hand
+        let below = major * (minor * minor * (PI / 2.0 + (major / minor).asin()) + major * height) + 2.0 / 3.0 * height.powi(3);
+        let within = minor * minor * height - height.powi(3) / 3.0 - major * minor * minor * (height / minor).asin();
+        for (is_inner, truth) in [(false, PI * below), (true, PI * within)] {
+            let name = format!("a torus of {} and {}, inner {}, with seed {}", major, minor, is_inner, seed);
+            let mut step = Step::new(seed, true);
+            let faces = crossed_cap(&mut step, [major, minor], is_inner);
+            let solid = step.solid(&faces, "");
+            let import = read_step(step, &[solid]).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
+            is_close(&name, volume(&name, &import, 0), truth);
+            // The surface has a tip where it meets the axis.
+            check(&name, &import, [2, 1, 1]);
+        }
+    }
+
+    // A band around the outside, between two planes, which touches no pole. With equal radii the inner part is a point.
+    for [major, minor] in [[1.0, 1.7], [1.0, 1.0], [0.5, 0.75]] {
+        let name = format!("a band on a torus of {} and {} with seed {}", major, minor, seed);
+        let mut step = Step::new(seed, true);
+        let axes = step.axes([0.0; 3], Z, X);
+        let surface = step.add(format!("TOROIDAL_SURFACE('',#{},{:?},{:?})", axes, major, minor));
+        let angles: [f64; 2] = [-0.4, 1.1];
+        let places = angles.map(|angle| [major + minor * angle.cos(), minor * angle.sin()]);
+        let ends = places.map(|[r, z]| step.vertex([r, 0.0, z]));
+        let rings = [0, 1].map(|k| step.circle([ends[k]; 2], [0.0, 0.0, places[k][1]], Z, X, [places[k][0]; 2]));
+        let seam = step.circle(ends, [major, 0.0, 0.0], opposite(Y), X, [minor; 2]);
+        let ring = step.ring(&[(rings[0], true), (seam, true), (rings[1], false), (seam, false)]);
+        let (bottom, top) = (step.ring(&[(rings[0], false)]), step.ring(&[(rings[1], true)]));
+        let faces = vec![
+            step.face(&[ring], surface, true),
+            step.flat(&[bottom], [0.0, 0.0, places[0][1]], opposite(Z), X),
+            step.flat(&[top], [0.0, 0.0, places[1][1]], Z, X),
+        ];
+        let solid = step.solid(&faces, "");
+        let import = read_step(step, &[solid]).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
+        // The integral of the square of the radius over the height
+        let up_to = |a: f64| {
+            let (s, c) = a.sin_cos();
+            major * major * minor * s + major * minor * minor * (a + s * c) + minor.powi(3) * (s - s.powi(3) / 3.0)
+        };
+        is_close(&name, volume(&name, &import, 0), PI * (up_to(angles[1]) - up_to(angles[0])));
+        check(&name, &import, [3, 2, 0]);
+    }
+}
+
 /// Units, products, assemblies, mapped items, sheets, and what is left out
 fn files(seed: u64) {
     // A part in inches and degrees, whose cone has its angle in degrees
@@ -941,6 +1005,21 @@ fn refusals(seed: u64) {
         step.entities[at] = format!("SURFACE_OF_REVOLUTION('',#{},#{})", arc, axis);
     });
     refused("a curve that crosses its axis", crossing, fault::NOT_SUPPORTED);
+    // One edge on the outer part of a torus that crosses itself, and one on the inner part
+    let on_both = {
+        let mut step = Step::new(seed, false);
+        let axes = step.axes([0.0; 3], Z, X);
+        let surface = step.add(format!("TOROIDAL_SURFACE('',#{},1.,2.)", axes));
+        let rings = [3.0, 1.0].map(|radius| {
+            let end = step.vertex([radius, 0.0, 0.0]);
+            let around = step.circle([end; 2], [0.0; 3], Z, X, [radius; 2]);
+            [step.ring(&[(around, true)]), step.ring(&[(around, false)])]
+        });
+        let faces = [step.face(&[rings[0][0], rings[1][1]], surface, true), step.flat(&[rings[1][0], rings[0][1]], [0.0; 3], opposite(Z), X)];
+        let solid = step.solid(&faces, "");
+        read_step(step, &[solid])
+    };
+    refused("a face on both parts of a torus", on_both, fault::NOT_SUPPORTED);
     // Within what files may be off by, a gap is no reason to refuse, and it is reported.
     let gap = block_with(&|step, _| {
         let at = find(step, "PLANE", 1);
@@ -1000,6 +1079,19 @@ fn refusals(seed: u64) {
         step.entities[at] = format!("PLANE('',#{})", axes);
     });
     refused("an axis without direction", flat_axes, content);
+    // The squares of such lengths run over. Everything is close enough to everything else then, and nothing is found to be off.
+    let endless = block_with(&|step, _| {
+        let at = find(step, "LINE", 0);
+        let points = [[0.0; 3], [2.0, 1e300, 0.0], [4.0, 0.0, 0.0]].map(|point| step.point(point));
+        step.entities[at] =
+            format!("B_SPLINE_CURVE_WITH_KNOTS('',2,(#{},#{},#{}),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.)", points[0], points[1], points[2]);
+    });
+    refused("a coordinate of 1e300", endless, content);
+    let wide = block_with(&|step, _| {
+        let at = find(step, "CYLINDRICAL_SURFACE", 0);
+        replace(step, at, ",1.0)", ",1.E300)");
+    });
+    refused("a radius of 1e300", wide, content);
     let unknown = block_with(&|step, _| {
         let at = find(step, "PLANE", 0);
         step.entities[at] = String::from("OFFSET_SURFACE('',#1,1.,.F.)");
@@ -1020,10 +1112,10 @@ fn refusals(seed: u64) {
 
 fn main() {
     let first: u64 = std::env::args().nth(1).and_then(|seed| seed.parse().ok()).unwrap_or(1);
-    let parts: [fn(u64); 6] = [|seed| solids(seed, true), prisms, domes, files, pieces, drawn];
+    let parts: [fn(u64); 7] = [|seed| solids(seed, true), prisms, domes, files, pieces, drawn, crossed_tori];
     let threads: Vec<_> = (0..4u64).map(|k| std::thread::spawn(move || {
-        for number in (0..36).filter(|number| number % 4 == k) {
-            parts[number as usize % 6](first + number / 6);
+        for number in (0..42).filter(|number| number % 4 == k) {
+            parts[number as usize % 7](first + number / 7);
         }
     })).collect();
     solids(first, false);

@@ -5,6 +5,7 @@ rattle_library(
     name = "pipeline",
     deps = [
         "//crates/arena",
+        "//crates/crew",
         "//crates/exact",
         "//crates/fault",
         "//crates/fit",

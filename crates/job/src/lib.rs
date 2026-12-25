@@ -23,7 +23,7 @@ use geom_api::{Body, BodyKind, Geometry, located};
 use geom_api::vector::distance;
 use geom_model::Model;
 use geom_shape::{Basic, Place, Surface};
-use mesh_core::{Entity, Group};
+use mesh_core::{Entity, Group, Mesh};
 use mesh_tet::TOO_MANY;
 use pipeline::{Request, Tied};
 use planner::Filled;
@@ -213,7 +213,9 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
 
 /// Reads the geometry and does all steps. If one can't be done, the fault names its line.
 pub fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Fault> {
+    crew::begin("reading the geometry");
     let mut prepared = load(geometry, job.unit.as_ref().map(|unit| (unit.0.as_str(), unit.1)))?;
+    crew::begin("the steps of the job");
     for (line, step) in &job.steps {
         let done = match step {
             Step::Auto { within, selection } => auto::choose(&mut prepared, *line, *within, selection.as_ref()),
@@ -399,8 +401,8 @@ pub fn mesh_and_tell(job: &Job, prepared: &Prepared) -> Result<(Checked, Vec<Fil
 }
 
 /// The mesh as a VTK file
-pub fn vtk(checked: &Checked) -> String {
-    io::vtk(&checked.made.mesh)
+pub fn vtk(mesh: &Mesh) -> String {
+    io::vtk(mesh)
 }
 
 /// With the name in the file, by which a user finds the entity

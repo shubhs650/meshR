@@ -9,10 +9,11 @@ mod walls;
 use std::f64::consts::TAU;
 
 use arena::Id;
-use fault::{Fault, Reason, Subject};
+use fault::{Fault, Reason, Subject, TOO_MANY};
 use geom_api::vector::{Vector, between, cross, distance, dot, length};
-use geom_api::{Body, CurvePoint, Edge, Face, Geometry, SurfacePoint, Vertex, is_tip};
+use geom_api::{Body, BodyKind, CurvePoint, Edge, Face, Geometry, SurfacePoint, Vertex, is_tip};
 use mesh_core::Frame;
+use mesh_surface::LOOPS_CROSS;
 use size_field::{Field, Sizes, Source, Uniform};
 use skin::Skin;
 
@@ -46,13 +47,15 @@ pub struct Wishes {
     pub layered: (Vec<Id<Face>>, Vec<Id<Edge>>),
     /// Solids that are swept. Their layers have a number of their own, so walls don't make elements smaller, and the estimate leaves them out.
     pub swept: Vec<Id<Body>>,
+    /// No more elements than this are of any use. More are refused as soon as that is certain.
+    pub limit: f64,
 }
 
 impl Wishes {
     pub fn new(size: f64) -> Wishes {
         Wishes {
             size, smallest: 0.0, growth: 0.3, turn: 30.0, through: 1.0, across: 1.0,
-            faces: Vec::new(), edges: Vec::new(), vertices: Vec::new(), places: Vec::new(), layered: (Vec::new(), Vec::new()), swept: Vec::new(),
+            faces: Vec::new(), edges: Vec::new(), vertices: Vec::new(), places: Vec::new(), layered: (Vec::new(), Vec::new()), swept: Vec::new(), limit: f64::INFINITY,
         }
     }
 
@@ -240,6 +243,7 @@ pub fn survey<'a>(geometry: &'a dyn Geometry, wishes: &Wishes) -> Result<Survey<
     };
     let field = |sources: Vec<Source>, size: f64| Field::new(sources, wishes.growth, 0.0, size);
     let mut gaps = gaps::find(geometry, wishes, &rough_rules)?;
+    check_gaps(geometry, wishes, &gaps)?;
     gaps.append(&mut beside::find(geometry, &rough_rules));
     let rough_field = field(gaps.iter().map(|gap| Source { size: gap.rough, ..gap.source }).collect(), rough_size);
     let rough = Survey { field: rough_field, rules: rough_rules, estimate: 0.0, in_solids: 0.0, on_sheets: 0.0, on_faces: Vec::new(), thinnest: None };
@@ -270,6 +274,43 @@ pub fn survey<'a>(geometry: &'a dyn Geometry, wishes: &Wishes) -> Result<Survey<
     survey.on_sheets = triangles;
     survey.on_faces = thin::on_faces(geometry, &samples, &survey);
     Ok(survey)
+}
+
+/// At least so many tetrahedra lie around each step along a narrow gap, or triangles of a sheet. The rule for growth gives about 50 and 8.
+const AROUND_GAP: [f64; 2] = [20.0, 2.0];
+
+/// Two edges touch if they are closer than this part of the model's diagonal. No file is as exact.
+const TOUCH: f64 = 1e-10;
+
+/// Refuses a model with faces so narrow that following them takes too many elements, before any time goes into counting them.
+fn check_gaps(geometry: &dyn Geometry, wishes: &Wishes, gaps: &[gaps::Narrow]) -> Result<(), Fault> {
+    let topology = geometry.topology();
+    let mut is_of_solid = vec![false; topology.edges.len()];
+    for body in topology.bodies.ids().filter(|&body| topology.bodies[body].kind == BodyKind::Solid && !wishes.swept.contains(&body)) {
+        for face in topology.bodies[body].shells.iter().flat_map(|&shell| &topology.shells[shell].faces).map(|side| side.face) {
+            topology.faces[face].loops.iter().flat_map(|ring| &ring.edges).for_each(|step| is_of_solid[step.edge.index()] = true);
+        }
+    }
+    let counting = || gaps.iter().filter(|gap| !gap.is_layered && !wishes.edges.iter().any(|own| own.0 == gap.edge));
+    let least: f64 = counting().map(|gap| gap.long / gap.source.size * AROUND_GAP[if is_of_solid[gap.edge.index()] { 0 } else { 1 }]).sum();
+    if least <= wishes.limit {
+        return Ok(());
+    }
+    // Where edges touch, no size is small enough, and the usual advice doesn't help.
+    let [low, high] = geometry.bounds();
+    if let Some(gap) = counting().find(|gap| gap.width < TOUCH * distance(low, high)) {
+        let detail = format!("another edge of the same face touches it here, or is only {:.1e} away: nothing is between them that elements could fill", gap.width);
+        return Err(Fault::new(LOOPS_CROSS, Subject::Edge(gap.edge.number()), detail).at(gap.source.point));
+    }
+    let narrowest = counting().filter(|gap| gap.long > 0.0).fold(None, |best: Option<&gaps::Narrow>, gap| {
+        if best.is_some_and(|best| best.source.size <= gap.source.size) { best } else { Some(gap) }
+    });
+    let Some(gap) = narrowest else { return Ok(()) };
+    let detail = format!(
+        "more than {:.1e} elements would be needed to follow narrow faces, and one beside this edge asks for a size of {:.2e}: `remove-slivers` takes \
+         such faces out, and `smallest` stops sizes from following them", least, gap.source.size
+    );
+    Err(Fault::new(TOO_MANY, Subject::Edge(gap.edge.number()), detail).at(gap.source.point))
 }
 
 /// A fifth of the largest size that curvature asks for on a face. Of the parts tried, this gives curved elements the most room.

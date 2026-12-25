@@ -1,6 +1,7 @@
 //! All kinds of surfaces behind one type
 
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
 use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
 use geom_api::{OnSurface, Range, SurfacePoint};
@@ -61,10 +62,10 @@ pub struct Free {
     spline: SplineSurface,
     range: [Range; 2],
     /// The parameters of a grid
-    lines: [Vec<f64>; 2],
+    lines: [Arc<Vec<f64>>; 2],
     /// The points there, those of the first u first
-    samples: Vec<Sample>,
-    blocks: Vec<Block>,
+    samples: Arc<Vec<Sample>>,
+    blocks: Arc<Vec<Block>>,
 }
 
 /// Samples that are beside each other, with the numbers of their lines
@@ -322,7 +323,7 @@ impl Free {
             }
         }
         let blocks = blocks([lines[0].len(), lines[1].len()], &samples);
-        Free { spline, range, lines, samples, blocks }
+        Free { spline, range, lines: lines.map(Arc::new), samples: Arc::new(samples), blocks: Arc::new(blocks) }
     }
 
     fn wrapped(&self, uv: [f64; 2]) -> [f64; 2] {
@@ -571,6 +572,19 @@ impl Surface {
             }
         }
         self.project(point)
+    }
+
+    /// How u and v of the nearest point change along a curve that moves by `first` and is `away` from that point, which is at `uv`. Where the
+    /// surface ends, the nearest point stays at its end.
+    pub fn moves(&self, uv: [f64; 2], at: &SurfacePoint, first: Vector, away: Vector) -> [f64; 2] {
+        let ranges = self.range();
+        let is_free = |k: usize| ranges[k].period.is_some() || (uv[k] > ranges[k].low && uv[k] < ranges[k].high);
+        match [is_free(0), is_free(1)] {
+            [true, true] => speed(at, first, away),
+            [true, false] => [dot(first, at.du) / (dot(at.du, at.du) - dot(away, at.duu)), 0.0],
+            [false, true] => [0.0, dot(first, at.dv) / (dot(at.dv, at.dv) - dot(away, at.dvv))],
+            [false, false] => [0.0; 2],
+        }
     }
 
     /// This surface moved along its normal by a distance, as one of the same kind where there is one. A surface that bends more than that

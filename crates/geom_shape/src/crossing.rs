@@ -112,7 +112,7 @@ impl Onto {
         let from = self.curve.at(t);
         let on = self.surface.project(from.point);
         let at = self.surface.at(on.uv);
-        let [u, v] = speed(&at, from.first, sub(from.point, on.point));
+        let [u, v] = self.surface.moves(on.uv, &at, from.first, sub(from.point, on.point));
         let first = add(scale(at.du, u), scale(at.dv, v));
         (on.point, if first.iter().all(|part| part.is_finite()) { first } else { from.first })
     }
@@ -130,9 +130,9 @@ impl Onto {
     }
 }
 
-/// How u and v of the nearest point of a surface change along a curve that moves by `first` and is `away` from that point: the way there
-/// stays square to the surface.
-pub fn speed(at: &SurfacePoint, first: Vector, away: Vector) -> [f64; 2] {
+/// How u and v of the nearest point of a surface without an end change along a curve that moves by `first` and is `away` from that point: the
+/// way there stays square to the surface.
+pub(crate) fn speed(at: &SurfacePoint, first: Vector, away: Vector) -> [f64; 2] {
     let (e, f, g) = (dot(at.du, at.du) - dot(away, at.duu), dot(at.du, at.dv) - dot(away, at.duv), dot(at.dv, at.dv) - dot(away, at.dvv));
     let (p, q) = (dot(first, at.du), dot(first, at.dv));
     let size = e * g - f * f;

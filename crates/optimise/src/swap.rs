@@ -8,7 +8,7 @@ impl Work<'_> {
     /// Replaces the element along with some neighbours by better ones, if a flip at one of its edges or faces does that.
     pub(crate) fn swap(&mut self, tet: u32) -> bool {
         let corners = self.tets.corners(tet);
-        let mut best_gain = 1e-3;
+        let mut best_gain: f64 = 0.0;
         let mut old: Vec<u32> = Vec::new();
         let mut new: Vec<[u32; 4]> = Vec::new();
         let mut triangles = Vec::new();
@@ -18,7 +18,7 @@ impl Work<'_> {
                 continue;
             }
             let worst = self.worst_of(&self.ring.tets);
-            let enough = worst + best_gain;
+            let enough = worst + best_gain.max(self.step(worst, 1e-3));
             let nodes = &self.ring.nodes;
             let rate = |i: usize, j: usize, k: usize| {
                 let [over, under] = Tets::over_and_under(a, b, [i, j, k].map(|place| nodes[place]));
@@ -43,7 +43,7 @@ impl Work<'_> {
             let Some((pair, three)) = self.tets.three_for_two(tet, corner) else { continue };
             let worst = self.worst_of(&pair);
             let gain = three.iter().fold(f64::INFINITY, |least, &tet| least.min(self.quality_of(tet))) - worst;
-            if gain > best_gain {
+            if gain > best_gain.max(self.step(worst, 1e-3)) {
                 best_gain = gain;
                 old = pair.to_vec();
                 new = three.to_vec();

@@ -5,6 +5,7 @@ rattle_library(
     name = "mesh_surface",
     deps = [
         "//crates/arena",
+        "//crates/crew",
         "//crates/exact",
         "//crates/fault",
         "//crates/geom_api",

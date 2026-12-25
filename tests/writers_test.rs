@@ -8,7 +8,7 @@ use fault::NOT_SUPPORTED;
 use geom_analytic::Place;
 use geom_api::Geometry;
 use geom_api::vector::distance;
-use io::Solver;
+use io::{NOT_A_MESH, Solver};
 use mesh_core::{Entity, Facet, Frame, Group, Hold, Mesh, Profile, Reach, Section, Shape, Spring};
 use meshcheck::check_with_abaqus;
 use pipeline::{Order, Request, mesh_solids};
@@ -24,7 +24,37 @@ fn same(name: &str, mesh: &Mesh) -> usize {
     for line in input.lines() {
         assert!(line.len() <= 80, "{}: {}", name, line);
     }
+    // The same files come from a mesh that is read back.
+    let again = io::read_native(&native).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
+    assert!(io::abaqus(&again, Solver::Abaqus).unwrap() == input && io::vtk(&again) == io::vtk(mesh), "{} isn't the same when it is read back", name);
     mesh.element_count()
+}
+
+/// Whatever one word of a file is changed to, the reader refuses it or has read exactly what is there. Gives how many of each there were.
+fn misread(mesh: &Mesh, random: &mut Random) -> [usize; 2] {
+    let native = io::native(mesh);
+    let lines: Vec<&str> = native.lines().collect();
+    // Few lines are of the short parts, so each kind of line gets its turn.
+    let kinds: BTreeSet<&str> = lines.iter().map(|line| line.split(' ').next().unwrap()).filter(|word| word.starts_with(|c: char| c.is_alphabetic())).collect();
+    let mut found = [0; 2];
+    for round in 0..200 {
+        let kind = kinds.iter().nth(round % kinds.len()).unwrap();
+        let of_kind: Vec<usize> = (0..lines.len()).filter(|&k| lines[k].starts_with(kind)).collect();
+        let place = (of_kind[random.below(of_kind.len())] + random.below(3)).min(lines.len() - 1);
+        let mut words: Vec<&str> = lines[place].split(' ').collect();
+        let word = random.below(words.len());
+        words[word] = ["", "-", "0", "1", "-1", "4294967295", "18446744073709551615", "1e0", "nan", "x", "face", "end"][random.below(12)];
+        let mut changed: Vec<String> = lines.iter().map(|line| line.to_string()).collect();
+        changed[place] = words.join(" ");
+        let text = changed.join("\n") + "\n";
+        match io::read_native(&text) {
+            Ok(mesh) => assert!(io::native(&mesh) == text),
+            Err(fault) => assert_eq!(fault.reason, NOT_A_MESH),
+        }
+        found[io::read_native(&text).is_err() as usize] += 1;
+    }
+    assert!(io::read_native(&native[..native.len() / 2]).is_err() && io::read_native("").is_err());
+    found
 }
 
 /// Everything there is, in groups of one kind and in mixed ones
@@ -377,6 +407,7 @@ fn thin() -> usize {
         if let Err(found) = check_with_abaqus(io::native(mesh).as_bytes(), input.as_bytes()) {
             panic!("{}: {}\n{}", what, found.first[0], input);
         }
+        io::read_native(&io::native(mesh)).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
         assert!(input.lines().all(|line| line.len() <= 80 || line.starts_with("*BEAM")), "{}", input);
         count += 1;
         input
@@ -517,6 +548,7 @@ fn joints() -> [usize; 2] {
         if let Err(found) = check_with_abaqus(io::native(mesh).as_bytes(), input.as_bytes()) {
             panic!("{} for {:?}: {}", what, solver, found.first[0]);
         }
+        io::read_native(&io::native(mesh)).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
         for part in parts {
             assert!(input.contains(part), "{} for {:?}: there is no `{}` in\n{}", what, solver, part, input);
         }
@@ -734,6 +766,9 @@ fn main() {
     groups();
     let files = thin();
     let [joined, broken] = joints();
+    let mut random = Random(11);
+    let [read, refused] = bricks.iter().chain([&loaded(Hold::Rigid), &loaded(Hold::Distributing), &made("cylinder", Place::HOME, 1.5, Order::Second)]).map(|mesh| misread(mesh, &mut random)).fold([0; 2], |a, b| [a[0] + b[0], a[1] + b[1]]);
+    println!("  {} changed native files refused, and {} read as they are", refused, read);
     println!("  {} files with joints and pyramids, and {} kinds of damage to them refused", joined, broken);
     println!(
         "writers: ok, {} meshes with {} elements read back the same, {} kinds of damage refused, {} changed digits noticed and {} finer than the grid, {} other changes survived; {} files of shells, beams and 2D elements",

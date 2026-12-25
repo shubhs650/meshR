@@ -3,7 +3,7 @@
 use exact::{Point, orient};
 use geom_api::vector::{Vector, add, distance, dot, length, scale};
 
-use crate::shape::{quality, sines, uphill};
+use crate::shape::{parts, quality, uphill};
 use crate::Work;
 
 /// The largest number of steps that a node takes in one go
@@ -71,8 +71,16 @@ impl Work<'_> {
 
     /// Moves the node uphill for as long as the worst of its elements gets better.
     pub(crate) fn smooth(&mut self, node: u32) -> bool {
+        // An element is tried for each of its nodes, and each node for many elements.
+        self.settled.resize(self.changed.len(), 0);
+        if self.settled[node as usize] >= self.changed[node as usize] && !self.takes_little {
+            return false;
+        }
         let worst = self.look_around(node);
-        let Some((point, _)) = self.climb(self.place(node), worst) else { return false };
+        let Some((point, _)) = self.climb(self.place(node), worst) else {
+            self.settled[node as usize] = self.clock;
+            return false;
+        };
         self.move_there(node, point);
         true
     }
@@ -93,7 +101,7 @@ impl Work<'_> {
             let mut reach = f64::INFINITY;
             for &[a, b, c] in &self.places {
                 reach = reach.min(distance(a, place));
-                for (sine, slope) in sines([a, b, c, place]) {
+                for (sine, slope) in parts([a, b, c, place]) {
                     if sine < worst + 0.02 {
                         slopes.push(slope);
                     } else if sine < worst + 0.5 {
@@ -115,12 +123,12 @@ impl Work<'_> {
                     far = far.min((sine - worst) / closing);
                 }
             }
-            if speed * far < self.gain {
+            if speed * far < self.step(worst, self.gain) {
                 break;
             }
             let better = [1.0, 0.4, 0.16, 0.064, 0.0256].into_iter().find_map(|part| {
                 let (point, there) = self.on_grid(add(place, scale(way, part * far)))?;
-                self.quality_at(point, there, worst + self.gain).map(|quality| (point, there, quality))
+                self.quality_at(point, there, worst + self.step(worst, self.gain)).map(|quality| (point, there, quality))
             });
             let Some((point, there, quality)) = better else { break };
             (place, worst) = (there, quality);

@@ -59,10 +59,9 @@ impl Volume {
             mesh.add_element(Shape::Tet4, &nodes, regions[self.tets.tag(tet) as usize]);
         }
 
-        let sides: Vec<[Option<u32>; 2]> =
-            topology.faces.ids().map(|face| topology.sides(face).map(|body| body.map(|body| body.number()))).collect();
+        let sides = topology.all_sides();
         for triangle in &self.skin.triangles {
-            let [behind, before] = sides[triangle.face.index()];
+            let [behind, before] = sides[triangle.face.index()].map(|body| body.map(|body| body.number()));
             let nodes = triangle.nodes.map(|node| numbers[node as usize]);
             mesh.facets.push(Facet::triangle(nodes, triangle.face.number(), before, behind));
             let corners = triangle.nodes.map(|node| self.skin.position(node));

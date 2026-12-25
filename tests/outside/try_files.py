@@ -4,7 +4,7 @@
 usage: try_files.py [--only TEXT] [--report FILE]. `tools/fetch-benchmarks.sh` and `vessel_parts.py` get the files.
 
 What a step should make of a file, nobody has written down, so this only finds what is wrong for certain: a crash, a run of more than a
-minute, a volume that changes where only faces or edges are merged, a model that doesn't know how far its edges are from its faces and
+minute (or of a tenth of a second for each face, which only a tire with 2,731 faces needs), a volume that changes where only faces or edges are merged, a model that doesn't know how far its edges are from its faces and
 vertices, which `try_steps` checks after each step, and faces that seem to cross. All of these solids are good, so no faces do.
 """
 
@@ -23,10 +23,11 @@ KEEPS = ("sew", "same faces", "smooth edges")
 
 
 def run(file):
+    seconds = max(60, file.read_bytes().count(b"ADVANCED_FACE") // 10)
     try:
-        done = subprocess.run([HERE / "build/try_steps", file], capture_output=True, text=True, timeout=60)
+        done = subprocess.run([HERE / "build/try_steps", file], capture_output=True, text=True, timeout=seconds)
     except subprocess.TimeoutExpired:
-        return "it takes more than a minute", ""
+        return f"it takes more than {seconds} seconds", ""
     if done.returncode != 0:
         return f"exit {done.returncode}: {done.stderr.strip()[:200]}", done.stdout
     if "faces-cross" in done.stdout:

@@ -200,3 +200,18 @@ diagonal, or the gap that the geometry has there if that is more.
 
 `meshr prepare JOB` does the steps and says what each did. `meshr mesh JOB` meshes as well, and writes the outputs only if `meshcheck`
 accepts the mesh and finds the same one in the Abaqus file. The same job, geometry and version of meshR give the same bytes.
+
+## Running it
+
+`meshr COMMAND ...`, where the commands are `inspect`, `prepare`, `plan`, `mesh`, `check` and `convert`. Without one, it prints how each is used. It ends with 0 if all went well, 1 if something is
+refused, 2 if a command or a file can't be used, and 3 if the checker refuses what the engine made, which is a bug.
+
+These stand before the command. They belong to the machine and not to the model, so a job can't have them. None changes what a run makes.
+
+| Option | Meaning | Without it |
+|---|---|---|
+| `--threads N` | how many threads may work | as many as there are processors |
+| `--time S` | a run that isn't done after S seconds is refused as `out-of-time`, with what it was at | no limit |
+| `--memory MB` | a run that needs more is refused as `too-much-memory`, with what it was at | what the machine has free at the start, less a twentieth |
+
+A run that is ended writes no output at all. Once the first output is begun, the limits count no more.

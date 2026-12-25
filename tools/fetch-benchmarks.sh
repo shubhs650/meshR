@@ -34,8 +34,26 @@ if [ ! -d nist ]; then
     mv nist.part nist
 fi
 
+# HexMe: the CAD models of Beaufort and others, "Hex me if you can", Computer Graphics Forum 41(5), 2022. 40 of the 63 are STEP files. The others are descriptions for
+# Gmsh or files of its CAD kernel, and Gmsh writes them as STEP. Each model has a licence of its own, which its file in `meta` names.
+clone hexme https://github.com/cgg-bern/hex-me-if-you-can 8f00f02579037cc893042f2ee2c910b20e3fb1b0
+if [ ! -d hexme/step ]; then
+    echo "writing HexMe as STEP"
+    ! grep -liE "system|include|merge|save" hexme/original/*.geo || { echo "a description would do more than describe a shape" >&2; exit 2; }
+    rm -rf hexme/step.part
+    mkdir hexme/step.part
+    for file in hexme/original/*; do
+        name="$(basename "$file")"
+        case "$name" in
+        *.step | *.stp) cp "$file" "hexme/step.part/${name%.*}.step" ;;
+        *) (cd hexme/step.part && gmsh "../original/$name" -0 -o "${name%.*}.step" -v 1 >/dev/null) ;;
+        esac
+    done
+    mv hexme/step.part hexme/step
+fi
+
 {
     find step-conformance/corpus nist -iname "*.st*p" -type f
-    find mambo/models -iname "*.st*p" -type f
+    find mambo/models hexme/step -iname "*.st*p" -type f
 } | LC_ALL=C sort >list.txt
 echo "$(wc -l <list.txt) STEP files are listed in $folder/list.txt"

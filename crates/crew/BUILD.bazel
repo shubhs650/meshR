@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Proved memory-safe. It has no contracts.
+rattle_library(
+    name = "crew",
+    # The count of free threads is a static, which needs core's layout of an atomic number.
+    const_eval = True,
+    deps = [
+        "@rattle//library/std",
+    ],
+)

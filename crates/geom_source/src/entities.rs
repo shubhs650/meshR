@@ -60,7 +60,7 @@ impl<'a> Part<'a> {
     }
 
     pub fn real(&self, place: usize) -> Result<f64, Fault> {
-        real(self.value(place)?).ok_or_else(|| self.wrong(place, "a number"))
+        real(self.value(place)?).ok_or_else(|| self.wrong(place, NUMBER))
     }
 
     pub fn integer(&self, place: usize) -> Result<i64, Fault> {
@@ -93,7 +93,7 @@ impl<'a> Part<'a> {
     }
 
     pub fn reals(&self, place: usize) -> Result<Vec<f64>, Fault> {
-        self.list_of(place, "a list of numbers", real)
+        self.list_of(place, NUMBERS, real)
     }
 
     pub fn counts(&self, place: usize) -> Result<Vec<usize>, Fault> {
@@ -112,11 +112,17 @@ pub(crate) fn reference(value: &Value) -> Option<u64> {
     if let Value::Reference(id) = value { Some(*id) } else { None }
 }
 
+/// The largest number that means anything: 1e15 mm reaches beyond Jupiter. With 1e300 the squares of lengths run over, and no comparison finds
+/// anything wrong any more.
+const LARGEST: f64 = 1e15;
+const NUMBER: &str = "a number of at most 1e15";
+const NUMBERS: &str = "a list of numbers of at most 1e15";
+
 /// Also a whole number, and one with its kind of measure in front
 pub(crate) fn real(value: &Value) -> Option<f64> {
     match value {
-        Value::Real(value) => Some(*value),
-        Value::Integer(value) => Some(*value as f64),
+        Value::Real(value) => Some(*value).filter(|value| value.abs() <= LARGEST),
+        Value::Integer(value) => Some(*value as f64).filter(|value| value.abs() <= LARGEST),
         Value::Typed(part) if part.values.len() == 1 => real(&part.values[0]),
         _ => None,
     }

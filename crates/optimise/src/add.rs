@@ -3,20 +3,25 @@
 use geom_api::vector::{Vector, add, between, scale};
 use mesh_tet::EDGES;
 
-use crate::Work;
+use crate::{FLAT, Work};
 
 /// How many elements `dig_node` takes away at the most
 const DEPTH: usize = 60;
 /// What it makes has to be this part as good as the goal. In thin places nothing is, and more nodes there gain little.
 const WORTH: f64 = 0.25;
+/// It surely refuses one below half of this, so that would be no use.
+const LEAST: f64 = 2e-6;
+
+/// How good the elements at a new node have to be. They are more than before, so it has to be worth it: twice as good, or 3 degrees better.
+fn worth(old: f64, takes_little: bool) -> f64 {
+    if old >= FLAT { old + old.clamp(1e-3, 0.05) } else if takes_little { (10.0 * old).max(LEAST) } else { 10.0 * FLAT }
+}
 
 impl Work<'_> {
     /// Takes away one of the element's edges and fills the space around it with elements at a new node.
     pub(crate) fn add_node(&mut self, tet: u32) -> bool {
         let corners = self.tets.corners(tet);
-        // This makes more elements, so it has to be worth it: twice as good, or 3 degrees better.
-        let old = self.quality_of(corners);
-        let mut best = (old + old.clamp(1e-3, 0.05), None);
+        let mut best = (worth(self.quality_of(corners), self.takes_little), None);
         for [i, j, _, _] in EDGES {
             let (a, b) = (corners[i], corners[j]);
             if !self.tets.ring(tet, a, b, &mut self.ring) {
@@ -47,7 +52,7 @@ impl Work<'_> {
         let Some((a, b, point)) = best.1 else { return false };
         self.tets.ring(tet, a, b, &mut self.ring);
         let node = self.tets.add_node(point);
-        self.changed.push(self.round);
+        self.changed.push(self.clock);
         let new: Vec<[u32; 4]> =
             (0..self.ring.nodes.len()).map(|k| self.side(k)).flat_map(|[u, v]| [[a, u, v, node], [b, v, u, node]]).collect();
         let fits = self.tets.replace(&self.ring.tets, &new);
@@ -62,7 +67,7 @@ impl Work<'_> {
     /// neighbour behind the worst face, for as long as there is one. The best of all these spaces is filled from the node.
     pub(crate) fn dig_node(&mut self, tet: u32) -> bool {
         let old = self.quality_of(self.tets.corners(tet));
-        let mut best = ((old + old.clamp(1e-3, 0.05)).max(WORTH * self.goal), None);
+        let mut best = (if old < FLAT { worth(old, self.takes_little) } else { worth(old, false).max(WORTH * self.goal) }, None);
         let mut around = vec![tet];
         for _ in 0..2 {
             let nodes: Vec<Vector> = around.iter().flat_map(|&tet| self.tets.corners(tet)).map(|node| self.place(node)).collect();
@@ -72,10 +77,10 @@ impl Work<'_> {
             let mut space = vec![tet];
             for _ in 0..DEPTH {
                 let border = self.border(&space);
-                if self.digs < border.len() as u64 {
+                if self.digs[self.purse] < border.len() as u64 {
                     return false;
                 }
-                self.digs -= border.len() as u64;
+                self.digs[self.purse] -= border.len() as u64;
                 let quality_of = |&(tet, corner): &(u32, usize)| {
                     let [a, b, c] = self.seen(tet, corner);
                     crate::quality([a, b, c, place])
@@ -106,7 +111,7 @@ impl Work<'_> {
         let Some((space, point)) = best.1 else { return false };
         let faces: Vec<[u32; 3]> = self.border(&space).into_iter().map(|(tet, corner)| self.tets.face(tet, corner)).collect();
         let node = self.tets.add_node(point);
-        self.changed.push(self.round);
+        self.changed.push(self.clock);
         let new: Vec<[u32; 4]> = faces.into_iter().map(|[a, b, c]| [a, b, c, node]).collect();
         if !new.iter().all(|&tet| self.tets.is_positive(tet)) || !self.tets.replace(&space, &new) {
             self.tets.drop_last_node();
@@ -138,23 +143,24 @@ impl Work<'_> {
     /// Takes a node of the element away by moving it onto one of the others, if this makes the worst element around it better.
     pub(crate) fn drop_node(&mut self, tet: u32) -> bool {
         let corners = self.tets.corners(tet);
-        let mut best_gain = 0.01;
+        let mut best_gain: f64 = 0.0;
         let mut found = None;
         let first_inside = self.first_inside;
         for node in corners.into_iter().filter(|&node| node >= first_inside) {
             let worst = self.look_around(node);
+            let least_gain = self.step(worst, 0.01);
             for onto in corners.into_iter().filter(|&onto| onto != node) {
                 let place = self.place(onto);
                 let mut least = f64::INFINITY;
                 for (&tet, &[a, b, c]) in self.star.iter().zip(&self.places) {
                     if self.tets.place_of(tet, onto).is_none() {
                         least = least.min(crate::quality([a, b, c, place]));
-                        if least <= worst + best_gain {
+                        if least <= worst + best_gain.max(least_gain) {
                             break;
                         }
                     }
                 }
-                if least > worst + best_gain && least.is_finite() {
+                if least > worst + best_gain.max(least_gain) && least.is_finite() {
                     best_gain = least - worst;
                     found = Some((node, onto));
                 }
