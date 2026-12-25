@@ -1,0 +1,112 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Meaning
+
+from Rattle.brick_rules.crate.needs use
+    quads-are_distinct-loop-number-preserved-goal, quads-are_distinct-returns-goal, quads-are_mated-returns-goal, quads-fit_quads-returns-goal,
+    quads-listed-loop-one-preserved-goal, quads-listed-loop-q-init-goal, quads-listed-loop-q-preserved-goal, quads-listed-returns-goal
+from Rattle.brick_rules.crate.proofs.Meaning use Completes, added, below, completed, conclude, irreflexive, turned-both
+from Rattle.brick_rules.specs use Before, Distinct, Mated, Quad, Turned, reversed
+from Rattle.core.specs.Lemmas.Auto use auto
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+pub quads-are_distinct-loop-number-preserved {𝓁} : quads-are_distinct-loop-number-preserved-goal {𝓁}
+quads-are_distinct-loop-number-preserved known =
+  let so-far = known.loop-number.invariant in
+  let number = known.loop-number.number in
+  let here : get_elem? known.args.order.now known.place.result ≡ Some number =
+        known.element-order.is ∙ ap Some known.if-order-number.is in
+  (so-far.0, so-far.1, so-far.2, so-far.3,
+    λ k small.
+      let cases : (k < number) ⊎ (k ≡ number) = let is = known.number.is in omega in
+      elim cases [
+        | inl before ↦ so-far.4 k before
+        | inr equal ↦ (known.place.result, subst (λ n. get_elem? known.args.order.now known.place.result ≡ Some n) (sym equal) here)
+      ])
+
+pub quads-are_distinct-returns {𝓁} : quads-are_distinct-returns-goal {𝓁}
+quads-are_distinct-returns known _ i j t at-i at-j =
+  let so-far = known.loop-number.invariant in
+  let small-i : i < known.loop-number.number = let low = below _ i t at-i in omega in
+  let small-j : j < known.loop-number.number = let low = below _ j t at-j in omega in
+  let place-i = so-far.4 i small-i in
+  let place-j = so-far.4 j small-j in
+  let low-i : place-i.0 < known.len-count.result = grind (at_bound) in
+  let low-j : place-j.0 < known.len-count.result = grind (at_bound) in
+  let cases : (place-i.0 < place-j.0) ⊎ (place-j.0 < place-i.0) ⊎ (place-i.0 ≡ place-j.0) = omega in
+  elim cases [
+    | inl less ↦ absurd (irreflexive t (so-far.3 _ _ i j t t less low-j place-i.1 place-j.1 at-i at-j))
+    | inr (inl more) ↦ absurd (irreflexive t (so-far.3 _ _ j i t t more low-i place-j.1 place-i.1 at-j at-i))
+    | inr (inr equal) ↦ grind only (place-i.1, place-j.1, equal)
+  ]
+
+pub quads-are_mated-returns {𝓁} : quads-are_mated-returns-goal {𝓁}
+quads-are_mated-returns known _ i t at-i =
+  let so-far = known.loop-number.invariant in
+  so-far.2 i t (let low = below _ i t at-i in omega) at-i
+
+pub quads-listed-loop-one-preserved {𝓁} : quads-listed-loop-one-preserved-goal {𝓁}
+quads-listed-loop-one-preserved known =
+  let q = known.in-Some.field-0.now in
+  let whole = known.args.inner.now in
+  let next : known.loop-one.one-iterator ≡ q ∷ known.borrow-next.new = grind in
+  let start : Completes whole (q ∷ known.borrow-next.new) known.loop-one.list =
+        subst (λ left. Completes whole left known.loop-one.list) next known.loop-one.invariant in
+  added whole _ _ _ q (known.add.ensures.value known.if-not-add.is) start
+
+pub quads-listed-loop-q-init {𝓁} : quads-listed-loop-q-init-goal {𝓁}
+quads-listed-loop-q-init known rest is =
+  let done : known.loop-one.one-iterator ≡ [] = grind in
+  let all : known.into_iter-2.result ≡ known.args.outer.now = grind in
+  let first = completed _ known.loop-one.list
+        (subst (λ left. Completes known.args.inner.now left known.loop-one.list) done known.loop-one.invariant) in
+  turned-both _ _ _ _ first (subst (λ t. Turned (map reversed t) rest) all is)
+
+pub quads-listed-loop-q-preserved {𝓁} : quads-listed-loop-q-preserved-goal {𝓁}
+quads-listed-loop-q-preserved known =
+  let q = known.in-Some-next.field-0.now in
+  let whole = known.args.inner.now ++ map reversed known.args.outer.now in
+  let next : known.loop-q.q-iterator ≡ q ∷ known.borrow-next-2.new = grind in
+  let start : Completes whole (reversed q ∷ map reversed known.borrow-next-2.new) known.loop-q.list =
+        subst (λ left. Completes whole (map reversed left) known.loop-q.list) next known.loop-q.invariant in
+  added whole _ _ _ (reversed q) (known.add-2.ensures.value known.if-not-add-2.is) start
+
+pub quads-listed-returns {𝓁} : quads-listed-returns-goal {𝓁}
+quads-listed-returns known list is =
+  let whole = known.args.inner.now ++ map reversed known.args.outer.now in
+  let done : known.loop-q.q-iterator ≡ [] = grind in
+  let equal : known.loop-q.list ≡ list = grind only (is) in
+  subst (Turned whole) equal
+    (completed whole known.loop-q.list
+      (subst (λ left. Completes whole (map reversed left) known.loop-q.list) done known.loop-q.invariant))
+
+pub quads-fit_quads-returns {𝓁} : quads-fit_quads-returns-goal {𝓁}
+quads-fit_quads-returns known fits =
+  elim known.after-if-are_distinct.branch [
+    | inl way ↦
+        let list = known.in-Some.field-0 in
+        let is = known.listed-list.ensures.value list known.in-Some.is in
+        let same : known.deref.result.now ≡ list = grind in
+        let same-again : way.deref-then-are_distinct.result.now ≡ list = grind in
+        let distinct : Distinct list = subst Distinct same (known.are_distinct.ensures.value way.if-are_distinct.is) in
+        let count : way.len.result ≡ length known.args.inner.now = grind (lengths) in
+        let mated : Mated (length known.args.inner.now) list =
+              subst (λ n. Mated n list) count (subst (Mated _) same-again (way.are_mated.ensures.value way.if-are_mated.is)) in
+        conclude known.args.inner.now known.args.outer.now list is distinct mated
+    | inr way ↦ absurd (grind only (fits, way.value-is))
+  ]

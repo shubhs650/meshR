@@ -1,0 +1,29 @@
+-- What the functions on the way to `Fit` establish. The final claims don't mention these.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.brick_rules.specs.Mesh use Quad, Same, reversed
+from RattleGenerated.Prelude use List, Some, length, ◌≡◌, ◌⊎◌
+from native.List use get_elem?
+
+-- The least node comes first.
+abbrev pub Leads : Quad → Type 0
+Leads t = (t.0 < t.1) × (t.0 < t.2) × (t.0 < t.3)
+
+-- The second list has the faces of the first, turned so that the least node leads.
+abbrev pub Turned : List Quad → List Quad → Type 0
+Turned given turned =
+    (length given ≡ length turned)
+      × ((i : ℕ) (s t : Quad) → get_elem? given i ≡ Some s → get_elem? turned i ≡ Some t → Same s t × Leads t)
+
+-- By the first node, then the second, and so on.
+abbrev pub Before : Quad → Quad → Type 0
+Before s t = (s.0 < t.0) ⊎ ((s.0 ≡ t.0) × ((s.1 < t.1) ⊎ ((s.1 ≡ t.1) × ((s.2 < t.2) ⊎ ((s.2 ≡ t.2) × (s.3 < t.3))))))
+
+abbrev pub Distinct : List Quad → Type 0
+Distinct list = (i j : ℕ) (t : Quad) → get_elem? list i ≡ Some t → get_elem? list j ≡ Some t → i ≡ j
+
+-- Each face's reverse is there too, and one of the two is among the first `inner`.
+abbrev pub Mated : ℕ → List Quad → Type 0
+Mated inner list =
+    (i : ℕ) (t : Quad) → get_elem? list i ≡ Some t
+      → (j : ℕ) × (get_elem? list j ≡ Some (reversed t)) × ((i < inner) ⊎ (j < inner))

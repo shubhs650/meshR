@@ -1,0 +1,193 @@
+-- Facts about the specs, which cite no goal.
+
+from Rattle.brick_rules.specs use Before, Distinct, Fit, Has, Leads, Mated, Once, Quad, Same, Turned, reversed
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Faces
+
+pub back : (s t : Quad) → Same s t → Same t s
+back _ _ same = grind
+
+pub joined : (s t u : Quad) → Same s t → Same t u → Same s u
+joined _ _ _ one two = grind
+
+pub flipped : (s t : Quad) → Same s t → Same (reversed s) (reversed t)
+flipped _ _ same = grind
+
+pub unique : (s t : Quad) → Same s t → Leads s → Leads t → s ≡ t
+unique s t (inl same) first second = grind
+unique s t (inr (inl same)) first second = absurd omega
+unique s t (inr (inr (inl same))) first second = absurd omega
+unique s t (inr (inr (inr same))) first second = absurd omega
+
+pub irreflexive : (t : Quad) → Before t t → ⊥
+irreflexive _ before = omega
+
+-- ---- Lists
+
+pub at-left : (xs ys : List Quad) (i : ℕ) (s : Quad)
+  → get_elem? xs i ≡ Some s → get_elem? (xs ++ ys) i ≡ Some s
+at-left [] ys i s found = grind
+at-left (_ ∷ xs) ys zero s found = found
+at-left (_ ∷ xs) ys (suc i) s found = at-left xs ys i s found
+
+pub at-right : (xs ys : List Quad) (i : ℕ) → get_elem? (xs ++ ys) (length xs + i) ≡ get_elem? ys i
+at-right [] ys i = let same : 0 + i ≡ i = omega in ap (get_elem? ys) same
+at-right (x ∷ xs) ys i =
+  let same : length (x ∷ xs) + i ≡ suc (length xs + i) = omega in
+  ap (get_elem? (x ∷ xs ++ ys)) same ∙ at-right xs ys i
+
+pub split : (xs ys : List Quad) (i : ℕ) (s : Quad) → get_elem? (xs ++ ys) i ≡ Some s
+  → ((i < length xs) × (get_elem? xs i ≡ Some s))
+      ⊎ ((k : ℕ) × (i ≡ length xs + k) × (get_elem? ys k ≡ Some s))
+split [] ys i s found = inr (i, omega, found)
+split (_ ∷ xs) ys zero s found = inl (omega, found)
+split (_ ∷ xs) ys (suc i) s found = elim (split xs ys i s found) [
+    | inl way ↦ inl (omega, way.1)
+    | inr way ↦ inr (way.0, (let is = way.1 in omega), way.2)
+  ]
+
+pub at-map : (xs : List Quad) (i : ℕ) (s : Quad)
+  → get_elem? xs i ≡ Some s → get_elem? (map reversed xs) i ≡ Some (reversed s)
+at-map [] i s found = grind
+at-map (_ ∷ xs) zero s found = grind
+at-map (_ ∷ xs) (suc i) s found = at-map xs i s found
+
+pub of-map : (xs : List Quad) (i : ℕ) (s : Quad) → get_elem? (map reversed xs) i ≡ Some s
+  → (o : Quad) × (get_elem? xs i ≡ Some o) × (s ≡ reversed o)
+of-map [] i s found = grind
+of-map (x ∷ xs) zero s found = (x, refl, grind)
+of-map (_ ∷ xs) (suc i) s found = of-map xs i s found
+
+pub below : {A : Type 0} → (xs : List A) (i : ℕ) (s : A) → get_elem? xs i ≡ Some s → i < length xs
+below [] i s found = grind
+below (_ ∷ xs) zero s found = omega
+below (_ ∷ xs) (suc i) s found = let rest = below xs i s found in omega
+
+pub there : (xs : List Quad) (i : ℕ) → i < length xs → (s : Quad) × (get_elem? xs i ≡ Some s)
+there [] i small = absurd omega
+there (x ∷ xs) zero small = (x, refl)
+there (_ ∷ xs) (suc i) small = there xs i omega
+
+-- ---- Lists of turned faces
+
+pub turned-more : (xs ys : List Quad) (s t : Quad)
+  → Same s t → Leads t → Turned xs ys → Turned (s ∷ xs) (t ∷ ys)
+turned-more xs ys s t same leads rest = (ap suc rest.0, at)
+  where
+  at : (i : ℕ) (u v : Quad) → get_elem? (s ∷ xs) i ≡ Some u → get_elem? (t ∷ ys) i ≡ Some v → Same u v × Leads v
+  at zero u v is-u is-v = grind
+  at (suc i) u v is-u is-v = rest.1 i u v is-u is-v
+
+pub turned-both : (xs ys us vs : List Quad) → Turned xs us → Turned ys vs → Turned (xs ++ ys) (us ++ vs)
+turned-both [] ys [] vs one two = two
+turned-both [] ys (_ ∷ _) vs one two = grind
+turned-both (_ ∷ _) ys [] vs one two = grind
+turned-both (x ∷ xs) ys (u ∷ us) vs one two =
+  let first = one.1 0 x u refl refl in
+  turned-more (xs ++ ys) (us ++ vs) x u first.0 first.1
+    (turned-both xs ys us vs (grind, λ i s t is-s is-t. one.1 (suc i) s t is-s is-t) two)
+
+-- `list` is finished by whatever `left` turns into.
+abbrev pub Completes : List Quad → List Quad → List Quad → Type 0
+Completes whole left list = (rest : List Quad) → Turned left rest → Turned whole (list ++ rest)
+
+-- What adding one face, turned, does.
+pub added : (whole left list new : List Quad) (s : Quad)
+  → (t : Quad) × (new ≡ list ++ [ t ]) × Same s t × Leads t
+  → Completes whole (s ∷ left) list → Completes whole left new
+added whole left list new s one so-far rest is =
+  let t = one.0 in
+  let longer : Turned whole ((list ++ [ t ]) ++ rest) =
+        subst (Turned whole) (sym (append_assoc list [ t ] rest))
+          (so-far (t ∷ rest) (turned-more left rest s t one.2 one.3 is)) in
+  subst (λ new. Turned whole (new ++ rest)) (sym one.1) longer
+
+pub nothing : Turned [] []
+nothing = (refl, λ i s t is-s is-t. grind)
+
+pub completed : (whole list : List Quad) → Completes whole [] list → Turned whole list
+completed whole list so-far = subst (Turned whole) (append-nil list) (so-far [] nothing)
+
+-- ---- The main argument
+
+pub image : (given turned : List Quad) → Turned given turned → (i : ℕ) (s : Quad) → get_elem? given i ≡ Some s
+  → (t : Quad) × (get_elem? turned i ≡ Some t) × Same s t × Leads t
+image given turned is i s found =
+  let small : i < length turned = subst (λ n. i < n) is.0 (below given i s found) in
+  let t = there turned i small in
+  let facts = is.1 i s t.0 found t.1 in
+  (t.0, t.1, facts.0, facts.1)
+
+pub source : (given turned : List Quad) → Turned given turned → (i : ℕ) (t : Quad) → get_elem? turned i ≡ Some t
+  → (s : Quad) × (get_elem? given i ≡ Some s) × Same s t
+source given turned is i t found =
+  let small : i < length given = subst (λ n. i < n) (sym is.0) (below turned i t found) in
+  let s = there given i small in
+  (s.0, s.1, (is.1 i s.0 t s.1 found).0)
+
+pub same-place : (given turned : List Quad) → Turned given turned → Distinct turned → Once given
+same-place given turned is distinct i j s t at-i at-j same =
+  let one = image given turned is i s at-i in
+  let two = image given turned is j t at-j in
+  let equal : one.0 ≡ two.0 =
+        unique one.0 two.0 (joined _ _ _ (back _ _ one.2) (joined _ _ _ same two.2)) one.3 two.3 in
+  distinct i j two.0 (one.1 ∙ ap Some equal) two.1
+
+pub conclude : (inner outer list : List Quad)
+  → Turned (inner ++ map reversed outer) list → Distinct list → Mated (length inner) list → Fit inner outer
+conclude inner outer list is distinct mated = record {
+    alone = λ i j s t at-i at-j same. once i j s t (at-left _ _ i s at-i) (at-left _ _ j t at-j) same;
+    met = met;
+    behind = behind;
+    before = before;
+    listed = λ i j s t at-i at-j same.
+      let equal = once (length inner + i) (length inner + j) _ _ (outside i s at-i) (outside j t at-j) (flipped s t same) in
+      omega;
+  }
+  where
+  all : List Quad
+  all = inner ++ map reversed outer
+  once : Once all
+  once = same-place all list is distinct
+  outside : (i : ℕ) (s : Quad) → get_elem? outer i ≡ Some s → get_elem? all (length inner + i) ≡ Some (reversed s)
+  outside i s at-i = at-right inner (map reversed outer) i ∙ at-map outer i s at-i
+  met : (i : ℕ) (s : Quad) → get_elem? inner i ≡ Some s → Has inner (reversed s) ⊎ Has outer s
+  met i s at-i =
+    let mine = image all list is i s (at-left _ _ i s at-i) in
+    let mate = mated i mine.0 mine.1 in
+    let other = source all list is mate.0 (reversed mine.0) mate.1 in
+    elim (split inner (map reversed outer) mate.0 other.0 other.1) [
+      | inl way ↦ inl (mate.0, other.0, way.1, joined _ _ _ other.2 (flipped _ _ (back _ _ mine.2)))
+      | inr way ↦
+          let facet = of-map outer way.0 other.0 way.2 in
+          let same : Same (reversed facet.0) (reversed mine.0) = subst (λ t. Same t (reversed mine.0)) facet.2 other.2 in
+          inr (way.0, facet.0, facet.1, joined _ _ _ (flipped _ _ same) (back _ _ mine.2))
+    ]
+  behind : (i : ℕ) (s : Quad) → get_elem? outer i ≡ Some s → Has inner s
+  behind i s at-i =
+    let mine = image all list is (length inner + i) (reversed s) (outside i s at-i) in
+    let mate = mated (length inner + i) mine.0 mine.1 in
+    let small : mate.0 < length inner = elim mate.2 [ inl low ↦ absurd omega | inr low ↦ low ] in
+    let other = source all list is mate.0 (reversed mine.0) mate.1 in
+    elim (split inner (map reversed outer) mate.0 other.0 other.1) [
+      | inl way ↦ (mate.0, other.0, way.1, joined _ _ _ other.2 (flipped _ _ (back _ _ mine.2)))
+      | inr way ↦ absurd (let is = way.1 in omega)
+    ]
+  before : (i : ℕ) (s : Quad) → get_elem? outer i ≡ Some s → Has inner (reversed s) → ⊥
+  before i s at-i has =
+    let equal = once has.0 (length inner + i) has.1 (reversed s) (at-left _ _ has.0 has.1 has.2) (outside i s at-i) has.3 in
+    let small = below inner has.0 has.1 has.2 in
+    omega

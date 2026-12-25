@@ -1,0 +1,59 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.brick_rules.crate.given use quads-are_distinct-given, quads-are_mated-given, quads-listed-given
+from Rattle.brick_rules.specs use Before, Quad, Turned, reversed
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Whatever the rest turns into completes the list.
+abbrev pub quads-listed {𝓁} : quads-listed-given {𝓁, _}
+quads-listed = record {
+  loop-one = λ now. (rest : List Quad) → Turned now.one-iterator rest → Turned now.inner.now (now.list ++ rest);
+  loop-q = λ now. (rest : List Quad)
+      → Turned (map reversed now.q-iterator) rest → Turned (now.inner.now ++ map reversed now.outer.now) (now.list ++ rest);
+}
+
+-- The first `end` places of the order hold faces that ascend.
+abbrev pub Ascend : List Quad → List ℕ → ℕ → Type 0
+Ascend list order end =
+    (p q i j : ℕ) (s t : Quad) → p < q → q < end → get_elem? order p ≡ Some i → get_elem? order q ≡ Some j
+      → get_elem? list i ≡ Some s → get_elem? list j ≡ Some t → Before s t
+
+-- The first `end` faces have a place in the order.
+abbrev pub Placed : List ℕ → ℕ → Type 0
+Placed order end = (k : ℕ) → k < end → (r : ℕ) × (get_elem? order r ≡ Some k)
+
+abbrev pub quads-are_distinct {𝓁} : quads-are_distinct-given {𝓁, _}
+quads-are_distinct = record {
+  loop-place = λ now. (now.count ≡ length now.list.now) × (now.count ≡ length now.order.now)
+      × (now.count ≡ length now.rank.now) × (1 ≤ now.place) × Ascend now.list.now now.order.now now.place;
+  loop-place-measure = λ now. now.count - now.place;
+  loop-number = λ now. (now.count ≡ length now.list.now) × (now.count ≡ length now.order.now)
+      × (now.count ≡ length now.rank.now) × Ascend now.list.now now.order.now now.count
+      × Placed now.order.now now.number;
+  loop-number-measure = λ now. now.count - now.number;
+}
+
+abbrev pub MatedTo : ℕ → List Quad → ℕ → Type 0
+MatedTo inner list end =
+    (i : ℕ) (t : Quad) → i < end → get_elem? list i ≡ Some t
+      → (j : ℕ) × (get_elem? list j ≡ Some (reversed t)) × ((i < inner) ⊎ (j < inner))
+
+abbrev pub quads-are_mated {𝓁} : quads-are_mated-given {𝓁, _}
+quads-are_mated = record {
+  loop-number = λ now. (now.count ≡ length now.list.now) × (now.count ≡ length now.mate.now)
+      × MatedTo now.inner now.list.now now.number;
+  loop-number-measure = λ now. now.count - now.number;
+}
