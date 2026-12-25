@@ -134,6 +134,25 @@ fn check(work: &Work, chosen: &[usize]) -> Result<bool, Vec<Failed>> {
     if failed.is_empty() { Ok(!found.is_empty()) } else { Err(failed) }
 }
 
+/// The steps that make one solid of some that touch, if one shell can stand for it
+fn as_one(work: &Work, group: &[usize], tolerance: f64) -> Result<Vec<Action>, Fault> {
+    let mut why = None;
+    for more in [Vec::new(), vec![Action::MergeFaces(tolerance)]] {
+        let mut tried = work.clone();
+        let mut steps = vec![Action::Unite(now(work, group))];
+        steps.extend(more);
+        let result = steps.iter().try_for_each(|step| act(&mut tried, step, tolerance)).and_then(|_| {
+            let one = now(&tried, group);
+            act(&mut tried, &Action::Shells(one), tolerance)
+        });
+        match result {
+            Ok(()) => return Ok(steps),
+            Err(fault) => why = why.or(Some(fault)),
+        }
+    }
+    Err(why.expect("it was tried twice"))
+}
+
 /// Tries what follows from the choices, on a copy.
 fn attempt(work: &Work, choices: &[Choice], touching: &[[usize; 2]], tolerance: f64) -> Result<(Vec<Action>, bool, Vec<String>), Vec<Failed>> {
     let mut work = work.clone();
@@ -154,31 +173,44 @@ fn attempt(work: &Work, choices: &[Choice], touching: &[[usize; 2]], tolerance: 
     }
 
     for group in groups(&shells, touching).into_iter().filter(|group| group.len() > 1) {
-        let merge = Action::MergeFaces(tolerance);
-        let mut why = None;
-        for more in [Vec::new(), vec![merge]] {
-            let mut tried = work.clone();
-            let mut steps = vec![Action::Unite(now(&work, &group))];
-            steps.extend(more);
-            let result = steps.iter().try_for_each(|step| act(&mut tried, step, tolerance)).and_then(|_| {
-                let one = now(&tried, &group);
-                act(&mut tried.clone(), &Action::Shells(one), tolerance)
-            });
-            match result {
-                Ok(()) => {
-                    for step in steps {
-                        done(&mut work, step).map_err(without)?;
-                    }
-                    why = None;
-                    break;
+        let fault = match as_one(&work, &group, tolerance) {
+            Ok(steps) => {
+                for step in steps {
+                    done(&mut work, step).map_err(without)?;
                 }
-                Err(fault) => why = why.or(Some(fault)),
+                continue;
+            }
+            Err(fault) => fault,
+        };
+        // As many as go together. A skirt on a vessel's side stays apart, and all courses of the vessel are one shell still.
+        let mut parts: Vec<Vec<usize>> = group.iter().map(|&body| vec![body]).collect();
+        for pair in touching {
+            let place = |body: usize| parts.iter().position(|part| part.contains(&body));
+            let (Some(one), Some(other)) = (place(pair[0]), place(pair[1])) else { continue };
+            if one == other {
+                continue;
+            }
+            let mut both = [&parts[one][..], &parts[other][..]].concat();
+            both.sort_unstable();
+            if as_one(&work, &both, tolerance).is_ok() {
+                parts[one] = both;
+                parts.remove(other);
             }
         }
-        if let Some(fault) = why {
-            let names: Vec<&str> = choices.iter().filter(|choice| group.contains(&choice.body)).map(|choice| choice.name.as_str()).collect();
-            notes.push(format!("{} touch and stay shells of their own, since one shell can't stand for them: {}", names.join(", "), fault));
+        for part in &parts {
+            // The numbers of bodies change with each step.
+            if part.len() > 1 {
+                for step in as_one(&work, part, tolerance).map_err(without)? {
+                    done(&mut work, step).map_err(without)?;
+                }
+            }
         }
+        let names = |part: &[usize]| {
+            let names: Vec<&str> = choices.iter().filter(|choice| part.contains(&choice.body)).map(|choice| choice.name.as_str()).collect();
+            names.join(" with ")
+        };
+        let all: Vec<String> = parts.iter().map(|part| names(part)).collect();
+        notes.push(format!("{} touch and stay shells of their own, since one shell can't stand for them: {}", all.join(", "), fault));
     }
     for (bodies, is_beams) in [(shells, false), (beams, true)] {
         if bodies.is_empty() {

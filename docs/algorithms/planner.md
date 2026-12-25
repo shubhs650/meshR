@@ -33,7 +33,8 @@ wants them.
 `auto` takes everything that touches for joined. If that is wrong, the lines have to be written by hand.
 
 1. Solids that stay solids and touch get common faces (`share`). What can't share them can't be tied either, since both begin with the same division of the faces.
-2. Shells that touch become one solid before they become sheets (`unite`), with `merge-faces` if walls don't meet without it. If no sheet comes of them together, each stays by itself.
+2. Shells that touch become one solid before they become sheets (`unite`), with `merge-faces` if walls don't meet without it. If no sheet comes of them together,
+   as many as go together do: pairs that touch are joined one after the other, as long as one sheet still comes of all that hang on them. The others stay by themselves.
 3. All beams come in one step, since only then they meet.
 4. Ends of shells and beams on other bodies are linked (`link`).
 

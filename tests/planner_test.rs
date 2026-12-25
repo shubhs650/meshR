@@ -145,6 +145,19 @@ fn reasons() {
     assert_eq!(fault.reason, BODIES_OVERLAP, "{}", fault);
 }
 
+/// One shell for a skirt and the course that it laps over would lie where they touch. That is outside of the courses above, which are thinner and flush inside.
+/// So the skirt and what it touches become solids, and all other courses are one shell as before.
+fn courses() {
+    let course = |name: &str, from: f64, wall: f64| round(name, from, 4.0, 0.94 + wall, wall, false);
+    let models = [course("low", 0.0, 0.06), course("middle", 4.0, 0.04), course("high", 8.0, 0.04), round("skirt", -3.0, 4.0, 1.05, 0.05, false)];
+    let plan = planned(&models).unwrap_or_else(|fault| panic!("{}", fault));
+    let methods: Vec<Method> = plan.choices.iter().map(|choice| choice.method).collect();
+    assert_eq!(methods, [Solid, Shell, Shell, Solid], "{:?}", plan.choices);
+    assert!(plan.actions.contains(&Action::Unite(vec![1, 2])) && plan.has_ends, "{:?}", plan.actions);
+    let touches = [0, 3].map(|body| plan.choices[body].why.contains("which touch side by side"));
+    assert_eq!(touches, [true; 2], "{:?}", plan.choices);
+}
+
 /// Solids that have common faces already count as touching.
 fn shared_before() {
     let cup = changed(&round("cup", 0.0, 2.0, 1.0, 0.05, true), &Place::along([0.0, 0.0, 22.1], [0.0, 0.0, -1.0], X).unwrap(), 1.0, 0);
@@ -275,6 +288,7 @@ fn main() {
     short_edges();
     reasons();
     shared_before();
+    courses();
     let samples = samples();
     fillings();
     println!("planner: ok, {} shapes, {} models of bodies that touch", shapes, samples);
