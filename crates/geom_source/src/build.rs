@@ -12,7 +12,7 @@ use step_file::Entity;
 
 use crate::bodies::Found;
 use crate::entities::{Part, content, expect, get, not_supported, part};
-use crate::shapes::{Drawn, Raw, Shapes, half_of, turned_line};
+use crate::shapes::{Drawn, Raw, Shapes, half_of, part_of_torus, turned_line};
 
 /// A vertex is far from the curve of its edge.
 pub const EDGE_OFF_CURVE: Reason = Reason("edge-off-curve");
@@ -253,6 +253,10 @@ impl<'a> Builder<'a> {
     fn fit(&mut self, entity: &Entity, raw: Raw, id: u64, uses: &[(usize, u64)], draft: &Draft) -> Result<(Surface, bool), Fault> {
         let on_loops = || uses.iter().flat_map(|&(edge, _)| draft.edges[edge].path.points().into_iter());
         match raw {
+            Raw::Basic(Basic { place, kind: Kind::Torus { major, minor } }) if major <= minor => {
+                let part = part_of_torus(&place, [major, minor], &on_loops().collect::<Vec<Vector>>());
+                Ok((part.ok_or_else(|| not_supported(entity, "a face on both parts of a torus that crosses itself, or without edges there"))?, false))
+            }
             Raw::Basic(basic) => Ok((fitted(basic, &on_loops().collect::<Vec<Vector>>()), false)),
             Raw::Spline(spline) => {
                 let range = spline.range();
