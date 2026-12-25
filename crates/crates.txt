@@ -40,6 +40,8 @@ meshcheck exact tet_rules brick_rules
 checked crew fault geom_api mesh_core pipeline io meshcheck
 # What a job file says, from the geometry to the mesh
 job crew section arena fault geom_api geom_shape geom_model geom_source virtual_topo prep idealise partition assembly mesh_core mesh_tet survey pipeline planner io meshcheck checked
+# The command line
+cli crew fault geom_api prep pipeline meshcheck checked job
 # Not part of the engine: only tests use it.
 samples arena exact geom_api geom_analytic mesh_core skin io
 facets arena exact fault geom_api size_field mesh_core skin

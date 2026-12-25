@@ -49,7 +49,7 @@ It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` i
 | Choice of beam, shell, hexahedra or tetrahedra for each body, with the reason ([planner.md](docs/algorithms/planner.md)) | done, by the word `auto`. It is a rule of thumb about shape, not a judgement of the engineering |
 | Files | native, Abaqus, CalculiX and VTK, for all of these |
 
-33 crates of the engine and the checker are proved memory-safe, and 3 more functionally: `docs/PROOF-STATUS.md`.
+34 crates of the engine and the checker are proved memory-safe, the command line among them, and 3 more functionally: `docs/PROOF-STATUS.md`.
 
 ## Numbers
 

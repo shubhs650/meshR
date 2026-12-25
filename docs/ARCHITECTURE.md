@@ -32,7 +32,8 @@ actual graph.
 | 8 | `io` | Writers | the native, Abaqus and VTK formats |
 | apart | `meshcheck`, with its proved parts `tet_rules` and `brick_rules` | Reads the written files and judges them | all shapes of both orders, pyramids of first order, and what ties, links and springs hold together |
 | 8 | `checked` | Mesh, write, check, and mend what the checker names. The only crate that hands the engine's files to the checker | built |
-| 8 | `job` | Reads a job file and does what it says, up to the text of the outputs. `programs/meshr.rs` is the command line on top of it | built |
+| 8 | `job` | Reads a job file and does what it says, up to the text of the outputs | built |
+| 8 | `cli` | The commands of `meshr`: it reads and writes the files, sets the limits and prints. `programs/meshr.rs` only calls it | built |
 | tests | `samples`, `step_samples`, `model_samples`, `facets` | Meshes from a bent lattice, and drafts that a test can damage; a writer of STEP files; models built face by face, with or without gaps; and triangles from STL files, which stand in for a surface mesh | built |
 
 Three rules keep the layers honest:
