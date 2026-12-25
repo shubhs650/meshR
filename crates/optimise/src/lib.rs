@@ -65,6 +65,8 @@ struct Work<'a> {
     digs: [u64; 2],
     /// Which of the two numbers counts now
     purse: usize,
+    /// How many elements the last rounds may still try. In a body thinner than its triangles are wide most elements are bad, and stay so.
+    tries: u64,
 }
 
 /// An element to work on, if it is still there
@@ -101,6 +103,7 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
         budgets: [500_000 + 50 * count, 5_000_000 + 100 * count],
         digs: [100_000 + 5 * count, 2_000_000 + 50 * count],
         purse: 0,
+        tries: 500_000 + count,
     };
     work.changed = vec![1; work.tets.nodes().len()];
     let mut outcome = Outcome::default();
@@ -122,9 +125,10 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
                 work.settled.clear();
                 tried.clear();
             }
-            let is_worst = |bad: &&Bad| bad.quality < half;
-            let near: BTreeSet<u32> = bad.iter().take_while(is_worst).flat_map(|bad| bad.corners).collect();
+            let limit = if work.tries > 0 { half } else { THIN };
+            let near: BTreeSet<u32> = bad.iter().take_while(|bad| bad.quality < limit).flat_map(|bad| bad.corners).collect();
             bad.retain(|bad| bad.corners.iter().any(|node| near.contains(node)));
+            work.tries = work.tries.saturating_sub(bad.len() as u64);
         }
         let done = (outcome.swaps, outcome.moves, outcome.nodes);
         let start = work.clock;

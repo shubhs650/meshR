@@ -154,3 +154,5 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 87. **Curves, surfaces and measured faces are shared between copies of a model.** Each step of preparation works on a copy so that it can be undone, and most of a copy is what the step doesn't touch.
 88. **The proved rule for the inside of an element stands beside the sums in `f64` and doesn't replace them.** It can't cut an element, and it says no more than yes. Asking it takes 3% of the checker's time.
 89. **A number above 1e15 in a STEP file is refused.** Tolerances grow with a model's size. One coordinate of 1e300 made them infinite, and then every face fitted every edge and the file passed as a good one.
+90. **The last rounds of the optimiser may try as many elements as there were at the start and 500,000 more**, and then only the worst ones. A limit in seconds would give other bytes on another machine. On a surface with
+    173,000 triangles they took 140 s in place of 400 s, and 24,828 of 1.7 million elements have an angle below 10 degrees in place of 21,885.

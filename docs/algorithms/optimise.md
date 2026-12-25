@@ -42,6 +42,9 @@ The search in 5 and 7 is slow, up to 0.5 microseconds for each tetrahedron looke
 500,000 and 50 for each element. Step 8 may look at 100,000 faces and 5 for each element. The worst elements come first. Elements that the checker would call flat have steps of their own, ten times as many or more,
 since the merely bad ones would take them all in the first of the last rounds.
 
+The last rounds may try as many elements as there were at the start and 500,000 more. After that they take only what is near an element below 0.002. Where a body is thinner than its
+triangles are wide, most elements are bad and stay so, however many nodes come: in a model of Thingi10K with 134,000 triangles each further round took 40 s, and about 330,000 elements stayed below 15 degrees.
+
 A step counts only if the worst quality among the elements that it replaces rises, so the worst of all never falls and the
 work ends. It has to rise by a fixed amount, 0.001 for a flip and 0.003 or 0.01 for the others, or else small gains would go on for long. Where nothing brings that much to an
 element below 0.002, all is tried once more, and a tenth of what was there and 1e-6 are enough. In a layer of a ten-thousandth of the width nothing is better than 1e-4. Without
