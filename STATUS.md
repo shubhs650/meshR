@@ -55,7 +55,7 @@ what is known of the shape, from the Abaqus file and without the engine or meshc
 | Run | Result |
 |---|---|
 | `run.py` | 3,633 results on 457 files, all right: 3,289 meshes and 344 refusals. An hour on two processes |
-| `run.py --auto --as drawn`: every choice left to the planner | 1,254 results, all right: 1,220 meshes and 34 refusals. 25 min |
+| `run.py --auto --as drawn`: every choice left to the planner | 1,254 results on 316 files, all right: 1,220 meshes and 34 refusals. An hour, since the largest meshes have to come one at a time |
 | `run.py --hex --as drawn`: as hexahedra | 441 results: 369 meshes and 6 refusals that are right, and 66 refusals of 22 solids that the engine can't cut yet. None wrong |
 
 It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` is empty. New in this phase are 19 files of bodies that touch, by a face, a part of one, an edge or nearly.
