@@ -1,0 +1,235 @@
+-- From the signs of a few whole numbers to the sign of the determinant everywhere in an element.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌ as ◌*ₙ◌, ◌+◌ as ◌+ₙ◌, ◌<◌ as ◌<ₙ◌
+from Rattle.exact.specs.Casts use int-add, int-injective, int-mul, int-neg, int-sub
+from Rattle.exact.specs use Vector, minus, volume
+from Rattle.brick_rules.specs use
+    AllNine, Place, Positives, Shown, ShownPyramid, ShownWedge, Three, WholeHex, WholePyramid, WholeWedge, blend, blend-three, crossed, hex-determinant, hex-u, hex-v, hex-w,
+    nine, pyramid-determinant, sum, sums, three
+from RattleFloats.Proofs.Whole use int
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌
+from RattleIntegers.Integer use negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≤ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from reals.Rational.Rat use nat, ℚ, 𝟘, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from reals.Rational.RatLaws use nat_mono, ℚ_algebra
+from reals.Solver.Order use ≤_of_≡
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+ruleset casts = (int-add, int-mul, int-neg, int-sub)
+
+-- A polynomial of degree 2 in Bernstein's form
+abbrev pub mix : (p q : ℕ) → ℤ → ℤ → ℤ → ℤ
+mix p q a b c = pos p *ℤ pos p *ℤ a +ℤ pos p *ℤ pos q *ℤ b +ℤ pos q *ℤ pos q *ℤ c
+
+pub mix-add : (p q : ℕ) (a b c d e f : ℤ)
+    → mix p q a b c +ℤ mix p q d e f ≡ mix p q (a +ℤ d) (b +ℤ e) (c +ℤ f)
+mix-add p q a b c d e f = int-injective _ _ (simp casts (ring (reify atom) unfold alike in tt))
+
+-- With one factor in common, and the other two between two ends each
+pub mix-first : (p q : ℕ) (a b c d m : Vector)
+    → volume (blend p q a b) (blend p q c d) m
+      ≡ mix p q (volume a c m) (volume a d m +ℤ volume b c m) (volume b d m)
+mix-first p q a b c d m = int-injective _ _ (simp casts (ring (reify atom) unfold alike in tt))
+
+pub mix-outer : (p q : ℕ) (a b c d m : Vector)
+    → volume (blend p q a b) m (blend p q c d)
+      ≡ mix p q (volume a m c) (volume a m d +ℤ volume b m c) (volume b m d)
+mix-outer p q a b c d m = int-injective _ _ (simp casts (ring (reify atom) unfold alike in tt))
+
+pub mix-last : (p q : ℕ) (a b c d m : Vector)
+    → volume m (blend p q a b) (blend p q c d)
+      ≡ mix p q (volume m a c) (volume m a d +ℤ volume m b c) (volume m b d)
+mix-last p q a b c d m = int-injective _ _ (simp casts (ring (reify atom) unfold alike in tt))
+
+-- ---- Signs
+
+positive-mul : (a b : ℕ) → 0 <ₙ suc a *ₙ suc b
+positive-mul a b = omega
+
+as-suc : (a : ℤ) → pos 0 <ℤ a → (n : ℕ) × (a ≡ pos (suc n))
+as-suc (pos zero) h = absurd (omega (integers, h))
+as-suc (pos (suc n)) _ = (n, refl)
+as-suc (negsuc n) h = absurd (omega (integers, h))
+
+mix-of-naturals : (p q k l m : ℕ) → 0 <ₙ p +ₙ q → pos 0 <ℤ mix p q (pos (suc k)) (pos (suc l)) (pos (suc m))
+mix-of-naturals zero zero k l m place = elim place [ ]
+mix-of-naturals zero (suc q) k l m _ = let one = positive-mul (q +ₙ q *ₙ suc q) m in omega (integers, one)
+mix-of-naturals (suc p) q k l m _ = let one = positive-mul (p +ₙ p *ₙ suc p) k in omega (integers, one)
+
+pub mix-positive : (p q : ℕ) (a b c : ℤ) → 0 <ₙ p +ₙ q → pos 0 <ℤ a → pos 0 <ℤ b → pos 0 <ℤ c
+    → pos 0 <ℤ mix p q a b c
+mix-positive p q a b c place at-a at-b at-c =
+    let (k, is-k) = as-suc a at-a in
+    let (l, is-l) = as-suc b at-b in
+    let (m, is-m) = as-suc c at-c in
+    rw (is-k, is-l, is-m) (mix-of-naturals p q k l m place)
+
+-- ---- Hexahedra
+
+abbrev pub mixed : (p q : ℕ) → Three → ℤ
+mixed p q t = mix p q t.0 t.1 t.2
+
+abbrev pub mixed-nine : (v0 v1 w0 w1 : ℕ) → Three × Three × Three → ℤ
+mixed-nine v0 v1 w0 w1 t = mix v0 v1 (mixed w0 w1 t.0) (mixed w0 w1 t.1) (mixed w0 w1 t.2)
+
+pub nine-mix : (v0 v1 w0 w1 : ℕ) (a00 a01 a10 a11 b0 b1 c0 c1 : Vector)
+    → volume (blend v0 v1 (blend w0 w1 a00 a01) (blend w0 w1 a10 a11)) (blend w0 w1 b0 b1) (blend v0 v1 c0 c1)
+      ≡ mixed-nine v0 v1 w0 w1 (nine a00 a01 a10 a11 b0 b1 c0 c1)
+nine-mix v0 v1 w0 w1 a00 a01 a10 a11 b0 b1 c0 c1 =
+    mix-outer v0 v1 (blend w0 w1 a00 a01) (blend w0 w1 a10 a11) c0 c1 (blend w0 w1 b0 b1)
+    ∙ rw (mix-first w0 w1 a00 a01 b0 b1 c0, mix-first w0 w1 a00 a01 b0 b1 c1, mix-first w0 w1 a10 a11 b0 b1 c0, mix-first w0 w1 a10 a11 b0 b1 c1,
+          mix-add w0 w1 _ _ _ _ _ _) refl
+
+pub nine-sum : (v0 v1 w0 w1 : ℕ) (s t : Three × Three × Three)
+    → mixed-nine v0 v1 w0 w1 s +ℤ mixed-nine v0 v1 w0 w1 t ≡ mixed-nine v0 v1 w0 w1 (sums s t)
+nine-sum v0 v1 w0 w1 s t =
+    mix-add v0 v1 _ _ _ _ _ _ ∙ rw (mix-add w0 w1 _ _ _ _ _ _, mix-add w0 w1 _ _ _ _ _ _, mix-add w0 w1 _ _ _ _ _ _) refl
+
+pub nine-positive : (v0 v1 w0 w1 : ℕ) (t : Three × Three × Three) → Place v0 v1 → Place w0 w1 → AllNine t
+    → pos 0 <ℤ mixed-nine v0 v1 w0 w1 t
+nine-positive v0 v1 w0 w1 t at-v at-w all =
+    let each = λ (s : Three) (three : Positives s). mix-positive w0 w1 s.0 s.1 s.2 at-w three.0 three.1 three.2 in
+    mix-positive v0 v1 _ _ _ at-v (each t.0 all.0) (each t.1 all.1) (each t.2 all.2)
+
+pub shown-whole : (a00 a01 a10 a11 b00 b01 b10 b11 c00 c01 c10 c11 : Vector)
+    → Shown a00 a01 a10 a11 b00 b01 b10 b11 c00 c01 c10 c11
+    → (u0 u1 v0 v1 w0 w1 : ℕ) → Place u0 u1 → Place v0 v1 → Place w0 w1
+    → pos 0 <ℤ volume (blend v0 v1 (blend w0 w1 a00 a01) (blend w0 w1 a10 a11)) (blend u0 u1 (blend w0 w1 b00 b01) (blend w0 w1 b10 b11))
+        (blend u0 u1 (blend v0 v1 c00 c01) (blend v0 v1 c10 c11))
+shown-whole a00 a01 a10 a11 b00 b01 b10 b11 c00 c01 c10 c11 all u0 u1 v0 v1 w0 w1 at-u at-v at-w =
+    let along = blend v0 v1 (blend w0 w1 a00 a01) (blend w0 w1 a10 a11) in
+    let n = nine-mix v0 v1 w0 w1 a00 a01 a10 a11 in
+    let good = λ (t : Three × Three × Three) (is : AllNine t). nine-positive v0 v1 w0 w1 t at-v at-w is in
+    rw (mix-last u0 u1 (blend w0 w1 b00 b01) (blend w0 w1 b10 b11) (blend v0 v1 c00 c01) (blend v0 v1 c10 c11) along,
+        n b00 b01 c00 c01, n b00 b01 c10 c11, n b10 b11 c00 c01, n b10 b11 c10 c11, nine-sum v0 v1 w0 w1 _ _)
+      (mix-positive u0 u1 _ _ _ at-u (good _ all.0) (good _ all.1) (good _ all.2))
+
+pub shown-hex : (a b c d e f g h ab ef dc hg ad eh bc fg ae dh bf cg : Vector)
+    → ab ≡ minus b a → ef ≡ minus f e → dc ≡ minus c d → hg ≡ minus g h
+    → ad ≡ minus d a → eh ≡ minus h e → bc ≡ minus c b → fg ≡ minus g f
+    → ae ≡ minus e a → dh ≡ minus h d → bf ≡ minus f b → cg ≡ minus g c
+    → Shown ab ef dc hg ad eh bc fg ae dh bf cg
+    → WholeHex a b c d e f g h
+shown-hex a b c d e f g h _ _ _ _ _ _ _ _ _ _ _ _ i j k l m n o p q r s t all =
+    shown-whole (minus b a) (minus f e) (minus c d) (minus g h) (minus d a) (minus h e) (minus c b) (minus g f)
+      (minus e a) (minus h d) (minus f b) (minus g c) (rw (i, j, k, l, m, n, o, p, q, r, s, t) at all)
+
+-- ---- Wedges
+
+abbrev pub weigh : (s t r : ℕ) → ℤ → ℤ → ℤ → ℤ
+weigh s t r a b c = pos s *ℤ a +ℤ pos t *ℤ b +ℤ pos r *ℤ c
+
+volume-three : (s t r : ℕ) (a b c m n : Vector)
+    → volume m n (blend-three s t r a b c) ≡ weigh s t r (volume m n a) (volume m n b) (volume m n c)
+volume-three s t r a b c m n = int-injective _ _ (simp casts (ring (reify atom) unfold alike in tt))
+
+weigh-naturals : (s t r k l m : ℕ) → 0 <ₙ s +ₙ t +ₙ r → pos 0 <ℤ weigh s t r (pos (suc k)) (pos (suc l)) (pos (suc m))
+weigh-naturals zero zero zero k l m place = elim place [ ]
+weigh-naturals (suc s) t r k l m _ = let one = positive-mul s k in omega (integers, one)
+weigh-naturals zero (suc t) r k l m _ = let one = positive-mul t l in omega (integers, one)
+weigh-naturals zero zero (suc r) k l m _ = let one = positive-mul r m in omega (integers, one)
+
+weigh-positive : (s t r : ℕ) (a b c : ℤ) → 0 <ₙ s +ₙ t +ₙ r → pos 0 <ℤ a → pos 0 <ℤ b → pos 0 <ℤ c
+    → pos 0 <ℤ weigh s t r a b c
+weigh-positive s t r a b c place at-a at-b at-c =
+    let (k, is-k) = as-suc a at-a in
+    let (l, is-l) = as-suc b at-b in
+    let (m, is-m) = as-suc c at-c in
+    rw (is-k, is-l, is-m) (weigh-naturals s t r k l m place)
+
+mixed-positive : (p q : ℕ) (t : Three) → Place p q → Positives t → pos 0 <ℤ mixed p q t
+mixed-positive p q t place all = mix-positive p q t.0 t.1 t.2 place all.0 all.1 all.2
+
+pub shown-wedge : (a b c d e f ab de ac df ad be cf : Vector)
+    → ab ≡ minus b a → de ≡ minus e d → ac ≡ minus c a → df ≡ minus f d
+    → ad ≡ minus d a → be ≡ minus e b → cf ≡ minus f c
+    → ShownWedge ab de ac df ad be cf
+    → WholeWedge a b c d e f
+shown-wedge a b c d e f _ _ _ _ _ _ _ i j k l m n o all s t r w0 w1 at-s at-w =
+    let one = minus b a in
+    let two = minus e d in
+    let left = minus c a in
+    let right = minus f d in
+    let is : ShownWedge one two left right (minus d a) (minus e b) (minus f c) = rw (i, j, k, l, m, n, o) at all in
+    let each = mix-first w0 w1 one two left right in
+    rw (volume-three s t r (minus d a) (minus e b) (minus f c) (blend w0 w1 one two) (blend w0 w1 left right),
+        each (minus d a), each (minus e b), each (minus f c))
+      (weigh-positive s t r _ _ _ at-s (mixed-positive w0 w1 _ at-w is.0) (mixed-positive w0 w1 _ at-w is.1) (mixed-positive w0 w1 _ at-w is.2))
+
+-- ---- Pyramids
+
+pub shown-pyramid : (a b c d tip ab dc ad bc at bt ct dt : Vector)
+    → ab ≡ minus b a → dc ≡ minus c d → ad ≡ minus d a → bc ≡ minus c b
+    → at ≡ minus tip a → bt ≡ minus tip b → ct ≡ minus tip c → dt ≡ minus tip d
+    → ShownPyramid ab dc ad bc at dt bt ct
+    → WholePyramid a b c d tip
+shown-pyramid a b c d tip _ _ _ _ _ _ _ _ i j k l m n o p all u0 u1 v0 v1 at-u at-v =
+    let one = minus b a in
+    let two = minus c d in
+    let left = minus d a in
+    let right = minus c b in
+    let ta = minus tip a in
+    let tb = minus tip b in
+    let tc = minus tip c in
+    let td = minus tip d in
+    let is : ShownPyramid one two left right ta td tb tc = rw (i, j, k, l, m, n, o, p) at all in
+    let each = mix-outer v0 v1 one two in
+    rw (mix-last u0 u1 left right (blend v0 v1 ta td) (blend v0 v1 tb tc) (blend v0 v1 one two),
+        each ta td left, each tb tc left, each ta td right, each tb tc right, mix-add v0 v1 _ _ _ _ _ _)
+      (mix-positive u0 u1 _ _ _ at-u (mixed-positive v0 v1 _ at-v is.0) (mixed-positive v0 v1 _ at-v is.1) (mixed-positive v0 v1 _ at-v is.2))
+
+-- ---- What the determinants stand for. No code relies on this.
+
+-- The corners of a hexahedron, each with the weights of the three sides that it is on
+abbrev pub hex-place : (a b c d e f g h : Vector) (u0 u1 v0 v1 w0 w1 : ℕ) → Vector
+hex-place a b c d e f g h u0 u1 v0 v1 w0 w1 =
+    blend w0 w1 (blend v0 v1 (blend u0 u1 a b) (blend u0 u1 d c)) (blend v0 v1 (blend u0 u1 e f) (blend u0 u1 h g))
+
+abbrev pub wedge-place : (a b c d e f : Vector) (s t r w0 w1 : ℕ) → Vector
+wedge-place a b c d e f s t r w0 w1 = blend w0 w1 (blend-three s t r a b c) (blend-three s t r d e f)
+
+abbrev pub Leads : Vector → Vector → Vector → Type 0
+Leads from to way = (minus to from).x ≡ way.x × (minus to from).y ≡ way.y × (minus to from).z ≡ way.z
+
+int-suc : (n : ℕ) → int (pos (suc n)) ≡ int (pos n) + int (pos 1)
+int-suc n = ap (λ m. int (pos m)) omega ∙ int-add (pos n) (pos 1)
+
+ruleset steps = (int-add, int-mul, int-neg, int-sub, int-suc)
+
+-- One weight more for a side and one less for the opposite one moves a place by the derivative in that direction.
+pub hex-u-moves : (a b c d e f g h : Vector) (u0 u1 v0 v1 w0 w1 : ℕ)
+    → Leads (hex-place a b c d e f g h (suc u0) u1 v0 v1 w0 w1) (hex-place a b c d e f g h u0 (suc u1) v0 v1 w0 w1) (hex-u a b c d e f g h v0 v1 w0 w1)
+hex-u-moves a b c d e f g h u0 u1 v0 v1 w0 w1 =
+    (int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt)), int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt)),
+      int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt)))
+
+pub hex-v-moves : (a b c d e f g h : Vector) (u0 u1 v0 v1 w0 w1 : ℕ)
+    → Leads (hex-place a b c d e f g h u0 u1 (suc v0) v1 w0 w1) (hex-place a b c d e f g h u0 u1 v0 (suc v1) w0 w1) (hex-v a b c d e f g h u0 u1 w0 w1)
+hex-v-moves a b c d e f g h u0 u1 v0 v1 w0 w1 =
+    (int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt)), int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt)),
+      int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt)))
+
+pub hex-w-moves : (a b c d e f g h : Vector) (u0 u1 v0 v1 w0 w1 : ℕ)
+    → Leads (hex-place a b c d e f g h u0 u1 v0 v1 (suc w0) w1) (hex-place a b c d e f g h u0 u1 v0 v1 w0 (suc w1)) (hex-w a b c d e f g h u0 u1 v0 v1)
+hex-w-moves a b c d e f g h u0 u1 v0 v1 w0 w1 =
+    (int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt)), int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt)),
+      int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt)))
+
+pub wedge-moves : (a b c d e f : Vector) (s t r w0 w1 : ℕ)
+    → Leads (wedge-place a b c d e f (suc s) t r w0 w1) (wedge-place a b c d e f s (suc t) r w0 w1) (blend w0 w1 (minus b a) (minus e d))
+      × Leads (wedge-place a b c d e f (suc s) t r w0 w1) (wedge-place a b c d e f s t (suc r) w0 w1) (blend w0 w1 (minus c a) (minus f d))
+      × Leads (wedge-place a b c d e f s t r (suc w0) w1) (wedge-place a b c d e f s t r w0 (suc w1)) (blend-three s t r (minus d a) (minus e b) (minus f c))
+wedge-moves a b c d e f s t r w0 w1 =
+    ((int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt)), int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt)),
+        int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt))),
+      (int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt)), int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt)),
+        int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt))),
+      (int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt)), int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt)),
+        int-injective _ _ (simp steps (ring (reify atom) unfold alike in tt))))
+
+-- A pyramid is a hexahedron whose upper face is one point.
+pub pyramid-is-hex : (a b c d tip : Vector) (u0 u1 v0 v1 w0 w1 : ℕ)
+    → hex-determinant a b c d tip tip tip tip u0 u1 v0 v1 w0 w1
+      ≡ pos w0 *ℤ pos w0 *ℤ pyramid-determinant a b c d tip u0 u1 v0 v1
+pyramid-is-hex a b c d tip u0 u1 v0 v1 w0 w1 =
+    int-injective _ _ (simp casts (ring (reify atom) unfold alike in tt))

@@ -1,0 +1,76 @@
+-- What it means that an element isn't folded: wherever one is in it, its three directions turn like those of a cube.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from RattleIntegers.Integer use pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌<ℤ◌
+from Rattle.exact.specs use Vector, minus, volume
+from RattleGenerated.Prelude use List, Some, ◌≡◌
+from native.List use get_elem?, get_or
+
+-- p times a and q times b, together.
+abbrev pub blend : (p q : ℕ) → Vector → Vector → Vector
+blend p q a b = record {
+  x = pos p *ℤ a.x +ℤ pos q *ℤ b.x;
+  y = pos p *ℤ a.y +ℤ pos q *ℤ b.y;
+  z = pos p *ℤ a.z +ℤ pos q *ℤ b.z;
+}
+
+-- A place between two opposite sides has a weight for each: 3 and 1 stand for a quarter of the way. Not both are 0.
+abbrev pub Place : ℕ → ℕ → Type 0
+Place p q = 0 < p + q
+
+-- ---- Hexahedra: a b c d is the lower face and e f g h the upper one, each corner over its own.
+
+-- The derivatives of the map in its three directions, times the sums of the weights that they contain
+abbrev pub hex-u : (a b c d e f g h : Vector) (v0 v1 w0 w1 : ℕ) → Vector
+hex-u a b c d e f g h v0 v1 w0 w1 =
+    blend v0 v1 (blend w0 w1 (minus b a) (minus f e)) (blend w0 w1 (minus c d) (minus g h))
+
+abbrev pub hex-v : (a b c d e f g h : Vector) (u0 u1 w0 w1 : ℕ) → Vector
+hex-v a b c d e f g h u0 u1 w0 w1 =
+    blend u0 u1 (blend w0 w1 (minus d a) (minus h e)) (blend w0 w1 (minus c b) (minus g f))
+
+abbrev pub hex-w : (a b c d e f g h : Vector) (u0 u1 v0 v1 : ℕ) → Vector
+hex-w a b c d e f g h u0 u1 v0 v1 =
+    blend u0 u1 (blend v0 v1 (minus e a) (minus h d)) (blend v0 v1 (minus f b) (minus g c))
+
+abbrev pub hex-determinant : (a b c d e f g h : Vector) (u0 u1 v0 v1 w0 w1 : ℕ) → ℤ
+hex-determinant a b c d e f g h u0 u1 v0 v1 w0 w1 =
+    volume (hex-u a b c d e f g h v0 v1 w0 w1) (hex-v a b c d e f g h u0 u1 w0 w1)
+      (hex-w a b c d e f g h u0 u1 v0 v1)
+
+abbrev pub WholeHex : (a b c d e f g h : Vector) → Type 0
+WholeHex a b c d e f g h =
+    (u0 u1 v0 v1 w0 w1 : ℕ) → Place u0 u1 → Place v0 v1 → Place w0 w1
+      → pos 0 <ℤ hex-determinant a b c d e f g h u0 u1 v0 v1 w0 w1
+
+-- ---- Wedges: a b c is the lower face and d e f the upper one. A place in the triangle has a weight for each corner.
+
+abbrev pub blend-three : (s t r : ℕ) → Vector → Vector → Vector → Vector
+blend-three s t r a b c = record {
+  x = pos s *ℤ a.x +ℤ pos t *ℤ b.x +ℤ pos r *ℤ c.x;
+  y = pos s *ℤ a.y +ℤ pos t *ℤ b.y +ℤ pos r *ℤ c.y;
+  z = pos s *ℤ a.z +ℤ pos t *ℤ b.z +ℤ pos r *ℤ c.z;
+}
+
+abbrev pub wedge-determinant : (a b c d e f : Vector) (s t r w0 w1 : ℕ) → ℤ
+wedge-determinant a b c d e f s t r w0 w1 =
+    volume (blend w0 w1 (minus b a) (minus e d)) (blend w0 w1 (minus c a) (minus f d))
+      (blend-three s t r (minus d a) (minus e b) (minus f c))
+
+abbrev pub WholeWedge : (a b c d e f : Vector) → Type 0
+WholeWedge a b c d e f =
+    (s t r w0 w1 : ℕ) → 0 < s + t + r → Place w0 w1
+      → pos 0 <ℤ wedge-determinant a b c d e f s t r w0 w1
+
+-- ---- Pyramids: a b c d is the base. Each place but the tip is on a line from the tip to a place in the base, and the
+-- determinant has the same sign all along it.
+
+abbrev pub pyramid-determinant : (a b c d tip : Vector) (u0 u1 v0 v1 : ℕ) → ℤ
+pyramid-determinant a b c d tip u0 u1 v0 v1 =
+    volume (blend v0 v1 (minus b a) (minus c d)) (blend u0 u1 (minus d a) (minus c b))
+      (blend u0 u1 (blend v0 v1 (minus tip a) (minus tip d)) (blend v0 v1 (minus tip b) (minus tip c)))
+
+abbrev pub WholePyramid : (a b c d tip : Vector) → Type 0
+WholePyramid a b c d tip =
+    (u0 u1 v0 v1 : ℕ) → Place u0 u1 → Place v0 v1
+      → pos 0 <ℤ pyramid-determinant a b c d tip u0 u1 v0 v1

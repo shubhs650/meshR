@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Meaning
+pub mod Whole
 
 from Rattle.brick_rules.crate.needs use
     cells-quads-loop-hex-init-goal, cells-quads-loop-hex-preserved-goal, cells-quads-loop-pyramid-preserved-goal,
@@ -10,6 +11,8 @@ from Rattle.brick_rules.crate.needs use
     cells-triangles-loop-wedge-init-goal, cells-triangles-loop-wedge-preserved-goal, cells-triangles-returns-goal,
     quads-are_distinct-loop-number-preserved-goal, quads-are_distinct-returns-goal, quads-are_mated-returns-goal, quads-fit_quads-returns-goal,
     quads-listed-loop-one-preserved-goal, quads-listed-loop-q-init-goal, quads-listed-loop-q-preserved-goal, quads-listed-returns-goal
+from Rattle.brick_rules.crate.needs use whole-is_whole_hex-returns-goal, whole-is_whole_pyramid-returns-goal, whole-is_whole_wedge-returns-goal
+from Rattle.brick_rules.crate.proofs.Whole use shown-hex, shown-pyramid, shown-wedge
 from Rattle.brick_rules.crate.proofs.Meaning use
     Completes, added, below, completed, conclude, corner, ended, irreflexive, pushed, quad, started, triangle, turned-both
 from Rattle.brick_rules.specs use
@@ -254,3 +257,72 @@ pub cells-quads-returns {𝓁} : cells-quads-returns-goal {𝓁}
 cells-quads-returns known =
   let done : known.loop-hex.hex-iterator ≡ [] = grind in
   ended known.loop-hex.list (all hex-quads known.loop-hex.hex-iterator) _ (ap (all hex-quads) done) known.loop-hex.invariant
+
+pub whole-is_whole_hex-returns {𝓁} : whole-is_whole_hex-returns-goal {𝓁}
+whole-is_whole_hex-returns known good =
+  shown-hex known.args.a known.args.b known.args.c known.args.d known.args.e known.args.f known.args.g known.args.h
+    known.in-Some.field-0
+    known.in-Some-2.field-0
+    known.in-Some-3.field-0
+    known.in-Some-4.field-0
+    known.in-Some-5.field-0
+    known.in-Some-6.field-0
+    known.in-Some-7.field-0
+    known.in-Some-8.field-0
+    known.in-Some-9.field-0
+    known.in-Some-10.field-0
+    known.in-Some-11.field-0
+    known.in-Some-12.field-0
+    (known.arrow.ensures.value _ known.in-Some.is)
+    (known.arrow-2.ensures.value _ known.in-Some-2.is)
+    (known.arrow-3.ensures.value _ known.in-Some-3.is)
+    (known.arrow-4.ensures.value _ known.in-Some-4.is)
+    (known.arrow-5.ensures.value _ known.in-Some-5.is)
+    (known.arrow-6.ensures.value _ known.in-Some-6.is)
+    (known.arrow-7.ensures.value _ known.in-Some-7.is)
+    (known.arrow-8.ensures.value _ known.in-Some-8.is)
+    (known.arrow-9.ensures.value _ known.in-Some-9.is)
+    (known.arrow-10.ensures.value _ known.in-Some-10.is)
+    (known.arrow-11.ensures.value _ known.in-Some-11.is)
+    (known.arrow-12.ensures.value _ known.in-Some-12.is)
+    (known.is_shown.ensures.value good)
+
+pub whole-is_whole_wedge-returns {𝓁} : whole-is_whole_wedge-returns-goal {𝓁}
+whole-is_whole_wedge-returns known good =
+  shown-wedge known.args.a known.args.b known.args.c known.args.d known.args.e known.args.f
+    known.in-Some.field-0
+    known.in-Some-2.field-0
+    known.in-Some-3.field-0
+    known.in-Some-4.field-0
+    known.in-Some-5.field-0
+    known.in-Some-6.field-0
+    known.in-Some-7.field-0
+    (known.arrow.ensures.value _ known.in-Some.is)
+    (known.arrow-2.ensures.value _ known.in-Some-2.is)
+    (known.arrow-3.ensures.value _ known.in-Some-3.is)
+    (known.arrow-4.ensures.value _ known.in-Some-4.is)
+    (known.arrow-5.ensures.value _ known.in-Some-5.is)
+    (known.arrow-6.ensures.value _ known.in-Some-6.is)
+    (known.arrow-7.ensures.value _ known.in-Some-7.is)
+    (known.is_shown_wedge.ensures.value good)
+
+pub whole-is_whole_pyramid-returns {𝓁} : whole-is_whole_pyramid-returns-goal {𝓁}
+whole-is_whole_pyramid-returns known good =
+  shown-pyramid known.args.a known.args.b known.args.c known.args.d known.args.tip
+    known.in-Some.field-0
+    known.in-Some-2.field-0
+    known.in-Some-3.field-0
+    known.in-Some-4.field-0
+    known.in-Some-5.field-0
+    known.in-Some-6.field-0
+    known.in-Some-7.field-0
+    known.in-Some-8.field-0
+    (known.arrow.ensures.value _ known.in-Some.is)
+    (known.arrow-2.ensures.value _ known.in-Some-2.is)
+    (known.arrow-3.ensures.value _ known.in-Some-3.is)
+    (known.arrow-4.ensures.value _ known.in-Some-4.is)
+    (known.arrow-5.ensures.value _ known.in-Some-5.is)
+    (known.arrow-6.ensures.value _ known.in-Some-6.is)
+    (known.arrow-7.ensures.value _ known.in-Some-7.is)
+    (known.arrow-8.ensures.value _ known.in-Some-8.is)
+    (known.is_shown_pyramid.ensures.value good)

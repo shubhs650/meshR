@@ -1,7 +1,7 @@
 //! Asks the proved rules of `tet_rules` and `brick_rules` about a file in which our own steps found nothing wrong. Those steps can say
 //! what is wrong and where. The proved ones can't, but a yes of theirs is a theorem, so both have to agree.
 
-use brick_rules::{Cells, Quad};
+use brick_rules::{Cells, Quad, is_whole_hex, is_whole_pyramid, is_whole_wedge};
 use tet_rules::{Hints, Triangle, all_positive};
 
 use crate::faces::FACES;
@@ -146,6 +146,17 @@ pub(crate) fn check_agreement_of_all(file: &File) -> Result<(), Refusals> {
         _ => false,
     };
     conclude(file, fits)
+}
+
+/// The proved rule for one element of first order: its determinant is positive wherever one is in it. A no can also mean that this would take a cut.
+pub(crate) fn is_whole(file: &File, corners: &[u32]) -> bool {
+    let at = |k: usize| file.nodes[corners[k] as usize];
+    match corners.len() {
+        5 => is_whole_pyramid(at(0), at(1), at(2), at(3), at(4)),
+        6 => is_whole_wedge(at(0), at(1), at(2), at(3), at(4), at(5)),
+        8 => is_whole_hex(at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7)),
+        _ => false,
+    }
 }
 
 /// The corners of the elements that have `N`

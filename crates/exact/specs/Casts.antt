@@ -1,15 +1,16 @@
 -- The integers among the rationals.
 
-from Prim.Native.Nat use ◌+◌ as ◌+ₙ◌
+from Prim.Native.Nat use suc, zero, ◌+◌ as ◌+ₙ◌
 from RattleFloats.Proofs.Whole use int
-from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, ring, ◌&◌
 from RattleIntegers.Integer use
     neg_ℤ, negative_part, negsuc, pos, positive_part, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
 from RattleIntegers.Proofs.Integer use
     integers, negative_part-mul, negative_part-neg, positive_part-mul, positive_part-neg
-from reals.Rational.Rat use nat, neg, ℚ, ◌*◌, ◌+◌, ◌-◌
-from reals.Rational.RatLaws use nat-add, nat-mul
-from std.Path use ap, ◌∙◌, ◌≡◌
+from reals.Rational.Rat use nat, neg, ℚ, 𝟘, ◌*◌, ◌+◌, ◌-◌
+from reals.Rational.RatLaws use nat-add, nat-mul, nat_mono, ℚ_algebra
+from reals.Solver.Order use ≤_of_≡
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 abbrev up : ℤ → ℚ
 up a = nat (positive_part a)
@@ -46,3 +47,21 @@ int-mul a b =
     rw (int_parts (a *ℤ b), int_parts a, int_parts b, positive_part-mul a b, negative_part-mul a b,
       nat-add, nat-add, nat-mul, nat-mul, nat-mul, nat-mul)
       (ring (reify atom) unfold alike in tt)
+
+ruleset casts = (int-add, int-mul, int-neg, int-sub)
+
+int-zero : (a : ℤ) → int a ≡ 𝟘 → a ≡ pos 0
+int-zero (pos zero) _ = refl
+int-zero (pos (suc n)) h =
+    absurd
+      (lin (≤_of_≡ ℚ_algebra _ _ h & nat_mono 1 (suc n) omega) (reify atom) unfold follows in tt)
+int-zero (negsuc n) h =
+    absurd
+      (lin (≤_of_≡ ℚ_algebra _ _ (sym h) & nat_mono 1 (suc n) omega) (reify atom) unfold follows
+        in tt)
+
+pub int-injective : (a b : ℤ) → int a ≡ int b → a ≡ b
+int-injective a b h =
+    let none : a -ℤ b ≡ pos 0 =
+      int-zero (a -ℤ b) (simp casts (rw h (ring (reify atom) unfold alike in tt))) in
+    omega (integers, none)

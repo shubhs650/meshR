@@ -7,8 +7,11 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod arrow;
 mod cells;
 mod quads;
+mod whole;
 
 pub use cells::{Cells, fit_together, quads, triangles};
 pub use quads::{Hints, Quad, fit_quads, turned};
+pub use whole::{is_whole_hex, is_whole_pyramid, is_whole_wedge};

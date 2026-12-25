@@ -34,7 +34,7 @@ io exact fault mesh_core
 # Separate from the engine: the checker may use exact and nothing else of ours, and only `checked` may use it. tet_rules
 # and brick_rules are its proved parts.
 tet_rules exact
-brick_rules tet_rules
+brick_rules exact tet_rules
 meshcheck exact tet_rules brick_rules
 # The engine and the checker together, with nothing but a file between them
 checked crew fault geom_api mesh_core pipeline io meshcheck

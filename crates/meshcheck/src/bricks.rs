@@ -147,9 +147,20 @@ fn check_part(file: &File, [hex, wedge]: &[Form; 2], places: Range<usize>) -> (V
         };
         volumes.push(volume);
         match sign {
-            Sign::Positive { least, mean } => {
+            Sign::Positive { least, mean, is_cut } => {
                 if least / mean < evenness.value {
                     evenness = Extreme { value: least / mean, element: number as u32 };
+                }
+                if !is_second_order && !is_cut && !proved::is_whole(file, corners) {
+                    // Files of our own have at least as much room around the model.
+                    let is_long = |k: usize| nodes.iter().any(|from| nodes.iter().any(|to| to[k] - from[k] > LIMIT as f64));
+                    if (0..3).any(is_long) {
+                        let detail = || format!("element {} is longer than half of the grid, which is too long for the arithmetic of its proof", number);
+                        found.add("element-not-shown-valid", place(), detail);
+                    } else {
+                        let detail = || format!("element {} is positive everywhere, but the proof of that doesn't go through: a bug in meshcheck", number);
+                        found.add("internal-disagreement", place(), detail);
+                    }
                 }
             }
             Sign::AtCorner(corner) => {

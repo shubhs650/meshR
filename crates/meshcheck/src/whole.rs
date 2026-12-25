@@ -31,8 +31,8 @@ pub(crate) struct Form {
 /// What is known of an element's determinant
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Sign {
-    /// Positive everywhere, with the least and the mean coefficient
-    Positive { least: f64, mean: f64 },
+    /// Positive everywhere, with the least and the mean coefficient, and whether the element had to be cut to show it
+    Positive { least: f64, mean: f64, is_cut: bool },
     /// Not positive at a corner, by its place among the nodes
     AtCorner(usize),
     /// Not positive at a point inside of an edge, a face or the element
@@ -244,7 +244,7 @@ impl Form {
         }
         let mut least = made.iter().fold(f64::INFINITY, |least, &at| least.min(at));
         if least > bound {
-            return (Sign::Positive { least, mean }, volume);
+            return (Sign::Positive { least, mean, is_cut: false }, volume);
         }
         least = f64::INFINITY;
         let mut open = vec![points.to_vec()];
@@ -268,7 +268,7 @@ impl Form {
             }
             open = next;
             if open.is_empty() {
-                return (Sign::Positive { least, mean }, volume);
+                return (Sign::Positive { least, mean, is_cut: true }, volume);
             }
         }
         (Sign::Unknown, volume)
@@ -312,7 +312,7 @@ pub(crate) fn pyramid(nodes: &[Vector]) -> (Sign, f64) {
     let lowest = |of: &[[f64; 3]; 3]| of.iter().flatten().fold(f64::INFINITY, |least, &at| least.min(at));
     let mut least = lowest(&made);
     if least > bound {
-        return (Sign::Positive { least, mean }, volume);
+        return (Sign::Positive { least, mean, is_cut: false }, volume);
     }
     // In four, as often as an element is cut in eight
     least = f64::INFINITY;
@@ -334,7 +334,7 @@ pub(crate) fn pyramid(nodes: &[Vector]) -> (Sign, f64) {
         }
         open = next;
         if open.is_empty() {
-            return (Sign::Positive { least, mean }, volume);
+            return (Sign::Positive { least, mean, is_cut: true }, volume);
         }
     }
     (Sign::Unknown, volume)

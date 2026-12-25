@@ -30,11 +30,12 @@ Nothing runs in GitHub's CI, so a pull request has to say what was run and what 
 | What touches, and how it is joined | `crates/assembly` | `touching.md`, `links.md` | `links_test`, `whole_files.py` |
 | How large elements are | `crates/survey`, `crates/size_field` | `sizes.md` | `survey_test` |
 | Triangles and quadrilaterals | `crates/mesh_surface` | `surface-mesh.md`, `quad-mesh.md` | `mesh_files.py` |
-| Tetrahedra | `crates/mesh_tet`, `crates/optimise` | `tet-mesh.md`, `optimise.md` | `mesh_files.py`, `compare_gmsh.py` |
+| Tetrahedra | `crates/mesh_tet`, `crates/optimise` | `tet-mesh.md`, `optimise.md` | `mesh_tet_test`, `facets_test`, `mesh_files.py`, `facet_files.py`, `compare_gmsh.py` |
 | Hexahedra, and where to cut for them | `crates/mesh_hex`, `crates/partition` | `sweep.md`, `cut.md`, `recipes.md` | `recipes_test`, `mesh_files.py --hex` |
 | Curved elements | `crates/high_order` | `curved-tets.md` | `high_order_test` |
 | Which method a body gets | `crates/planner` | `planner.md` | `planner_test`, `run.py --auto` |
 | What counts as a valid mesh | `crates/meshcheck` | `tet-check.md`, `hex-check.md`, `shell-check.md`, `joined-check.md` | the tests with planted damage |
+| What several threads do, and when a run is ended | `crates/crew` | `threads.md` | `crew_test`, `watch_test`, `thread_files.py` |
 | A file for a solver | `crates/io`, and its reader in `crates/meshcheck/src/abaqus*.rs` | `writers.md` | `tools/rt outside` |
 
 ## Five rules that hold the rest up
@@ -57,6 +58,8 @@ to save lines, don't: a mistake in the common part would then be on both sides, 
 3. The refusal names a face, an edge or a body by its number and by its name in the STEP file, and a point.
 4. If the reason is in the engine, look for it with `grep -rn '"the-reason"' crates`. The comment above the constant says what it means.
 5. If the checker refuses what the engine made, the program ends with 3. That is always a bug of ours. Write the smallest file that shows it, in `tests/corpus/make`, before you repair it.
+
+If it takes too long or too much memory, `meshr --time S mesh JOB` ends it and says what it was at. The times of all steps go to the standard error. `docs/algorithms/tet-mesh.md` has what is slow by nature.
 
 Never answer a refusal with a looser tolerance. Either the file is wrong, and the refusal is right, or the method needs another idea.
 

@@ -1,8 +1,11 @@
 -- What the functions on the way to `Fit` establish. The final claims don't mention these.
 
 from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use ◌^◌, ◌≤◌
 from Rattle.brick_rules.specs.Mesh use Quad, Same, reversed
+from Rattle.exact.specs use Vector, volume
 from RattleGenerated.Prelude use List, Some, length, ◌≡◌, ◌⊎◌
+from RattleIntegers.Integer use magnitude, pos, ℤ, ◌+ℤ◌, ◌<ℤ◌
 from native.List use get_elem?
 
 -- The least node comes first.
@@ -27,3 +30,56 @@ abbrev pub Mated : ℕ → List Quad → Type 0
 Mated inner list =
     (i : ℕ) (t : Quad) → get_elem? list i ≡ Some t
       → (j : ℕ) × (get_elem? list j ≡ Some (reversed t)) × ((i < inner) ⊎ (j < inner))
+
+-- ---- Determinants
+
+abbrev pub Below : ℕ → ℤ → Type 0
+Below bits a = magnitude a ≤ 2 ^ bits
+
+-- What a polynomial of degree 2 has for its ends and between them
+abbrev pub Three : Type 0
+Three = ℤ × ℤ × ℤ
+
+abbrev pub Small : ℕ → Three → Type 0
+Small bits t = Below bits t.0 × Below bits t.1 × Below bits t.2
+
+abbrev pub Positives : Three → Type 0
+Positives t = (pos 0 <ℤ t.0) × (pos 0 <ℤ t.1) × (pos 0 <ℤ t.2)
+
+abbrev pub sum : Three → Three → Three
+sum s t = (s.0 +ℤ t.0, s.1 +ℤ t.1, s.2 +ℤ t.2)
+
+abbrev pub three : (a0 a1 b0 b1 c : Vector) → Three
+three a0 a1 b0 b1 c = (volume a0 b0 c, volume a0 b1 c +ℤ volume a1 b0 c, volume a1 b1 c)
+
+abbrev pub nine : (a00 a01 a10 a11 b0 b1 c0 c1 : Vector) → Three × Three × Three
+nine a00 a01 a10 a11 b0 b1 c0 c1 =
+    (three a00 a01 b0 b1 c0, sum (three a00 a01 b0 b1 c1) (three a10 a11 b0 b1 c0), three a10 a11 b0 b1 c1)
+
+abbrev pub sums : (s t : Three × Three × Three) → Three × Three × Three
+sums s t = (sum s.0 t.0, sum s.1 t.1, sum s.2 t.2)
+
+abbrev pub AllNine : Three × Three × Three → Type 0
+AllNine t = Positives t.0 × Positives t.1 × Positives t.2
+
+-- Where the first and the last arrow change together, and the one between them doesn't
+abbrev pub crossed : (a0 a1 b c0 c1 : Vector) → Three
+crossed a0 a1 b c0 c1 = (volume a0 b c0, volume a0 b c1 +ℤ volume a1 b c0, volume a1 b c1)
+
+-- All numbers of a hexahedron. a changes with the second and the third direction, b with the first and the third, and c with the first and the second.
+abbrev pub Shown : (a00 a01 a10 a11 b00 b01 b10 b11 c00 c01 c10 c11 : Vector) → Type 0
+Shown a00 a01 a10 a11 b00 b01 b10 b11 c00 c01 c10 c11 =
+    AllNine (nine a00 a01 a10 a11 b00 b01 c00 c01)
+      × AllNine (sums (nine a00 a01 a10 a11 b00 b01 c10 c11) (nine a00 a01 a10 a11 b10 b11 c00 c01))
+      × AllNine (nine a00 a01 a10 a11 b10 b11 c10 c11)
+
+-- Of a wedge: a and b go along the triangles from the first corner to the others, and c up from each corner.
+abbrev pub ShownWedge : (a0 a1 b0 b1 c0 c1 c2 : Vector) → Type 0
+ShownWedge a0 a1 b0 b1 c0 c1 c2 =
+    Positives (three a0 a1 b0 b1 c0) × Positives (three a0 a1 b0 b1 c1) × Positives (three a0 a1 b0 b1 c2)
+
+-- Of a pyramid: a and b go along the base, and c up from its corners.
+abbrev pub ShownPyramid : (a0 a1 b0 b1 c00 c01 c10 c11 : Vector) → Type 0
+ShownPyramid a0 a1 b0 b1 c00 c01 c10 c11 =
+    Positives (crossed a0 a1 b0 c00 c01) × Positives (sum (crossed a0 a1 b0 c10 c11) (crossed a0 a1 b1 c00 c01))
+      × Positives (crossed a0 a1 b1 c10 c11)
