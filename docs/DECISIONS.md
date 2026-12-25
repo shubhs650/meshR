@@ -152,3 +152,4 @@ Newest last. Each says what was chosen, why, and what would make us think again.
     doesn't cross itself may then have 5,000 more and three times what it has, up to 20,000.
 86. **The optimiser takes a gain that hardly counts only where nothing else is left**, for elements that the checker would refuse. Taking such gains from the start led into corners: a model that had meshed before didn't any more.
 87. **Curves, surfaces and measured faces are shared between copies of a model.** Each step of preparation works on a copy so that it can be undone, and most of a copy is what the step doesn't touch.
+88. **The proved rule for the inside of an element stands beside the sums in `f64` and doesn't replace them.** It can't cut an element, and it says no more than yes. Asking it takes 3% of the checker's time.

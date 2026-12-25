@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use exact::{Point, orient, six_volumes};
+use exact::{LIMIT, Point, orient, six_volumes};
 
 use crate::apart::{Bezier, Measure, Search};
 use crate::around::Around;
