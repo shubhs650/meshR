@@ -187,7 +187,8 @@ def tall_column():
         part.flange((620, 0, z), 30, bore, bore + 75, 8, bore + 48, 9)
         part.flange((650, 0, z), 32, 0, bore + 75, 8, bore + 48, 9)
     known = {"radius": r, "wall": walls[1], "long": 3 * long, "zone": [1250, 1450], "nozzles": [[450, 75, 650], [2250, 50, 650]]}
-    return part, {"solids": 13, "pressure": known}
+    # One element through each wall takes 900,000 nodes, and CalculiX runs out of 16 GB with 270,000.
+    return part, {"solids": 13, "pressure": known, "to_solve": ["turn 60", "through 0", "growth 1"]}
 
 
 def ball_on_legs():

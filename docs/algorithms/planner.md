@@ -39,7 +39,8 @@ wants them.
 4. Ends of shells and beams on other bodies are linked (`link`).
 
 Then the same questions are asked as for any other job: does anything touch that nothing joins, and does an end rest on something in part only? If so, or if a step was refused,
-one body of those concerned goes down from beam to shell or solid, or from shell to solid, with the fault as its reason, and all starts again. A beam goes before a shell.
+one body of those concerned goes down from beam to shell or solid, or from shell to solid, with the fault as its reason, and all starts again. If a shell of several solids touches something,
+only the one that touches it is concerned. A beam goes before a shell.
 All that can't be joined go down in the same round, each with its own reason, since planning again for every one of a hundred tubes takes minutes. Only what concerns a body that has just
 gone down waits for the next round, as it may work then.
 

@@ -2,6 +2,27 @@
 
 What was measured when each phase ended, as it was then. `STATUS.md` has the state of today.
 
+## Gate of phase 6
+
+The gate asks that the full schedule in `docs/BENCHMARKS.md` passes, with no crash, no run that ends without a reason, and no wrong result that isn't noticed.
+
+**What was held back** was meshed for the first time on 2026-12-25, with the code of pull request 10. All of it has been seen now.
+
+| What | At the first try | Now |
+|---|---|---|
+| 10 vessel parts, `v37` to `v46`, as tetrahedra in both orders | 20 of 20 mesh, with the right volumes | the same |
+| the same as hexahedra | `v37`, `v38`, `v40`, `v41` and `v46` in both orders, and the baffle `v44` in the first. The checker stopped its second order. `v39`, `v42`, `v43` and `v45` were refused, `no-cuts-found` | 8 in both orders. A lifting lug and a hand hole are refused |
+| 4 thin vessels and frames, `t04`, `t05`, `f07`, `f08` | 3 pass. The checker stopped the silo `t04` | all pass |
+| 3 whole vessels, `w07`, `w08`, `w09` | all mesh in both orders and are one connected part each. `w08` had more solids than was drawn | all pass |
+
+What that showed, all with tests that notice the bug when it is planted again:
+- **The silo's roof** kept the number that its tip had in a part of the model, so it used another corner's node.
+- **The baffle** has holes so close that quadratic hexahedra fold between them. Their middle nodes give way now as those of tetrahedra did already, in all layers alike.
+- **A ring that no other cut helps**, like the forged skirt ring `v45`, is halved through its axis as a last resort and swept around ([cut.md](algorithms/cut.md)).
+- **Pipe legs under a ball** end in a slope, and that didn't count as the end of a wall. So `w08` had 482,589 elements, and has 4,483. The drawing's list also expected six beams, against the planner's own
+  rule: these legs are 7.9 times as long as wide, and a beam that touches no other one has to be 10 times. So that expectation was wrong and is corrected: they are shells.
+- **The skirt on the side of a column**, `w07`, made solids of every course above it: 1,222,481 elements. The courses that go together are one shell now, and there are 502,065.
+
 ## Gate of phase 5
 
 The gate asks for a complete vessel on supports with at least three families of elements, which passes the checker and solves without disconnected parts.

@@ -2,7 +2,8 @@
 """Fills closed surfaces of triangles with tetrahedra: `facet_files.py FOLDER/models --list FOLDER/lists/valid.txt [--without LIST] [--most N] [--from N] [--log FILE] [--time SECONDS]`.
 
 FOLDER is where `fetch_thingi10k.py` puts Thingi10K. A model comes out as meshed, which the checker has accepted, or refused with a reason. Everything else is a fault: a crash, no end
-within the time, or a mesh that the checker doesn't accept. --most takes files with at most N triangles, --from those with more than N."""
+within the time, or a mesh that the checker doesn't accept. A program that wants more than --memory MB ends as one that crashed, by signal 5 and without a word, so run it again with more: a million
+triangles may take 8 GB and an hour. --most takes files with at most N triangles, --from those with more than N."""
 import argparse
 import collections
 import concurrent.futures

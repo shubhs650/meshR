@@ -98,7 +98,7 @@ fn groups(bodies: &[usize], pairs: &[[usize; 2]]) -> Vec<Vec<usize>> {
 
 /// Refuses beams and shells that hang together with nothing that they touch, all of them at once. Whether anything needs links comes back. How solids are joined to those
 /// that aren't the planner's is up to the steps that follow.
-fn check(work: &Work, chosen: &[usize]) -> Result<bool, Vec<Failed>> {
+fn check(work: &Work, chosen: &[usize], touching: &[[usize; 2]]) -> Result<bool, Vec<Failed>> {
     let model = work.model();
     let sections = Sections { of_face: &|face| work.section_of_face(face).cloned(), of_edge: &|edge| work.section_of_edge(edge).cloned() };
     let found = ends(&model.draft(), &sections, tolerance_of(model), None, &|_, _| true, &|_, _| true)
@@ -128,7 +128,13 @@ fn check(work: &Work, chosen: &[usize]) -> Result<bool, Vec<Failed>> {
         }
         let names = one.bodies.map(|body| model.topology().bodies.items()[body].name.clone());
         let detail = format!("nothing would join {} and {}, which touch side by side", names[0], names[1]);
-        let bodies = one.bodies.iter().flat_map(|&body| work.followed()[body].iter().copied()).collect();
+        // Of what has become one, only those that touched the other one to begin with
+        let first = one.bodies.map(|body| &work.followed()[body]);
+        let is_beside = |pair: &&[usize; 2]| (first[0].contains(&pair[0]) && first[1].contains(&pair[1])) || (first[0].contains(&pair[1]) && first[1].contains(&pair[0]));
+        let mut bodies: Vec<usize> = touching.iter().filter(is_beside).flatten().copied().collect();
+        if bodies.is_empty() {
+            bodies = first.into_iter().flatten().copied().collect();
+        }
         failed.push(Failed { fault: Fault::new(TOUCHING_BODIES, Subject::Body(one.bodies[1] as u32), detail).at(one.at), bodies });
     }
     if failed.is_empty() { Ok(!found.is_empty()) } else { Err(failed) }
@@ -225,7 +231,7 @@ fn attempt(work: &Work, choices: &[Choice], touching: &[[usize; 2]], tolerance: 
         })?;
     }
     let chosen: Vec<usize> = choices.iter().map(|choice| choice.body).collect();
-    let has_ends = check(&work, &chosen)?;
+    let has_ends = check(&work, &chosen, touching)?;
     Ok((actions, has_ends, notes))
 }
 
