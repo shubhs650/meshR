@@ -33,6 +33,8 @@ Diazzi et al. (2023) fill all 4,408 of a similar set, so on such surfaces meshR 
 ## Damaged files
 
 `python3 tests/outside/damage_files.py --seed 31` changed 4,000 STEP files, 1,500 jobs, 1,000 meshes and 500 more STEP files with their jobs at random: no crash, no run without an end, and a named reason for each refusal.
+With `--seed 77`, 8,000 more on the code of the last gate: no crash and no wrong mesh. 4 of them took longer than the 60 s that the script allows, and end with a named reason after 135 to 225 s, so the script counts them as failed.
+In each, one point of a spline was moved far away, and the spike that it makes asks for up to 300,000 nodes on one face. `meshr --time` stops such a run earlier.
 About 17,000 before that found two faults, which are mended.
 
 ## What works

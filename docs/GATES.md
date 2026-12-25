@@ -29,17 +29,20 @@ What that showed, all with tests that notice the bug when it is planted again:
 | 46 vessel parts as hexahedra in both orders | `mesh_files.py --hex --held-out` | 92 runs, 6 failed: the support bracket, the lifting lug and the hand hole are refused, `no-cuts-found` |
 | Every step of preparation | `try_files.py` | 264 files, 0 failed |
 | Vessels as shells and frames as beams | `thin_files.py --held-out` | 124 runs, 0 failed |
-| Whole vessels, planned by meshR and solved in CalculiX | `whole_files.py --held-out` | 20 runs, 0 failed: supports hold 99.99% to 100.76% of the weight, and walls under pressure are within 2.5% of theory |
+| Whole vessels, planned by meshR and solved in CalculiX | `whole_files.py --held-out` | 20 runs, 0 failed: supports hold 99.99% to 100.76% of the weight, and walls under pressure are within 2.6% of theory |
 | Our own corpus | `run.py` | 3,633 results on 457 files, all right |
 | the same with every choice left to the planner | `run.py --auto --as drawn` | 1,254 results, all right |
 | the same as hexahedra | `run.py --hex --as drawn` | 441 results: 369 meshes, 6 refusals that are right, and 66 of the 22 solids that can't be cut |
 | 500 models of Thingi10K by chance, most of them open or crossing | `facet_files.py` | all end with a mesh or a reason. 11 that the set calls crossing mesh. They cross by rounding only, by 1e-9 of their size and less, and their volumes agree with the file to 1.3e-7 |
-| All 5,109 valid models of Thingi10K that its archive has | `facet_files.py` 4,671 mesh, 91.4%, and 438 are refused with a name and a place. 1,022 of them were held back: 927 mesh, 90.7%. No crash and no run without an end, with up to 14 GB and two hours for a model. The largest has 2.5 million triangles |
+| All 5,109 valid models of Thingi10K that its archive has | `facet_files.py` | 4,671 mesh, 91.4%, and 438 are refused with a name and a place. 1,022 of them were held back: 927 mesh, 90.7%. No crash and no run without an end, with up to 14 GB and two hours for a model. The largest has 2.5 million triangles |
+| Thin vessels and frames in CalculiX, against calculations by hand | `solve_files.py --held-out` | 9 solved, 0 failed |
+| 8,000 files damaged at random | `damage_files.py --seed 77 --count 2000` | no crash and no wrong mesh. 4 took longer than its 60 s and end with a named reason after 135 to 225 s |
+| The same bytes on one thread and on four | `thread_files.py --threads 1 4` | 486 jobs, 0 failed |
 | 1,000 models of ABC | | **not done**: `archive.nyu.edu`, which has the set, answers 503, down for maintenance |
 
 `tools/rt gate 91` ends with `gate passed`: the proofs of all crates, all 48 test programs, 400,000 random signs against big integers with 0 wrong, and every solver file in CalculiX and VTK.
 
-**So the gate is passed but for ABC.** Refusals of Thingi10K are mostly of triangles or elements that are flatter than the checker allows, and 23 times it was the checker that stopped a mesh. No vessel, part or frame has shown one of these.
+**So the gate is passed but for ABC.** Refusals of Thingi10K are mostly of triangles or elements that are flatter than the checker allows, and of the 1,022 it was the checker that stopped 23. No vessel, part or frame has shown one of these.
 
 ## Gate of phase 5
 
