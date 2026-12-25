@@ -7,14 +7,15 @@ use std::time::{Duration, Instant};
 
 /// What the run is at
 struct State {
-    stage: &'static str,
+    /// None is the start. The prover can't take a text in a static's first value.
+    stage: Option<&'static str>,
     /// Set once nothing may end it any more, such as while files are written
     is_past: bool,
     is_over: bool,
 }
 
 /// There is one run in a program.
-static STATE: Mutex<State> = Mutex::new(State { stage: "the start", is_past: false, is_over: false });
+static STATE: Mutex<State> = Mutex::new(State { stage: None, is_past: false, is_over: false });
 
 /// How long to wait between two looks. New memory comes at less than 2 GB in a second, so what goes unnoticed is some 40 MB.
 const PAUSE: Duration = Duration::from_millis(20);
@@ -27,7 +28,7 @@ fn state() -> MutexGuard<'static, State> {
 
 /// Says what comes now, for a run that is ended there.
 pub fn begin(stage: &'static str) {
-    state().stage = stage;
+    state().stage = Some(stage);
 }
 
 /// From here on, the run comes to its own end. If it is over already, this never returns.
@@ -62,7 +63,7 @@ pub fn watched<T: Send + 'static>(limits: Limits, work: impl FnOnce() -> T + Sen
     if limits.seconds.is_none() && limits.megabytes.is_none() {
         return Ok(work());
     }
-    *state() = State { stage: "the start", is_past: false, is_over: false };
+    *state() = State { stage: None, is_past: false, is_over: false };
     let start = Instant::now();
     let (sender, receiver) = mpsc::channel();
     let started = thread::Builder::new().stack_size(STACK).spawn(move || {
@@ -80,9 +81,10 @@ pub fn watched<T: Send + 'static>(limits: Limits, work: impl FnOnce() -> T + Sen
         if now.is_past {
             continue;
         }
+        let stage = now.stage.unwrap_or("the start");
         let over = match limits {
-            Limits { seconds: Some(most), .. } if start.elapsed().as_secs_f64() > most => Over::Time(most, now.stage),
-            Limits { megabytes: Some(most), .. } if used().is_some_and(|used| used > most) => Over::Memory(most, now.stage),
+            Limits { seconds: Some(most), .. } if start.elapsed().as_secs_f64() > most => Over::Time(most, stage),
+            Limits { megabytes: Some(most), .. } if used().is_some_and(|used| used > most) => Over::Memory(most, stage),
             _ => continue,
         };
         now.is_over = true;

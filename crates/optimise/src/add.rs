@@ -3,14 +3,12 @@
 use geom_api::vector::{Vector, add, between, scale};
 use mesh_tet::EDGES;
 
-use crate::Work;
+use crate::{FLAT, Work};
 
 /// How many elements `dig_node` takes away at the most
 const DEPTH: usize = 60;
 /// What it makes has to be this part as good as the goal. In thin places nothing is, and more nodes there gain little.
 const WORTH: f64 = 0.25;
-/// The checker refuses an element that is a little worse than this, so in place of one anything ten times as good will do.
-const FLAT: f64 = 1e-5;
 /// It surely refuses one below half of this, so that would be no use.
 const LEAST: f64 = 2e-6;
 
@@ -79,10 +77,10 @@ impl Work<'_> {
             let mut space = vec![tet];
             for _ in 0..DEPTH {
                 let border = self.border(&space);
-                if self.digs < border.len() as u64 {
+                if self.digs[self.purse] < border.len() as u64 {
                     return false;
                 }
-                self.digs -= border.len() as u64;
+                self.digs[self.purse] -= border.len() as u64;
                 let quality_of = |&(tet, corner): &(u32, usize)| {
                     let [a, b, c] = self.seen(tet, corner);
                     crate::quality([a, b, c, place])

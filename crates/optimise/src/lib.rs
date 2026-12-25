@@ -6,7 +6,7 @@ mod shape;
 mod smooth;
 mod swap;
 
-pub use shape::{quality, sines, uphill};
+pub use shape::{parts, quality, uphill};
 
 use std::collections::BTreeSet;
 
@@ -59,10 +59,12 @@ struct Work<'a> {
     changed: Vec<u64>,
     /// When `smooth` last found no better place for each node
     settled: Vec<u64>,
-    /// How many tetrahedra the search for fillings may still look at. It is slow, and in thin places all elements are bad.
-    budget: u64,
+    /// How many tetrahedra the search for fillings may still look at. It is slow, and in thin places all elements are bad. The second number is for flat elements alone.
+    budgets: [u64; 2],
     /// The same for how many faces `dig_node` may still look at
-    digs: u64,
+    digs: [u64; 2],
+    /// Which of the two numbers counts now
+    purse: usize,
 }
 
 /// An element to work on, if it is still there
@@ -73,6 +75,8 @@ struct Bad {
     corners: [u32; 4],
 }
 
+/// The checker refuses an element that is a little worse than this.
+const FLAT: f64 = 1e-5;
 /// Where an element is worse than this, nothing around it may reach the usual gains.
 const THIN: f64 = 2e-3;
 
@@ -93,8 +97,10 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
         clock: 1,
         changed: Vec::new(),
         settled: Vec::new(),
-        budget: 500_000 + 50 * count,
-        digs: 100_000 + 5 * count,
+        // What is merely bad mustn't take all steps away from what the checker refuses.
+        budgets: [500_000 + 50 * count, 5_000_000 + 100 * count],
+        digs: [100_000 + 5 * count, 2_000_000 + 50 * count],
+        purse: 0,
     };
     work.changed = vec![1; work.tets.nodes().len()];
     let mut outcome = Outcome::default();
@@ -133,6 +139,7 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
             let is_new = tried[bad.tet as usize] < last;
             // Its quality is from the start of the round.
             let is_worst = bad.quality < half;
+            work.purse = usize::from(bad.quality < FLAT);
             let mut has_changed = work.improve(bad, is_new, is_worst && is_last_part, &mut outcome);
             if !has_changed && is_last_part && bad.quality < THIN {
                 // A little is better than nothing, but only where nothing else helps: after it, what helps more may not go any longer.

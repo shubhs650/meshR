@@ -111,6 +111,47 @@ fn layered(outline: &[[f64; 2]], heights: &[f64], flat: &[[u32; 3]], seed: u32) 
     (points, triangles)
 }
 
+/// A column that gets thicker and thinner, with pointed ends. Its corners are at uneven places around it, and about a third of the gaps are near `tiny` of the others. So
+/// some triangles are needles, but no side is flat.
+fn uneven_column(corners: usize, rings: usize, tiny: f64, high: f64, seed: u32) -> (Vec<Vector>, Vec<[u32; 3]>, f64) {
+    let mut dice = seed;
+    let mut next = || {
+        dice = dice.wrapping_mul(0x5851_F42D).wrapping_add(0x1405_7B7F);
+        (dice >> 8) as f64 / (1u32 << 24) as f64
+    };
+    let mut places = vec![0.0];
+    for _ in 0..corners {
+        let step = if next() < 0.3 { tiny * (0.5 + 1.5 * next()) } else { 0.3 + 1.4 * next() };
+        places.push(places[places.len() - 1] + step);
+    }
+    let around = places.pop().expect("there is a last one");
+    let mut points: Vec<Vector> = Vec::new();
+    for ring in 0..rings {
+        let radius = 1.0 + 0.3 * (3.0 * ring as f64).sin();
+        let z = high * ring as f64 / (rings - 1) as f64;
+        points.extend(places.iter().map(|&at| { let (s, c) = (TAU * at / around).sin_cos(); [radius * c, radius * s, z] }));
+    }
+    let count = corners as u32;
+    let top = count * (rings as u32 - 1);
+    let mut triangles: Vec<[u32; 3]> = Vec::new();
+    for a in 0..top {
+        let b = a / count * count + (a + 1) % count;
+        let (c, d) = (b + count, a + count);
+        triangles.extend(if next() < 0.5 { [[a, b, c], [a, c, d]] } else { [[a, b, d], [b, c, d]] });
+    }
+    let end = points.len() as u32;
+    points.extend([[0.05, 0.02, -0.1], [0.05, 0.02, high + 0.1]]);
+    for a in 0..count {
+        let b = (a + 1) % count;
+        triangles.extend([[end, b, a], [end + 1, a + top, b + top]]);
+    }
+    let volume = triangles.iter().map(|nodes| {
+        let [[a, b, c], [d, e, f], [g, h, i]] = nodes.map(|node| points[node as usize]);
+        (a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)) / 6.0
+    }).sum();
+    (points, triangles, volume)
+}
+
 /// Fills it, and gives the number of flat faces, of nodes that came to the surface, and of tetrahedra, or what is wrong.
 fn try_it(points: Vec<Vector>, triangles: Vec<[u32; 3]>, truth: f64) -> Result<[usize; 3], String> {
     let told = |fault: fault::Fault| fault.to_string();
@@ -219,6 +260,15 @@ filled(&name, points, triangles, height * area(&outline));
         let (points, triangles, truth) = turned_part(&rings, count);
 filled(&format!("turned part {} of {} corners, {:?}", k, count, rings), points, triangles, truth);
     }
+    // Columns with needles all over. If `optimise` looks at angles alone, four of them keep a flat element, whose angles are fine for a needle. The third keeps one if merely bad
+    // elements may take all steps of the slow search.
+    for (corners, rings, tiny, high, seed) in [(40, 2, 1e-3, 20.0, 55), (20, 4, 3e-4, 20.0, 57), (60, 3, 3e-4, 20.0, 52), (80, 4, 1e-4, 5.0, 5), (80, 4, 3e-4, 20.0, 14)] {
+        let (points, triangles, truth) = uneven_column(corners, rings, tiny, high, seed);
+        filled(&format!("a column of {} corners and {} rings, {} high", corners, rings, high), points, triangles, truth);
+    }
+    let (points, triangles, truth) = uneven_column(40, 2, 1e-4, 20.0, 10);
+    let wrong = try_it(points, triangles, truth).expect_err("one of its triangles is too flat");
+    assert!(wrong.starts_with("flat-triangle"), "{}", wrong);
     // Corners in the middle of straight sides: a fan from one of them has triangles without an area.
     let square: Vec<[f64; 2]> = (0..24).map(|k| {
         let (side, along) = (k / 6, (k % 6) as f64 / 6.0);
@@ -234,5 +284,5 @@ filled(&format!("turned part {} of {} corners, {:?}", k, count, rings), points, 
     triangles.extend(gone);
     triangles.iter_mut().for_each(|nodes| nodes.reverse());
     assert_eq!(Facets::new(points, triangles).err().unwrap().reason, INSIDE_OUT);
-    println!("facets: ok, {} prisms with flat ends of needles, up to {} new nodes on the surface, 23 gears, 8 in layers and 21 turned parts", count, most);
+    println!("facets: ok, {} prisms with flat ends of needles, up to {} new nodes on the surface, 23 gears, 8 in layers, 21 turned parts and 5 uneven columns", count, most);
 }

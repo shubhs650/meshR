@@ -5,7 +5,9 @@ Code: `crates/optimise`. It changes a `mesh_tet::Volume` and never the triangles
 ## Method
 
 The quality of a tetrahedron is the smallest sine of its six dihedral angles, which is 0 if it is flat, whether it is a
-needle, a cap or a sliver. A regular one has 0.94. First, each inner node moves to the middle of its neighbours where that
+needle, a cap or a sliver. A regular one has 0.94. The checker has another measure for flat elements: the least height over the longest edge, which has to be a
+millionth. The two differ where a triangle of the skin is a needle itself. With a height of 1e-5 in the triangle, an angle of 3 degrees isn't enough. So the quality is also at most 1e-5 times
+the square of what this part is in millionths. That is no concern from 3e-4 on. First, each inner node moves to the middle of its neighbours where that
 helps the worst element there. Then come rounds over the elements below a goal of 30 degrees, from the worst up. Each gets,
 until something helps:
 
@@ -37,7 +39,8 @@ accept smaller gains and may do more:
    of 6 by 6 by 6 squares it takes the smallest angle from 2.6 to 9.2 degrees.
 
 The search in 5 and 7 is slow, up to 0.5 microseconds for each tetrahedron looked at, so it gets a fixed number of these:
-500,000 and 50 for each element. Step 8 may look at 100,000 faces and 5 for each element. The worst elements come first.
+500,000 and 50 for each element. Step 8 may look at 100,000 faces and 5 for each element. The worst elements come first. Elements that the checker would call flat have steps of their own, ten times as many or more,
+since the merely bad ones would take them all in the first of the last rounds.
 
 A step counts only if the worst quality among the elements that it replaces rises, so the worst of all never falls and the
 work ends. It has to rise by a fixed amount, 0.001 for a flip and 0.003 or 0.01 for the others, or else small gains would go on for long. Where nothing brings that much to an
@@ -52,6 +55,9 @@ longer: taken at once, they left a flat element in a model of Thingi10K that mes
   Without steps 5 and 7, 9 of 24 end at 0.50. In a tube with a 1% wall and 24 elements around, 8 of 24 end at 0.44 and the
   others between 1.21 and 1.47.
 - **A sharp edge of the model** sets an upper limit on the angle there, and so does a long thin triangle of the skin.
+
+- **Triangles just above the limit** of 2e-6 that the skin has for them. In a model of Thingi10K one with 1.8e-5 is left with an element of half the height that is needed. Of 55 columns of our own with
+  such needles, 16 kept a flat element with angles as the only measure, and none does now.
 
 The outcome says how good the worst is. Nothing here decides whether a mesh is valid.
 

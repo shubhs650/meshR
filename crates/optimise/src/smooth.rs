@@ -3,7 +3,7 @@
 use exact::{Point, orient};
 use geom_api::vector::{Vector, add, distance, dot, length, scale};
 
-use crate::shape::{quality, sines, uphill};
+use crate::shape::{parts, quality, uphill};
 use crate::Work;
 
 /// The largest number of steps that a node takes in one go
@@ -101,7 +101,7 @@ impl Work<'_> {
             let mut reach = f64::INFINITY;
             for &[a, b, c] in &self.places {
                 reach = reach.min(distance(a, place));
-                for (sine, slope) in sines([a, b, c, place]) {
+                for (sine, slope) in parts([a, b, c, place]) {
                     if sine < worst + 0.02 {
                         slopes.push(slope);
                     } else if sine < worst + 0.5 {
