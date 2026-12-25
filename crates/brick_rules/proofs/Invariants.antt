@@ -1,8 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.brick_rules.crate.given use quads-are_distinct-given, quads-are_mated-given, quads-listed-given
-from Rattle.brick_rules.specs use Before, Quad, Turned, reversed
+from Rattle.brick_rules.crate.given use
+    cells-quads-given, cells-triangles-given, quads-are_distinct-given, quads-are_mated-given, quads-listed-given
+from Rattle.brick_rules.specs use
+    Before, Quad, Turned, all, hex-quads, pyramid-quads, pyramid-triangles, quads, reversed, triangles, wedge-quads, wedge-triangles
+from Rattle.tet_rules.specs use faces
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -56,4 +59,22 @@ quads-are_mated = record {
   loop-number = λ now. (now.count ≡ length now.list.now) × (now.count ≡ length now.mate.now)
       × MatedTo now.inner now.list.now now.number;
   loop-number-measure = λ now. now.count - now.number;
+}
+
+-- What is listed and the faces of the elements to come are all faces, up to that shape.
+abbrev pub cells-triangles {𝓁} : cells-triangles-given {𝓁, _}
+cells-triangles = record {
+  loop-tet = λ now. now.list ++ faces now.tet-iterator ≡ faces now.tets.now;
+  loop-pyramid = λ now. now.list ++ all pyramid-triangles now.pyramid-iterator
+      ≡ faces now.tets.now ++ all pyramid-triangles now.pyramids.now;
+  loop-wedge = λ now. now.list ++ all wedge-triangles now.wedge-iterator
+      ≡ triangles now.tets.now now.pyramids.now now.wedges.now;
+}
+
+abbrev pub cells-quads {𝓁} : cells-quads-given {𝓁, _}
+cells-quads = record {
+  loop-pyramid = λ now. now.list ++ all pyramid-quads now.pyramid-iterator ≡ all pyramid-quads now.pyramids.now;
+  loop-wedge = λ now. now.list ++ all wedge-quads now.wedge-iterator
+      ≡ all pyramid-quads now.pyramids.now ++ all wedge-quads now.wedges.now;
+  loop-hex = λ now. now.list ++ all hex-quads now.hex-iterator ≡ quads now.pyramids.now now.wedges.now now.hexes.now;
 }

@@ -12,6 +12,7 @@ use crate::faces::{self, FACES, Owner};
 use crate::file::{Brick, File, NONE, Outline};
 use crate::lines;
 use crate::measures::{self, Compared};
+use crate::proved;
 use crate::quality::{self, Extreme, FLAT, Quality, add_flat, cross, dot, length, sub};
 use crate::refusal::Refusals;
 use crate::ties::Ties;
@@ -67,6 +68,7 @@ pub(crate) fn judge(file: &File) -> Result<Judged, Refusals> {
     check_faces(file)?;
     lines::check_lines(file)?;
     let (pieces, piece_of) = faces::boundary_pieces(file)?;
+    proved::check_agreement_of_all(file)?;
     let (areas, furthest) = if file.is_second_order() {
         let middles = curved::check_middles(file)?;
         check_surface(file, &pieces, &piece_of, 6, Some(&middles), &|outline| cubic(file, &middles, outline))?

@@ -1,0 +1,82 @@
+//! The faces of the elements of a mesh, and that all of them fit together.
+
+use tet_rules::{Triangle, fit_triangles};
+
+use crate::quads::{Quad, fit_quads};
+
+/// The faces with three corners, element by element. The corners are in the order of `docs/FORMAT.md`.
+pub fn triangles(tets: &[[u32; 4]], pyramids: &[[u32; 5]], wedges: &[[u32; 6]]) -> Vec<Triangle>
+    ensures { result ≡ specs.triangles tets.now pyramids.now wedges.now }
+{
+    let mut list = Vec::new();
+    for tet in tets {
+        let [a, b, c, d] = *tet;
+        list.push((a, c, b));
+        list.push((a, b, d));
+        list.push((b, c, d));
+        list.push((a, d, c));
+    }
+    for pyramid in pyramids {
+        let [a, b, c, d, top] = *pyramid;
+        list.push((a, b, top));
+        list.push((b, c, top));
+        list.push((c, d, top));
+        list.push((d, a, top));
+    }
+    for wedge in wedges {
+        let [a, b, c, d, e, f] = *wedge;
+        list.push((a, c, b));
+        list.push((d, e, f));
+    }
+    list
+}
+
+/// The faces with four corners, element by element
+pub fn quads(pyramids: &[[u32; 5]], wedges: &[[u32; 6]], hexes: &[[u32; 8]]) -> Vec<Quad>
+    ensures { result ≡ specs.quads pyramids.now wedges.now hexes.now }
+{
+    let mut list = Vec::new();
+    for pyramid in pyramids {
+        let [a, b, c, d, _] = *pyramid;
+        list.push((a, d, c, b));
+    }
+    for wedge in wedges {
+        let [a, b, c, d, e, f] = *wedge;
+        list.push((a, b, e, d));
+        list.push((b, c, f, e));
+        list.push((c, a, d, f));
+    }
+    for hex in hexes {
+        let [a, b, c, d, e, f, g, h] = *hex;
+        list.push((a, d, c, b));
+        list.push((e, f, g, h));
+        list.push((a, b, f, e));
+        list.push((b, c, g, f));
+        list.push((c, d, h, g));
+        list.push((d, a, e, h));
+    }
+    list
+}
+
+/// The elements of a mesh by their shapes
+#[derive(Clone, Copy)]
+pub struct Cells<'a> {
+    pub tets: &'a [[u32; 4]],
+    pub pyramids: &'a [[u32; 5]],
+    pub wedges: &'a [[u32; 6]],
+    pub hexes: &'a [[u32; 8]],
+}
+
+/// Whether the elements meet face to face, with the facets where nothing is in front. The hints are for `triangles` and `quads`.
+pub fn fit_together(
+    cells: Cells<'_>, triangles_outside: &[Triangle], quads_outside: &[Quad], of_triangles: tet_rules::Hints<'_>, of_quads: crate::quads::Hints<'_>,
+) -> bool
+    ensures { result ≡ true → specs.AllFit cells.tets.now cells.pyramids.now cells.wedges.now cells.hexes.now triangles_outside.now quads_outside.now }
+{
+    let three = triangles(cells.tets, cells.pyramids, cells.wedges);
+    if !fit_triangles(&three, triangles_outside, of_triangles) {
+        return false;
+    }
+    let four = quads(cells.pyramids, cells.wedges, cells.hexes);
+    fit_quads(&four, quads_outside, of_quads)
+}

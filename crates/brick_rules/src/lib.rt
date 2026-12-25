@@ -7,6 +7,8 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod cells;
 mod quads;
 
+pub use cells::{Cells, fit_together, quads, triangles};
 pub use quads::{Hints, Quad, fit_quads, turned};

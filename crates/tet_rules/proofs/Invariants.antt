@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.tet_rules.crate.given use
-    elements-all_positive-given, faces-are_distinct-given, faces-are_mated-given, faces-listed-given
+    elements-all_positive-given, faces-are_distinct-given, faces-are_mated-given, faces-listed-given, faces-listed_triangles-given
 from Rattle.tet_rules.specs use AllPositive, Before, Triangle, Turned, faces, reversed
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -33,6 +33,13 @@ faces-listed = record {
   loop-t = λ now. (rest : List Triangle)
       → Turned (map reversed now.t-iterator) rest
       → Turned (faces now.tets.now ++ map reversed now.outer.now) (now.list ++ rest);
+}
+
+abbrev pub faces-listed_triangles {𝓁} : faces-listed_triangles-given {𝓁, _}
+faces-listed_triangles = record {
+  loop-one = λ now. (rest : List Triangle) → Turned now.one-iterator rest → Turned now.inner.now (now.list ++ rest);
+  loop-t = λ now. (rest : List Triangle)
+      → Turned (map reversed now.t-iterator) rest → Turned (now.inner.now ++ map reversed now.outer.now) (now.list ++ rest);
 }
 
 -- The first `end` places of the order hold triangles that ascend.

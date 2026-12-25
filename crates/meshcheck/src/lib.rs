@@ -39,7 +39,7 @@ pub use file::{File, Kind, Section};
 pub use flatness::Figures;
 pub use joined::Joined;
 pub use measures::Compared;
-pub use proved::{Found, find_hints};
+pub use proved::{Found, find_hints, hints_of_quads, hints_of_triangles};
 pub use quality::{Extreme, Quality};
 pub use refusal::{Refusal, Refusals};
 pub use thin::Thin;

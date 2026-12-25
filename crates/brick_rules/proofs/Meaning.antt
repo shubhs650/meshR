@@ -1,6 +1,7 @@
 -- Facts about the specs, which cite no goal.
 
 from Rattle.brick_rules.specs use Before, Distinct, Fit, Has, Leads, Mated, Once, Quad, Same, Turned, reversed
+from Rattle.tet_rules.specs use Triangle
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -80,6 +81,34 @@ pub there : (xs : List Quad) (i : ℕ) → i < length xs → (s : Quad) × (get_
 there [] i small = absurd omega
 there (x ∷ xs) zero small = (x, refl)
 there (_ ∷ xs) (suc i) small = there xs i omega
+
+-- ---- Lists of the faces of all elements
+
+pub corner : (cell : List ℕ) (k node : ℕ) → get_elem? cell k ≡ Some node → node ≡ get_or cell k 0
+corner [] k node found = grind
+corner (_ ∷ _) zero node found = grind
+corner (_ ∷ rest) (suc k) node found = corner rest k node found
+
+pub triangle : (a b c a' b' c' : ℕ) → a ≡ a' → b ≡ b' → c ≡ c' → ◌≡◌ {A = Triangle} (a, b, c) (a', b', c')
+triangle _ _ _ _ _ _ one two three = grind
+
+pub quad : (a b c d a' b' c' d' : ℕ) → a ≡ a' → b ≡ b' → c ≡ c' → d ≡ d' → ◌≡◌ {A = Quad} (a, b, c, d) (a', b', c', d')
+quad _ _ _ _ _ _ _ _ one two three four = grind
+
+-- What listing the next face does.
+pub pushed : {A : Type 0} → (list new rest whole : List A) (x y : A)
+  → new ≡ list ++ [ x ] → x ≡ y → list ++ (y ∷ rest) ≡ whole → new ++ rest ≡ whole
+pushed list new rest whole x y is same so-far =
+  ap (λ new. new ++ rest) is ∙ append_assoc list [ x ] rest ∙ ap (λ one. list ++ (one ∷ rest)) same ∙ so-far
+
+-- One shape is done, and the next one starts.
+pub started : {A : Type 0} → (list left whole more : List A)
+  → left ≡ [] → list ++ left ≡ whole → list ++ more ≡ whole ++ more
+started list left whole more done is =
+  ap (λ list. list ++ more) (sym (append-nil list) ∙ ap (λ left. list ++ left) (sym done) ∙ is)
+
+pub ended : {A : Type 0} → (list left whole : List A) → left ≡ [] → list ++ left ≡ whole → list ≡ whole
+ended list left whole done is = sym (append-nil list) ∙ ap (λ left. list ++ left) (sym done) ∙ is
 
 -- ---- Lists of turned faces
 

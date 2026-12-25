@@ -4,6 +4,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 rattle_library(
     name = "brick_rules",
     deps = [
+        "//crates/tet_rules",
         "@rattle//library/std",
     ],
 )

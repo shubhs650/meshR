@@ -1,0 +1,75 @@
+-- The faces of the elements of a mesh, and what it means that all of them fit together.
+
+from Prim.Native.Nat use ℕ
+from Rattle.brick_rules.specs.Mesh use Fit, Quad
+from RattleGenerated.Prelude use List, [], ◌++◌, ◌∷◌
+from native.List use get_or
+from Rattle.tet_rules.specs use Triangle, faces
+use Rattle.tet_rules.specs as three
+
+-- An element is the list of its corners. Its faces have their fronts outside if it is positive.
+
+abbrev pub pyramid-triangles : List ℕ → List Triangle
+pyramid-triangles cell =
+    let a = get_or cell 0 0 in
+    let b = get_or cell 1 0 in
+    let c = get_or cell 2 0 in
+    let d = get_or cell 3 0 in
+    let top = get_or cell 4 0 in
+    [ (a, b, top), (b, c, top), (c, d, top), (d, a, top) ]
+
+abbrev pub pyramid-quads : List ℕ → List Quad
+pyramid-quads cell =
+    let a = get_or cell 0 0 in
+    let b = get_or cell 1 0 in
+    let c = get_or cell 2 0 in
+    let d = get_or cell 3 0 in
+    [ (a, d, c, b) ]
+
+abbrev pub wedge-triangles : List ℕ → List Triangle
+wedge-triangles cell =
+    let a = get_or cell 0 0 in
+    let b = get_or cell 1 0 in
+    let c = get_or cell 2 0 in
+    let d = get_or cell 3 0 in
+    let e = get_or cell 4 0 in
+    let f = get_or cell 5 0 in
+    [ (a, c, b), (d, e, f) ]
+
+abbrev pub wedge-quads : List ℕ → List Quad
+wedge-quads cell =
+    let a = get_or cell 0 0 in
+    let b = get_or cell 1 0 in
+    let c = get_or cell 2 0 in
+    let d = get_or cell 3 0 in
+    let e = get_or cell 4 0 in
+    let f = get_or cell 5 0 in
+    [ (a, b, e, d), (b, c, f, e), (c, a, d, f) ]
+
+abbrev pub hex-quads : List ℕ → List Quad
+hex-quads cell =
+    let a = get_or cell 0 0 in
+    let b = get_or cell 1 0 in
+    let c = get_or cell 2 0 in
+    let d = get_or cell 3 0 in
+    let e = get_or cell 4 0 in
+    let f = get_or cell 5 0 in
+    let g = get_or cell 6 0 in
+    let h = get_or cell 7 0 in
+    [ (a, d, c, b), (e, f, g, h), (a, b, f, e), (b, c, g, f), (c, d, h, g), (d, a, e, h) ]
+
+-- What `sides` makes of each element, one after the other.
+abbrev pub all : {A : Type 0} → (List ℕ → List A) → List (List ℕ) → List A
+all sides [] = []
+all sides (cell ∷ rest) = sides cell ++ all sides rest
+
+abbrev pub triangles : List (List ℕ) → List (List ℕ) → List (List ℕ) → List Triangle
+triangles tets pyramids wedges = faces tets ++ all pyramid-triangles pyramids ++ all wedge-triangles wedges
+
+abbrev pub quads : List (List ℕ) → List (List ℕ) → List (List ℕ) → List Quad
+quads pyramids wedges hexes = all pyramid-quads pyramids ++ all wedge-quads wedges ++ all hex-quads hexes
+
+-- No two elements are on the same side of a face, and in front of each face there is another element or one facet: `Fit` says it in full.
+abbrev pub AllFit : (tets pyramids wedges hexes : List (List ℕ)) → List Triangle → List Quad → Type 0
+AllFit tets pyramids wedges hexes triangles-outside quads-outside =
+    three.Fit (triangles tets pyramids wedges) triangles-outside × Fit (quads pyramids wedges hexes) quads-outside

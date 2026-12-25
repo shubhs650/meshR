@@ -1,5 +1,7 @@
 pub mod Between
+pub mod Cells
 pub mod Mesh
 
 pub from Rattle.brick_rules.specs.Between use *
+pub from Rattle.brick_rules.specs.Cells use *
 pub from Rattle.brick_rules.specs.Mesh use *

@@ -9,8 +9,8 @@ ghost { from std.List use map };
 /// Three nodes that turn counterclockwise if one looks at the front
 pub type Triangle = (u32, u32, u32);
 
-/// Where to look. The triangles are the four faces of each element, `acb`, `abd`, `bcd` and `adc`, and then the reversed
-/// facets.
+/// Where to look. The triangles are the four faces of each element, `acb`, `abd`, `bcd` and `adc`, or the faces that are
+/// given, and then the reversed facets.
 #[derive(Clone, Copy)]
 pub struct Hints<'a> {
     /// The numbers of all triangles in increasing order of what `turned` makes of them
@@ -82,6 +82,27 @@ fn listed(tets: &[[u32; 4]], outer: &[Triangle]) -> Option<Vec<Triangle>>
     Some(list)
 }
 
+/// The same for triangles that are listed already, whatever elements they belong to.
+fn listed_triangles(inner: &[Triangle], outer: &[Triangle]) -> Option<Vec<Triangle>>
+    ensures {
+        (list : List specs.Triangle)
+          → result ≡ Some list → specs.Turned (inner.now ++ map specs.reversed outer.now) list
+    }
+{
+    let mut list = Vec::new();
+    for one in inner {
+        if !add(&mut list, *one) {
+            return None;
+        }
+    }
+    for t in outer {
+        if !add(&mut list, (t.0, t.2, t.1)) {
+            return None;
+        }
+    }
+    Some(list)
+}
+
 /// Whether no triangle is there twice. The order is strict, and each triangle has a place in it.
 fn are_distinct(list: &[Triangle], order: &[u32], rank: &[u32]) -> bool
     ensures { result ≡ true → specs.Distinct list.now }
@@ -142,4 +163,12 @@ pub fn fit_together(tets: &[[u32; 4]], outer: &[Triangle], hints: Hints<'_>) -> 
     }
     let inner = list.len() - outer.len();
     are_distinct(&list, hints.order, hints.rank) && are_mated(&list, inner, hints.mate)
+}
+
+/// Whether elements of any shapes that have the faces `inner` meet face to face there, with the facets where nothing is in front.
+pub fn fit_triangles(inner: &[Triangle], outer: &[Triangle], hints: Hints<'_>) -> bool
+    ensures { result ≡ true → specs.Fit inner.now outer.now }
+{
+    let Some(list) = listed_triangles(inner, outer) else { return false };
+    are_distinct(&list, hints.order, hints.rank) && are_mated(&list, inner.len(), hints.mate)
 }

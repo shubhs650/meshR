@@ -32,9 +32,10 @@ pipeline crew arena exact fault geom_api size_field mesh_core skin mesh_line mes
 planner section crew arena fault geom_api geom_model prep idealise assembly mesh_core mesh_tet pipeline
 io exact fault mesh_core
 # Separate from the engine: the checker may use exact and nothing else of ours, and only `checked` may use it. tet_rules
-# is its proved part.
+# and brick_rules are its proved parts.
 tet_rules exact
-meshcheck exact tet_rules
+brick_rules tet_rules
+meshcheck exact tet_rules brick_rules
 # The engine and the checker together, with nothing but a file between them
 checked crew fault geom_api mesh_core pipeline io meshcheck
 # What a job file says, from the geometry to the mesh

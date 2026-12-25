@@ -45,7 +45,7 @@ There is no CI for Rattle. Run the gate locally, put its result in the pull requ
 - No `unsafe`, no C, C++ or Rust in the engine. Other programs only in tests.
 - Never commit benchmark files or downloaded models. Scripts fetch them, and they are used locally. Only `tests/corpus` is committed: we made it.
 - Every topological decision goes through `exact`. Floating point only suggests where points go.
-- `meshcheck` and `tet_rules` use `exact` and nothing else of ours.
+- `meshcheck`, `tet_rules` and `brick_rules` use `exact` and nothing else of ours.
 - For each algorithm: a page in `docs/algorithms`, then tests, then code. Simplest correct version first, and speed only
   from a measured profile.
 - Report only what you ran, with the command and the result.

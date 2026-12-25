@@ -33,6 +33,8 @@ three directions, and a coefficient counts as positive only above 1e-12 of that.
 The mean of all coefficients is the volume.
 
 **Faces.** Each face is written from its least node on, towards the lesser neighbour. Faces with the same nodes in another order cross each other, and are refused.
+In the end the proved `brick_rules::fit_together` has to say yes as well, or the reason is `internal-disagreement`. Its contract is that of `tet_rules`, which
+`tet-check.md` explains, for faces with three corners and once more for those with four.
 
 **Boundary.** Each facet with four corners is cut in two triangles. A bilinear facet with corners a, b, c, d is a polynomial of degree 2 on each of them, whose control point
 between a and c is (b + d) / 2. A facet with 8 nodes is of degree 3 there: its control points, times 6, are whole combinations of the nodes. So all facets are curved triangles, as in

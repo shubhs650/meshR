@@ -8,7 +8,9 @@ from Rattle.tet_rules.crate.needs use
     elements-all_positive-returns-then-d-count-clause-no-goal, elements-all_positive-returns-then-orient-le0-clause-no-goal,
     faces-are_distinct-loop-number-preserved-goal, faces-are_distinct-returns-goal, faces-are_mated-returns-goal,
     faces-fit_together-returns-goal, faces-listed-loop-t-init-goal, faces-listed-loop-t-preserved-goal,
-    faces-listed-loop-tet-preserved-goal, faces-listed-returns-goal
+    faces-listed-loop-tet-preserved-goal, faces-listed-returns-goal, faces-fit_triangles-returns-goal,
+    faces-listed_triangles-loop-one-preserved-goal, faces-listed_triangles-loop-t-init-goal,
+    faces-listed_triangles-loop-t-preserved-goal, faces-listed_triangles-returns-goal
 from Rattle.tet_rules.crate.proofs.Meaning use
     Completes, added, below, completed, conclude, four, irreflexive, its-corners, not-negative, one-less, one-more, same-orient, same-sign, sides-are,
     turned-both
@@ -192,5 +194,56 @@ faces-fit_together-returns known fits =
         let count : known.inner.result ≡ length (faces known.args.tets.now) = grind (lengths) in
         conclude (faces known.args.tets.now) known.args.outer.now list is distinct
           (subst (λ n. Mated n list) count mated)
+    | inr way ↦ absurd (grind only (fits, way.value-is))
+  ]
+
+pub faces-listed_triangles-loop-one-preserved {𝓁} : faces-listed_triangles-loop-one-preserved-goal {𝓁}
+faces-listed_triangles-loop-one-preserved known =
+  let q = known.in-Some.field-0.now in
+  let whole = known.args.inner.now in
+  let next : known.loop-one.one-iterator ≡ q ∷ known.borrow-next.new = grind in
+  let start : Completes whole (q ∷ known.borrow-next.new) known.loop-one.list =
+        subst (λ left. Completes whole left known.loop-one.list) next known.loop-one.invariant in
+  added whole _ _ _ q (known.add.ensures.value known.if-not-add.is) start
+
+pub faces-listed_triangles-loop-t-init {𝓁} : faces-listed_triangles-loop-t-init-goal {𝓁}
+faces-listed_triangles-loop-t-init known rest is =
+  let done : known.loop-one.one-iterator ≡ [] = grind in
+  let all : known.into_iter-2.result ≡ known.args.outer.now = grind in
+  let first = completed _ known.loop-one.list
+        (subst (λ left. Completes known.args.inner.now left known.loop-one.list) done known.loop-one.invariant) in
+  turned-both _ _ _ _ first (subst (λ t. Turned (map reversed t) rest) all is)
+
+pub faces-listed_triangles-loop-t-preserved {𝓁} : faces-listed_triangles-loop-t-preserved-goal {𝓁}
+faces-listed_triangles-loop-t-preserved known =
+  let q = known.in-Some-next.field-0.now in
+  let whole = known.args.inner.now ++ map reversed known.args.outer.now in
+  let next : known.loop-t.t-iterator ≡ q ∷ known.borrow-next-2.new = grind in
+  let start : Completes whole (reversed q ∷ map reversed known.borrow-next-2.new) known.loop-t.list =
+        subst (λ left. Completes whole (map reversed left) known.loop-t.list) next known.loop-t.invariant in
+  added whole _ _ _ (reversed q) (known.add-2.ensures.value known.if-not-add-2.is) start
+
+pub faces-listed_triangles-returns {𝓁} : faces-listed_triangles-returns-goal {𝓁}
+faces-listed_triangles-returns known list is =
+  let whole = known.args.inner.now ++ map reversed known.args.outer.now in
+  let done : known.loop-t.t-iterator ≡ [] = grind in
+  let equal : known.loop-t.list ≡ list = grind only (is) in
+  subst (Turned whole) equal
+    (completed whole known.loop-t.list
+      (subst (λ left. Completes whole (map reversed left) known.loop-t.list) done known.loop-t.invariant))
+
+pub faces-fit_triangles-returns {𝓁} : faces-fit_triangles-returns-goal {𝓁}
+faces-fit_triangles-returns known fits =
+  elim known.after-if-are_distinct.branch [
+    | inl way ↦
+        let list = known.in-Some.field-0 in
+        let is = known.listed_triangles-list.ensures.value list known.in-Some.is in
+        let same : known.deref.result.now ≡ list = grind in
+        let same-again : way.deref-then-are_distinct.result.now ≡ list = grind in
+        let distinct : Distinct list = subst Distinct same (known.are_distinct.ensures.value way.if-are_distinct.is) in
+        let count : way.len.result ≡ length known.args.inner.now = grind (lengths) in
+        let mated : Mated (length known.args.inner.now) list =
+              subst (λ n. Mated n list) count (subst (Mated _) same-again (way.are_mated.ensures.value way.if-are_mated.is)) in
+        conclude known.args.inner.now known.args.outer.now list is distinct mated
     | inr way ↦ absurd (grind only (fits, way.value-is))
   ]
