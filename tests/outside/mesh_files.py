@@ -43,7 +43,7 @@ HEX_REFUSED = {
     "v09_nozzle_tangential.step": ("no-cuts-found", "the wall between nozzle and shell ends as sharp as a knife"),
     "v20_saddle.step": ("no-cuts-found", "webs, ribs and wear plate meet at angles for which the search finds no cuts"),
 }
-SETS = {"step-conformance": "step-conformance", "nist": "NIST", "mambo": "MAMBO", "vessels": "pressure-vessel parts"}
+SETS = {"step-conformance": "step-conformance", "nist": "NIST", "mambo": "MAMBO", "hexme": "HexMe", "vessels": "pressure-vessel parts"}
 
 
 def files(held_out, is_hex):
