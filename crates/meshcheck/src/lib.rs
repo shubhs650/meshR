@@ -10,6 +10,7 @@ mod abaqus_joined;
 mod abaqus_thin;
 mod apart;
 mod around;
+mod at_once;
 mod bend;
 mod bricks;
 mod cover;
@@ -31,6 +32,7 @@ mod whole;
 
 use std::fmt;
 
+pub use at_once::use_threads;
 pub use crossing::{Triangle, meet};
 pub use curved::{CurvedTriangle, shown_apart};
 pub use file::{File, Kind, Section};
@@ -142,10 +144,14 @@ pub fn check(text: &[u8]) -> Result<Accepted, Refusals> {
 
 /// Checks the text of a file, and then whether an Abaqus input file holds exactly the same mesh, with names for its parts.
 pub fn check_with_abaqus(text: &[u8], input: &[u8]) -> Result<Accepted, Refusals> {
-    let file = file::read(text)?;
-    let accepted = judge(&file)?;
-    abaqus::compare(&file, input)?;
+    let accepted = check(text)?;
+    compare_with_abaqus(text, input)?;
     Ok(accepted)
+}
+
+/// Checks only that an Abaqus input file holds exactly the same mesh as a text that `check` has accepted.
+pub fn compare_with_abaqus(accepted: &[u8], input: &[u8]) -> Result<(), Refusals> {
+    abaqus::compare(&file::read(accepted)?, input)
 }
 
 fn judge(file: &File) -> Result<Accepted, Refusals> {

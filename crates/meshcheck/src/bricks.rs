@@ -1,9 +1,12 @@
 //! Meshes of hexahedra, wedges, pyramids and tetrahedra together, whose parts may be tied. `docs/algorithms/hex-check.md` says what is established and why.
 
+use std::ops::Range;
+
 use exact::{Point, orient, six_volumes};
 
 use crate::apart::{Bezier, Measure, Search};
 use crate::around::Around;
+use crate::at_once::in_parts;
 use crate::curved::{self, Middles};
 use crate::faces::{self, FACES, Owner};
 use crate::file::{Brick, File, NONE, Outline};
@@ -102,11 +105,24 @@ fn check_tets(file: &File) -> Result<(Vec<f64>, Extreme), Refusals> {
 /// determinant as a part of an element's mean one.
 fn check_elements(file: &File) -> Result<(Vec<f64>, Extreme), Refusals> {
     let mut found = Refusals::new();
-    let is_second_order = file.is_second_order();
-    let [hex, wedge] = [true, false].map(|is_hex| Form::new(is_hex, is_second_order));
+    let forms = [true, false].map(|is_hex| Form::new(is_hex, file.is_second_order()));
     let (mut volumes, mut evenness) = check_tets(file)?;
     volumes.reserve(file.bricks.len());
-    for (number, brick) in (file.tets.len()..).zip(&file.bricks) {
+    for (part, least, more) in in_parts(file.bricks.len(), &|places| check_part(file, &forms, places)) {
+        found.append(more);
+        volumes.extend(part);
+        evenness = evenness.least(least);
+    }
+    found.finish()?;
+    Ok((volumes, evenness))
+}
+
+fn check_part(file: &File, [hex, wedge]: &[Form; 2], places: Range<usize>) -> (Vec<f64>, Extreme, Refusals) {
+    let mut found = Refusals::new();
+    let is_second_order = file.is_second_order();
+    let (mut volumes, mut evenness) = (Vec::with_capacity(places.len()), Extreme { value: f64::INFINITY, element: 0 });
+    for place in places {
+        let (number, brick) = (file.tets.len() + place, &file.bricks[place]);
         let corners = brick.corners();
         let place = || Some(file.middle(corners));
         if (1..corners.len()).any(|k| corners[..k].contains(&corners[k])) {
@@ -145,8 +161,7 @@ fn check_elements(file: &File) -> Result<(Vec<f64>, Extreme), Refusals> {
             }
         }
     }
-    found.finish()?;
-    Ok((volumes, evenness))
+    (volumes, evenness, found)
 }
 
 /// A face as an element or a facet has it
@@ -274,25 +289,34 @@ fn check_surface<const N: usize>(
 /// The outer facets meet only in the nodes and edges that they share, and near a tie.
 fn check_apart<const N: usize>(file: &File, all: &[Half<N>], ties: &Ties<N>) -> Result<(), Refusals> {
     let mut found = Refusals::new();
-    let mut search: Search<1, N> = Search::new();
     let shapes: Vec<Bezier<1, N>> = all.iter().map(|half| Bezier { points: [*half.shape.last()] }).collect();
-    for (half, shape) in all.iter().zip(&shapes) {
-        if !search.is_one_to_one(shape) {
-            let detail = || format!("the facet at the nodes {:?} may cross itself", half.nodes);
-            found.add_facets("facets-not-shown-apart", Some(file.middle(&half.nodes)), &[half.nodes], detail);
+    let alone = in_parts(all.len(), &|numbers| {
+        let (mut found, mut search) = (Refusals::new(), Search::<1, N>::new());
+        for (half, shape) in all[numbers.clone()].iter().zip(&shapes[numbers]) {
+            if !search.is_one_to_one(shape) {
+                let detail = || format!("the facet at the nodes {:?} may cross itself", half.nodes);
+                found.add_facets("facets-not-shown-apart", Some(file.middle(&half.nodes)), &[half.nodes], detail);
+            }
         }
-    }
-    let boxes: Vec<Bounds> = shapes.iter().map(|shape| Bounds::of_steps(shape.points.iter().flatten())).collect();
-    Tree::new(&boxes).pairs(|one, other| {
-        let (one, other) = (one as usize, other as usize);
-        let (a, b) = (all[one].nodes, all[other].nodes);
-        // Ties first, since two facets that lie on each other take the search the longest
-        let near = [&shapes[one], &shapes[other]];
-        if !ties.excuse(&mut search, [&all[one], &all[other]], near) && !search.are_apart(near, [a, b]) {
-            let detail = || format!("the facets at the nodes {:?} and {:?} may meet where they share nothing", a, b);
-            found.add_facets("facets-not-shown-apart", Some(file.middle(&a)), &[a, b], detail);
-        }
+        found
     });
+    let boxes: Vec<Bounds> = shapes.iter().map(|shape| Bounds::of_steps(shape.points.iter().flatten())).collect();
+    let tree = Tree::new(&boxes);
+    let in_pairs = in_parts(all.len(), &|places| {
+        let (mut found, mut search) = (Refusals::new(), Search::<1, N>::new());
+        tree.pairs_from(places, |one, other| {
+            let (one, other) = (one as usize, other as usize);
+            let (a, b) = (all[one].nodes, all[other].nodes);
+            // Ties first, since two facets that lie on each other take the search the longest
+            let near = [&shapes[one], &shapes[other]];
+            if !ties.excuse(&mut search, [&all[one], &all[other]], near) && !search.are_apart(near, [a, b]) {
+                let detail = || format!("the facets at the nodes {:?} and {:?} may meet where they share nothing", a, b);
+                found.add_facets("facets-not-shown-apart", Some(file.middle(&a)), &[a, b], detail);
+            }
+        });
+        found
+    });
+    alone.into_iter().chain(in_pairs).for_each(|part| found.append(part));
     found.finish()
 }
 

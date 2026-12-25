@@ -1,6 +1,7 @@
 //! Sources along edges beside faces that bend more than the edges do, such as the long sides of fillets
 
-use geom_api::Geometry;
+use arena::Id;
+use geom_api::{Face, Geometry};
 use geom_api::vector::length;
 use size_field::Source;
 
@@ -15,8 +16,10 @@ const MOST: f64 = 20_000.0;
 
 pub fn find(geometry: &dyn Geometry, rules: &Rules) -> Vec<Narrow> {
     let topology = geometry.topology();
-    let mut sources = Vec::new();
-    for face in topology.faces.ids() {
+    let faces: Vec<Id<Face>> = topology.faces.ids().collect();
+    crew::map(faces.len(), &|number| {
+        let face = faces[number];
+        let mut sources = Vec::new();
         for step in topology.faces[face].loops.iter().flat_map(|ring| &ring.edges) {
             let edge = step.edge;
             let range = geometry.edge_range(edge);
@@ -42,6 +45,6 @@ pub fn find(geometry: &dyn Geometry, rules: &Rules) -> Vec<Narrow> {
                 t += long;
             }
         }
-    }
-    sources
+        sources
+    }).into_iter().flatten().collect()
 }

@@ -1,7 +1,10 @@
 //! Elements with a node in the middle of each edge. `docs/algorithms/curved-tets.md` has the method.
 
+use std::ops::Range;
+
 use exact::LIMIT;
 
+use crate::at_once::in_parts;
 use crate::apart::{Bezier, Measure, Search};
 use crate::bricks;
 use crate::file::File;
@@ -154,9 +157,22 @@ pub(crate) struct Curved {
 /// The determinant of each element is positive everywhere.
 pub(crate) fn check_elements(file: &File) -> Result<Curved, Refusals> {
     let mut found = Refusals::new();
-    let mut volumes = Vec::with_capacity(file.tets.len());
+    let mut all = Curved { volumes: Vec::with_capacity(file.tets.len()), evenness: Extreme { value: f64::INFINITY, element: 0 } };
+    for (part, more) in in_parts(file.tets.len(), &|numbers| check_part(file, numbers)) {
+        found.append(more);
+        all.volumes.extend(part.volumes);
+        all.evenness = all.evenness.least(part.evenness);
+    }
+    found.finish()?;
+    Ok(all)
+}
+
+fn check_part(file: &File, numbers: Range<usize>) -> (Curved, Refusals) {
+    let mut found = Refusals::new();
+    let mut volumes = Vec::with_capacity(numbers.len());
     let mut evenness = Extreme { value: f64::INFINITY, element: 0 };
-    for (number, (tet, middles)) in file.tets.iter().zip(&file.middles).enumerate() {
+    for number in numbers {
+        let (tet, middles) = (&file.tets[number], &file.middles[number]);
         let place = || Some(file.middle(tet));
         let Some(sums) = sums(tet.map(|node| steps(file, node)), middles.map(|node| steps(file, node))) else {
             found.add("curve-off-grid", place(), || format!("element {} bends too far out for exact arithmetic", number));
@@ -178,8 +194,7 @@ pub(crate) fn check_elements(file: &File) -> Result<Curved, Refusals> {
         }
         volumes.push(volume);
     }
-    found.finish()?;
-    Ok(Curved { volumes, evenness })
+    (Curved { volumes, evenness }, found)
 }
 
 /// A curved triangle. Equal numbers have to mean equal corners, and if two of them are equal, equal middles between them.

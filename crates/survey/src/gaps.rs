@@ -49,9 +49,10 @@ pub struct Narrow {
 /// The rules here are those of the rough skin.
 pub fn find(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules) -> Result<Vec<Narrow>, Fault> {
     let topology = geometry.topology();
-    let mut sources = Vec::new();
-    let mut courses = Vec::new();
-    for edge in topology.edges.ids() {
+    let edges: Vec<Id<Edge>> = topology.edges.ids().collect();
+    let along = crew::try_map(edges.len(), &|number| {
+        let edge = edges[number];
+        let mut sources = Vec::new();
         let cuts = cut(geometry, &Rough(rules), edge)?;
         let middles: Vec<CurvePoint> = cuts.windows(2).map(|pair| geometry.on_edge(edge, (pair[0] + pair[1]) / 2.0)).collect();
         let nodes: Vec<Vector> = cuts.iter().map(|&t| geometry.on_edge(edge, t).point).collect();
@@ -71,20 +72,19 @@ pub fn find(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules) -> Result<V
                 high[k] = high[k].max(at[k]);
             }
         }
-        courses.push(Course { cuts, middles, low, high });
-    }
-    for face in topology.faces.ids() {
-        between_edges(geometry, wishes, rules, face, &courses, &mut sources);
-    }
+        Ok((sources, Course { cuts, middles, low, high }))
+    })?;
+    let (sources, courses): (Vec<Vec<Narrow>>, Vec<Course>) = along.into_iter().unzip();
+    let mut sources: Vec<Narrow> = sources.into_iter().flatten().collect();
+    let faces: Vec<Id<Face>> = topology.faces.ids().collect();
+    sources.extend(crew::map(faces.len(), &|number| between_edges(geometry, wishes, rules, faces[number], &courses)).into_iter().flatten());
     Ok(sources)
 }
 
 /// Sources in the gaps between the edges of a face
-fn between_edges(
-    geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, face: Id<Face>, courses: &[Course],
-    sources: &mut Vec<Narrow>,
-) {
+fn between_edges(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, face: Id<Face>, courses: &[Course]) -> Vec<Narrow> {
     let topology = geometry.topology();
+    let mut sources = Vec::new();
     let is_layered = wishes.layered.0.contains(&face);
     let uses: Vec<_> = topology.faces[face].loops.iter().flat_map(|ring| ring.edges.iter()).collect();
     // The direction into the face, at a point of one of its edges
@@ -145,6 +145,7 @@ fn between_edges(
             }
         }
     }
+    sources
 }
 
 /// Whether two points of edges look at each other across the face

@@ -63,7 +63,6 @@ struct Search<'a> {
     /// The edges of each face
     edges: Vec<Vec<Id<Edge>>>,
     rays: Rays,
-    hits: Vec<(f64, u32)>,
 }
 
 impl Search<'_> {
@@ -74,9 +73,10 @@ impl Search<'_> {
     }
 
     /// What is behind a point of a body's face
-    fn behind(&mut self, body: Id<Body>, face: Id<Face>, at: Vector, way: Vector, longest: f64) -> Option<Behind> {
-        self.rays.hits(at, way, 0.5 * longest, &mut self.hits);
-        let found = self.hits
+    fn behind(&self, body: Id<Body>, face: Id<Face>, at: Vector, way: Vector, longest: f64) -> Option<Behind> {
+        let mut hits: Vec<(f64, u32)> = Vec::new();
+        self.rays.hits(at, way, 0.5 * longest, &mut hits);
+        let found = hits
             .iter()
             .map(|&(far, triangle)| (far, self.skin.triangles[triangle as usize].face))
             .filter(|&(_, other)| self.sides[other.index()].contains(&Some(body)))
@@ -114,49 +114,58 @@ pub fn samples(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, skin: &S
     let corners: Vec<[Vector; 3]> = skin.triangles.iter().map(|triangle| triangle.nodes.map(|node| skin.position(node))).collect();
     let edges_of = |face| topology.faces[face].loops.iter().flat_map(|ring| ring.edges.iter().map(|step| step.edge)).collect();
     let edges = topology.faces.ids().map(edges_of).collect();
-    let mut search = Search { geometry, skin, sides, edges, rays: Rays::new(corners.clone()), hits: Vec::new() };
+    let search = Search { geometry, skin, sides, edges, rays: Rays::new(corners.clone()) };
+    let parts = crew::map(skin.triangles.len().div_ceil(TASK), &|task| {
+        let numbers = (TASK * task..skin.triangles.len()).take(TASK);
+        numbers.flat_map(|number| samples_of(geometry, wishes, rules, &search, skin.triangles[number].face, corners[number])).collect::<Vec<Sample>>()
+    });
+    parts.into_iter().flatten().collect()
+}
+
+/// So many triangles or samples are one task for a thread.
+const TASK: usize = 64;
+
+/// The samples in one triangle of the rough skin
+fn samples_of(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, search: &Search, face: Id<Face>, [a, b, c]: [Vector; 3]) -> Vec<Sample> {
     let mut samples = Vec::new();
-    for (triangle, &[a, b, c]) in skin.triangles.iter().zip(&corners) {
-        let face = triangle.face;
-        let rough = distance(a, b).max(distance(b, c)).max(distance(c, a));
-        let is_sheet = search.sides[face.index()] == [None, None];
-        for side in 0..if is_sheet { 1 } else { 2 } {
-            let body = search.sides[face.index()][side];
-            if body.is_none() && !is_sheet {
+    let rough = distance(a, b).max(distance(b, c)).max(distance(c, a));
+    let is_sheet = search.sides[face.index()] == [None, None];
+    for side in 0..if is_sheet { 1 } else { 2 } {
+        let body = search.sides[face.index()][side];
+        if body.is_none() && !is_sheet {
+            continue;
+        }
+        let inwards = if side == 0 { -1.0 } else { 1.0 };
+        let is_swept = body.is_some_and(|body| wishes.swept.contains(&body));
+        let own = rules.faces[face.index()];
+        let sample = |corners: [Vector; 3]| {
+            let [a, b, c] = corners;
+            let longest = distance(a, b).max(distance(b, c)).max(distance(c, a));
+            let on = geometry.on_face(face, geometry.project_to_face(face, middle(corners)).uv);
+            let way = scale(on.normal, inwards);
+            let behind = body.and_then(|body| search.behind(body, face, on.point, way, longest));
+            let bends = on.bends().unwrap_or([0.0; 2]).map(|bend| inwards * bend);
+            let area = length(cross(sub(b, a), sub(c, a))) / 2.0;
+            Sample { face, at: on.point, radius: longest / 3.0f64.sqrt(), rough, way, area, corners, bends, behind, is_swept }
+        };
+        // One sample is enough for a triangle that is no larger than the sizes that it finds.
+        let mut open = vec![([a, b, c], sample([a, b, c]), 0)];
+        while let Some((corners, first, depth)) = open.pop() {
+            let (size, most) = own.map_or((first.limit(wishes), MOST), |own| (own, MOST_OWN));
+            let longest = first.radius * 3.0f64.sqrt();
+            let count = (longest / (STEP * size)).ceil().min(most) as usize;
+            if count <= 1 {
+                samples.push(first);
                 continue;
             }
-            let inwards = if side == 0 { -1.0 } else { 1.0 };
-            let is_swept = body.is_some_and(|body| wishes.swept.contains(&body));
-            let own = rules.faces[face.index()];
-            let mut sample = |corners: [Vector; 3]| {
-                let [a, b, c] = corners;
-                let longest = distance(a, b).max(distance(b, c)).max(distance(c, a));
-                let on = geometry.on_face(face, geometry.project_to_face(face, middle(corners)).uv);
-                let way = scale(on.normal, inwards);
-                let behind = body.and_then(|body| search.behind(body, face, on.point, way, longest));
-                let bends = on.bends().unwrap_or([0.0; 2]).map(|bend| inwards * bend);
-                let area = length(cross(sub(b, a), sub(c, a))) / 2.0;
-                Sample { face, at: on.point, radius: longest / 3.0f64.sqrt(), rough, way, area, corners, bends, behind, is_swept }
-            };
-            // One sample is enough for a triangle that is no larger than the sizes that it finds.
-            let mut open = vec![([a, b, c], sample([a, b, c]), 0)];
-            while let Some((corners, first, depth)) = open.pop() {
-                let (size, most) = own.map_or((first.limit(wishes), MOST), |own| (own, MOST_OWN));
-                let longest = first.radius * 3.0f64.sqrt();
-                let count = (longest / (STEP * size)).ceil().min(most) as usize;
-                if count <= 1 {
-                    samples.push(first);
-                    continue;
-                }
-                let parts: Vec<([Vector; 3], Sample)> = pieces(corners, count).into_iter().map(|piece| (piece, sample(piece))).collect();
-                // If all find the same wall, they tell enough of it. If not, those that find a thin one stand for less of it.
-                let limits = parts.iter().map(|(_, part)| part.limit(wishes));
-                let (least, largest) = limits.fold((f64::INFINITY, 0.0f64), |ends, one| (ends.0.min(one), ends.1.max(one)));
-                if own.is_none() && depth < DEEP && largest > UNEVEN * least {
-                    open.extend(parts.into_iter().map(|(piece, part)| (piece, part, depth + 1)));
-                } else {
-                    samples.extend(parts.into_iter().map(|(_, part)| part));
-                }
+            let parts: Vec<([Vector; 3], Sample)> = pieces(corners, count).into_iter().map(|piece| (piece, sample(piece))).collect();
+            // If all find the same wall, they tell enough of it. If not, those that find a thin one stand for less of it.
+            let limits = parts.iter().map(|(_, part)| part.limit(wishes));
+            let (least, largest) = limits.fold((f64::INFINITY, 0.0f64), |ends, one| (ends.0.min(one), ends.1.max(one)));
+            if own.is_none() && depth < DEEP && largest > UNEVEN * least {
+                open.extend(parts.into_iter().map(|(piece, part)| (piece, part, depth + 1)));
+            } else {
+                samples.extend(parts.into_iter().map(|(_, part)| part));
             }
         }
     }
@@ -269,17 +278,15 @@ fn even_parts(corners: [Vector; 3], shift: Vector, sizes: &dyn Sizes) -> Vec<([V
 
 /// About how many tetrahedra all solids take that aren't swept
 pub fn estimate(geometry: &dyn Geometry, wishes: &Wishes, samples: &[Sample], sizes: &dyn Sizes) -> f64 {
-    let (mut count, mut total) = (0.0, 0.0);
-    for sample in samples.iter().filter(|sample| !sample.is_swept) {
-        let Some(Behind { far, .. }) = sample.behind else { continue };
+    let samples: Vec<(&Sample, f64)> = samples.iter().filter(|sample| !sample.is_swept).filter_map(|sample| Some((sample, sample.behind?.far))).collect();
+    let behind = |&(sample, far): &(&Sample, f64)| {
         // The triangle lies a little inside or outside of the true surface.
         let onto = sub(sample.at, middle(sample.corners));
-        for (corners, _) in even_parts(sample.corners, onto, sizes) {
-            let [more, volume] = column(sample, corners.map(|corner| add(corner, onto)), far, sizes);
-            count += more;
-            total += volume;
-        }
-    }
+        even_parts(sample.corners, onto, sizes).into_iter().map(|(corners, _)| column(sample, corners.map(|corner| add(corner, onto)), far, sizes)).collect::<Vec<[f64; 2]>>()
+    };
+    let columns = crew::map(samples.len().div_ceil(TASK), &|task| samples[TASK * task..].iter().take(TASK).flat_map(behind).collect::<Vec<[f64; 2]>>());
+    // Added in one order, since rounding depends on it
+    let [count, total] = columns.iter().flatten().fold([0.0; 2], |[count, total], [more, volume]| [count + more, total + volume]);
     let topology = geometry.topology();
     let solids = topology.bodies.ids().filter(|body| topology.bodies[*body].kind == BodyKind::Solid && !wishes.swept.contains(body));
     let volume: f64 = solids.map(|body| geometry.volume(body).value).sum();

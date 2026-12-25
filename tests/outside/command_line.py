@@ -92,7 +92,18 @@ def commands(folder):
     refused.write_text("meshr-job 1\ngeometry nowhere.stp\n")
     for words in [["mesh", refused], ["mesh"], [], ["inspect", step, "holes"], ["remesh", refused], ["check", folder / "nowhere.mesh"]]:
         meshr(2, *words)
-    assert "not-supported" in meshr(1, "convert", "a.mesh", "a.inp")
+    # A mesh that was kept gives the same file as the job did, on any number of threads, and nothing if it is damaged.
+    kept, later = folder / "filled.mesh", folder / "later.inp"
+    assert meshr(0, "convert", kept, later) == f"wrote {later}\n" and later.read_bytes() == (folder / "filled.inp").read_bytes()
+    meshr(0, "--threads", "3", "mesh", filled)
+    assert later.read_bytes() == (folder / "filled.inp").read_bytes()
+    meshr(0, "convert", kept, folder / "later.vtk")
+    later.unlink()
+    kept.write_text(kept.read_text().replace("\nend\n", "\n"))
+    assert "isn't valid" in meshr(1, "convert", kept, later) and not later.exists()
+    assert "not-supported" in meshr(1, "convert", kept, folder / "later.cas")
+    meshr(2, "convert", kept)
+    meshr(2, "--threads", "0", "mesh", filled)
 
 
 def pulled(folder, shape):

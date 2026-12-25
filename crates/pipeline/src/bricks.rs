@@ -13,24 +13,27 @@ use crate::{Filling, Order, Request};
 /// What a plan says of one body
 pub struct Way {
     pub body: Id<Body>,
-    /// How it will be meshed, or why it can't be
-    pub what: Result<String, Fault>,
+    /// How it will be meshed and how badly that shapes its elements, as `strain` says, or why it can't be
+    pub what: Result<(String, f64), Fault>,
 }
 
 /// How each solid that is to have hexahedra would be swept, or what is in the way
 pub fn ways(geometry: &dyn Geometry, request: &Request) -> Vec<Way> {
     let all = geometry.topology();
     let is_hexes = |body: Id<Body>| request.filling_of(body) != Filling::Tets;
-    all.bodies.ids().filter(|&body| all.bodies[body].kind == BodyKind::Solid && is_hexes(body)).map(|body| {
+    let bodies: Vec<Id<Body>> = all.bodies.ids().filter(|&body| all.bodies[body].kind == BodyKind::Solid && is_hexes(body)).collect();
+    crew::map(bodies.len(), &|number| {
+        let body = bodies[number];
         let what = mesh_hex::sweep(geometry, body, request.wishes.size).map(|sweep| {
             let [from, to] = sweep.caps[0];
             let more = if sweep.caps.len() > 1 { format!(" and {} more", sweep.caps.len() - 1) } else { String::new() };
-            format!(
+            let how = format!(
                 "{} is swept from face {} {}{} to face {} {}{}", all.bodies[body].name, from.number(), all.faces[from].name, more, to.number(), all.faces[to].name, more
-            )
+            );
+            (how, sweep.strain)
         });
         Way { body, what }
-    }).collect()
+    })
 }
 
 /// Why a solid can't be swept, or how badly its elements would be shaped, if they have about some size: up to 1 is good enough

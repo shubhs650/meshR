@@ -1,4 +1,4 @@
-//! crates: fault geom_api geom_model prep pipeline meshcheck checked job
+//! crates: crew fault geom_api geom_model prep pipeline meshcheck checked job
 //! build: release
 //! The command line: `meshr COMMAND ...`. `docs/FORMAT.md` describes job files.
 //!
@@ -7,13 +7,16 @@
 //!   meshr plan JOB                                             and say how the job would be meshed, without doing it
 //!   meshr mesh JOB                                             and mesh it, and write the outputs that the job names
 //!   meshr check MESH [INPUT]                                   check a native mesh file, and an Abaqus file against it
+//!   meshr convert MESH OUTPUT [SOLVER]                         check a native mesh file, and write it as an output of a job would be
+//!
+//! `meshr --threads N COMMAND ...` works on so many threads, and on all processors without it.
 //!
 //! It exits with 0 if all went well, 1 if something is refused, 2 if a command or a file can't be used, and 3 if the checker refuses what the
 //! engine made, which is a bug. What it prints is the same each time, and how long each part took goes to the standard error.
 use std::process::ExitCode;
 use std::time::Instant;
 
-use checked::Trouble;
+use checked::{Kept, Trouble};
 use fault::Fault;
 use geom_api::{BodyKind, Geometry};
 use geom_api::vector::distance;
@@ -25,7 +28,9 @@ const USAGE: &str = "usage: meshr inspect FILE [bodies] [faces] [edges] [vertice
        meshr prepare JOB [bodies] [faces] [edges] [vertices]
        meshr plan JOB
        meshr mesh JOB
-       meshr check MESH [INPUT]";
+       meshr check MESH [INPUT]
+       meshr convert MESH OUTPUT [abaqus|calculix]
+Before the command, `--threads N` says how many may work. Without it, all processors do. The result is the same.";
 
 /// Why there is no result
 enum Stop {
@@ -127,7 +132,7 @@ fn plan(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
     let job::Ready { request, filled } = job::ready(job, prepared)?;
     filled.iter().for_each(|own| println!("{}", own));
     for way in pipeline::ways(prepared.model(), &request).into_iter().filter(|way| !filled.iter().any(|own| own.body == way.body)) {
-        println!("body {}: {}", way.body.number(), way.what.unwrap_or_else(|fault| format!("can't be swept: {}", fault)));
+        println!("body {}: {}", way.body.number(), way.what.map_or_else(|fault| format!("can't be swept: {}", fault), |what| what.0));
     }
     let plan = pipeline::plan(prepared.model(), &request)?;
     let mut fillings: Vec<&str> = Vec::new();
@@ -195,7 +200,7 @@ fn mesh(path: &str, job: &Job, prepared: &Prepared) -> Result<(), Stop> {
     for (output, kind) in &job.outputs {
         let text = match kind {
             Kinds::Input(solver) => checked.abaqus(*solver).map_err(Stop::Trouble)?,
-            Kinds::Vtk => job::vtk(&checked),
+            Kinds::Vtk => job::vtk(&checked.made.mesh),
             Kinds::Native => checked.text.clone(),
         };
         files.push((output, text));
@@ -260,9 +265,21 @@ fn run(words: &[String]) -> Result<(), Stop> {
                 }
             }
         }
-        ("convert", _) => {
-            let detail = "`convert` isn't there yet: name all files that you need as outputs of the job";
-            return Err(Stop::from(Fault::not_supported(detail)));
+        ("convert", [path, output, solver @ ..]) if solver.len() < 2 => {
+            let kind = Kinds::of(output, solver.first().map(String::as_str))?;
+            let Ok(text) = String::from_utf8(read(path)?) else { return Err(Stop::Usage(format!("{} isn't text", path))) };
+            // Here too, a refusal says nothing about the engine.
+            let kept = match Kept::read(text) {
+                Err(Trouble::Refused(found)) => return Err(Stop::Invalid(format!("{}\n{} isn't valid, and {} things are wrong", found.first[0], path, found.count))),
+                kept => kept.map_err(Stop::Trouble)?,
+            };
+            let text = match kind {
+                Kinds::Input(solver) => kept.abaqus(solver).map_err(Stop::Trouble)?,
+                Kinds::Vtk => job::vtk(&kept.mesh),
+                Kinds::Native => return Err(Stop::Usage(String::from("the mesh is in our own format already"))),
+            };
+            write(output, &text)?;
+            println!("wrote {}", output);
         }
         _ => return Err(Stop::Usage(String::from(USAGE))),
     }
@@ -270,9 +287,23 @@ fn run(words: &[String]) -> Result<(), Stop> {
 }
 
 fn main() -> ExitCode {
-    let words: Vec<String> = std::env::args().skip(1).collect();
+    let mut words: Vec<String> = std::env::args().skip(1).collect();
+    // The result never depends on it, so it is no part of the job.
+    let threads = if words.first().is_some_and(|word| word == "--threads") {
+        let count = words.get(1).and_then(|word| word.parse::<usize>().ok()).filter(|&count| count > 0);
+        words.drain(..words.len().min(2));
+        count
+    } else {
+        Some(crew::processors())
+    };
     let start = Instant::now();
-    let found = run(&words);
+    let found = if let Some(threads) = threads {
+        crew::use_threads(threads);
+        meshcheck::use_threads(threads);
+        run(&words)
+    } else {
+        Err(Stop::Usage(String::from(USAGE)))
+    };
     eprintln!("{:.2} s", start.elapsed().as_secs_f64());
     match found {
         Ok(()) => ExitCode::SUCCESS,

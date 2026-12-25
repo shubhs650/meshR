@@ -663,7 +663,7 @@ fn meshes() -> usize {
             for name in ["*NSET, NSET=FIX\n", "*SURFACE, NAME=FIX, ", "*NSET, NSET=RIM\n", "*NSET, NSET=CORNER\n", "*ELSET, ELSET=PART\n"] {
                 assert!(input.contains(name), "there is no {}", name);
             }
-            assert!(job::vtk(&checked).contains("SCALARS CORNER int 1"));
+            assert!(job::vtk(&checked.made.mesh).contains("SCALARS CORNER int 1"));
             elements += mesh.element_count();
 
             let again = job::mesh(&job, &prepare(&job, &sample(0).1).unwrap()).unwrap_or_else(|trouble| panic!("{}", trouble));

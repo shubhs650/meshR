@@ -47,29 +47,50 @@ fn mesh_all(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, has_qua
     let mut is_done = vec![false; geometry.topology().faces.len()];
     let faces = skin.triangles.iter().map(|triangle| triangle.face).chain(skin.quads.iter().map(|quad| quad.face));
     faces.for_each(|face| is_done[face.index()] = true);
-    for face in geometry.topology().faces.ids().filter(|face| !is_done[face.index()]) {
-        if !has_quads {
-            mesh_face(geometry, sizes, skin, face, &by_edge)?;
-        } else if let Some(cells) = mapped::map(geometry, sizes, skin, face, &by_edge) {
-            skin.quads.extend(cells.into_iter().map(|nodes| Quad { nodes, face }));
-        } else {
-            mesh_with_quads(geometry, sizes, skin, face, &by_edge)?;
+    // Faces need only the nodes on their edges from each other. So each is meshed by itself, and then they get their numbers in order.
+    let faces: Vec<Id<Face>> = geometry.topology().faces.ids().filter(|face| !is_done[face.index()]).collect();
+    let covers = crew::try_map(faces.len(), &|k| cover(geometry, sizes, skin, faces[k], &by_edge, has_quads))?;
+    for (face, cover) in faces.into_iter().zip(covers) {
+        match cover {
+            Cover::Net(net) => {
+                let cells = net.add(skin, face)?;
+                skin.quads.extend(cells.into_iter().map(|nodes| Quad { nodes, face }));
+            }
+            Cover::Patch(patch, cells) => add(skin, face, &patch, cells)?,
         }
     }
     Ok(())
 }
 
-fn mesh_face(
-    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>],
-) -> Result<(), Fault> {
+/// What covers a face, before its nodes have numbers
+enum Cover {
+    Net(mapped::Net),
+    Patch(patch::Patch, pairs::Cells),
+}
+
+fn cover(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>], has_quads: bool) -> Result<Cover, Fault> {
+    if has_quads {
+        return match mapped::net_on(geometry, sizes, skin, face, by_edge) {
+            Some(net) => Ok(Cover::Net(net)),
+            None => with_quads(geometry, sizes, skin, face, by_edge).map(|(patch, cells)| Cover::Patch(patch, cells)),
+        };
+    }
     let mut patch = refined(geometry, sizes, skin, face, by_edge, |patch| patch.refine(geometry, sizes))?;
     patch.improve(geometry, sizes)?;
+    let triangles = (0..patch.cells.len() as u32).filter(|&cell| patch.is_alive(cell)).map(|cell| patch.cells[cell as usize]).collect();
+    Ok(Cover::Patch(patch, pairs::Cells { quads: Vec::new(), triangles }))
+}
+
+/// Gives numbers to the new nodes of a patch, and adds its cells.
+fn add(skin: &mut Skin, face: Id<Face>, patch: &patch::Patch, cells: pairs::Cells) -> Result<(), Fault> {
     let mut numbers = vec![u32::MAX; patch.nodes.len()];
-    for cell in 0..patch.cells.len() as u32 {
-        if patch.is_alive(cell) {
-            let nodes = numbered(skin, face, &patch, &mut numbers, patch.cells[cell as usize])?;
-            skin.triangles.push(Triangle { nodes, face });
-        }
+    for nodes in cells.quads {
+        let nodes = numbered(skin, face, patch, &mut numbers, nodes)?;
+        skin.quads.push(Quad { nodes, face });
+    }
+    for nodes in cells.triangles {
+        let nodes = numbered(skin, face, patch, &mut numbers, nodes)?;
+        skin.triangles.push(Triangle { nodes, face });
     }
     Ok(())
 }
@@ -95,20 +116,18 @@ fn refined(
 pub fn mesh_with_quads(
     geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>],
 ) -> Result<(), Fault> {
+    let (patch, cells) = with_quads(geometry, sizes, skin, face, by_edge)?;
+    add(skin, face, &patch, cells)
+}
+
+fn with_quads(
+    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>],
+) -> Result<(patch::Patch, pairs::Cells), Fault> {
     let mut patch = refined(geometry, sizes, skin, face, by_edge, |patch| patch.refine_in_rows(geometry, sizes))?;
     let numbers: Vec<Option<u32>> = patch.nodes.iter().map(|node| node.number).collect();
     let cells = patch.pairs(&mapped::goes_on(geometry, skin, face, &numbers));
     patch.even_out(geometry, &cells);
-    let mut numbers = vec![u32::MAX; patch.nodes.len()];
-    for nodes in cells.quads {
-        let nodes = numbered(skin, face, &patch, &mut numbers, nodes)?;
-        skin.quads.push(Quad { nodes, face });
-    }
-    for nodes in cells.triangles {
-        let nodes = numbered(skin, face, &patch, &mut numbers, nodes)?;
-        skin.triangles.push(Triangle { nodes, face });
-    }
-    Ok(())
+    Ok((patch, cells))
 }
 
 /// The skin's numbers of some nodes of a patch. `numbers` has those that are known already.

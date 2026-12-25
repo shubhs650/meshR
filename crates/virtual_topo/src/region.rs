@@ -28,6 +28,19 @@ impl Rim<'_> {
             [least.min(to_segment(point, [pair[0], pair[1]]) - bend), off.max(5.0 * bend)]
         })
     }
+
+    /// A box that holds it, by the same rule
+    fn around(&self) -> [Vector; 2] {
+        let mut around = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+        for pair in self.points.windows(2) {
+            let bend = 0.1 * distance(pair[0], pair[1]);
+            for k in 0..3 {
+                around[0][k] = around[0][k].min(pair[0][k].min(pair[1][k]) - bend);
+                around[1][k] = around[1][k].max(pair[0][k].max(pair[1][k]) + bend);
+            }
+        }
+        around
+    }
 }
 
 /// The loops keep it on their left as seen from where the surface's normal points.
@@ -50,12 +63,15 @@ pub fn traced<'a>(draft: &'a Draft, surface: &Surface, loops: &[Vec<(usize, bool
         let path = &draft.edges[edge].path;
         Rim { edge, path, is_forward, points: path.points() }
     }).collect();
+    let boxes: Vec<[Vector; 2]> = rims.iter().map(|rim| rim.around()).collect();
     // Straight steps along one edge may not cross those along another one.
     let is_far = |edge: usize, [from, to]: [f64; 2]| {
         let path = &draft.edges[edge].path;
         let at = path.point((from + to) / 2.0);
         let bend = to_segment(at, [from, to].map(|t| path.point(t)));
-        rims.iter().filter(|rim| rim.edge != edge).any(|rim| bend > 0.1 * rim.least(at)[0] && bend > 0.1 * rim.path.project(at).distance)
+        let is_near = |[low, high]: &[Vector; 2]| (0..3).all(|k| low[k] - at[k] < 10.0 * bend && at[k] - high[k] < 10.0 * bend);
+        let others = rims.iter().zip(&boxes).filter(|(rim, around)| rim.edge != edge && is_near(around)).map(|(rim, _)| rim);
+        { others }.any(|rim| bend > 0.1 * rim.least(at)[0] && bend > 0.1 * rim.path.project(at).distance)
     };
     let trace = draft.fine_trace(loops, surface, &is_far);
     (trace, rims)

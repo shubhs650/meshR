@@ -5,6 +5,7 @@ rattle_library(
     name = "survey",
     deps = [
         "//crates/arena",
+        "//crates/crew",
         "//crates/fault",
         "//crates/geom_api",
         "//crates/mesh_core",

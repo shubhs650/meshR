@@ -47,6 +47,13 @@ impl Refusals {
         self.count += 1;
     }
 
+    /// Adds what the next part of the same step found.
+    pub(crate) fn append(&mut self, mut more: Refusals) {
+        more.first.truncate(KEPT - self.first.len());
+        self.first.append(&mut more.first);
+        self.count += more.count;
+    }
+
     /// Fails if there are any.
     pub(crate) fn finish(self) -> Result<(), Refusals> {
         if self.count == 0 { Ok(()) } else { Err(self) }

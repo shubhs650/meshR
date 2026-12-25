@@ -169,7 +169,7 @@ fn parts(points: &[Vector]) -> Vec<f64> {
 }
 
 /// Points of a net of cells, row by row. Those on the edges have nodes already.
-struct Net {
+pub(crate) struct Net {
     /// Along a row
     width: usize,
     points: Vec<NetPoint>,
@@ -181,16 +181,20 @@ struct Net {
 pub fn map(
     geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>],
 ) -> Option<Vec<[u32; 4]>> {
+    net_on(geometry, sizes, skin, face, by_edge)?.add(skin, face).ok()
+}
+
+/// The points of such a face
+pub(crate) fn net_on(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>]) -> Option<Net> {
     let is_good = |net: &Net| are_good(geometry, sizes, face, &net.points, &net.cells());
-    let net = match outline(geometry, face)? {
+    match outline(geometry, face)? {
         Outline::Corners(sides) => rectangle(geometry, skin, face, sides.map(|side| nodes_along(&side, by_edge))).filter(is_good),
         Outline::Rings(rings) => {
             let rings = rings.map(|side| nodes_along(&side, by_edge));
             // Where some places need smaller cells than others, all rows may have to be as close as there.
             [false, true].into_iter().filter_map(|is_least| ring(geometry, sizes, skin, face, rings.clone(), is_least)).find(is_good)
         }
-    }?;
-    net.add(skin, face).ok()
+    }
 }
 
 /// A point of a face with its parameters, and its node if it has one already
@@ -511,7 +515,7 @@ impl Net {
     }
 
     /// Adds the points that aren't nodes yet, and gives the cells by nodes.
-    fn add(self, skin: &mut Skin, face: Id<Face>) -> Result<Vec<[u32; 4]>, Fault> {
+    pub(crate) fn add(self, skin: &mut Skin, face: Id<Face>) -> Result<Vec<[u32; 4]>, Fault> {
         let cells = self.cells();
         let numbers = numbered(self.points, skin, face)?;
         Ok(cells.into_iter().map(|cell| cell.map(|k| numbers[k])).collect())

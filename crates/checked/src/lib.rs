@@ -9,6 +9,7 @@ use std::fmt;
 use fault::Fault;
 use geom_api::Geometry;
 use io::Solver;
+use mesh_core::Mesh;
 use meshcheck::{Accepted, Refusals};
 use pipeline::{Made, Order, Request, mesh};
 
@@ -42,12 +43,34 @@ impl fmt::Display for Trouble {
 impl Checked {
     /// The mesh as an input file for a solver, in which the checker found the same mesh
     pub fn abaqus(&self, solver: Solver) -> Result<String, Trouble> {
-        let input = io::abaqus(&self.made.mesh, solver).map_err(Trouble::Fault)?;
-        match meshcheck::check_with_abaqus(self.text.as_bytes(), input.as_bytes()) {
-            Ok(_) => Ok(input),
-            Err(found) => Err(Trouble::Refused(found)),
-        }
+        abaqus(&self.made.mesh, &self.text, solver)
     }
+}
+
+/// A mesh in our own format, which was made some other time, if the checker accepts it
+pub struct Kept {
+    pub mesh: Mesh,
+    pub accepted: Accepted,
+    text: String,
+}
+
+impl Kept {
+    pub fn read(text: String) -> Result<Kept, Trouble> {
+        let accepted = meshcheck::check(text.as_bytes()).map_err(Trouble::Refused)?;
+        let mesh = io::read_native(&text).map_err(Trouble::Fault)?;
+        Ok(Kept { mesh, accepted, text })
+    }
+
+    /// As `Checked::abaqus`
+    pub fn abaqus(&self, solver: Solver) -> Result<String, Trouble> {
+        abaqus(&self.mesh, &self.text, solver)
+    }
+}
+
+fn abaqus(mesh: &Mesh, text: &str, solver: Solver) -> Result<String, Trouble> {
+    let input = io::abaqus(mesh, solver).map_err(Trouble::Fault)?;
+    meshcheck::compare_with_abaqus(text.as_bytes(), input.as_bytes()).map_err(Trouble::Refused)?;
+    Ok(input)
 }
 
 /// The elements are made again this often at most.
