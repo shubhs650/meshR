@@ -17,6 +17,14 @@ pub struct Rim<'a> {
     is_forward: bool,
     /// Close enough to draw it with straight lines
     points: Vec<Vector>,
+    /// A box that holds it
+    around: [Vector; 2],
+}
+
+/// How far a box is from a point
+fn to_box(point: Vector, [low, high]: &[Vector; 2]) -> f64 {
+    let away = [0, 1, 2].map(|k| (low[k] - point[k]).max(point[k] - high[k]).max(0.0));
+    dot(away, away).sqrt()
 }
 
 impl Rim<'_> {
@@ -28,19 +36,19 @@ impl Rim<'_> {
             [least.min(to_segment(point, [pair[0], pair[1]]) - bend), off.max(5.0 * bend)]
         })
     }
+}
 
-    /// A box that holds it, by the same rule
-    fn around(&self) -> [Vector; 2] {
-        let mut around = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
-        for pair in self.points.windows(2) {
-            let bend = 0.1 * distance(pair[0], pair[1]);
-            for k in 0..3 {
-                around[0][k] = around[0][k].min(pair[0][k].min(pair[1][k]) - bend);
-                around[1][k] = around[1][k].max(pair[0][k].max(pair[1][k]) + bend);
-            }
+/// A box that holds an edge with such points, by the same rule
+fn box_of(points: &[Vector]) -> [Vector; 2] {
+    let mut around = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+    for pair in points.windows(2) {
+        let bend = 0.1 * distance(pair[0], pair[1]);
+        for k in 0..3 {
+            around[0][k] = around[0][k].min(pair[0][k].min(pair[1][k]) - bend);
+            around[1][k] = around[1][k].max(pair[0][k].max(pair[1][k]) + bend);
         }
-        around
     }
+    around
 }
 
 /// The loops keep it on their left as seen from where the surface's normal points.
@@ -61,16 +69,16 @@ fn to_segment(point: Vector, [a, b]: [Vector; 2]) -> f64 {
 pub fn traced<'a>(draft: &'a Draft, surface: &Surface, loops: &[Vec<(usize, bool)>]) -> (Trace, Vec<Rim<'a>>) {
     let rims: Vec<Rim> = loops.iter().flatten().map(|&(edge, is_forward)| {
         let path = &draft.edges[edge].path;
-        Rim { edge, path, is_forward, points: path.points() }
+        let points = path.points();
+        Rim { edge, path, is_forward, around: box_of(&points), points }
     }).collect();
-    let boxes: Vec<[Vector; 2]> = rims.iter().map(|rim| rim.around()).collect();
     // Straight steps along one edge may not cross those along another one.
     let is_far = |edge: usize, [from, to]: [f64; 2]| {
         let path = &draft.edges[edge].path;
         let at = path.point((from + to) / 2.0);
         let bend = to_segment(at, [from, to].map(|t| path.point(t)));
         let is_near = |[low, high]: &[Vector; 2]| (0..3).all(|k| low[k] - at[k] < 10.0 * bend && at[k] - high[k] < 10.0 * bend);
-        let others = rims.iter().zip(&boxes).filter(|(rim, around)| rim.edge != edge && is_near(around)).map(|(rim, _)| rim);
+        let others = rims.iter().filter(|rim| rim.edge != edge && is_near(&rim.around));
         { others }.any(|rim| bend > 0.1 * rim.least(at)[0] && bend > 0.1 * rim.path.project(at).distance)
     };
     let trace = draft.fine_trace(loops, surface, &is_far);
@@ -105,19 +113,27 @@ impl<'a> Region<'a> {
 
     /// The nearest place on an edge, the edge, and how far that is
     pub fn nearest(&self, point: Vector) -> Option<(&Rim, OnCurve)> {
-        let mut all: Vec<(f64, &Rim)> = self.rims.iter().map(|rim| (rim.least(point)[0], rim)).collect();
-        all.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut best: Option<(&Rim, OnCurve)> = None;
-        for (least, rim) in all {
-            if best.as_ref().is_some_and(|best| least >= best.1.distance) {
-                break;
+        // Mostly the edge whose box is the nearest is so near that the boxes of all others are further away.
+        let boxes: Vec<f64> = self.rims.iter().map(|rim| to_box(point, &rim.around)).collect();
+        let first = (0..boxes.len()).min_by(|&i, &j| boxes[i].total_cmp(&boxes[j]))?;
+        let mut best: Option<(f64, usize, OnCurve)> = None;
+        for number in std::iter::once(first).chain((0..boxes.len()).filter(|&number| number != first)) {
+            let most = best.as_ref().map_or(f64::INFINITY, |best| best.2.distance);
+            if boxes[number] > most {
+                continue;
+            }
+            let rim = &self.rims[number];
+            let least = rim.least(point)[0];
+            if least > most {
+                continue;
             }
             let on = rim.path.project(point);
-            if best.as_ref().map_or(true, |best| on.distance < best.1.distance) {
-                best = Some((rim, on));
+            // Of two that are as near, always the same one
+            if best.as_ref().is_none_or(|best| (on.distance, least, number) < (best.2.distance, best.0, best.1)) {
+                best = Some((least, number, on));
             }
         }
-        best
+        best.map(|(_, number, on)| (&self.rims[number], on))
     }
 
     /// Whether it has a place of the surface. Close to an edge, the straight steps of its trace don't tell.

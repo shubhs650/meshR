@@ -49,13 +49,18 @@ pub fn strain(view: &View, sweep: &Sweep, slant: f64, size: f64) -> Result<f64, 
     Ok((lean(geometry, &rims, size) / LEAN).max(slant / SLANT).max((most / least - 1.0) / (UNEVEN - 1.0)).max((pinch - 1.0) / (PINCH - 1.0)))
 }
 
-/// How many times as far apart two rims are at one end of the sweep as at the other, at most, where they are the closest to each other
+/// How many times as far apart two rims are at one end of the sweep as at the other, at most, where they are the closest to each other. What is less
+/// than `LITTLE` above the answer may be left out.
 fn pinch(climbs: &[Climb]) -> f64 {
+    let spans: Vec<Span> = climbs.iter().map(Span::new).collect();
     let mut most = 1.0f64;
-    for (k, one) in climbs.iter().enumerate() {
-        for other in &climbs[k + 1..] {
+    for (k, one) in spans.iter().enumerate() {
+        for other in &spans[k + 1..] {
             for end in [0, 1] {
-                let apart = |places: [f64; 2]| [end, 1 - end].map(|end| distance(one.ends(places[0])[end], other.ends(places[1])[end]));
+                if one.most(other, end) < most + LITTLE {
+                    continue;
+                }
+                let apart = |places: [f64; 2]| [end, 1 - end].map(|end| distance(one.climb.ends(places[0])[end], other.climb.ends(places[1])[end]));
                 let [near, far] = apart(closest(one, other, end));
                 most = most.max(far / near);
             }
@@ -64,26 +69,63 @@ fn pinch(climbs: &[Climb]) -> f64 {
     most
 }
 
+const LITTLE: f64 = 1e-6;
+
+/// Many places of a rim, and boxes that hold all of them
+struct Span<'c, 'b, 'a> {
+    climb: &'c Climb<'b, 'a>,
+    places: Vec<f64>,
+    /// Where the places are at the two ends of the sweep
+    points: [Vec<Vector>; 2],
+    around: [[Vector; 2]; 2],
+    /// A box for the ways from the one end to the other
+    ways: [Vector; 2],
+}
+
+/// A box that holds a curve on which these points are. Between two of them it doesn't leave them by more than the largest step.
+fn held(points: &[Vector]) -> [Vector; 2] {
+    let step = points.windows(2).map(|pair| distance(pair[0], pair[1])).fold(0.0, f64::max);
+    [(-1.0, f64::min as fn(f64, f64) -> f64), (1.0, f64::max)].map(|(side, further)| {
+        [0, 1, 2].map(|k| points.iter().map(|point| point[k]).fold(-side * f64::INFINITY, further) + side * step)
+    })
+}
+
+impl<'c, 'b, 'a> Span<'c, 'b, 'a> {
+    fn new(climb: &'c Climb<'b, 'a>) -> Span<'c, 'b, 'a> {
+        let places: Vec<f64> = climb.places().collect();
+        let (low, high): (Vec<Vector>, Vec<Vector>) = places.iter().map(|&place| climb.ends(place)).map(|[low, high]| (low, high)).unzip();
+        let ways: Vec<Vector> = low.iter().zip(&high).map(|(&low, &high)| sub(high, low)).collect();
+        Span { climb, places, around: [held(&low), held(&high)], ways: held(&ways), points: [low, high] }
+    }
+
+    /// `pinch` for two rims is no more than this: they are as far apart as at this end, and further by the difference of their ways.
+    fn most(&self, other: &Span, end: usize) -> f64 {
+        let ([low, high], [others_low, others_high]) = (self.around[end], other.around[end]);
+        let near = length([0, 1, 2].map(|k| (others_low[k] - high[k]).max(low[k] - others_high[k]).max(0.0)));
+        let [low, high] = self.ways;
+        let [others_low, others_high] = other.ways;
+        let further = length([0, 1, 2].map(|k| (others_high[k] - low[k]).abs().max((high[k] - others_low[k]).abs())));
+        if near > 0.0 { 1.0 + further / near } else { f64::INFINITY }
+    }
+}
+
 /// How many places of each edge are compared before the best two are refined
 const ROUGH: usize = 32;
 /// How often the reach of that is halved
 const FINER: usize = 10;
 
 /// The places of two rims that are the closest to each other at one end of the sweep
-fn closest(one: &Climb, other: &Climb, end: usize) -> [f64; 2] {
-    let points = |climb: &Climb| {
-        climb.places().map(|place| (place, climb.ends(place)[end])).collect::<Vec<_>>()
-    };
-    let others = points(other);
+fn closest(one: &Span, other: &Span, end: usize) -> [f64; 2] {
     let mut best = ([0.0; 2], f64::INFINITY);
-    for (a, from) in points(one) {
-        for &(b, to) in &others {
+    for (&a, &from) in one.places.iter().zip(&one.points[end]) {
+        for (&b, &to) in other.places.iter().zip(&other.points[end]) {
             let apart = distance(from, to);
             if apart < best.1 {
                 best = ([a, b], apart);
             }
         }
     }
+    let (one, other) = (one.climb, other.climb);
     let mut reach = 0.5 / ROUGH as f64;
     for _ in 0..FINER {
         let [a, b] = best.0;
