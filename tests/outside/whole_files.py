@@ -6,7 +6,7 @@ usage: whole_files.py [--only TEXT] [--held-out] [--keep FOLDER]. The files are 
 - the planner has to take as many bodies for shells, beams and solid elements as was drawn. One vessel is a single piece, and its jobs say where a zone of tetrahedra around the nozzle begins. The rest
   of it is linked shells, or hexahedra that are joined to it by pyramids or ties,
 - all has to hang together, and the volume of what was meshed may differ by 2% from the file's, since walls overlap where they meet,
-- and the mesh in second order is solved twice, held where it is the lowest. First it carries its weight: the supports have to hold what the solids in the file weigh, up to the same 2%, and nothing may
+- and the mesh in second order is solved twice, held where it is the lowest. Where it is too large for CalculiX on a machine with 16 GB, that is one with the lines in `to_solve`. First it carries its weight: the supports have to hold what the solids in the file weigh, up to the same 2%, and nothing may
   move by more than a thousandth of its size, as it would if some part could turn or slide. Then a vessel gets a pressure of 1 on all that is inside: walls, the bore of a flange and its cover. That is in
   balance, so the supports have to hold nothing, or the push of an open nozzle. And in a zone away from heads, supports and nozzles the wall has to hold p r around and p r^2 / (2 r + t) along the axis, as `solve_files.py` explains. Where it is open at both ends, it has to grow as wide as Lame's solution for a thick cylinder says.
 
@@ -150,6 +150,11 @@ def run(folder, name, known, lines):
     log = (folder / "log").read_text()
     chosen = check_log(log, known)
     said = [f"{chosen}; {number_after('elements', log):.0f} elements in {time.time() - start:.0f} s"]
+    if not first and "to_solve" in known:
+        nodes, sets = meshed(folder / "to_solve", DATA / "whole" / f"{name}.step", [f"size {SIZE}", *known["to_solve"], *lines])
+        log, folder = (folder / "to_solve" / "log").read_text(), folder / "to_solve"
+        assert check_log(log, known) == chosen, "the planner chose otherwise for the solver"
+        said.append(f"with `{known['to_solve'][0]}` for the solver {number_after('elements', log):.0f}")
     start = time.time()
     if not first:
         said += solve(folder, known, nodes, sets)

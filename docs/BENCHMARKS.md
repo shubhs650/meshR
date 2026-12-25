@@ -150,7 +150,7 @@ compared with.
 
 `tests/outside/whole_parts.py` draws the whole vessels with Gmsh's CAD kernel, piece by piece as a workshop builds them.
 
-**Held back** until the gate: `w04_on_lugs`, `w05_exchanger` and `w06_leaning_legs`.
+**Held back** until the gate of phase 5: `w04_on_lugs`, `w05_exchanger` and `w06_leaning_legs`. The first one passed at once and the others didn't, as `STATUS.md` says. All have been seen now.
 
 ## 10. The synthetic corpus
 

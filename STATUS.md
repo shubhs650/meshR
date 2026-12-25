@@ -15,7 +15,13 @@ The gate asks for a complete vessel on supports with at least three families of 
 The vessel on legs, `w01_on_legs`, has 13 solids: 6 become shells (`quad8`, `tri6`), 4 legs become beams (`line3`), the base ring is swept into hexahedra and wedges, and the flange and its cover get
 tetrahedra. All of it is one connected part.
 
-**Three vessels were held back** until the engine was done: `w04_on_lugs`, `w05_exchanger` and `w06_leaning_legs`. @@HELD
+**Three vessels were held back** until the engine was done: `w04_on_lugs`, `w05_exchanger` and `w06_leaning_legs`. **One of them passed at the first try**, `w04_on_lugs`.
+- `w06_leaning_legs` was refused with `not-supported`. Small pieces of its heads touch the ellipse that they turn from nowhere, and the reader couldn't tell which side is outside. The file's own drawing of
+  their edges says it. Then its legs ended beside the head that they stand on, since a pipe's end on a curved face has nothing in its middle.
+- `w05_exchanger` wasn't meshed within two minutes. A tube that stands around a hole didn't count as standing on the tube sheet, so the planner gave up 19 beams one after the other and filled them with
+  2.3 million tetrahedra. The checker was slow as well.
+
+All of it is mended (decisions 77 to 81), with tests that notice planted bugs. Both vessels pass now, in both orders. They have been seen, so phase 6 needs new ones.
 
 | Beside the gate | Command | Result |
 |---|---|---|
@@ -137,6 +143,7 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 - MAMBO's `M8`, with 31 free-form faces, takes 14 s alone, and Gmsh takes 5 s for as many elements. Most of it goes into nearest points of
   splines. The goal was twice Gmsh's time.
 - Thin skins that others made can leave flat tetrahedra, down to 1.4 degrees in `mesh_tet_test`. Our own surface meshes don't: 15 degrees above.
+- CalculiX runs out of 16 GB with the 273,000 nodes that the exchanger gets by itself, and its iterative solver doesn't converge with links. With `turn 45` there are 189,000, and it takes 5 minutes.
 - A crossing of faces or a fold that is smaller than the grid with which `inspect` looks isn't found. The mesher then refuses with another reason.
 - Everything runs on one thread.
 - Nothing has been read by Abaqus or Ansys, since neither is here. The file follows Abaqus's manual, and CalculiX reads it.

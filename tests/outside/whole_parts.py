@@ -141,7 +141,8 @@ def exchanger():
     part.tube((0, 0, -thick - 300), (0, 0, 300), r, t)
     part.cylinder((0, 0, -thick - 340), (0, 0, 40), 270)
     part.head(r, t, long + thick, 1)
-    return part, {"solids": 5 + len(places) + 1, "beam": len(places)}
+    # As it comes, the mesh around the 38 holes takes more memory in CalculiX than 16 GB.
+    return part, {"solids": 5 + len(places) + 1, "beam": len(places), "to_solve": ["turn 45"]}
 
 
 def on_leaning_legs():
