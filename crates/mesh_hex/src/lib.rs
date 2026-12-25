@@ -16,15 +16,16 @@ pub use layers::ENDS_DISAGREE;
 pub use sweep::{Band, NOT_SWEPT, Pair, Rim, Sweep, sweep};
 pub use turn::Turn;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use arena::Id;
 use fault::{Fault, INTERNAL, Subject};
+use geom_api::vector::{Vector, between, distance};
 use geom_api::{Edge, Face, Geometry};
 use mesh_core::{Corner, Entity, Facet, Frame, Mesh, Region, Section, Segment, Shape};
 use mesh_surface::Outline;
 use size_field::Sizes;
-use skin::{Skin, Spot};
+use skin::{Middles, Skin, Spot};
 
 use layers::Brick;
 
@@ -46,7 +47,15 @@ pub fn estimate(geometry: &dyn Geometry, sizes: &dyn Sizes, sweeps: &[Sweep], op
 pub struct Swept {
     pub mesh: Mesh,
     pub skin: Skin,
+    /// The middle nodes that aren't on the true curve or surface, how far each one is from its place there, and where it is
+    pub given: Vec<(u32, f64, Vector)>,
+    /// What the function that chose them says of how even the elements on the surface are
+    pub evenness: f64,
 }
+
+/// The middles to use for the faces of a skin in place of the true ones, by how much each that gave way is off, by its side, and how even that leaves the
+/// elements there
+pub type Bent = (Middles, Vec<([u32; 2], f64)>, f64);
 
 /// Finds a way to sweep each body into elements of about some size, or says which one has none.
 pub fn sweeps(geometry: &dyn Geometry, size: f64) -> Result<Vec<Sweep>, Fault> {
@@ -74,16 +83,64 @@ pub fn layered(geometry: &dyn Geometry, sweeps: &[Sweep]) -> (Vec<Id<Face>>, Vec
     (faces, edges)
 }
 
+/// Where the middle node of a side at an end of a sweep gave way, those of the sides above and below it on the faces around the sweep do the same, or
+/// the layers between the ends would fold in its place.
+fn alike(skin: &Skin, sweeps: &[Sweep], truth: &Middles, bent: Bent) -> Bent {
+    let (mut middles, mut given, evenness) = bent;
+    let around: BTreeSet<Id<Face>> = sweeps.iter().flat_map(|sweep| &sweep.rims).flat_map(|rim| rim.steps.iter().flatten()).map(|band| band.face).collect();
+    let side = |a: u32, b: u32| [a.min(b), a.max(b)];
+    let mut across: BTreeMap<[u32; 2], Vec<[u32; 2]>> = BTreeMap::new();
+    for quad in skin.quads.iter().filter(|quad| around.contains(&quad.face)) {
+        let [a, b, c, d] = quad.nodes;
+        for [one, other] in [[side(a, b), side(c, d)], [side(b, c), side(d, a)]] {
+            across.entry(one).or_default().push(other);
+            across.entry(other).or_default().push(one);
+        }
+    }
+    let mut at_ends: BTreeSet<[u32; 2]> = BTreeSet::new();
+    let quads = skin.quads.iter().map(|quad| (quad.face, &quad.nodes[..]));
+    for (face, nodes) in quads.chain(skin.triangles.iter().map(|triangle| (triangle.face, &triangle.nodes[..]))) {
+        if !around.contains(&face) {
+            at_ends.extend((0..nodes.len()).map(|k| side(nodes[k], nodes[(k + 1) % nodes.len()])));
+        }
+    }
+    let straight = |[a, b]: [u32; 2]| between(skin.position(a), skin.position(b), 0.5);
+    let bend = |side: [u32; 2]| distance(truth.get(side[0], side[1]), straight(side));
+    // The part of its bend that each side keeps
+    let mut kept: BTreeMap<[u32; 2], f64> = BTreeMap::new();
+    let own = given.iter().map(|&([a, b], far)| (side(a, b), far)).filter(|(side, _)| at_ends.contains(side));
+    let mut waiting: Vec<([u32; 2], f64)> = own.map(|(side, far)| (side, 1.0 - far / bend(side).max(f64::MIN_POSITIVE))).collect();
+    while let Some((side, part)) = waiting.pop() {
+        if kept.get(&side).is_some_and(|&kept| kept <= part) {
+            continue;
+        }
+        kept.insert(side, part);
+        waiting.extend(across.get(&side).into_iter().flatten().map(|&other| (other, part)));
+    }
+    let mut far: BTreeMap<[u32; 2], f64> = given.drain(..).map(|([a, b], far)| (side(a, b), far)).collect();
+    for (side, part) in kept {
+        let own = (1.0 - part) * bend(side);
+        if own > far.get(&side).copied().unwrap_or(0.0) {
+            middles.set(side[0], side[1], between(straight(side), truth.get(side[0], side[1]), part));
+            far.insert(side, own);
+        }
+    }
+    (middles, far.into_iter().collect(), evenness)
+}
+
 /// Fills all bodies with hexahedra along the given ways. The nodes of faces that two bodies share are the same. `triangles` is how many each face
-/// would have.
+/// would have. `bend` chooses the middle nodes on the surface from the true ones, for elements of second order.
 pub fn mesh(
     geometry: &dyn Geometry, sizes: &dyn Sizes, frame: Frame, sweeps: &[Sweep], options: Options, triangles: &[f64],
+    bend: &dyn Fn(&Skin, &Middles) -> Result<Bent, Fault>,
 ) -> Result<Swept, Fault> {
     let mut faces = faces::mesh(geometry, sizes, frame, sweeps, options.through, options.has_wedges, triangles)?;
     let truth = faces.skin.middles(geometry)?;
-    let mut filled = layers::fill(geometry, &mut faces, sweeps, options.is_second_order.then_some(&truth))?;
+    let bent = if options.is_second_order { Some(alike(&faces.skin, sweeps, &truth, bend(&faces.skin, &truth)?)) } else { None };
+    let own = bent.as_ref().map(|bent| &bent.0);
+    let mut filled = layers::fill(geometry, &mut faces, sweeps, own)?;
     let mut skin = faces.skin;
-    relax::relax(&mut skin, &mut filled, options.is_second_order.then_some(&truth))?;
+    relax::relax(&mut skin, &mut filled, own)?;
 
     let topology = geometry.topology();
     let mut mesh = Mesh::new(skin.frame.clone());
@@ -104,13 +161,13 @@ pub fn mesh(
             (_, false) => Shape::Wedge6,
             (_, true) => Shape::Wedge15,
         };
-        if options.is_second_order {
+        if let Some(own) = own {
             for &[a, b] in shape.edges() {
                 let side = [nodes[a].min(nodes[b]), nodes[a].max(nodes[b])];
                 let node = match middles.get(&side) {
                     Some(&node) => node,
                     None => {
-                        let place = truth.find(side[0], side[1]).or_else(|| filled.inside.get(&side).copied());
+                        let place = own.find(side[0], side[1]).or_else(|| filled.inside.get(&side).copied());
                         let detail = || format!("the side between nodes {} and {} has no middle", side[0], side[1]);
                         let place = place.ok_or_else(|| Fault::new(INTERNAL, Subject::Body(body.number()), detail()))?;
                         let node = mesh.add_node(mesh.frame.snap(place)?);
@@ -138,7 +195,13 @@ pub fn mesh(
             mesh.corners.push(Corner { vertex: vertex.number(), node: node as u32 });
         }
     }
-    // All middles on the surface are the true ones.
-    mesh.measures = skin.measures(geometry, &truth, options.is_second_order.then_some(&truth));
-    Ok(Swept { mesh, skin })
+    mesh.measures = skin.measures(geometry, &truth, own);
+    let mut given = Vec::new();
+    for &([a, b], far) in bent.iter().flat_map(|bent| &bent.1) {
+        if let Some(&node) = middles.get(&[a.min(b), a.max(b)]) {
+            given.push((node, far, mesh.position(node)));
+        }
+    }
+    given.sort_by_key(|given| given.0);
+    Ok(Swept { mesh, skin, given, evenness: bent.map_or(f64::INFINITY, |bent| bent.2) })
 }

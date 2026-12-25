@@ -18,6 +18,7 @@ for no more.
 | Nozzle on a head, along the head's axis or square to its crown | the same | wall 0.005 to 0.1, bore 0.03 up to 0.6 of the crown, the pipe's outside within 0.9 of the crown |
 | Weld neck flange with bolt holes | the plate from the hub; the plate is swept along the holes | bore 0.2 to 0.75, 4 to 24 holes, plate 0.06 to 0.3 thick, hub 0.05 to 0.4 high, raised face 0.01 to 0.04 |
 | Flat or blind flange | at the raised face, if it has one | the same, without a hub |
+| Ring that turns around an axis, of any other section | through its axis, and swept around | one forged ring and one flange with a groove, no range |
 | Skirt on a head's knuckle | the skirt from the head, on a cone square to the head | head as above with wall 0.005 to 0.05, skirt 0.5 to 1.2 walls thick, base ring 0.05 to 0.2 wide |
 
 `tests/recipes_test.rs` draws parts from these ranges, often right at their ends, cuts them, and meshes them in both orders. Each mesh has to pass the
@@ -38,6 +39,7 @@ axis or leaning by 70 degrees, holes that nearly touch, and skirts so thick that
 - **Skirts that reach the crown** and a few very thick heads give folded elements with `hex8`. Only the checker notices that, so the refusal comes late, but
   it comes.
 - **Saddles, brackets with ribs and equal wyes** aren't cut. An equal tee and an equal cross are (scaled Jacobians 0.49 and 0.50 in the corpus).
+- **Nozzles that aren't round**, like a hand hole with straight sides, aren't cut from their shell, since a cut follows one surface. Lifting lugs on a pad aren't cut either.
 - **A disc with a V-shaped groove around it and a hole beside its middle** is refused. If a job drills the hole itself, by `cut cylinder`, it works with
   `cut corners` before that statement and not after it.
 

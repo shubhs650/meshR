@@ -258,7 +258,8 @@ fn one_piece(sized: &Sized, family: Family, view: &View, sweeps: &[Sweep], whole
         Family::Hexes => {
             let triangles: Vec<f64> = view.topology().faces.ids().map(|face| sized.sizes.on_faces[view.face(face).index()]).collect();
             crew::begin("hexahedra and wedges");
-            let mesh = bricks::fill(view, &sizes, whole.frame.clone(), request, sized.has_wedges, sweeps, &triangles)?;
+            let (mesh, curved) = bricks::fill(view, &sizes, whole.frame.clone(), request, sized.has_wedges, sweeps, &triangles)?;
+            piece.curved = curved;
             clock.done("sweeps");
             mesh
         }

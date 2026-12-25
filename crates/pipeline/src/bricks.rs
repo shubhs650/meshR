@@ -3,10 +3,12 @@
 use arena::Id;
 use fault::{Fault, Subject};
 use geom_api::{Body, BodyKind, Geometry, View, located};
+use high_order::{Given, Outcome};
 use mesh_core::{Frame, Mesh};
-use mesh_hex::{Options, Sweep};
+use mesh_hex::{Options, Sweep, Swept};
 use mesh_tet::TOO_MANY;
 use size_field::Sizes;
+use skin::{Middles, Skin};
 
 use crate::{Filling, Order, Request};
 
@@ -46,11 +48,13 @@ pub(crate) fn options(request: &Request, has_wedges: bool) -> Options {
 }
 
 /// Hexahedra and wedges in all bodies of a view
-pub(crate) fn fill(view: &View, sizes: &dyn Sizes, frame: Frame, request: &Request, has_wedges: bool, sweeps: &[Sweep], triangles: &[f64]) -> Result<Mesh, Fault> {
-    let mesh = mesh_hex::mesh(view, sizes, frame, sweeps, options(request, has_wedges), triangles)?.mesh;
+pub(crate) fn fill(view: &View, sizes: &dyn Sizes, frame: Frame, request: &Request, has_wedges: bool, sweeps: &[Sweep], triangles: &[f64]) -> Result<(Mesh, Option<Outcome>), Fault> {
+    let bend = |skin: &Skin, truth: &Middles| high_order::thin_middles(skin, truth, request.give);
+    let Swept { mesh, given, evenness, .. } = mesh_hex::mesh(view, sizes, frame, sweeps, options(request, has_wedges), triangles, &bend)?;
     if mesh.element_count() > request.limit {
         let detail = format!("the mesh has {} elements, and the limit is {}", mesh.element_count(), request.limit);
         return Err(Fault::new(TOO_MANY, Subject::Request, detail));
     }
-    Ok(mesh)
+    let given = given.into_iter().map(|(node, distance, at)| Given { node, distance, at }).collect();
+    Ok((mesh, (request.order == Order::Second).then_some(Outcome { moves: 0, given, evenness })))
 }

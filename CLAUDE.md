@@ -22,7 +22,7 @@ After changing how geometry is read, prepared or meshed, also run all test files
 
 ```
 python3 tests/outside/mesh_files.py --held-out   mesh each file in both orders, 8 min; --only TEXT takes some of them
-python3 tests/outside/mesh_files.py --hex --held-out   cut the vessel parts and fill them with hexahedra, 2 min; ends with 2 failed, both the support bracket
+python3 tests/outside/mesh_files.py --hex --held-out   cut the vessel parts and fill them with hexahedra, 2 min; ends with 6 failed: the support bracket, the lifting lug and the hand hole
 python3 tests/outside/try_files.py               every step of preparation on each file, 1 min
 python3 tests/outside/thin_files.py --held-out   vessels as shells and frames as beams, 2 min
 python3 tests/outside/solve_files.py --held-out  the same in CalculiX, against calculations by hand, 2 min

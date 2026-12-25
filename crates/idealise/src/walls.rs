@@ -1,6 +1,6 @@
 //! Which faces of a solid are the two sides of a wall, and where the wall's reference surface lies
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fault::{Fault, Subject};
 use geom_api::vector::{Vector, add, cross, dot, length, scale, sub};
@@ -21,6 +21,10 @@ const MOSTLY: f64 = 0.5;
 
 /// The end of a wall may be wider than the wall is thick, by this.
 const SLANTED: f64 = 1.6;
+/// If it leans, it is wider for that reason, and may be up to this many times as wide as the wall is thick.
+const LEANING: f64 = 3.0;
+/// As a leaning end it may be this many times as wide as one that is square to the wall and leans just so.
+const AS_LEANS: f64 = 1.1;
 
 /// The cosine of the angle up to which walls go on into each other: 20 degrees
 pub const GOES_ON: f64 = 0.94;
@@ -307,12 +311,18 @@ impl<'a> Walls<'a> {
                 }
                 continue;
             }
-            let neighbours = beside.values().filter(|pair| pair.contains(&face)).flatten();
-            let thick = neighbours.flat_map(|&face| walls_of(face)).map(|wall| walls[wall].thickness).fold(0.0, f64::max);
-            if side.width > SLANTED * thick {
+            let neighbours: BTreeSet<usize> = beside.values().filter(|pair| pair.contains(&face)).flatten().copied().collect();
+            let thick = neighbours.iter().flat_map(|&face| walls_of(face)).map(|wall| walls[wall].thickness).fold(0.0, f64::max);
+            // The end of a leg on a ball leans, for one
+            let leaning = walls.iter().filter(|wall| wall.faces.iter().all(|other| neighbours.contains(other))).map(|wall| {
+                let straight = side.places.iter().map(|&place| length(cross(side.normal(place), sides[&wall.faces[0]].normal(place)))).fold(1.0, f64::min);
+                wall.thickness * (AS_LEANS / straight).min(LEANING)
+            }).fold(0.0, f64::max);
+            let most = leaning.max(SLANTED * thick);
+            if side.width > most {
                 let at = side.places.first().copied().unwrap_or(side.around[0]);
                 let detail = if thick > 0.0 {
-                    format!("it is {:.6} wide and isn't the side of a wall. As the end of one it could be {:.6} wide", side.width, SLANTED * thick)
+                    format!("it is {:.6} wide and isn't the side of a wall. As the end of one it could be {:.6} wide", side.width, most)
                 } else {
                     format!("it is {:.6} wide, and no wall that is thinner than wide begins at it or beside it", side.width)
                 };

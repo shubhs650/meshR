@@ -42,8 +42,8 @@ const SMOOTH: f64 = 1.0;
 /// The most cuts of a model
 const MOST: usize = 200;
 
-/// How much the search may do: the sum of the numbers of faces of the solids that it tries to cut. This is a minute or two, and doesn't depend on the
-/// machine.
+/// How much the search may do, and as much again once it halves rings: the sum of the numbers of faces of the solids that it tries to cut. This is a
+/// minute or two, and doesn't depend on the machine.
 const WORK: usize = 20_000;
 
 /// A place to cut from: an edge that had an inner corner, and the surface of one of its faces or one that is square to it, or two such edges with a
@@ -414,9 +414,9 @@ impl Search<'_> {
 
     /// The cuts of a solid that help, or all that are possible if it can't be swept, since it may need several before that shows. The best `most` come
     /// first, each with what it was.
-    fn cuts(&self, now: &Judged, body: usize, most: usize) -> Vec<(Judged, String)> {
+    fn cuts(&self, now: &Judged, body: usize, starts: &[Start], most: usize) -> Vec<(Judged, String)> {
         let mut best: Vec<(Judged, String)> = Vec::new();
-        for start in &self.starts {
+        for start in starts {
             let cutter = Cutter::new(&now.draft, body, &start.surface);
             // A path is no further from its points than half the way between two of them.
             let is_far = |from: &Path, at: Vector| {
@@ -465,18 +465,33 @@ impl Search<'_> {
         best
     }
 
+    /// A solid whose edges all close, cut through its axis
+    fn halved(&self, now: &Judged, body: usize, planes: &mut Vec<Start>) -> Option<(Judged, String)> {
+        let sides: Vec<(usize, bool)> = now.draft.bodies[body].shells.iter().flatten().copied().collect();
+        let cutter = Cutter::new(&now.draft, body, &now.draft.faces[sides.first()?.0].surface);
+        let own = halves(&now.draft, &sides, &cutter);
+        let found = self.cuts(now, body, &own, 1).pop()?;
+        planes.extend(own.into_iter().filter(|start| start.what == found.1));
+        Some(found)
+    }
+
     /// The first solid that needs a cut and may get one. One comes after the other, since a cut hardly matters to those beside it.
     fn open(now: &Judged, given_up: &[String]) -> Option<usize> {
         (0..now.strain.len()).find(|&body| now.strain[body].is_none_or(|strain| strain > 1.0) && !given_up.contains(&now.draft.bodies[body].name))
     }
 
-    /// Takes the best cut again and again until nothing is left to do, or nothing helps.
-    fn go_on(&self, mut now: Judged, mut done: Vec<String>) -> (Judged, Vec<String>) {
+    /// Takes the best cut again and again until nothing is left to do, or nothing helps. A ring that no cut helps may be halved as a last resort,
+    /// and is then swept around, whatever its section looks like.
+    fn go_on(&self, mut now: Judged, mut done: Vec<String>, may_halve: bool) -> (Judged, Vec<String>) {
         // Solids whose elements will be shaped badly, and no cut helps
         let mut given_up: Vec<String> = Vec::new();
+        let mut planes: Vec<Start> = Vec::new();
         while done.len() < MOST {
             let Some(body) = Search::open(&now, &given_up) else { break };
-            match self.cuts(&now, body, 1).pop() {
+            // Those beside a halved ring have the ends of its halves on their faces, so what halved it comes first.
+            let beside = self.cuts(&now, body, &planes, 1).pop().filter(|next| next.0.rest.stuck < now.rest.stuck);
+            let next = beside.or_else(|| self.cuts(&now, body, &self.starts, 1).pop());
+            match next.or_else(|| if may_halve && now.strain[body].is_none() { self.halved(&now, body, &mut planes) } else { None }) {
                 Some((next, what)) => {
                     now = next;
                     done.push(what);
@@ -510,9 +525,9 @@ pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<
     // All tries are measured roughly, and what comes out exactly.
     let first = search.judged(Draft { rough: Some(Vec::new()), ..draft }).ok_or_else(|| Fault::new(NO_CUTS, Subject::Request, String::from("the model isn't closed")))?;
     let mut best: Option<(Judged, Vec<String>)> = None;
-    let choices = Search::open(&first, &[]).map_or(Vec::new(), |body| search.cuts(&first, body, TRIES));
+    let choices = Search::open(&first, &[]).map_or(Vec::new(), |body| search.cuts(&first, body, &search.starts, TRIES));
     for (next, what) in choices {
-        let end = search.go_on(next, vec![what]);
+        let end = search.go_on(next, vec![what], false);
         if best.as_ref().is_none_or(|best| end.0.rest.is_less(&best.0.rest)) {
             best = Some(end);
         }
@@ -520,7 +535,11 @@ pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<
             break;
         }
     }
-    let (now, done) = best.unwrap_or((first, Vec::new()));
+    let (mut now, mut done) = best.unwrap_or((first, Vec::new()));
+    if now.rest.stuck > 0.0 {
+        search.left.set(WORK);
+        (now, done) = search.go_on(now, done, true);
+    }
     if now.rest.stuck > 0.0 {
         let body = now.strain.iter().position(|strain| strain.is_none()).expect("one can't be swept");
         let finished = now.draft.finish()?;

@@ -164,6 +164,11 @@ fn main() {
     let (_, _, accepted) = done("turned/bearing_ring", layered).unwrap_or_else(|trouble| panic!("a ring of thin layers: {}", trouble));
     let least = accepted.solid.expect("it has solids").quality.evenness.expect("they bend").value;
     assert!(accepted.elements == 14000 && least > 0.7, "a ring of thin layers: {} elements, least determinant {}", accepted.elements, least);
+    // Arcs of 60 degrees around close holes, beside corners that are narrower than an arch: middle nodes have to give way, in all layers alike.
+    let narrow = "size 1/12\nthrough 2\nturn 60\nelements hex20";
+    let (_, _, accepted) = done("prisms/tubesheet_61", narrow).unwrap_or_else(|trouble| panic!("a sheet with close holes: {}", trouble));
+    let least = accepted.solid.expect("it has solids").quality.evenness.expect("they bend").value;
+    assert!(least > 0.03, "a sheet with close holes: least determinant {}", least);
     // Triangles across a whole knuckle would leave middle nodes off it, and the volume 0.24% too large.
     let (_, _, accepted) = done("vessels/head_flat", "size 1/12\nelements tet10").unwrap_or_else(|trouble| panic!("a flat head: {}", trouble));
     let volume = &accepted.measures[0];

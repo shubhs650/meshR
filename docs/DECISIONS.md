@@ -156,3 +156,10 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 89. **A number above 1e15 in a STEP file is refused.** Tolerances grow with a model's size. One coordinate of 1e300 made them infinite, and then every face fitted every edge and the file passed as a good one.
 90. **The last rounds of the optimiser may try as many elements as there were at the start and 500,000 more**, and then only the worst ones. A limit in seconds would give other bytes on another machine. On a surface with
     173,000 triangles they took 140 s in place of 400 s, and 24,828 of 1.7 million elements have an angle below 10 degrees in place of 21,885.
+91. **The end of a wall may lean, up to three thicknesses wide.** A pipe under a ball ends in a slope, and that says nothing against a shell. The slope of the end has to explain how wide it is, up to a tenth, so a wall that
+    ends in something thicker still isn't one.
+92. **Middle nodes on the surface of hexahedra give way like those of tetrahedra, and in all layers alike.** With circles of 60 degrees a side the elements between close holes fold otherwise. If only the ends gave way, the layers
+    between them folded in their place.
+93. **A ring is halved only if no other cut helps.** Swept around, it takes any section, but a section that is meshed freely is less regular than layers through a wall. Tried first, it would win wherever two cuts are needed.
+94. **As many shells as go together become one, and only what touches something becomes a solid for it.** All or nothing made solids of every course of a column because of its skirt, and of a head because of a lug on the
+    shell beside it.

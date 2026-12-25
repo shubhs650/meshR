@@ -2,6 +2,48 @@
 
 What was measured when each phase ended, as it was then. `STATUS.md` has the state of today.
 
+## Gate of phase 6
+
+The gate asks that the full schedule in `docs/BENCHMARKS.md` passes, with no crash, no run that ends without a reason, and no wrong result that isn't noticed.
+
+**What was held back** was meshed for the first time on 2026-12-25, with the code of pull request 10. All of it has been seen now.
+
+| What | At the first try | Now |
+|---|---|---|
+| 10 vessel parts, `v37` to `v46`, as tetrahedra in both orders | 20 of 20 mesh, with the right volumes | the same |
+| the same as hexahedra | `v37`, `v38`, `v40`, `v41` and `v46` in both orders, and the baffle `v44` in the first. The checker stopped its second order. `v39`, `v42`, `v43` and `v45` were refused, `no-cuts-found` | 8 in both orders. A lifting lug and a hand hole are refused |
+| 4 thin vessels and frames, `t04`, `t05`, `f07`, `f08` | 3 pass. The checker stopped the silo `t04` | all pass |
+| 3 whole vessels, `w07`, `w08`, `w09` | all mesh in both orders and are one connected part each. `w08` had more solids than was drawn | all pass |
+
+What that showed, all with tests that notice the bug when it is planted again:
+- **The silo's roof** kept the number that its tip had in a part of the model, so it used another corner's node.
+- **The baffle** has holes so close that quadratic hexahedra fold between them. Their middle nodes give way now as those of tetrahedra did already, in all layers alike.
+- **A ring that no other cut helps**, like the forged skirt ring `v45`, is halved through its axis as a last resort and swept around ([cut.md](algorithms/cut.md)).
+- **Pipe legs under a ball** end in a slope, and that didn't count as the end of a wall. So `w08` had 482,589 elements, and has 4,483. The drawing's list also expected six beams, against the planner's own
+  rule: these legs are 7.9 times as long as wide, and a beam that touches no other one has to be 10 times. So that expectation was wrong and is corrected: they are shells.
+- **The skirt on the side of a column**, `w07`, made solids of every course above it: 1,222,481 elements. The courses that go together are one shell now, and there are 502,065.
+
+| The schedule of `docs/BENCHMARKS.md` | Command | Result, 2026-12-25 |
+|---|---|---|
+| step-conformance, NIST, MAMBO, HexMe and 46 vessel parts, as tetrahedra in both orders | `mesh_files.py --held-out` | 568 runs, 0 failed. The volumes of two meshes nobody else knows. One tire with 1.7 million elements took more than its 120 s beside other work, and 79 s alone |
+| 46 vessel parts as hexahedra in both orders | `mesh_files.py --hex --held-out` | 92 runs, 6 failed: the support bracket, the lifting lug and the hand hole are refused, `no-cuts-found` |
+| Every step of preparation | `try_files.py` | 264 files, 0 failed |
+| Vessels as shells and frames as beams | `thin_files.py --held-out` | 124 runs, 0 failed |
+| Whole vessels, planned by meshR and solved in CalculiX | `whole_files.py --held-out` | 20 runs, 0 failed: supports hold 99.99% to 100.76% of the weight, and walls under pressure are within 2.6% of theory |
+| Our own corpus | `run.py` | 3,633 results on 457 files, all right |
+| the same with every choice left to the planner | `run.py --auto --as drawn` | 1,254 results, all right |
+| the same as hexahedra | `run.py --hex --as drawn` | 441 results: 369 meshes, 6 refusals that are right, and 66 of the 22 solids that can't be cut |
+| 500 models of Thingi10K by chance, most of them open or crossing | `facet_files.py` | all end with a mesh or a reason. 11 that the set calls crossing mesh. They cross by rounding only, by 1e-9 of their size and less, and their volumes agree with the file to 1.3e-7 |
+| All 5,109 valid models of Thingi10K that its archive has | `facet_files.py` | 4,671 mesh, 91.4%, and 438 are refused with a name and a place. 1,022 of them were held back: 927 mesh, 90.7%. No crash and no run without an end, with up to 14 GB and two hours for a model. The largest has 2.5 million triangles |
+| Thin vessels and frames in CalculiX, against calculations by hand | `solve_files.py --held-out` | 9 solved, 0 failed |
+| 8,000 files damaged at random | `damage_files.py --seed 77 --count 2000` | no crash and no wrong mesh. 4 took longer than its 60 s and end with a named reason after 135 to 225 s |
+| The same bytes on one thread and on four | `thread_files.py --threads 1 4` | 486 jobs, 0 failed |
+| 1,000 models of ABC | | **not done**: `archive.nyu.edu`, which has the set, answers 503, down for maintenance |
+
+`tools/rt gate 91` ends with `gate passed`: the proofs of all crates, all 48 test programs, 400,000 random signs against big integers with 0 wrong, and every solver file in CalculiX and VTK.
+
+**So the gate is passed but for ABC.** Refusals of Thingi10K are mostly of triangles or elements that are flatter than the checker allows, and of the 1,022 it was the checker that stopped 23. No vessel, part or frame has shown one of these.
+
 ## Gate of phase 5
 
 The gate asks for a complete vessel on supports with at least three families of elements, which passes the checker and solves without disconnected parts.

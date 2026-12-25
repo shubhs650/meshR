@@ -135,6 +135,16 @@ fn main() {
     add("groove", solid("groove", &|maker| {
         maker.hoop("tube", &[[0.8, 0.0], [1.0, 0.0], [1.0, 1.0], [0.9, 1.0], [0.9, 1.2], [1.0, 1.2], [1.0, 2.0], [0.8, 2.0]]);
     }), 0.1, 3, 2394, 0.99);
+    // Its two legs are cut off where the arc between them begins. What is left below has a side that turns by 90 degrees there, so no layers lead across, and
+    // only halves of it can be swept around. The outer leg has a bevel, so with the ends of these halves on its foot it needs the same cut.
+    add("fork", solid("fork", &|maker| {
+        let centre = [1.3, 0.5];
+        let inwards = maker.lathe("ring", &[
+            ([1.0, 0.0], Bend::Straight), ([1.6, 0.0], Bend::Straight), ([1.6, 0.7], Bend::Straight), ([1.53, 1.0], Bend::Straight), ([1.5, 1.0], Bend::Straight), ([1.5, 0.5], Bend::Right(centre)),
+            ([1.1, 0.5], Bend::Straight), ([1.1, 1.0], Bend::Straight), ([1.0, 1.0], Bend::Straight),
+        ], true);
+        maker.body("fork", BodyKind::Solid, &inwards);
+    }), 0.1, 5, 5866, 0.34);
     // A net of rings on its crown would have many times the cells that the crown needs.
     add("thin head", head_solid(1.0, 0.004, 1.8, 0.2, 0.1), 0.2, 1, 2292, 0.7);
     let (mut elements, mut wrong) = (0, 0);

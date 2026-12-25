@@ -154,7 +154,7 @@ def run(folder, name, known, lines):
         nodes, sets = meshed(folder / "to_solve", DATA / "whole" / f"{name}.step", [f"size {SIZE}", *known["to_solve"], *lines])
         log, folder = (folder / "to_solve" / "log").read_text(), folder / "to_solve"
         assert check_log(log, known) == chosen, "the planner chose otherwise for the solver"
-        said.append(f"with `{known['to_solve'][0]}` for the solver {number_after('elements', log):.0f}")
+        said.append(f"with `{'; '.join(known['to_solve'])}` for the solver {number_after('elements', log):.0f}")
     start = time.time()
     if not first:
         said += solve(folder, known, nodes, sets)

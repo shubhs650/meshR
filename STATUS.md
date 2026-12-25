@@ -1,6 +1,7 @@
 # Status
 
-**Phase 6, scale and assurance, is under way.** Phases 0 to 5 passed their gates between 2026-12-23 and 25, and [docs/GATES.md](docs/GATES.md) has what was measured then.
+**Phase 6, scale and assurance: everything in its gate has passed but 1,000 models of ABC**, whose server has been down for maintenance since 2026-12-25. [docs/GATES.md](docs/GATES.md) has what was measured at the gate
+of each phase.
 
 ## The synthetic corpus
 
@@ -24,14 +25,16 @@ It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` i
 | Models that are closed and don't cross themselves | Result |
 |---|---|
 | 3,339 of up to 30,000 triangles | 3,096 mesh, 92.7%. 243 are refused, each with a name and a place: 200 because a triangle or an element is flatter than the checker allows (`flat-triangle`, `flat-element`), 23 because four triangles meet at an edge (`not-closed`), 7 `skin-crosses`, 6 `boundary-not-recovered`, 6 `skin-too-coarse`, and 1 for a bug that is mended. 1.4 s is usual and 203 s the most, on one thread |
-| 187 of the 748 with more, up to 1 million, every fourth by size | 165 mesh, 88.2%. 22 are refused: 11 `flat-triangle`, 4 `flat-element`, 4 `not-closed`, 3 `skin-too-coarse`. 30 s is usual, and 8.4 minutes the most |
-| 1,022 | held back until the last gate |
+| 748 of 30,000 to 1.1 million triangles | 648 mesh, 86.6%. 100 are refused: 56 `flat-triangle`, 23 `flat-element`, 12 `not-closed`, 7 `skin-too-coarse` and 2 `boundary-not-recovered`. 11 minutes is the most, on one thread. The largest gets 11.6 million tetrahedra in 4 minutes |
+| 1,022 of up to 2.5 million triangles, held back until the last gate and run once | 927 mesh, 90.7%. 95 are refused: 49 `flat-triangle`, 23 `flat-element`, 9 `not-closed`, 9 `skin-too-coarse`, 3 `boundary-not-recovered`, 1 `skin-crosses` and 1 `coincident-nodes`. The largest gets 30.9 million tetrahedra in 18 minutes |
 
 Diazzi et al. (2023) fill all 4,408 of a similar set, so on such surfaces meshR is behind the best published method. No vessel, part or frame has shown one of these refusals.
 
 ## Damaged files
 
 `python3 tests/outside/damage_files.py --seed 31` changed 4,000 STEP files, 1,500 jobs, 1,000 meshes and 500 more STEP files with their jobs at random: no crash, no run without an end, and a named reason for each refusal.
+With `--seed 77`, 8,000 more on the code of the last gate: no crash and no wrong mesh. 4 of them took longer than the 60 s that the script allows, and end with a named reason after 135 to 225 s, so the script counts them as failed.
+In each, one point of a spline was moved far away, and the spike that it makes asks for up to 300,000 nodes on one face. `meshr --time` stops such a run earlier.
 About 17,000 before that found two faults, which are mended.
 
 ## What works
@@ -108,11 +111,13 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 - Skirts so thick that they reach the crown give folded `hex8` elements. The checker alone notices it, so the refusal comes late.
 - C3D8 is stiff in bending. Use `hex20`, which is written as C3D20R.
 - An expansion bellows takes 174 s with the planner, and 2.2 GB.
-- A disc with a V groove and a hole off its centre is refused.
+- A disc with a V groove and a hole off its centre is refused. So are a lifting lug on a pad (`v42`) and a hand hole with straight sides (`v43`): a cut follows one surface, and the wall of such a pipe has four.
 
 **Whole models**
 - Two walls that go on into each other, like the courses of a shell, need `unite` before `idealise`. The planner does that by itself.
-- A sheet that lies flat on a body, and a beam along a wall, can't be linked. A lug or a rib on the side of a vessel makes the vessel solid too, unless it is thin itself.
+- A sheet that lies flat on a body, and a beam along a wall, can't be linked. A lug, a rib or a skirt on the side of a vessel makes the course that it touches solid too, unless one shell can stand for both. The other
+  courses and the heads stay shells.
+- CalculiX needs 10 GB for `w09_on_table`, with 228,000 elements. The mesh of the column `w07` has 918,000 nodes, which is too many for it here, so its test solves a coarser one.
 - Bodies that run into each other are noticed by the checker, not before. So the refusal comes late.
 - A link holds the nodes of the solid under it stiffly, so stresses there aren't real. Beside a tie they are wrong by up to 54%. `docs/algorithms/writers.md` has the numbers.
 - Where walls meet, their shells overlap by half a thickness. That makes `w02_on_saddles` 0.76% too heavy. The volume in the report is thickness times area on the side from which a shell is offset, 0.7% too much for `w01`.
@@ -134,6 +139,6 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 
 ## Next three actions
 
-1. The rest of the 748 models of Thingi10K with more than 30,000 triangles, and the 500 that are picked by chance.
-2. 1,000 parts of ABC by a fixed list, a fifth of them held back, once its server is up again.
-3. The last gate: all of `docs/BENCHMARKS.md`, with the 17 vessels, parts and frames and the 1,022 models of Thingi10K that were held back.
+1. 1,000 parts of ABC by a fixed list, a fifth of them held back, once `archive.nyu.edu` is up again.
+2. Cuts along the wall of a pipe that isn't round, for hand holes, and cuts for lugs and brackets, which are the vessel parts that can't be hexahedra yet.
+3. Nearest points of splines, which make MAMBO's `M8` the one timed model that misses twice Gmsh's time.
