@@ -9,14 +9,19 @@ use crate::Work;
 const DEPTH: usize = 60;
 /// What it makes has to be this part as good as the goal. In thin places nothing is, and more nodes there gain little.
 const WORTH: f64 = 0.25;
+/// The checker refuses an element that is a little worse than this, so in place of one anything ten times as good will do.
+const FLAT: f64 = 1e-5;
+
+/// How good the elements at a new node have to be. They are more than before, so it has to be worth it: twice as good, or 3 degrees better.
+fn worth(old: f64) -> f64 {
+    if old < FLAT { 10.0 * FLAT } else { old + old.clamp(1e-3, 0.05) }
+}
 
 impl Work<'_> {
     /// Takes away one of the element's edges and fills the space around it with elements at a new node.
     pub(crate) fn add_node(&mut self, tet: u32) -> bool {
         let corners = self.tets.corners(tet);
-        // This makes more elements, so it has to be worth it: twice as good, or 3 degrees better.
-        let old = self.quality_of(corners);
-        let mut best = (old + old.clamp(1e-3, 0.05), None);
+        let mut best = (worth(self.quality_of(corners)), None);
         for [i, j, _, _] in EDGES {
             let (a, b) = (corners[i], corners[j]);
             if !self.tets.ring(tet, a, b, &mut self.ring) {
@@ -62,7 +67,7 @@ impl Work<'_> {
     /// neighbour behind the worst face, for as long as there is one. The best of all these spaces is filled from the node.
     pub(crate) fn dig_node(&mut self, tet: u32) -> bool {
         let old = self.quality_of(self.tets.corners(tet));
-        let mut best = ((old + old.clamp(1e-3, 0.05)).max(WORTH * self.goal), None);
+        let mut best = (if old < FLAT { worth(old) } else { worth(old).max(WORTH * self.goal) }, None);
         let mut around = vec![tet];
         for _ in 0..2 {
             let nodes: Vec<Vector> = around.iter().flat_map(|&tet| self.tets.corners(tet)).map(|node| self.place(node)).collect();

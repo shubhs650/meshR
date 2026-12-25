@@ -21,16 +21,28 @@ Code: `crates/mesh_tet`. Input: a `skin::Skin` that is closed around each body, 
    - Flips: a face goes by turning two tetrahedra into three, and an edge by filling the ring of tetrahedra around it anew
      without it (George, Hecht, Saltel 1991). A flip counts if fewer faces cross afterwards, and up to 20 may only keep
      the number.
+   - In a flat place the skin gives way. Four nodes of one plane are off it by rounding, so between nodes on a circle or a lattice there are flat tetrahedra on top of
+     each other. No flip has room there. But which triangles a flat face has was only somebody's choice, so the skin takes the ones below which the elements of the body
+     begin. From an end of the missing edge, the edge of those that crosses it first is brought into the skin by turning diagonals (Sloan 1993). An edge gives way 12 times
+     at most. Skins that something else shares keep their triangles.
    - A node on either side of the edge, 0.6, 0.3 or 0.15 of its length away, where a good mesh would have one anyway. This
      takes away the long elements that lie flat on the skin. Once for each edge.
-   - Where a single edge is in the way, both sides are filled anew, each with a node inside if there is no other way.
+   - Where a single edge is in the way, both sides are filled anew, each with a node inside if there is no other way. That node goes where it is deepest below all faces
+     that it has to see, which a linear program finds. The dual simplex steps are written out in `inside.rs`.
+   - Delaunay's rule: diagonals in the flat place around the edge are turned until it holds there (Lawson 1977). A fan of 200 needles over a disc has edges that no mesh
+     would have by itself.
    - A split: a new node on the true curve or surface in the middle of the edge, whose halves are looked for instead. All
      skin triangles and segments at the edge are split along. If one of our own nodes is in that very place, it becomes the
-     skin's.
+     skin's. Is the middle inside the circle around an edge of the geometry beside it, that one is split instead (Ruppert 1995), as the new triangles there would be
+     flatter each time. Around the new node Delaunay's rule is brought back.
 5. **Triangles.** With its three edges there, a triangle is missing only if edges pass through it. These go in the same
    way, and if that fails, the triangle's longest edge is split.
    - A pair of triangles that stands for a quadrilateral of hexahedra may have either diagonal. If the one that it has is missing, or one of the two triangles can't be freed, it gets the
      other one, once.
+   - If one of our own nodes lies exactly in the triangle's plane, nothing passes through and it still isn't free. The node is pushed off the plane by 1, 2, 4 and
+     more steps of the grid.
+   - At the end, a flat tetrahedron that has two sides on one flat face is left outside: the skin turns the diagonal, so that the other two sides are the skin. Otherwise
+     it would stay, since `optimise` changes no triangle of the skin.
 6. **Material.** Skin triangles are walls. Each side of a wall says which body is there, from `Topology::sides`. All that
    connects without passing a wall gets the same answer from all of its walls, and what holds a corner of the box is
    outside. Anything else is a fault. A cavity needs no special treatment. All that isn't material goes.
@@ -39,7 +51,7 @@ Code: `crates/mesh_tet`. Input: a `skin::Skin` that is closed around each body, 
    the centre of the sphere, half-way there, the middle, over the smallest face, over the shortest edge on the skin. Room
    means 0.7 of the wanted size (or of the radius, if that is smaller) from other nodes and 0.4 of it from walls. Next to a
    skin that is finer than the wanted size, but not below 0.4 of it, the skin's edge counts instead, though never between
-   two nodes inside. Nodes that recovery added keep others only 0.2 away, and don't count as a reason for more. Over a triangle
+   two nodes inside. Where the skin isn't that fine, these always stay 0.45 of the wanted size apart. Nodes that recovery added keep others only 0.2 away, and don't count as a reason for more. Over a triangle
    of the skin that is lower than 0.3 of its longest side, a node also keeps 0.2 of that side away. At a needle's tip, closer ones gave
    thousands of flat elements.
 8. **Holes are whole.** They stop at walls and nowhere else. The first node between two rows of fine nodes rightly takes the place of
@@ -84,7 +96,7 @@ each shell over all edges that have two of them. If faces that aren't joined sha
 ## What it can't do
 
 - **Splits change the skin.** What others made of the old one, like a mesh of the neighbour, no longer fits. For good skins
-  they are rare: 21 for 84,000 nodes over the 160 meshes of `mesh_tet_test`.
+  they are rare: 4 for 84,000 nodes over the 160 meshes of `mesh_tet_test`.
 - **An edge that a surface arches away from.** A split moves the skin by the height of the arch. If something else is closer
   than that, the skin crosses itself. So chords have to stay well below the thickness of a wall.
 - **Angles are only as good as the skin's.** The sample cylinder has four nearly flat triangles at its rim, and with them
@@ -109,6 +121,11 @@ reaches a result.
 - P. L. George, F. Hecht, E. Saltel, "Automatic mesh generator with specified boundary", Computer Methods in Applied
   Mechanics and Engineering 92, 1991. [record](https://portal.mardi4nfdi.de/wiki/Publication:1191976)
 
+- C. L. Lawson, "Software for C1 Interpolation", Mathematical Software III, 1977. [NASA report](https://ntrs.nasa.gov/citations/19770025881)
+- J. Ruppert, "A Delaunay Refinement Algorithm for Quality 2-Dimensional Mesh Generation", Journal of Algorithms 18, 1995.
+  [paper](https://www.wias-berlin.de/people/si/course/files/Ruppert95.pdf)
+- S. W. Sloan, "A fast algorithm for generating constrained Delaunay triangulations", Computers & Structures 47, 1993.
+  [record](https://scilit.com/publications/05ce7718e48fd83f3e353db964b80866)
 - S. Rebay, "Efficient Unstructured Mesh Generation by Means of Delaunay Triangulation and Bowyer-Watson Algorithm", Journal
   of Computational Physics 106, 1993, for points placed by the size. [OSTI](https://www.osti.gov/biblio/5152158)
 - J. R. Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Symposium on Computational Geometry 1998, for the ratio
@@ -117,4 +134,4 @@ reaches a result.
   way of undoing turns from the top bit down is known from J. Skilling, "Programming the Hilbert curve", 2004, for which the
   search found no record page.
 
-The records were looked up on 2026-12-23. The methods are used from general knowledge, and no code was read.
+The records were looked up on 2026-12-23 and 2026-12-25. The methods are used from general knowledge, and no code was read.

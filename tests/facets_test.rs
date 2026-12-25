@@ -1,0 +1,205 @@
+//! crates: arena fault geom_api facets mesh_tet optimise fit io meshcheck
+//! build: release
+//! Closed surfaces of triangles that nobody made for elements: fans, needles, and triangles without an area. What is flat is one face, and
+//! recovery may take other triangles there. Each solid is filled, and the checker accepts it with the right volume.
+use std::f64::consts::TAU;
+
+use facets::{Facets, INSIDE_OUT, NOT_CLOSED};
+use geom_api::vector::{Vector, distance};
+use geom_api::Geometry;
+use mesh_tet::Options;
+
+/// How the two ends of a prism are cut into triangles
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ends {
+    /// All from one corner, as programs for 3D printing do
+    Fan,
+    /// From both ends of the outline at once, so that all triangles are strips across
+    Strips,
+}
+
+/// A prism over an outline that turns counterclockwise
+fn prism(outline: &[[f64; 2]], height: f64, ends: Ends) -> (Vec<Vector>, Vec<[u32; 3]>) {
+    let count = outline.len() as u32;
+    let mut flat = Vec::new();
+    let (mut low, mut high) = (1, count - 1);
+    match ends {
+        Ends::Fan => flat.extend((1..count - 1).map(|k| [0, k, k + 1])),
+        Ends::Strips => {
+            flat.push([0, low, high]);
+            while low + 1 < high {
+                flat.push([low, low + 1, high]);
+                low += 1;
+                if low + 1 < high {
+                    flat.push([low, high - 1, high]);
+                    high -= 1;
+                }
+            }
+        }
+    }
+    between_ends(outline, height, &flat)
+}
+
+/// The prism whose ends have these triangles
+fn between_ends(outline: &[[f64; 2]], height: f64, flat: &[[u32; 3]]) -> (Vec<Vector>, Vec<[u32; 3]>) {
+    let count = outline.len() as u32;
+    let points = [0.0, height].iter().flat_map(|&z| outline.iter().map(move |&[x, y]| [x, y, z])).collect();
+    let mut triangles: Vec<[u32; 3]> = flat.iter().flat_map(|&[a, b, c]| [[a, c, b], [a + count, b + count, c + count]]).collect();
+    for k in 0..count {
+        let next = (k + 1) % count;
+        triangles.extend([[k, next, next + count], [k, next + count, k + count]]);
+    }
+    (points, triangles)
+}
+
+/// The triangles of a flat outline that turns counterclockwise, cut off at its corners one after the other from a given one on. That leaves long needles.
+fn cut_ears(outline: &[[f64; 2]], start: usize) -> Vec<[u32; 3]> {
+    let side = |[a, b, c]: [usize; 3]| {
+        let ([ax, ay], [bx, by], [cx, cy]) = (outline[a], outline[b], outline[c]);
+        (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+    };
+    let mut left: Vec<usize> = (0..outline.len()).collect();
+    let mut triangles = Vec::new();
+    let mut k = start;
+    while left.len() > 3 {
+        let count = left.len();
+        let [a, b, c] = [k % count, (k + 1) % count, (k + 2) % count].map(|k| left[k]);
+        let holds = |p: usize| side([a, b, p]) >= 0.0 && side([b, c, p]) >= 0.0 && side([c, a, p]) >= 0.0;
+        if side([a, b, c]) > 1e-9 && !left.iter().any(|&p| p != a && p != b && p != c && holds(p)) {
+            triangles.push([a, b, c].map(|node| node as u32));
+            left.remove((k + 1) % count);
+        } else {
+            k += 1;
+        }
+    }
+    triangles.push([left[0], left[1], left[2]].map(|node| node as u32));
+    triangles
+}
+
+/// A turned part: rings of so many corners with these radii and heights, from the bottom up, and flat ends. Where two rings are at the same height, a flat ledge is between them.
+fn turned_part(rings: &[[f64; 2]], count: usize) -> (Vec<Vector>, Vec<[u32; 3]>, f64) {
+    let circle: Vec<[f64; 2]> = (0..count).map(|k| { let (s, c) = (TAU * (k as f64 + 0.3) / count as f64).sin_cos(); [c, s] }).collect();
+    let points = rings.iter().flat_map(|&[r, z]| circle.iter().map(move |&[c, s]| [r * c, r * s, z])).collect();
+    let ends = cut_ears(&circle, 0);
+    let top = (count * (rings.len() - 1)) as u32;
+    let mut triangles: Vec<[u32; 3]> = ends.iter().flat_map(|&[a, b, c]| [[a, c, b], [a + top, b + top, c + top]]).collect();
+    for ring in 0..rings.len() - 1 {
+        for k in 0..count {
+            let [a, b] = [k, (k + 1) % count].map(|k| (ring * count + k) as u32);
+            let [c, d] = [b, a].map(|node| node + count as u32);
+            triangles.extend([[a, b, c], [a, c, d]]);
+        }
+    }
+    let part = 0.5 * count as f64 * (TAU / count as f64).sin();
+    let volume = rings.windows(2).map(|two| { let [[r, y], [s, z]] = [two[0], two[1]]; part * (z - y) * (r * r + r * s + s * s) / 3.0 }).sum();
+    (points, triangles, volume)
+}
+
+/// Fills it, and gives the number of flat faces, of nodes that came to the surface, and of tetrahedra, or what is wrong.
+fn try_it(points: Vec<Vector>, triangles: Vec<[u32; 3]>, truth: f64) -> Result<[usize; 3], String> {
+    let told = |fault: fault::Fault| fault.to_string();
+    let model = Facets::new(points, triangles).map_err(told)?;
+    let [low, high] = model.bounds();
+    let size = distance(low, high);
+    let volume = model.volume(arena_id()).value;
+    if (volume - truth).abs() > 1e-6 * truth {
+        return Err(format!("a volume of {} in place of {}", volume, truth));
+    }
+    let sizes = model.sizes(0.3, 0.2 * size);
+    let mut filled = mesh_tet::fill(&model, model.skin().map_err(told)?, &sizes, Options::default()).map_err(told)?;
+    optimise::optimise(&mut filled, optimise::Goals::default());
+    let mesh = filled.into_mesh(&model).map_err(told)?;
+    fit::check(&model, &mesh, 1e-9 * size + 2.0 * mesh.frame.step(), &[]).map_err(told)?;
+    meshcheck::check(io::native(&mesh).as_bytes()).map_err(|found| found.first[0].to_string())?;
+    Ok([model.topology().faces.len(), filled.recovery.splits, filled.tets.count()])
+}
+
+fn filled(name: &str, points: Vec<Vector>, triangles: Vec<[u32; 3]>, truth: f64) -> [usize; 3] {
+    try_it(points, triangles, truth).unwrap_or_else(|wrong| panic!("{}: {}", name, wrong))
+}
+
+fn arena_id() -> arena::Id<geom_api::Body> {
+    arena::Id::new(0)
+}
+
+/// Turned around two axes, so that nothing is along the grid's
+fn turned([x, y, z]: Vector, angle: f64) -> Vector {
+    let ((s, c), (t, d)) = (angle.sin_cos(), (0.7 * angle).sin_cos());
+    let [x, y] = [c * x - s * y, s * x + c * y];
+    [x, d * y - t * z, t * y + d * z]
+}
+
+fn main() {
+    let circle = |count: usize| -> Vec<[f64; 2]> {
+        (0..count).map(|k| { let (s, c) = (TAU * (k as f64 + 0.3) / count as f64).sin_cos(); [c, s] }).collect()
+    };
+    let area = |outline: &[[f64; 2]]| {
+        (0..outline.len()).map(|k| { let ([a, b], [c, d]) = (outline[k], outline[(k + 1) % outline.len()]); (a * d - b * c) / 2.0 }).sum::<f64>()
+    };
+    let (mut count, mut most) = (0, 0);
+    for corners in [7, 40, 200] {
+        for height in [1.0, 0.1, 0.01] {
+            for ends in [Ends::Fan, Ends::Strips] {
+                for angle in [0.0, 0.4] {
+                    let outline = circle(corners);
+                    let (points, triangles) = prism(&outline, height, ends);
+                    let name = format!("a prism of {} corners, {} high, {:?}, turned by {}", corners, height, ends, angle);
+                    let points = points.into_iter().map(|point| turned(point, angle)).collect();
+                    let [faces, splits, _] = filled(&name, points, triangles, height * area(&outline));
+                    assert_eq!(faces, corners + 2, "{}", name);
+                    count += 1;
+                    most = most.max(splits);
+                }
+            }
+        }
+    }
+    // Gears, whose ends aren't convex. Of 600 of these, the last three are ones that fail without Delaunay's rule around new nodes, or keep a flat element if `optimise` asks for
+    // too much in its place.
+    for k in (0..20).chain([111, 149, 200]) {
+        let teeth = 3 + k % 17;
+        let deep = 0.95 - 0.8 * ((k * 7 % 11) as f64 / 11.0);
+        let outline: Vec<[f64; 2]> = (0..4 * teeth).map(|j| {
+            let radius = if j % 4 < 2 { 1.0 } else { deep };
+            let (s, c) = (TAU * (j as f64 + 0.2) / (4 * teeth) as f64).sin_cos();
+            [radius * c, radius * s]
+        }).collect();
+        let height = [0.02, 0.3, 1.0, 5.0][k % 4];
+        let (points, triangles) = between_ends(&outline, height, &cut_ears(&outline, k));
+        let angle = [0.0, 0.4, 0.0, 1.1, 0.7][k % 5];
+        let points = points.into_iter().map(|point| turned(point, angle)).collect();
+        let name = format!("gear {} with {} teeth, {:.3} deep, {} high, turned by {}", k, teeth, deep, height, angle);
+filled(&name, points, triangles, height * area(&outline));
+    }
+    // Turned parts with ledges. Of 400, the last one is the one that has a node of our own exactly in the plane of a triangle.
+    for k in (0..20).chain([194]) {
+        let count = 5 + k % 37;
+        let mut rings = vec![[4.0 + (k % 3) as f64, 0.0]];
+        for step in 0..2 + k % 4 {
+            let [r, z] = rings[rings.len() - 1];
+            let next = [r, z + [1.0, 4.0, 2.0, 0.5, 8.0][(k + 3 * step) % 5]];
+            let wide = [2.0, 7.0, 5.0, 9.0, 3.0, 4.5][(k / 2 + step) % 6];
+            rings.push(next);
+            if wide != r && step + 1 < 2 + k % 4 {
+                rings.push([wide, next[1]]);
+            }
+        }
+        let (points, triangles, truth) = turned_part(&rings, count);
+filled(&format!("turned part {} of {} corners, {:?}", k, count, rings), points, triangles, truth);
+    }
+    // Corners in the middle of straight sides: a fan from one of them has triangles without an area.
+    let square: Vec<[f64; 2]> = (0..24).map(|k| {
+        let (side, along) = (k / 6, (k % 6) as f64 / 6.0);
+        match side { 0 => [along, 0.0], 1 => [1.0, along], 2 => [1.0 - along, 1.0], _ => [0.0, 1.0 - along] }
+    }).collect();
+    let (points, triangles) = prism(&square, 0.5, Ends::Fan);
+    let [faces, ..] = filled("a square with corners along its sides", points, triangles, 0.5);
+    assert_eq!(faces, 6);
+
+    let (points, mut triangles) = prism(&circle(9), 1.0, Ends::Fan);
+    let gone = triangles.pop();
+    assert_eq!(Facets::new(points.clone(), triangles.clone()).err().unwrap().reason, NOT_CLOSED);
+    triangles.extend(gone);
+    triangles.iter_mut().for_each(|nodes| nodes.reverse());
+    assert_eq!(Facets::new(points, triangles).err().unwrap().reason, INSIDE_OUT);
+    println!("facets: ok, {} prisms with flat ends of needles, up to {} new nodes on the surface, 23 gears and 21 turned parts", count, most);
+}

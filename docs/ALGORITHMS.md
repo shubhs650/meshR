@@ -32,7 +32,7 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Choosing a method for each body | [planner.md](algorithms/planner.md) | `crates/planner` | the guides of Abaqus |
 | What flat elements make of volumes and areas | [measures.md](algorithms/measures.md) | `crates/skin/src/middles.rs` | Richardson 1910 |
 | Curved tetrahedra, for the checker and the engine | [curved-tets.md](algorithms/curved-tets.md) | `crates/meshcheck/src/{curved,apart}.rs`, `crates/high_order`, `crates/checked` | George and Borouchaki 2012; Johnen, Remacle and Geuzaine 2013; Gilbert, Johnson and Keerthi 1988 |
-| Tetrahedra inside a skin | [tet-mesh.md](algorithms/tet-mesh.md) | `crates/mesh_tet` | Bowyer 1981; Watson 1981; George, Hecht and Saltel 1991; Shewchuk 1998 |
+| Tetrahedra inside a skin | [tet-mesh.md](algorithms/tet-mesh.md) | `crates/mesh_tet` | Bowyer 1981; Watson 1981; George, Hecht and Saltel 1991; Lawson 1977; Ruppert 1995; Sloan 1993; Shewchuk 1998 |
 | Better tetrahedra | [optimise.md](algorithms/optimise.md) | `crates/optimise` | Freitag and Ollivier-Gooch 1997; Shewchuk 2002; Klingner and Shewchuk 2007 |
 | Files for solvers and viewers | [writers.md](algorithms/writers.md) | `crates/io`, `crates/meshcheck/src/abaqus.rs` | the manuals of Abaqus, CalculiX and VTK |
 | Six tetrahedra in each cube, for test meshes | the comments in the code | `crates/samples/src/lib.rs` | Kuhn 1960 |

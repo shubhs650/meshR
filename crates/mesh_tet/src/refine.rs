@@ -25,6 +25,8 @@ const HEIGHT: f64 = 0.4;
 /// Nodes go closer to the skin than the size asks for only where its edges have at least this part of the wanted size.
 /// Where it is much finer, in thin places above all, that would only make more flat elements.
 const FINE: f64 = 0.4;
+/// Where the skin isn't that fine, two nodes inside keep 0.7 of this part of the wanted size apart, even in a small and badly shaped element.
+const LEAST: f64 = 0.65;
 /// A triangle on a wall is thin if it is lower than this part of its longest side.
 const THIN: f64 = 0.3;
 /// Over a thin one, as at the tip of a needle, a node keeps this part of its longest side away, since elements with a closer one would be flat.
@@ -48,6 +50,8 @@ struct Refinement<'a> {
     /// The wanted size at each node. This and all other lengths here are in steps of the grid.
     wanted: Vec<f64>,
     places: Vec<Vector>,
+    /// Whether the skin is fine at each of its nodes
+    is_fine: Vec<bool>,
     rows: Vec<Vec<Waiting>>,
     /// No row above this one has anything.
     top: usize,
@@ -64,6 +68,7 @@ pub(crate) fn refine(frame: &Frame, tets: &mut Tets, on_skin: u32, sizes: &dyn S
         first: tets.nodes().len() as u32,
         wanted: Vec::with_capacity(tets.nodes().len()),
         places: Vec::new(),
+        is_fine: vec![false; on_skin as usize],
         rows: (0..ROWS).map(|_| Vec::new()).collect(),
         top: 0,
     };
@@ -73,6 +78,7 @@ pub(crate) fn refine(frame: &Frame, tets: &mut Tets, on_skin: u32, sizes: &dyn S
     let first = tets.nodes().len();
     for tet in tets.all() {
         let corners = tets.corners(tet);
+        work.note_skin(tets, tet);
         // Something small may be in the middle of a large one, where no node knows of it yet.
         let middle = scale(corners.iter().fold([0.0; 3], |sum, &node| add(sum, work.places[node as usize])), 0.25);
         let wanted = work.size_at(on_grid(middle).expect("the middle is on the grid"))?;
@@ -116,6 +122,20 @@ impl Refinement<'_> {
         self.wanted.push(self.size_at(point)?);
         self.places.push(steps(point));
         Ok(())
+    }
+
+    /// Notes where the skin's edges on this tetrahedron are much shorter than wanted.
+    fn note_skin(&mut self, tets: &Tets, tet: u32) {
+        for corner in (0..4).filter(|&corner| tets.is_shut(tet, corner)) {
+            let nodes = tets.face(tet, corner);
+            for k in 0..3 {
+                let ends = [nodes[k], nodes[(k + 1) % 3]].map(|node| node as usize);
+                let long = distance(self.places[ends[0]], self.places[ends[1]]);
+                for end in ends.into_iter().filter(|&end| long < FINE * self.wanted[end]) {
+                    self.is_fine[end] = true;
+                }
+            }
+        }
     }
 
     /// Puts the tetrahedron in its row if it should be smaller.
@@ -243,8 +263,9 @@ impl Refinement<'_> {
             if is_fine && number == 4 {
                 continue;
             }
-            let apart = [if is_fine { inside } else { inside.min(most) }, inside];
             let corners = tets.corners(home);
+            let is_even = corners.iter().all(|&node| node >= self.on_skin || !self.is_fine[node as usize]);
+            let apart = [if is_fine { inside } else { inside.min(most) }, if is_even { inside.max(LEAST * wanted) } else { inside }];
             if self.is_close(&corners, place, apart) {
                 continue;
             }

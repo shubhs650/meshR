@@ -32,6 +32,7 @@ accept smaller gains and may do more:
 8. **Dig.** A node goes into the element, or into the middle of what is around it. The space that will be filled from the node starts as that one
    element. Again and again the neighbour behind the face that looks worst from the node joins it, and the node climbs to where it sees all
    faces best (Klingner and Shewchuk insert nodes in a similar way). The best of these spaces counts if it is a quarter as good as the goal.
+   In place of an element that the checker would call flat, below 1e-5, anything ten times as good as that counts.
    In thin places nothing is, and more nodes there gain little. This helps where all corners of a flat element are on the skin. In a cylinder
    of 6 by 6 by 6 squares it takes the smallest angle from 2.6 to 9.2 degrees.
 
