@@ -23,6 +23,20 @@ What that showed, all with tests that notice the bug when it is planted again:
   rule: these legs are 7.9 times as long as wide, and a beam that touches no other one has to be 10 times. So that expectation was wrong and is corrected: they are shells.
 - **The skirt on the side of a column**, `w07`, made solids of every course above it: 1,222,481 elements. The courses that go together are one shell now, and there are 502,065.
 
+| The schedule of `docs/BENCHMARKS.md` | Command | Result, 2026-12-25 |
+|---|---|---|
+| step-conformance, NIST, MAMBO, HexMe and 46 vessel parts, as tetrahedra in both orders | `mesh_files.py --held-out` | 568 runs, 0 failed. The volumes of two meshes nobody else knows. One tire with 1.7 million elements took more than its 120 s beside other work, and 79 s alone |
+| 46 vessel parts as hexahedra in both orders | `mesh_files.py --hex --held-out` | 92 runs, 6 failed: the support bracket, the lifting lug and the hand hole are refused, `no-cuts-found` |
+| Every step of preparation | `try_files.py` | 264 files, 0 failed |
+| Vessels as shells and frames as beams | `thin_files.py --held-out` | 124 runs, 0 failed |
+| Whole vessels, planned by meshR and solved in CalculiX | `whole_files.py --held-out` | 20 runs, 0 failed: supports hold 99.99% to 100.76% of the weight, and walls under pressure are within 2.5% of theory |
+| Our own corpus | `run.py` | 3,633 results on 457 files, all right |
+| the same with every choice left to the planner | `run.py --auto --as drawn` | 1,254 results, all right |
+| the same as hexahedra | `run.py --hex --as drawn` | 441 results: 369 meshes, 6 refusals that are right, and 66 of the 22 solids that can't be cut |
+| 500 models of Thingi10K by chance, most of them open or crossing | `facet_files.py` | all end with a mesh or a reason. 11 that the set calls crossing mesh. They cross by rounding only, by 1e-9 of their size and less, and their volumes agree with the file to 1.3e-7 |
+| All 5,109 valid models of Thingi10K that its archive has | `facet_files.py` | THINGI |
+| 1,000 models of ABC | | not done: the server of the set has been down for maintenance |
+
 ## Gate of phase 5
 
 The gate asks for a complete vessel on supports with at least three families of elements, which passes the checker and solves without disconnected parts.

@@ -24,7 +24,7 @@ It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` i
 | Models that are closed and don't cross themselves | Result |
 |---|---|
 | 3,339 of up to 30,000 triangles | 3,096 mesh, 92.7%. 243 are refused, each with a name and a place: 200 because a triangle or an element is flatter than the checker allows (`flat-triangle`, `flat-element`), 23 because four triangles meet at an edge (`not-closed`), 7 `skin-crosses`, 6 `boundary-not-recovered`, 6 `skin-too-coarse`, and 1 for a bug that is mended. 1.4 s is usual and 203 s the most, on one thread |
-| 187 of the 748 with more, up to 1 million, every fourth by size | 165 mesh, 88.2%. 22 are refused: 11 `flat-triangle`, 4 `flat-element`, 4 `not-closed`, 3 `skin-too-coarse`. 30 s is usual, and 8.4 minutes the most |
+| 748 of 30,000 to 1.1 million triangles | 648 mesh, 86.6%. 100 are refused: 56 `flat-triangle`, 23 `flat-element`, 12 `not-closed`, 7 `skin-too-coarse` and 2 `boundary-not-recovered`. 11 minutes is the most, on one thread. The largest gets 11.6 million tetrahedra in 4 minutes |
 | 1,022 | held back until the last gate |
 
 Diazzi et al. (2023) fill all 4,408 of a similar set, so on such surfaces meshR is behind the best published method. No vessel, part or frame has shown one of these refusals.
