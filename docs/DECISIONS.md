@@ -146,3 +146,9 @@ Newest last. Each says what was chosen, why, and what would make us think again.
     20 ms, since a count of nodes inside would miss whatever nobody thought of. A run without a word on it stops before the system would kill it, for then nobody would know why.
 83. **Within a flat face, the skin takes the triangles that the tetrahedra have.** Which ones a flat face has was only somebody's choice, and four nodes in one plane are off it by rounding, with flat
     elements between them. Forcing one's own choice there cost nodes on the surface, or failed. A curved face keeps its triangles, as they are its shape.
+84. **Missing edges come back longest first.** A long edge crosses the most tetrahedra, and nodes that short ones got before are in its way. On 89 surfaces from Thingi10K that had failed, 47 mesh in this order and
+    42 in the opposite one.
+85. **A surface may get 1,000 nodes more, and a tenth of what it has, before the search for a crossing.** That search is exact and takes long, and a surface that crosses itself can swallow any number of nodes. One that
+    doesn't cross itself may then have 5,000 more and three times what it has, up to 20,000.
+86. **The optimiser takes a gain that hardly counts only where nothing else is left**, for elements that the checker would refuse. Taking such gains from the start led into corners: a model that had meshed before didn't any more.
+87. **Curves, surfaces and measured faces are shared between copies of a model.** Each step of preparation works on a copy so that it can be undone, and most of a copy is what the step doesn't touch.

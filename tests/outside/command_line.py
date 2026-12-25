@@ -103,6 +103,16 @@ def commands(folder):
     assert "isn't valid" in meshr(1, "convert", kept, later) and not later.exists()
     assert "not-supported" in meshr(1, "convert", kept, folder / "later.cas")
     meshr(2, "convert", kept)
+    # A run that has to end says why and what it was at, and writes nothing.
+    later.unlink(missing_ok=True)
+    large = folder / "large.job"
+    large.write_text("meshr-job 1\ngeometry plate.stp\nsize 0.3\nelements tet10\noutput later.inp\n")
+    for option, most, reason in [("--time", 0.5, "out-of-time"), ("--memory", 60, "too-much-memory")]:
+        text = meshr(1, option, most, "mesh", large)
+        assert f"refused: {reason}: " in text and not later.exists(), text
+    for option in ["--time", "--memory"]:
+        meshr(2, option, "much", "mesh", large)
+        assert meshr(0, option, 1000, "mesh", filled).endswith("meshed\n")
     meshr(2, "--threads", "0", "mesh", filled)
 
 
