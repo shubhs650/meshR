@@ -276,7 +276,11 @@ fn even_parts(corners: [Vector; 3], shift: Vector, sizes: &dyn Sizes) -> Vec<([V
     even
 }
 
-/// About how many tetrahedra all solids take that aren't swept
+/// After so many tasks, the count is looked at. It ends where it is this much above the limit, since nobody needs to know by how much.
+const TURN: usize = 64;
+const ENOUGH: f64 = 2.0;
+
+/// About how many tetrahedra all solids take that aren't swept, or more than the limit
 pub fn estimate(geometry: &dyn Geometry, wishes: &Wishes, samples: &[Sample], sizes: &dyn Sizes) -> f64 {
     let samples: Vec<(&Sample, f64)> = samples.iter().filter(|sample| !sample.is_swept).filter_map(|sample| Some((sample, sample.behind?.far))).collect();
     let behind = |&(sample, far): &(&Sample, f64)| {
@@ -284,9 +288,19 @@ pub fn estimate(geometry: &dyn Geometry, wishes: &Wishes, samples: &[Sample], si
         let onto = sub(sample.at, middle(sample.corners));
         even_parts(sample.corners, onto, sizes).into_iter().map(|(corners, _)| column(sample, corners.map(|corner| add(corner, onto)), far, sizes)).collect::<Vec<[f64; 2]>>()
     };
-    let columns = crew::map(samples.len().div_ceil(TASK), &|task| samples[TASK * task..].iter().take(TASK).flat_map(behind).collect::<Vec<[f64; 2]>>());
-    // Added in one order, since rounding depends on it
-    let [count, total] = columns.iter().flatten().fold([0.0; 2], |[count, total], [more, volume]| [count + more, total + volume]);
+    let tasks: Vec<&[(&Sample, f64)]> = samples.chunks(TASK).collect();
+    let (mut count, mut total) = (0.0, 0.0);
+    for turn in tasks.chunks(TURN) {
+        let columns = crew::map(turn.len(), &|task| turn[task].iter().flat_map(behind).collect::<Vec<[f64; 2]>>());
+        // Added in one order, since rounding depends on it
+        for [more, volume] in columns.into_iter().flatten() {
+            count += more;
+            total += volume;
+        }
+        if count > ENOUGH * wishes.limit {
+            return count;
+        }
+    }
     let topology = geometry.topology();
     let solids = topology.bodies.ids().filter(|body| topology.bodies[*body].kind == BodyKind::Solid && !wishes.swept.contains(body));
     let volume: f64 = solids.map(|body| geometry.volume(body).value).sum();

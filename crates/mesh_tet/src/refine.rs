@@ -1,15 +1,13 @@
 //! Points inside, where tetrahedra are too large or badly shaped.
 
 use exact::Point;
-use fault::{Fault, Reason, Subject};
+use fault::{Fault, Reason, Subject, TOO_MANY};
 use geom_api::vector::{Vector, add, between, cross, distance, dot, length, scale, sub, unit};
 use mesh_core::Frame;
 use size_field::Sizes;
 
 use crate::tets::{ACROSS, EDGES, Found, Tets};
 
-/// More elements than the caller allows
-pub const TOO_MANY: Reason = Reason("too-many-elements");
 /// A size that isn't a positive number
 pub const BAD_SIZE: Reason = Reason("bad-size");
 

@@ -15,6 +15,8 @@ pub const NOT_SUPPORTED: Reason = Reason("not-supported");
 pub const BAD_REQUEST: Reason = Reason("bad-request");
 /// The engine broke one of its own rules. Always a bug here, and never the user's fault.
 pub const INTERNAL: Reason = Reason("internal");
+/// More elements would be needed than the caller allows.
+pub const TOO_MANY: Reason = Reason("too-many-elements");
 
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -259,7 +259,7 @@ fn look<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result<Survey<'a>,
     if let Some(number) = numbers.into_iter().find(|&number| number as usize >= count) {
         return Err(Fault::new(BAD_REQUEST, Subject::Request, format!("there is no material {}, only {}", number, count)));
     }
-    survey::survey(geometry, &request.wishes)
+    survey::survey(geometry, &Wishes { limit: SURELY * request.limit as f64, ..request.wishes.clone() })
 }
 
 /// With room for the points of the request

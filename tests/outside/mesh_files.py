@@ -9,6 +9,7 @@ A file passes if the checker accepted its mesh, and the volume that the importer
 in REFUSED. The true volume is step-conformance's own for its made parts, to a part in 10^9, and that of `vessel_parts.py` for vessels, to a
 part in 10^6 where a formula gives it. For all others it is what Gmsh's CAD kernel finds, to a part in 10^4: many files have gaps, and each
 kernel bridges them in its own way. Gmsh is asked once, and volumes.txt keeps what it said. It says nothing about a file that it can't read.
+For the files in MEASURED, Gmsh's own finer and finer meshes contradict that number, and theirs counts.
 
 With --hex the vessel parts are cut and filled with hexahedra, with a size of 1/30, and HEX_REFUSED has those that can't be. This is the gate of phase 4.
 
@@ -37,6 +38,16 @@ REFUSED = {
     "bowl_01.step": ("no-section", "it holds a surface and no solid, and the job gives no thickness; thin_files.py does"),
     "nist_ftc_08_asme1_ap242-e1-tg.stp": ("no-bodies", "it holds triangles and no surfaces"),
     "freeform_panel.step": ("creased-surface", "its surface folds back over itself"),
+    "i16o_s9.step": ("short-edge", "two of its edges are 4e-7 mm long; REPAIRED has it without them"),
+}
+# Refused files that have to mesh with a step of preparation
+REPAIRED = {"i16o_s9.step": "remove-short-edges 0.001"}
+# Volumes to a part in 10^4 where Gmsh's formula is off: two of its surface meshes, extrapolated by `measured_volume.py FILE SIZE SIZE`
+MEASURED = {
+    "i23o_s31.step": 13854.66,  # 0.6 0.3
+    "i05o_m5.step": 2266.72,  # 0.4 0.2
+    "n04o_transition_prism.step": 11.33789,  # 0.06 0.03
+    "i26o_gc_turbo_vol1.step": 1191189.35,  # 1 0.5
 }
 # The vessel parts that can't be cut into sweeps
 HEX_REFUSED = {
@@ -116,6 +127,8 @@ def volumes(todo, pool):
             return truth(file), 1e-9
         if file.parent.name == "vessels":
             return made[file.stem]
+        if file.name in MEASURED:
+            return MEASURED[file.name], 1e-4
         return known[str(file.relative_to(DATA))] or None, 1e-4
     return {file: of(file) for file in todo}
 
@@ -128,6 +141,7 @@ smallest 1/400
 turn 30
 elements {}
 output mesh.inp
+{}
 """
 HEX_JOB = """meshr-job 1
 geometry "{}"
@@ -137,17 +151,18 @@ turn 30
 cut corners
 elements {}
 output mesh.inp
+{}
 """
 
 
-def run(file, order, is_hex):
+def run(file, order, is_hex, step):
     """What came of it, the line that says so, all that was printed, and the time it took"""
     start = time.time()
     with tempfile.TemporaryDirectory() as folder:
         job = pathlib.Path(folder) / "a.job"
         # One for sheets as well, since a job without it is refused for that, and one file has a sheet without a thickness.
         elements = [["tet4 quad4", "tet10 quad8"], ["hex8", "hex20"]][is_hex][order - 1]
-        job.write_text((HEX_JOB if is_hex else JOB).format(file, elements))
+        job.write_text((HEX_JOB if is_hex else JOB).format(file, elements, step))
         command = 'ulimit -v 11000000; exec build/meshr mesh "$1"'
         try:
             done = subprocess.run(["bash", "-c", command, "bash", str(job)], capture_output=True, text=True, timeout=120, cwd=HERE)
@@ -180,11 +195,13 @@ def main():
     lines, failed, alone, table, meshes = [], 0, 0, collections.Counter(), collections.defaultdict(list)
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         true = volumes(todo, pool)
-        jobs = {pool.submit(run, file, order, options.hex): (file, order) for order in orders for file in todo}
+        runs = [(file, order, "") for order in orders for file in todo]
+        runs += [(file, order, REPAIRED[file.name]) for order in orders for file in todo if file.name in REPAIRED]
+        jobs = {pool.submit(run, file, order, options.hex, step): (file, order, step) for file, order, step in runs}
         for job in concurrent.futures.as_completed(jobs):
-            file, order = jobs[job]
+            file, order, step = jobs[job]
             outcome, line, text, seconds = job.result()
-            expected = (HEX_REFUSED if options.hex else REFUSED).get(file.name)
+            expected = None if step else (HEX_REFUSED if options.hex else REFUSED).get(file.name)
             if expected:
                 good = outcome == "refused" and line.startswith(f"refused: {expected[0]}: ")
             else:
@@ -202,7 +219,7 @@ def main():
             failed += not good
             kind = "meshed" if outcome == "meshed" else "refused rightly" if good else outcome
             table[file.relative_to(DATA).parts[0], order, kind] += 1
-            lines.append(f"{'ok  ' if good else 'FAIL'} order {order} {file.relative_to(DATA)} {seconds:.1f} s: {outcome}: {line}")
+            lines.append(f"{'ok  ' if good else 'FAIL'} order {order} {file.relative_to(DATA)}{step and ' with ' + step} {seconds:.1f} s: {outcome}: {line}")
             if not good:
                 print(lines[-1][:400], flush=True)
     for (group, order, kind), count in sorted(table.items()):

@@ -1,15 +1,16 @@
-//! crates: arena assembly fault idealise geom_api geom_model geom_shape model_samples pipeline planner prep survey
+//! crates: arena assembly fault idealise geom_api geom_model geom_shape io mesh_line meshcheck model_samples pipeline planner prep survey
 //! build: release
 //! What the planner chooses for each body, why, and what it does when that doesn't work out
 
 use assembly::BODIES_OVERLAP;
 use fault::Subject;
-use geom_api::Geometry;
+use geom_api::{BodyKind, Geometry};
 use geom_api::vector::Vector;
 use geom_model::Model;
 use geom_shape::Place;
-use model_samples::{Maker, X, Z, alone, bar, boxed, changed, holed, together, touching};
+use model_samples::{Maker, Side, X, Z, alone, bar, boxed, changed, holed, together, touching};
 use pipeline::{Filling, Order, Request};
+use survey::Wishes;
 use planner::{Action, Choice, Filled, Method, Planned, fill, fill_otherwise, plan_bodies};
 use prep::Work;
 
@@ -235,8 +236,43 @@ fn fillings() {
     assert_eq!(fill(work.model(), &mut small).unwrap_err().reason.0, "too-many-elements");
 }
 
+/// A block with a corner cut off that leaves edges of some length, and a narrow face between them. Too short ones are refused before meshing, with the edge
+/// and its place, and all others make a mesh that the checker accepts. Without a smallest size, elements would follow the narrow face, and too
+/// many of them are refused at once, too.
+fn short_edges() {
+    for (short, smallest, refused) in [
+        (1e-9, 0.05, Some(mesh_line::SHORT_EDGE)), (5e-8, 0.05, Some(mesh_line::SHORT_EDGE)), (1.2e-7, 0.05, None), (1e-6, 0.05, None), (1e-3, 0.0, None),
+        (3e-7, 0.0, Some(fault::TOO_MANY)), (1e-9, 0.0, Some(fault::TOO_MANY)),
+    ] {
+        let corners = [[0.0; 3], [1.0, 0.0, 0.0], [1.0, 1.0 - short, 0.0], [1.0 - short, 1.0, 0.0], [0.0, 1.0, 0.0]];
+        let model = alone("cut", &|maker| {
+            maker.prism(&corners.map(Side::Straight), 0.5);
+            maker.body("cut", BodyKind::Solid, &[]);
+        });
+        for order in [Order::First, Order::Second] {
+            let request = Request { order, limit: 5_000_000, ..Request::with(Wishes { smallest, ..Wishes::new(0.1) }) };
+            match pipeline::mesh(&model, &request) {
+                Ok(made) => {
+                    assert!(refused.is_none(), "an edge of {}", short);
+                    let accepted = meshcheck::check(io::native(&made.mesh).as_bytes());
+                    assert!(accepted.is_ok(), "an edge of {}: {}", short, accepted.err().unwrap().first[0]);
+                }
+                Err(fault) => {
+                    assert!(refused == Some(fault.reason), "an edge of {}: {}", short, fault);
+                    let Subject::Edge(edge) = fault.subject else { panic!("not an edge: {}", fault) };
+                    let truth = if fault.reason == fault::TOO_MANY { 0.5 } else { short * 2f64.sqrt() };
+                    assert!((model.length(arena::Id::new(edge as usize)).value / truth - 1.0).abs() < 1e-6, "{}", fault);
+                    let at = fault.place.unwrap();
+                    assert!((at[0] - 1.0).abs() < 1e-6 && (at[1] - 1.0).abs() < 1e-6, "{}", fault);
+                }
+            }
+        }
+    }
+}
+
 fn main() {
     let shapes = shapes();
+    short_edges();
     reasons();
     shared_before();
     let samples = samples();

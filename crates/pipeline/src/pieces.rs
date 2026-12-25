@@ -159,6 +159,10 @@ pub(crate) fn sized<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result
     if estimate > SURELY * request.limit as f64 {
         return Err(too_many(estimate, thinnest.filter(|_| families.contains(&Family::Tets)), request.limit));
     }
+    for group in &groups {
+        let sizes = coarse.as_ref().filter(|_| group.family == Family::Thin).unwrap_or(&sizes);
+        mesh_line::check_lengths(&group.view, &Local { sizes, view: &group.view }).map_err(|fault| group.view.told(fault))?;
+    }
     Ok(Sized { groups, has_wedges, sizes, coarse, estimate, thinnest })
 }
 

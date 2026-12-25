@@ -78,6 +78,7 @@ each shell over all edges that have two of them. If faces that aren't joined sha
 | `sides-disagree` | two triangles say different things about the space between them |
 | `skin-folds` | a triangle looks away from its surface (from `into_mesh`) |
 | `bad-size` | the wanted size somewhere isn't a positive number |
+| `short-edge` | an edge is shorter than two millionths of the wanted size there. An element beside it would be flat for the checker. `remove-short-edges` makes a vertex of it |
 | `too-many-elements` | more than the caller's limit |
 
 ## What it can't do

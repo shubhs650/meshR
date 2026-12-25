@@ -59,7 +59,13 @@ small only along the gap and not all around it.
 A volume V of elements with size h has about `9.5 V / h^3` tetrahedra, and a single layer in a wall of thickness t, which there
 is if t < 1.5 h, about `6.9 V / (t h^2)`. Both constants are measured on our own meshes. The rays carry this integral: each stands for its triangle's
 area, goes to the middle of the wall, and is weighted by how the wall narrows with depth, `(1 - s k1) (1 - s k2)`. The sum of
-weights is scaled to the exact volume. It is an estimate, for a plan and for a warning before a mesh takes hours.
+weights is scaled to the exact volume. It is an estimate, for a plan and for a warning before a mesh takes hours. It ends early where it is
+twice above what the caller could use.
+
+Elements that follow a narrow face are the usual reason for a number out of reach. Sizes grow by 0.3 from it, so each step along a gap has about 50
+tetrahedra around it. If 20 for each step, or 2 triangles on a sheet, are above the limit already, the model is refused with `too-many-elements`
+at the narrowest gap before anything is counted. An edge shorter than two millionths of the size at its middle is refused with
+`short-edge`, because every element on it would be flat.
 
 ## What it can't do
 
