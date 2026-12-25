@@ -23,7 +23,14 @@ pub struct Trace {
     pub off_at: Vector,
     /// The straight steps that bound the face, which are all but those along cuts within it
     steps: Vec<[[f64; 2]; 2]>,
+    /// The least and the greatest u and v of so many steps in turn
+    boxes: Vec<[[f64; 2]; 2]>,
+    /// Places on the steps, which `contains` looks at
+    goals: [[f64; 2]; 3],
 }
+
+/// Steps that share a box
+const TOGETHER: usize = 16;
 
 /// How often a step is halved at the most
 const REFINEMENTS: usize = 8;
@@ -159,6 +166,26 @@ impl Trace {
         let cuts = self.cuts();
         let bounding = self.loops.iter().flatten().filter(|stretch| !stretch.edge.is_some_and(|edge| cuts.contains(&edge)));
         self.steps = bounding.flat_map(|stretch| stretch.samples.windows(2).map(|pair| [pair[0].1, pair[1].1])).filter(|[a, b]| a != b).collect();
+        let around = |steps: &[[[f64; 2]; 2]]| steps.iter().flatten().fold([[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]], |[low, high], at| {
+            [[0, 1].map(|k| low[k].min(at[k])), [0, 1].map(|k| high[k].max(at[k]))]
+        });
+        self.boxes = self.steps.chunks(TOGETHER).map(around).collect();
+        if self.steps.is_empty() {
+            return;
+        }
+        // Loops may go back a little at the ends of edges, and there the face seems to be on the other side. So the places are chosen by the
+        // length of the way to them.
+        let long = |[a, b]: &[[f64; 2]; 2]| (b[0] - a[0]).abs() + (b[1] - a[1]).abs();
+        let whole: f64 = self.steps.iter().map(long).sum();
+        self.goals = [(0.137, 0.5), (0.459, 0.6), (0.781, 0.7)].map(|(part_of_whole, part)| {
+            let mut left = part_of_whole * whole;
+            let place = self.steps.iter().position(|step| {
+                left -= long(step);
+                left <= 0.0
+            });
+            let [a, b] = self.steps[place.unwrap_or(0)];
+            [0, 1].map(|k| a[k] + part * (b[k] - a[k]))
+        });
     }
 
     /// How often each loop runs around the surface in u and in v, in whole turns. None if one doesn't come back to its start.
@@ -219,69 +246,62 @@ impl Trace {
     /// some place on a loop has the face on its left.
     pub fn contains(&self, surface: &Surface, uv: [f64; 2]) -> bool {
         let ranges = surface.range();
-        let steps = &self.steps;
-        if steps.is_empty() {
+        if self.steps.is_empty() {
             return true;
         }
-        // Loops may go back a little at the ends of edges, and there the face seems to be on the other side. So the places are chosen by the
-        // length of the way to them.
-        let long = |[a, b]: &[[f64; 2]; 2]| (b[0] - a[0]).abs() + (b[1] - a[1]).abs();
-        let whole: f64 = steps.iter().map(long).sum();
         let mut votes = 0;
-        for (k, part_of_whole) in [0.137, 0.459, 0.781].into_iter().enumerate() {
-            let mut left = part_of_whole * whole;
-            let place = steps.iter().position(|step| {
-                left -= long(step);
-                left <= 0.0
-            });
-            let [a, b] = steps[place.unwrap_or(0)];
-            let part = 0.5 + 0.1 * k as f64;
-            let goal = [0, 1].map(|k| unwrapped(a[k] + part * (b[k] - a[k]), uv[k], ranges[k]));
+        for goal in self.goals {
+            let goal = [0, 1].map(|k| unwrapped(goal[k], uv[k], ranges[k]));
             let way = [goal[0] - uv[0], goal[1] - uv[1]];
             // The goal is on a step, so only what is beside the way there matters. Rounding may hide that step, and then all others count.
-            let (nearest, is_inside) = first_met(steps, ranges, uv, way, Some(NEARBY));
-            let is_inside = if nearest <= 1.0 + NEARBY / 2.0 { is_inside } else { first_met(steps, ranges, uv, way, None).1 };
+            let (nearest, is_inside) = self.first_met(ranges, uv, way, Some(NEARBY));
+            let is_inside = if nearest <= 1.0 + NEARBY / 2.0 { is_inside } else { self.first_met(ranges, uv, way, None).1 };
             votes += if is_inside { 1 } else { -1 };
         }
         votes > 0
+    }
+
+    /// Where a way from `uv` first meets one of the steps, as a part of its length, and whether it comes from the left of that. With `within`, only
+    /// steps are looked at that come into the box around the way, made wider by this part.
+    fn first_met(&self, ranges: [Range; 2], uv: [f64; 2], way: [f64; 2], within: Option<f64>) -> (f64, bool) {
+        let mut nearest = f64::INFINITY;
+        let mut is_left = false;
+        let slack = within.map(|within| within * (way[0].abs() + way[1].abs()));
+        let shifts = |k: usize| if ranges[k].period.is_some() { -3..=3 } else { 0..=0 };
+        let is_beside = |k: usize, low: f64, high: f64, by: f64| slack.is_none_or(|slack| {
+            high + by - uv[k] >= way[k].min(0.0) - slack && low + by - uv[k] <= way[k].max(0.0) + slack
+        });
+        for (steps, [low, high]) in self.steps.chunks(TOGETHER).zip(&self.boxes) {
+            for i in shifts(0) {
+                let across_u = i as f64 * ranges[0].period.unwrap_or(0.0);
+                if !is_beside(0, low[0], high[0], across_u) {
+                    continue;
+                }
+                for j in shifts(1) {
+                    let by = [across_u, j as f64 * ranges[1].period.unwrap_or(0.0)];
+                    if !is_beside(1, low[1], high[1], by[1]) {
+                        continue;
+                    }
+                    for &[a, b] in steps {
+                        if (0..2).any(|k| !is_beside(k, a[k].min(b[k]), a[k].max(b[k]), by[k])) {
+                            continue;
+                        }
+                        let from = [a[0] + by[0] - uv[0], a[1] + by[1] - uv[1]];
+                        let step = [b[0] - a[0], b[1] - a[1]];
+                        let size = way[0] * step[1] - way[1] * step[0];
+                        let along = (from[0] * step[1] - from[1] * step[0]) / size;
+                        let across = (from[0] * way[1] - from[1] * way[0]) / size;
+                        if along >= 0.0 && along < nearest && (-1e-12..=1.0 + 1e-12).contains(&across) {
+                            nearest = along;
+                            is_left = size > 0.0;
+                        }
+                    }
+                }
+            }
+        }
+        (nearest, is_left)
     }
 }
 
 /// How much wider than the way the box around it is, as a part of its length
 const NEARBY: f64 = 0.01;
-
-/// Where a way from `uv` first meets one of the steps, as a part of its length, and whether it comes from the left of that. With `within`, only steps
-/// are looked at that come into the box around the way, made wider by this part.
-fn first_met(steps: &[[[f64; 2]; 2]], ranges: [Range; 2], uv: [f64; 2], way: [f64; 2], within: Option<f64>) -> (f64, bool) {
-    let mut nearest = f64::INFINITY;
-    let mut is_left = false;
-    let slack = within.map(|within| within * (way[0].abs() + way[1].abs()));
-    let shifts = |k: usize| if ranges[k].period.is_some() { -3..=3 } else { 0..=0 };
-    let is_beside = |k: usize, a: f64, b: f64, by: f64| slack.is_none_or(|slack| {
-        a.max(b) + by - uv[k] >= way[k].min(0.0) - slack && a.min(b) + by - uv[k] <= way[k].max(0.0) + slack
-    });
-    for &[a, b] in steps {
-        for i in shifts(0) {
-            let across_u = i as f64 * ranges[0].period.unwrap_or(0.0);
-            if !is_beside(0, a[0], b[0], across_u) {
-                continue;
-            }
-            for j in shifts(1) {
-                let by = [across_u, j as f64 * ranges[1].period.unwrap_or(0.0)];
-                if !is_beside(1, a[1], b[1], by[1]) {
-                    continue;
-                }
-                let from = [a[0] + by[0] - uv[0], a[1] + by[1] - uv[1]];
-                let step = [b[0] - a[0], b[1] - a[1]];
-                let size = way[0] * step[1] - way[1] * step[0];
-                let along = (from[0] * step[1] - from[1] * step[0]) / size;
-                let across = (from[0] * way[1] - from[1] * way[0]) / size;
-                if along >= 0.0 && along < nearest && (-1e-12..=1.0 + 1e-12).contains(&across) {
-                    nearest = along;
-                    is_left = size > 0.0;
-                }
-            }
-        }
-    }
-    (nearest, is_left)
-}
