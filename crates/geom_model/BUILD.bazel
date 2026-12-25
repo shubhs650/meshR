@@ -5,6 +5,7 @@ rattle_library(
     name = "geom_model",
     deps = [
         "//crates/arena",
+        "//crates/crew",
         "//crates/fault",
         "//crates/geom_api",
         "//crates/geom_shape",

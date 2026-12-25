@@ -97,11 +97,10 @@ impl Draft {
         for (edge, _) in self.edges.iter_mut().zip(&needed.edges).filter(|(edge, is_needed)| **is_needed && edge.length.is_none()) {
             edge.length = Some(length_of(&edge.path));
         }
-        for number in 0..self.faces.len() {
-            if !needed.faces[number] || self.faces[number].known.is_some() {
-                continue;
-            }
-            let (shape, tips) = self.measure(number, centre, &needed.rings)?;
+        let open: Vec<usize> = (0..self.faces.len()).filter(|&number| needed.faces[number] && self.faces[number].known.is_none()).collect();
+        // Vertices that move to a tip here change nothing for other faces, since those are measured along the edges' curves.
+        let measured = crew::try_map(open.len(), &|k| self.measure(open[k], centre, &needed.rings))?;
+        for (number, (shape, tips)) in open.into_iter().zip(measured) {
             for tip in tips {
                 // Not all files have a vertex there, and those that have one put it only near the tip.
                 let is_there = |vertex: &usize| is_near(self.uncertainty, distance(self.vertices[*vertex].point, tip), shape.size);
