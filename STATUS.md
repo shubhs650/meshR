@@ -1,6 +1,6 @@
 # Status
 
-**Phase 5, mixed models and assemblies: gate passed on @@DATE.** Next is phase 6: scale and assurance. Phases 0 to 4 passed on 2026-12-23 and 24, and
+**Phase 5, mixed models and assemblies: gate passed on 2026-12-25.** Next is phase 6: scale and assurance. Phases 0 to 4 passed on 2026-12-23 and 24, and
 [docs/GATES.md](docs/GATES.md) has what was measured then.
 
 ## Gate of phase 5
@@ -10,7 +10,18 @@ The gate asks for a complete vessel on supports with at least three families of 
 `python3 tests/outside/whole_files.py --held-out` meshes whole vessels from STEP files in both orders and solves them in CalculiX 2.21. For `w01`, `w02` and `w04` to `w06` the job says only
 `auto`, and the planner chooses for each body. Each vessel first carries its weight on its lowest nodes, and then a pressure inside.
 
-@@GATE
+| Vessel | Bodies | Elements, second and first order | Weight held | Wall under pressure, around and along |
+|---|---|---|---|---|
+| `w01_on_legs` | 6 shells, 4 beams, 1 of hexahedra and wedges, 2 of tetrahedra | 68,462 and 45,577 | 100.08% of 10,982 N | 0.86% too little on average, 2.51% at worst; 0.11% too much |
+| `w02_on_saddles` | 22 plates as one shell | 1,494 and 1,486 | 100.76% of 10,156 N | no pressure in this test |
+| `w03_with_zone`, links | shells and a zone of tetrahedra | 65,503 and 65,634 | 100.00% of 2,718 N | 0.21% too little, 2.12% at worst; the vessel grows by 100.21% of theory |
+| the same, ties | hexahedra and tetrahedra | 67,170 | 100.00% | grows by 99.97% |
+| the same, pyramids | hexahedra, pyramids and tetrahedra, first order | 70,285 | 99.99% | grows by 99.93% |
+| `w04_on_lugs` | 2 shells, 4 beams, 6 of tetrahedra | 135,628 and 78,622 | 100.06% of 4,787 N | 0.66% too little, 1.28% at worst; 0.12% too much |
+| `w05_exchanger` | 3 shells, 19 beams, 1 of hexahedra and wedges, 2 of tetrahedra | 137,066 and 103,236 | 100.34% of 4,655 N, by a mesh of 92,783 | no pressure in this test |
+| `w06_leaning_legs` | 3 shells, 8 beams | 1,050 and 1,053 | 100.56% of 1,523 N | 0.16% too little, 0.19% at worst; 0.15% too much |
+
+14 runs, 0 failed. Under pressure, which is in balance, the supports are pulled by up to 0.26% of what presses on a head. No vessel moves by more than 0.06 mm under its weight, so nothing is loose.
 
 The vessel on legs, `w01_on_legs`, has 13 solids: 6 become shells (`quad8`, `tri6`), 4 legs become beams (`line3`), the base ring is swept into hexahedra and wedges, and the flange and its cover get
 tetrahedra. All of it is one connected part.
@@ -34,7 +45,7 @@ All of it is mended (decisions 77 to 81), with tests that notice planted bugs. B
 
 **Planted bugs**: in every crate that is new or that changed. A test notices each of them, but for a few that changed no result. Where such a line did nothing, it is out.
 
-@@TOOLGATE
+`tools/rt gate 72` ends with `gate passed`: the proofs of all crates, all 44 test programs, 400,000 random signs against big integers with 0 wrong, and every solver file in CalculiX and VTK.
 
 ## The synthetic corpus
 
@@ -43,7 +54,7 @@ what is known of the shape, from the Abaqus file and without the engine or meshc
 
 | Run | Result |
 |---|---|
-| `run.py` | @@CORPUS |
+| `run.py` | 3,633 results on 457 files, all right: 3,289 meshes and 344 refusals. An hour on two processes |
 | `run.py --auto --as drawn`: every choice left to the planner | 1,254 results, all right: 1,220 meshes and 34 refusals. 25 min |
 | `run.py --hex --as drawn`: as hexahedra | 441 results: 369 meshes and 6 refusals that are right, and 66 refusals of 22 solids that the engine can't cut yet. None wrong |
 

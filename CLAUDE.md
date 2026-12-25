@@ -71,4 +71,5 @@ There is no CI for Rattle. Run the gate locally, put its result in the pull requ
 - Round numbers are where things meet: a plane through the middle of a ring crosses it exactly at 0 and at half a period. Start grids and samples elsewhere.
 - A shell's offset is in thicknesses and a beam's in lengths. Axis 2 of a beam is its direction times axis 1.
 - CalculiX reads 20 characters of a number and drops the rest without a word.
+- `tests/corpus/run.py` needs up to 10 GB to judge its largest meshes, of 2.8 million elements. With 16 GB, give `rounded/ pierced/ vessels/` one process of their own, and run nothing large beside them.
 - A test that plants a bug can leave a program that never ends. Kill its whole process group.
