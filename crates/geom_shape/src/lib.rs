@@ -8,7 +8,7 @@ mod spline;
 mod surface;
 
 pub use basic::{Basic, Kind, angle_of, full_turn};
-pub use crossing::{Crossing, Onto, Straight, across, corner, meets, speed};
+pub use crossing::{Crossing, Onto, Straight, across, corner, meets};
 pub use curve::{Curve, Path, Piece};
 pub use place::Place;
 pub use spline::{SplineCurve, SplineSurface};

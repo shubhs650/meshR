@@ -619,7 +619,7 @@ fn within() {
         ring.push(Stretch { edge: Some(k), samples: vec![(0.0, beyond(-1e-9)), (1.0, beyond(1.0 + 1e-9))] });
         ring.push(Stretch { edge: None, samples: vec![(0.0, beyond(1.0 + 1e-9)), (1.0, start)] });
     }
-    let trace = Trace { loops: vec![ring], ..Trace::default() };
+    let trace = Trace::new(vec![ring]);
     let surface = plane([0.0; 3], Z);
     for i in 0..15 {
         for j in 0..15 {
@@ -630,8 +630,30 @@ fn within() {
     }
 }
 
+/// The area of a triangle that is a patch with one side drawn together to a point. Its other sides are drawn a little beside it, where the
+/// patch ends, and there the nearest points stay at its end.
+fn collapsed() {
+    let tip = [0.3, 1.0, 0.0];
+    let points = [vec![[0.0; 3], tip], vec![X, tip]];
+    for off in [0.0, 1e-5, 1e-4, 1e-3] {
+        let sides = [
+            vec![[0.0; 3], X],
+            vec![X, [0.65 + off, 0.5, off], tip],
+            vec![tip, [0.15 - off, 0.5, off], [0.0; 3]],
+        ];
+        let mut maker = Maker::default();
+        maker.part_of_patch("collapsed", &points, &sides);
+        maker.body("collapsed", BodyKind::Sheet, &[]);
+        let work = work(maker);
+        let model = work.model();
+        let area = model.area(model.topology().faces.ids().next().unwrap());
+        assert!((area.value - 0.5).abs() < 1e-9, "{}: {:?}", off, area);
+    }
+}
+
 fn main() {
     within();
+    collapsed();
     sewing();
     sewing_more();
     sewing_rules();

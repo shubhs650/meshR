@@ -573,6 +573,19 @@ impl Surface {
         self.project(point)
     }
 
+    /// How u and v of the nearest point change along a curve that moves by `first` and is `away` from that point, which is at `uv`. Where the
+    /// surface ends, the nearest point stays at its end.
+    pub fn moves(&self, uv: [f64; 2], at: &SurfacePoint, first: Vector, away: Vector) -> [f64; 2] {
+        let ranges = self.range();
+        let is_free = |k: usize| ranges[k].period.is_some() || (uv[k] > ranges[k].low && uv[k] < ranges[k].high);
+        match [is_free(0), is_free(1)] {
+            [true, true] => speed(at, first, away),
+            [true, false] => [dot(first, at.du) / (dot(at.du, at.du) - dot(away, at.duu)), 0.0],
+            [false, true] => [0.0, dot(first, at.dv) / (dot(at.dv, at.dv) - dot(away, at.dvv))],
+            [false, false] => [0.0; 2],
+        }
+    }
+
     /// This surface moved along its normal by a distance, as one of the same kind where there is one. A surface that bends more than that
     /// folds, and nobody checks that here.
     pub fn raised(&self, by: f64) -> Surface {

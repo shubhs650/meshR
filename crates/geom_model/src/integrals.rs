@@ -4,7 +4,7 @@ use std::f64::consts::TAU;
 
 use geom_api::vector::{Vector, add, cross, dot, length, scale, sub};
 use geom_api::{Extent, Range};
-use geom_shape::{Basic, Kind, Path, Surface, speed};
+use geom_shape::{Basic, Kind, Path, Surface};
 
 use crate::trace::{Stretch, Trace, unwrapped};
 
@@ -293,7 +293,7 @@ pub(crate) fn enclosed<'a>(
                     let at = near.uv;
                     let uv = [0, 1].map(|k| unwrapped(at[k], beside[k], ranges[k]));
                     let place = surface.at(at);
-                    let rates = speed(&place, on.first, sub(on.point, place.point));
+                    let rates = surface.moves(at, &place, on.first, sub(on.point, place.point));
                     if let Density::Volume(centre) = density {
                         let moves = add(scale(place.du, rates[0]), scale(place.dv, rates[1]));
                         let share = strip(place.point, moves, on.point, on.first, centre);

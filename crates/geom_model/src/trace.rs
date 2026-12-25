@@ -21,6 +21,8 @@ pub struct Trace {
     /// How far the edges are from the surface at the most, and where
     pub off: f64,
     pub off_at: Vector,
+    /// The straight steps that bound the face, which are all but those along cuts within it
+    steps: Vec<[[f64; 2]; 2]>,
 }
 
 /// How often a step is halved at the most
@@ -92,6 +94,7 @@ pub(crate) fn trace<'a>(surface: &Surface, path_of: &dyn Fn(usize) -> &'a Path, 
         }
         trace.loops.push(stretches);
     }
+    trace.find_steps();
     trace
 }
 
@@ -119,30 +122,43 @@ fn joint(surface: &Surface, end: [f64; 2], next: &mut [(f64, [f64; 2])], near: f
 }
 
 impl Trace {
+    pub fn new(loops: Vec<Vec<Stretch>>) -> Trace {
+        let mut trace = Trace { loops, ..Trace::default() };
+        trace.find_steps();
+        trace
+    }
+
     /// Adds places on edges between two of them for as long as `is_far` says that a straight step from one to the other is too far from the
     /// edge. It gets the edge and two parameters.
     pub(crate) fn refine<'a>(&mut self, surface: &Surface, path_of: &dyn Fn(usize) -> &'a Path, is_far: &dyn Fn(usize, [f64; 2]) -> bool) {
         let ranges = surface.range();
         for stretch in self.loops.iter_mut().flatten() {
             let Some(edge) = stretch.edge else { continue };
-            for _ in 0..REFINEMENTS {
-                let mut samples = vec![stretch.samples[0]];
-                for pair in stretch.samples.windows(2) {
-                    let [a, b] = [pair[0], pair[1]];
-                    if is_far(edge, [a.0, b.0]) {
-                        let t = (a.0 + b.0) / 2.0;
-                        let uv = surface.project(path_of(edge).point(t)).uv;
-                        samples.push((t, [0, 1].map(|k| unwrapped(uv[k], (a.1[k] + b.1[k]) / 2.0, ranges[k]))));
-                    }
+            let mut samples = vec![stretch.samples[0]];
+            // The last one is the next step, and has been halved so often.
+            let mut open: Vec<((f64, [f64; 2]), usize)> = stretch.samples[1..].iter().rev().map(|&sample| (sample, 0)).collect();
+            while let Some(&(b, depth)) = open.last() {
+                let a = samples[samples.len() - 1];
+                if depth < REFINEMENTS && is_far(edge, [a.0, b.0]) {
+                    let t = (a.0 + b.0) / 2.0;
+                    let uv = surface.project(path_of(edge).point(t)).uv;
+                    open.pop();
+                    open.push((b, depth + 1));
+                    open.push(((t, [0, 1].map(|k| unwrapped(uv[k], (a.1[k] + b.1[k]) / 2.0, ranges[k]))), depth + 1));
+                } else {
                     samples.push(b);
-                }
-                let is_done = samples.len() == stretch.samples.len();
-                stretch.samples = samples;
-                if is_done {
-                    break;
+                    open.pop();
                 }
             }
+            stretch.samples = samples;
         }
+        self.find_steps();
+    }
+
+    fn find_steps(&mut self) {
+        let cuts = self.cuts();
+        let bounding = self.loops.iter().flatten().filter(|stretch| !stretch.edge.is_some_and(|edge| cuts.contains(&edge)));
+        self.steps = bounding.flat_map(|stretch| stretch.samples.windows(2).map(|pair| [pair[0].1, pair[1].1])).filter(|[a, b]| a != b).collect();
     }
 
     /// How often each loop runs around the surface in u and in v, in whole turns. None if one doesn't come back to its start.
@@ -203,15 +219,7 @@ impl Trace {
     /// some place on a loop has the face on its left.
     pub fn contains(&self, surface: &Surface, uv: [f64; 2]) -> bool {
         let ranges = surface.range();
-        let cuts = self.cuts();
-        let steps: Vec<[[f64; 2]; 2]> = self
-            .loops
-            .iter()
-            .flatten()
-            .filter(|stretch| !stretch.edge.is_some_and(|edge| cuts.contains(&edge)))
-            .flat_map(|stretch| stretch.samples.windows(2).map(|pair| [pair[0].1, pair[1].1]))
-            .filter(|[a, b]| a != b)
-            .collect();
+        let steps = &self.steps;
         if steps.is_empty() {
             return true;
         }
@@ -230,28 +238,50 @@ impl Trace {
             let part = 0.5 + 0.1 * k as f64;
             let goal = [0, 1].map(|k| unwrapped(a[k] + part * (b[k] - a[k]), uv[k], ranges[k]));
             let way = [goal[0] - uv[0], goal[1] - uv[1]];
-            let mut nearest = f64::INFINITY;
-            let mut is_inside = false;
-            let shifts = |k: usize| if ranges[k].period.is_some() { -3..=3 } else { 0..=0 };
-            for &[a, b] in &steps {
-                for i in shifts(0) {
-                    for j in shifts(1) {
-                        let by = [i as f64 * ranges[0].period.unwrap_or(0.0), j as f64 * ranges[1].period.unwrap_or(0.0)];
-                        let from = [a[0] + by[0] - uv[0], a[1] + by[1] - uv[1]];
-                        let step = [b[0] - a[0], b[1] - a[1]];
-                        let size = way[0] * step[1] - way[1] * step[0];
-                        let along = (from[0] * step[1] - from[1] * step[0]) / size;
-                        let across = (from[0] * way[1] - from[1] * way[0]) / size;
-                        if along >= 0.0 && along < nearest && (-1e-12..=1.0 + 1e-12).contains(&across) {
-                            nearest = along;
-                            // Left of the step, as seen from where we come
-                            is_inside = size > 0.0;
-                        }
-                    }
-                }
-            }
+            // The goal is on a step, so only what is beside the way there matters. Rounding may hide that step, and then all others count.
+            let (nearest, is_inside) = first_met(steps, ranges, uv, way, Some(NEARBY));
+            let is_inside = if nearest <= 1.0 + NEARBY / 2.0 { is_inside } else { first_met(steps, ranges, uv, way, None).1 };
             votes += if is_inside { 1 } else { -1 };
         }
         votes > 0
     }
+}
+
+/// How much wider than the way the box around it is, as a part of its length
+const NEARBY: f64 = 0.01;
+
+/// Where a way from `uv` first meets one of the steps, as a part of its length, and whether it comes from the left of that. With `within`, only steps
+/// are looked at that come into the box around the way, made wider by this part.
+fn first_met(steps: &[[[f64; 2]; 2]], ranges: [Range; 2], uv: [f64; 2], way: [f64; 2], within: Option<f64>) -> (f64, bool) {
+    let mut nearest = f64::INFINITY;
+    let mut is_left = false;
+    let slack = within.map(|within| within * (way[0].abs() + way[1].abs()));
+    let shifts = |k: usize| if ranges[k].period.is_some() { -3..=3 } else { 0..=0 };
+    let is_beside = |k: usize, a: f64, b: f64, by: f64| slack.is_none_or(|slack| {
+        a.max(b) + by - uv[k] >= way[k].min(0.0) - slack && a.min(b) + by - uv[k] <= way[k].max(0.0) + slack
+    });
+    for &[a, b] in steps {
+        for i in shifts(0) {
+            let across_u = i as f64 * ranges[0].period.unwrap_or(0.0);
+            if !is_beside(0, a[0], b[0], across_u) {
+                continue;
+            }
+            for j in shifts(1) {
+                let by = [across_u, j as f64 * ranges[1].period.unwrap_or(0.0)];
+                if !is_beside(1, a[1], b[1], by[1]) {
+                    continue;
+                }
+                let from = [a[0] + by[0] - uv[0], a[1] + by[1] - uv[1]];
+                let step = [b[0] - a[0], b[1] - a[1]];
+                let size = way[0] * step[1] - way[1] * step[0];
+                let along = (from[0] * step[1] - from[1] * step[0]) / size;
+                let across = (from[0] * way[1] - from[1] * way[0]) / size;
+                if along >= 0.0 && along < nearest && (-1e-12..=1.0 + 1e-12).contains(&across) {
+                    nearest = along;
+                    is_left = size > 0.0;
+                }
+            }
+        }
+    }
+    (nearest, is_left)
 }
