@@ -44,6 +44,8 @@ pub struct Narrow {
     pub rough: f64,
     /// How much of the edge this stands for, if that is all of what it says
     pub long: f64,
+    /// How far the edge across is, if that is the reason
+    pub width: f64,
     /// Whether only the rough skin has to know
     pub is_layered: bool,
 }
@@ -65,7 +67,7 @@ pub fn find(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules) -> Result<V
             let size = if topology.edges[edge].ends.is_none() { length / 3.0 } else { length };
             let size = size.max(rules.smallest);
             let is_layered = wishes.layered.1.contains(&edge);
-            sources.extend(ends.map(|point| Narrow { edge, source: Source { point, radius: 0.0, size }, rough: size, long: 0.0, is_layered }));
+            sources.extend(ends.map(|point| Narrow { edge, source: Source { point, radius: 0.0, size }, rough: size, long: 0.0, width: f64::INFINITY, is_layered }));
         }
         let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
         for at in nodes.iter().copied().chain(middles.iter().map(|at| at.point)) {
@@ -140,7 +142,7 @@ fn between_edges(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, face: 
             let is_halved = long > 1.5 * size && depth < DEEP;
             // The halves cover their own parts of the gap. It may be narrowest right here between them, so this place keeps its size.
             let radius = if is_halved { size.min(long) / 2.0 } else { long / 2.0 };
-            sources.push(Narrow { edge: one.edge, source: Source { point: at.point, radius, size }, rough, long: if is_halved { 0.0 } else { long }, is_layered });
+            sources.push(Narrow { edge: one.edge, source: Source { point: at.point, radius, size }, rough, long: if is_halved { 0.0 } else { long }, width, is_layered });
             if is_halved {
                 open.push((low, middle, depth + 1));
                 open.push((middle, high, depth + 1));

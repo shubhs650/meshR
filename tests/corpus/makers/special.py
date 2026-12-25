@@ -403,7 +403,9 @@ def broken():
     assert len(glued.points) == 14 and len(glued.edges) == 23
     wrong("sharing_edge", "one solid of two boxes that have one edge in common", written([glued.close()], "part"), crosses + " bad-structure open-shell not-supported",
           why="it is no solid along that edge")
-    wrong("horn", "a torus that touches itself in its middle", written([ring_of_tube(10, 10)], "part"), "not-supported step-content skin-crosses", why="its surface isn't smooth there")
+    # Its surface comes to the middle from above and from below. A mesh would need two nodes there, in one place, so that name is as right as the others.
+    wrong("horn", "a torus that touches itself in its middle", written([ring_of_tube(10, 10)], "part"), "not-supported step-content skin-crosses coincident-nodes",
+          why="its surface meets itself there in a point")
     wrong("spindle", "a torus that crosses itself", written([ring_of_tube(8, 10)], "part"), "not-supported step-content skin-crosses", why="its inside is there twice")
     double_cone = turned([[(0, 0), (10, 0), (0, 10), (10, 20), (0, 20)]])
     wrong("cones_tip_to_tip", "two cones that touch with their tips", written([double_cone], "part"), crosses + " coincident-nodes bad-structure open-shell not-supported", why="it is no solid at that point")

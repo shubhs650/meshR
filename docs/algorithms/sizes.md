@@ -65,7 +65,7 @@ that size, and with a billionth of a millimetre they would never end.
 
 Elements that follow a narrow face are the usual reason for a number out of reach. Sizes grow by 0.3 from it, so each step along a gap has about 50
 tetrahedra around it. If 20 for each step, or 2 triangles on a sheet, are above the limit already, the model is refused with `too-many-elements`
-at the narrowest gap before anything is counted. An edge shorter than two millionths of the size at its middle is refused with
+at the narrowest gap before anything is counted. If the edges there are closer than a billionth of the model's diagonal, they touch, and the reason is `loops-cross`. An edge shorter than two millionths of the size at its middle is refused with
 `short-edge`, because every element on it would be flat.
 
 ## What it can't do

@@ -41,8 +41,9 @@ Code: `crates/mesh_tet`. Input: a `skin::Skin` that is closed around each body, 
    way, and if that fails, the triangle's longest edge is split.
    - A pair of triangles that stands for a quadrilateral of hexahedra may have either diagonal. If the one that it has is missing, or one of the two triangles can't be freed, it gets the
      other one, once.
-   - If one of our own nodes lies exactly in the triangle's plane, nothing passes through and it still isn't free. The node is pushed off the plane by 1, 2, 4 and
-     more steps of the grid.
+   - If one of our own nodes lies in the triangle, exactly in its plane, nothing passes through and it still isn't free. The node is pushed off the plane by 1, 2, 4 and
+     more steps of the grid, and if it is too close to another edge for that, from the place that is deepest inside the tetrahedra around it. It may have to stay in two
+     planes at once, and then there is no such place. So the triangle's longest edge is split. If the node there is the skin's, the skin touches itself, which is `skin-crosses`.
    - At the end, a flat tetrahedron that has two sides on one flat face is left outside: the skin turns the diagonal, so that the other two sides are the skin. Otherwise
      it would stay, since `optimise` changes no triangle of the skin.
 6. **Material.** Skin triangles are walls. Each side of a wall says which body is there, from `Topology::sides`. All that

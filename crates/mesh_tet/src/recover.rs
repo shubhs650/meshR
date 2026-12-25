@@ -994,7 +994,6 @@ impl Work<'_> {
                     first = Some((tet, x, y));
                 }
             }
-            self.list = list;
             let Some(first) = first else {
                 // The edges are gone after all: an insertion took one.
                 for k in 0..3 {
@@ -1003,11 +1002,22 @@ impl Work<'_> {
                         return Err(self.lost([p, q], "it isn't there any more"));
                     }
                 }
-                if self.push_away(nodes) {
+                // A node lies in the triangle, exactly in its plane.
+                let Some(node) = self.lies_in(nodes, &list) else {
+                    self.list = list;
+                    return Err(self.lost([a, b], "nothing passes through its triangle"));
+                };
+                self.list = list;
+                if self.name(node) != NONE {
+                    let detail = format!("it lies in the triangle of nodes {:?}", nodes.map(|node| self.name(node)));
+                    return Err(Fault::new(SKIN_CROSSES, Subject::Node(self.name(node)), detail).at(self.position(node)));
+                }
+                if self.push_away(node, nodes) {
                     continue;
                 }
-                return Err(self.lost([a, b], "nothing passes through its triangle"));
+                return Ok(false);
             };
+            self.list = list;
             if !self.clear_triangle(nodes, first)? {
                 sideways += 1;
                 if sideways > SIDEWAYS || !self.shrink_ring(nodes, first) {
@@ -1017,30 +1027,51 @@ impl Work<'_> {
         }
     }
 
-    /// Moves one of our own nodes that lies in the triangle's very plane, beside its first edge, a little out of it. False if there is none.
-    fn push_away(&mut self, [a, b, c]: [u32; 3]) -> bool {
+    /// The node in the plane of the triangle abc that has a tetrahedron with a and b on the side of c. `around` are the tetrahedra around a. As all three
+    /// edges of the triangle are there, and no edges cross, it lies in the triangle.
+    fn lies_in(&self, [a, b, c]: [u32; 3], around: &[u32]) -> Option<u32> {
+        around.iter().map(|&tet| self.tets.corners(tet)).filter(|corners| corners.contains(&b)).find_map(|corners| {
+            let mut others = corners.into_iter().filter(|&node| node != a && node != b);
+            let (x, y) = (others.next()?, others.next()?);
+            [(x, y), (y, x)].into_iter().find(|&(node, beside)| {
+                self.tets.sign(a, b, c, node) == 0 && self.tets.sign(a, b, c, beside) == self.tets.sign(a, b, node, beside)
+            }).map(|(node, _)| node)
+        })
+    }
+
+    /// Moves one of our own nodes that lies in a triangle a little out of its plane. False if there is no room.
+    fn push_away(&mut self, node: u32, triangle: [u32; 3]) -> bool {
         let mut list = std::mem::take(&mut self.list);
-        self.tets.around_node(a, &mut list);
-        let corners = list.iter().map(|&tet| self.tets.corners(tet)).filter(|corners| corners.contains(&b)).flatten();
-        let ours = corners.filter(|&node| node >= BOX && self.name(node) == NONE && self.tets.sign(a, b, c, node) == 0).min();
-        let mut has_moved = false;
-        if let Some(node) = ours {
-            self.tets.around_node(node, &mut list);
-            let old = self.tets.node(node);
-            for way in 0..6 * PUSHES {
-                let by = (1i64 << (way / 6)) * if way % 2 == 0 { 1 } else { -1 };
-                let [x, y, z] = [0, 1, 2].map(|k| if k == way / 2 % 3 { by } else { 0 });
-                let Some(point) = Point::new(old.x() + x, old.y() + y, old.z() + z) else { continue };
-                self.tets.move_node(node, point);
-                if self.tets.sign(a, b, c, node) != 0 && list.iter().all(|&tet| self.tets.is_positive(self.tets.corners(tet))) {
-                    has_moved = true;
-                    break;
-                }
-                self.tets.move_node(node, old);
-            }
+        self.tets.around_node(node, &mut list);
+        let old = self.tets.node(node);
+        let mut has_moved = self.push_from(node, old, triangle, &list);
+        // A node that is as close to another edge as rounding goes can't leave the plane there, but further inside it can.
+        if !has_moved {
+            let faces: Vec<[u32; 3]> = list.iter().map(|&tet| self.tets.face(tet, self.tets.place_of(tet, node).expect("a corner"))).collect();
+            has_moved = self.deepest(node, faces.into_iter()).is_some_and(|inside| self.push_from(node, inside, triangle, &list));
+        }
+        if !has_moved {
+            self.tets.move_node(node, old);
         }
         self.list = list;
         has_moved
+    }
+
+    /// Tries places close to `from` for the node, first of all this one itself, until one is out of the triangle's plane and all tetrahedra
+    /// around the node are positive.
+    fn push_from(&mut self, node: u32, from: Point, [a, b, c]: [u32; 3], around: &[u32]) -> bool {
+        let steps = (0..6 * PUSHES).map(|way| {
+            let by = (1i64 << (way / 6)) * if way % 2 == 0 { 1 } else { -1 };
+            [0, 1, 2].map(|k| if k == way / 2 % 3 { by } else { 0 })
+        });
+        for [x, y, z] in std::iter::once([0; 3]).chain(steps) {
+            let Some(point) = Point::new(from.x() + x, from.y() + y, from.z() + z) else { continue };
+            self.tets.move_node(node, point);
+            if self.tets.sign(a, b, c, node) != 0 && around.iter().all(|&tet| self.tets.is_positive(self.tets.corners(tet))) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Takes away one of the edges that pass through the triangle, if one can go.

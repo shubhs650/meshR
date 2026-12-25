@@ -797,6 +797,17 @@ fn joints() -> usize {
     elements
 }
 
+/// A hole that touches the edge of its plate: smaller elements don't help, so the reason has to be another one than their number.
+fn touching_edges() {
+    let text = std::fs::read("tests/corpus/parts/broken/hole_touches_edge.step").expect("the tests run in the repository");
+    let job = job("size 1/10\nelements tet4");
+    let Err(Trouble::Fault(fault)) = prepare(&job, &text).map_err(Trouble::Fault).and_then(|ready| job::mesh(&job, &ready)) else { panic!("it was meshed") };
+    assert_eq!(fault.reason.0, "loops-cross", "{}", fault);
+    // The plate goes from x = 0 to 60, and the hole's middle is at (55, 20).
+    let at = fault.place.expect("a place");
+    assert!((at[0] - 60.0).abs() < 1e-3 && (at[1] - 20.0).abs() < 1e-2, "{:?}", at);
+}
+
 /// Shells, beams and points that hold something. The files are cases of the corpus, which says how large everything is.
 fn links() -> usize {
     let text = |file: &str| std::fs::read(&format!("tests/corpus/parts/joined/{}.step", file)).expect("the tests run in the repository");
@@ -967,6 +978,7 @@ fn main() {
     let found = selections();
     steps();
     open_solids();
+    touching_edges();
     let elements = meshes() + thin_meshes() + cuts() + joints() + links() + choices();
     println!("job: ok, {} wrong files refused, {} entities found by their places, {} elements", bad, found, elements);
 }

@@ -83,6 +83,8 @@ that isn't theirs, and that takes no work of yours: `tools/rt prove` says so in 
 - A crate that can't be proved memory-safe usually uses something listed in `docs/RATTLE-SUPPORT.md`. Write it another way. There is no `unsafe` here, and no entry for one.
 - Goals are named after the code. Changing `<=` to `<` renames them, and then a proof seems lost that only needs its new name.
 - Put the mathematics into lemmas that don't mention the code, as in `crates/tet_rules/proofs/Meaning.antt`. They survive changes.
+- Bazel keeps each proof under `/opt/rattle-toolchain/bazel-cache`, and nothing takes old ones away. After some days of work they fill a disk. Files there that haven't been read for a day can go: what is
+  needed again is proved again, and only the library's proofs take 10 minutes.
 - If a contract is too strong to prove, don't weaken it quietly. Say so in `docs/PROOF-STATUS.md`.
 
 ## Files that were kept aside

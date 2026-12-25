@@ -260,6 +260,16 @@ filled(&name, points, triangles, height * area(&outline));
         let (points, triangles, truth) = turned_part(&rings, count);
 filled(&format!("turned part {} of {} corners, {:?}", k, count, rings), points, triangles, truth);
     }
+    // In 18,000 random shapes, a new node came to lie in a triangle's plane three times and couldn't leave it by a few steps of the grid: beside another edge, in the first of
+    // these, and in the others in two planes at once, where the triangle has to be divided.
+    let turned_ones: [(usize, &[[f64; 2]]); 2] = [
+        (21, &[[5.0, 0.0], [5.0, 8.0], [6.9, 8.0], [6.9, 9.0], [4.1, 9.0], [4.1, 9.5], [5.05, 9.5], [5.05, 12.5], [2.0, 12.5], [2.0, 14.5]]),
+        (28, &[[6.0, 0.0], [6.0, 0.1], [3.0, 0.1], [3.0, 4.1], [4.1, 4.1], [4.1, 12.1], [7.0, 12.1], [7.0, 13.1]]),
+    ];
+    for (count, rings) in turned_ones {
+        let (points, triangles, truth) = turned_part(rings, count);
+        filled(&format!("a turned part of {} corners, {:?}", count, rings), points, triangles, truth);
+    }
     // Columns with needles all over. If `optimise` looks at angles alone, four of them keep a flat element, whose angles are fine for a needle. The third keeps one if merely bad
     // elements may take all steps of the slow search.
     for (corners, rings, tiny, high, seed) in [(40, 2, 1e-3, 20.0, 55), (20, 4, 3e-4, 20.0, 57), (60, 3, 3e-4, 20.0, 52), (80, 4, 1e-4, 5.0, 5), (80, 4, 3e-4, 20.0, 14)] {
@@ -284,5 +294,5 @@ filled(&format!("turned part {} of {} corners, {:?}", k, count, rings), points, 
     triangles.extend(gone);
     triangles.iter_mut().for_each(|nodes| nodes.reverse());
     assert_eq!(Facets::new(points, triangles).err().unwrap().reason, INSIDE_OUT);
-    println!("facets: ok, {} prisms with flat ends of needles, up to {} new nodes on the surface, 23 gears, 8 in layers, 21 turned parts and 5 uneven columns", count, most);
+    println!("facets: ok, {} prisms with flat ends of needles, up to {} new nodes on the surface, 23 gears, 8 in layers, 23 turned parts and 5 uneven columns", count, most);
 }

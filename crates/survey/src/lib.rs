@@ -13,6 +13,7 @@ use fault::{Fault, Reason, Subject, TOO_MANY};
 use geom_api::vector::{Vector, between, cross, distance, dot, length};
 use geom_api::{Body, BodyKind, CurvePoint, Edge, Face, Geometry, SurfacePoint, Vertex, is_tip};
 use mesh_core::Frame;
+use mesh_surface::LOOPS_CROSS;
 use size_field::{Field, Sizes, Source, Uniform};
 use skin::Skin;
 
@@ -278,6 +279,9 @@ pub fn survey<'a>(geometry: &'a dyn Geometry, wishes: &Wishes) -> Result<Survey<
 /// At least so many tetrahedra lie around each step along a narrow gap, or triangles of a sheet. The rule for growth gives about 50 and 8.
 const AROUND_GAP: [f64; 2] = [20.0, 2.0];
 
+/// Two edges touch if they are closer than this part of the model's diagonal. No file is as exact.
+const TOUCH: f64 = 1e-9;
+
 /// Refuses a model with faces so narrow that following them takes too many elements, before any time goes into counting them.
 fn check_gaps(geometry: &dyn Geometry, wishes: &Wishes, gaps: &[gaps::Narrow]) -> Result<(), Fault> {
     let topology = geometry.topology();
@@ -291,6 +295,12 @@ fn check_gaps(geometry: &dyn Geometry, wishes: &Wishes, gaps: &[gaps::Narrow]) -
     let least: f64 = counting().map(|gap| gap.long / gap.source.size * AROUND_GAP[if is_of_solid[gap.edge.index()] { 0 } else { 1 }]).sum();
     if least <= wishes.limit {
         return Ok(());
+    }
+    // Where edges touch, no size is small enough, and the usual advice doesn't help.
+    let [low, high] = geometry.bounds();
+    if let Some(gap) = counting().find(|gap| gap.width < TOUCH * distance(low, high)) {
+        let detail = format!("another edge of the same face touches it here, or is only {:.1e} away: nothing is between them that elements could fill", gap.width);
+        return Err(Fault::new(LOOPS_CROSS, Subject::Edge(gap.edge.number()), detail).at(gap.source.point));
     }
     let narrowest = counting().filter(|gap| gap.long > 0.0).fold(None, |best: Option<&gaps::Narrow>, gap| {
         if best.is_some_and(|best| best.source.size <= gap.source.size) { best } else { Some(gap) }
