@@ -1,6 +1,6 @@
 //! Makes the tetrahedra have every edge and triangle of the skin.
 
-use std::collections::VecDeque;
+use std::collections::{BinaryHeap, VecDeque};
 
 use arena::Id;
 use exact::{Axis, Point, turn};
@@ -70,7 +70,8 @@ struct Work<'a> {
     is_wall: Vec<bool>,
     /// Whether Delaunay's rule holds for the triangle and those beside it in the same flat place
     is_settled: Vec<bool>,
-    missing_edges: Vec<u32>,
+    /// Those on curves of the geometry first, and then the longest
+    missing_edges: BinaryHeap<(bool, u64, u32)>,
     missing_triangles: Vec<u32>,
     list: Vec<u32>,
     ring: Ring,
@@ -119,7 +120,7 @@ pub(crate) fn recover(geometry: &dyn Geometry, skin: Skin) -> Result<(Skin, Tets
         next_use: vec![NONE; 3 * count],
         is_wall: vec![false; count],
         is_settled: vec![false; count],
-        missing_edges: Vec::new(),
+        missing_edges: BinaryHeap::new(),
         missing_triangles: Vec::new(),
         list: Vec::new(),
         ring: Ring::default(),
@@ -356,16 +357,23 @@ impl Work<'_> {
                 }
             }
         }
-        self.missing_edges = (0..self.edges.len() as u32).rev().filter(|&edge| !self.edges[edge as usize].is_there).collect();
+        for edge in (0..self.edges.len() as u32).filter(|&edge| !self.edges[edge as usize].is_there).collect::<Vec<u32>>() {
+            self.miss(edge);
+        }
         self.missing_triangles = (0..count).rev().filter(|&number| !self.is_wall[number as usize]).collect();
         self.report.missing_edges = self.missing_edges.len();
         self.report.missing_triangles = self.missing_triangles.len();
         Ok(())
     }
 
+    fn miss(&mut self, edge: u32) {
+        let SkinEdge { nodes: [a, b], segment, .. } = self.edges[edge as usize];
+        self.missing_edges.push((segment != NONE, distance(self.position(a), self.position(b)).to_bits(), edge));
+    }
+
     fn finish(&mut self) -> Result<(), Fault> {
         loop {
-            if let Some(edge) = self.missing_edges.pop() {
+            if let Some((_, _, edge)) = self.missing_edges.pop() {
                 let entry = &self.edges[edge as usize];
                 if entry.first == NONE && entry.segment == NONE || entry.is_there {
                     continue;
@@ -376,13 +384,13 @@ impl Work<'_> {
                 if self.flip_in_edge(self.edges[edge as usize].nodes)? {
                     self.edges[edge as usize].is_there = true;
                 } else if self.follow(edge) {
-                    self.missing_edges.push(edge);
+                    self.miss(edge);
                 } else if self.add_beside(edge)? {
-                    self.missing_edges.push(edge);
+                    self.miss(edge);
                 } else if self.fill_beside(self.edges[edge as usize].nodes)? {
                     self.edges[edge as usize].is_there = true;
                 } else {
-                    self.missing_edges.push(edge);
+                    self.miss(edge);
                     self.divide(edge)?;
                 }
             } else if let Some(number) = self.missing_triangles.pop() {
@@ -501,7 +509,7 @@ impl Work<'_> {
         let turned = self.edge(b, d);
         self.edges[turned as usize].is_there = self.has_edge(b, d);
         if !self.edges[turned as usize].is_there {
-            self.missing_edges.push(turned);
+            self.miss(turned);
         }
     }
 
@@ -1205,7 +1213,7 @@ impl Work<'_> {
             }
             self.edges[edge].is_there = around.binary_search(&(p ^ q ^ node)).is_ok();
             if !self.edges[edge].is_there {
-                self.missing_edges.push(edge as u32);
+                self.miss(edge as u32);
             }
         }
         let around_new = around_new.into_iter().map(|[p, q]| self.edge(p, q)).collect();
@@ -1277,7 +1285,7 @@ impl Work<'_> {
         for edge in inner {
             self.edges[edge as usize].is_there = false;
             if self.edges[edge as usize].first != NONE || self.edges[edge as usize].segment != NONE {
-                self.missing_edges.push(edge);
+                self.miss(edge);
             }
         }
         self.tets.fill(node);

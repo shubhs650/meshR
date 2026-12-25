@@ -3,7 +3,7 @@
 use geom_api::vector::{Vector, add, between, scale};
 use mesh_tet::EDGES;
 
-use crate::Work;
+use crate::{Work, step};
 
 /// How many elements `dig_node` takes away at the most
 const DEPTH: usize = 60;
@@ -11,10 +11,12 @@ const DEPTH: usize = 60;
 const WORTH: f64 = 0.25;
 /// The checker refuses an element that is a little worse than this, so in place of one anything ten times as good will do.
 const FLAT: f64 = 1e-5;
+/// It surely refuses one below half of this, so that would be no use.
+const LEAST: f64 = 2e-6;
 
 /// How good the elements at a new node have to be. They are more than before, so it has to be worth it: twice as good, or 3 degrees better.
 fn worth(old: f64) -> f64 {
-    if old < FLAT { 10.0 * FLAT } else { old + old.clamp(1e-3, 0.05) }
+    if old < FLAT { (10.0 * old).max(LEAST) } else { old + old.clamp(1e-3, 0.05) }
 }
 
 impl Work<'_> {
@@ -143,23 +145,24 @@ impl Work<'_> {
     /// Takes a node of the element away by moving it onto one of the others, if this makes the worst element around it better.
     pub(crate) fn drop_node(&mut self, tet: u32) -> bool {
         let corners = self.tets.corners(tet);
-        let mut best_gain = 0.01;
+        let mut best_gain: f64 = 0.0;
         let mut found = None;
         let first_inside = self.first_inside;
         for node in corners.into_iter().filter(|&node| node >= first_inside) {
             let worst = self.look_around(node);
+            let least_gain = step(worst, 0.01);
             for onto in corners.into_iter().filter(|&onto| onto != node) {
                 let place = self.place(onto);
                 let mut least = f64::INFINITY;
                 for (&tet, &[a, b, c]) in self.star.iter().zip(&self.places) {
                     if self.tets.place_of(tet, onto).is_none() {
                         least = least.min(crate::quality([a, b, c, place]));
-                        if least <= worst + best_gain {
+                        if least <= worst + best_gain.max(least_gain) {
                             break;
                         }
                     }
                 }
-                if least > worst + best_gain && least.is_finite() {
+                if least > worst + best_gain.max(least_gain) && least.is_finite() {
                     best_gain = least - worst;
                     found = Some((node, onto));
                 }

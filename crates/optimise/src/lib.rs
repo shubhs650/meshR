@@ -172,6 +172,12 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
     outcome
 }
 
+/// How much a change has to raise the worst sine to be worth it. In a layer of a ten-thousandth of its width no sine is above 1e-4, and what
+/// is flat there still has to go.
+fn step(worst: f64, usual: f64) -> f64 {
+    usual.min(1e-6 + 0.5 * worst.abs())
+}
+
 impl Work<'_> {
     #[inline]
     fn place(&self, node: u32) -> Vector {

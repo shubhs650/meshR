@@ -95,6 +95,22 @@ fn turned_part(rings: &[[f64; 2]], count: usize) -> (Vec<Vector>, Vec<[u32; 3]>,
     (points, triangles, volume)
 }
 
+/// A prism in layers up to these heights. Which diagonal a side has in each layer comes from the seed.
+fn layered(outline: &[[f64; 2]], heights: &[f64], flat: &[[u32; 3]], seed: u32) -> (Vec<Vector>, Vec<[u32; 3]>) {
+    let count = outline.len() as u32;
+    let top = count * (heights.len() as u32 - 1);
+    let points = heights.iter().flat_map(|&z| outline.iter().map(move |&[x, y]| [x, y, z])).collect();
+    let mut triangles: Vec<[u32; 3]> = flat.iter().flat_map(|&[a, b, c]| [[a, c, b], [a + top, b + top, c + top]]).collect();
+    let mut dice = seed;
+    for side in 0..top {
+        let (a, b) = (side, side / count * count + (side + 1) % count);
+        let (c, d) = (b + count, a + count);
+        dice = dice.wrapping_mul(0x5851_F42D).wrapping_add(0x1405_7B7F);
+        triangles.extend(if dice >> 16 & 1 == 0 { [[a, b, c], [a, c, d]] } else { [[a, b, d], [b, c, d]] });
+    }
+    (points, triangles)
+}
+
 /// Fills it, and gives the number of flat faces, of nodes that came to the surface, and of tetrahedra, or what is wrong.
 fn try_it(points: Vec<Vector>, triangles: Vec<[u32; 3]>, truth: f64) -> Result<[usize; 3], String> {
     let told = |fault: fault::Fault| fault.to_string();
@@ -170,6 +186,23 @@ fn main() {
         let name = format!("gear {} with {} teeth, {:.3} deep, {} high, turned by {}", k, teeth, deep, height, angle);
 filled(&name, points, triangles, height * area(&outline));
     }
+    // Gears in layers, one of them of a ten-thousandth of the width or less. Of 52, without small steps in `optimise` 13 keep a flat element, 4, 7, 13, 16, 28 and 33 among them.
+    // Gear 22 keeps one if edges come back in the order of their numbers.
+    for k in [3, 4, 7, 13, 16, 22, 28, 33] {
+        let teeth = 5 + k * 5 % 23;
+        let deep = 0.95 - 0.8 * ((k * 7 % 11) as f64 / 11.0);
+        let outline: Vec<[f64; 2]> = (0..4 * teeth).map(|j| {
+            let radius = 10.0 * if j % 4 < 2 { 1.0 } else { deep };
+            let (s, c) = (TAU * j as f64 / (4 * teeth) as f64).sin_cos();
+            [radius * c, radius * s]
+        }).collect();
+        let high = [4.0, 0.5, 30.0][k % 3];
+        let low = 0.02 + 0.3 * (k * 5 % 13) as f64 / 13.0;
+        let heights = [0.0, low * high, (0.97 - 0.1 * (k % 4) as f64) * high, 0.9997 * high, high];
+        let (points, triangles) = layered(&outline, &heights, &cut_ears(&outline, k), k as u32);
+        let points = points.into_iter().map(|point| turned(point, [0.4, 1.1, 0.0][k / 3 % 3])).collect();
+        filled(&format!("gear {} in layers, with {} teeth, {:.3} deep, {} high", k, teeth, deep, high), points, triangles, high * area(&outline));
+    }
     // Turned parts with ledges. Of 400, the last one is the one that has a node of our own exactly in the plane of a triangle.
     for k in (0..20).chain([194]) {
         let count = 5 + k % 37;
@@ -201,5 +234,5 @@ filled(&format!("turned part {} of {} corners, {:?}", k, count, rings), points, 
     triangles.extend(gone);
     triangles.iter_mut().for_each(|nodes| nodes.reverse());
     assert_eq!(Facets::new(points, triangles).err().unwrap().reason, INSIDE_OUT);
-    println!("facets: ok, {} prisms with flat ends of needles, up to {} new nodes on the surface, 23 gears and 21 turned parts", count, most);
+    println!("facets: ok, {} prisms with flat ends of needles, up to {} new nodes on the surface, 23 gears, 8 in layers and 21 turned parts", count, most);
 }

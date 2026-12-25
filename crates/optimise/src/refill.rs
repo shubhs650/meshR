@@ -1,6 +1,6 @@
 //! Fills small spaces anew
 
-use crate::Work;
+use crate::{Work, step};
 
 /// A search gives up after so many tetrahedra tried.
 const STEPS: u32 = 200;
@@ -163,7 +163,7 @@ impl Work<'_> {
             return false;
         }
         let worst = space.iter().fold(f64::INFINITY, |worst, &tet| worst.min(self.quality_of(self.tets.corners(tet))));
-        let mut least = worst + self.gain;
+        let mut least = worst + step(worst, self.gain);
         let mut best = Vec::new();
         let mut budget = self.budget;
         // The first way is seldom the best one.
@@ -176,7 +176,8 @@ impl Work<'_> {
                 break;
             }
             best = new;
-            least = self.gain + best.iter().fold(f64::INFINITY, |least, &tet| least.min(self.quality_of(tet)));
+            let reached = best.iter().fold(f64::INFINITY, |least, &tet| least.min(self.quality_of(tet)));
+            least = reached + step(reached, self.gain);
         }
         self.budget = budget;
         if best.is_empty() {
