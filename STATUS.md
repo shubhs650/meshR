@@ -1,51 +1,6 @@
 # Status
 
-**Phase 5, mixed models and assemblies: gate passed on 2026-12-25.** Next is phase 6: scale and assurance. Phases 0 to 4 passed on 2026-12-23 and 24, and
-[docs/GATES.md](docs/GATES.md) has what was measured then.
-
-## Gate of phase 5
-
-The gate asks for a complete vessel on supports with at least three families of elements, which passes the checker and solves without disconnected parts.
-
-`python3 tests/outside/whole_files.py --held-out` meshes whole vessels from STEP files in both orders and solves them in CalculiX 2.21. For `w01`, `w02` and `w04` to `w06` the job says only
-`auto`, and the planner chooses for each body. Each vessel first carries its weight on its lowest nodes, and then a pressure inside.
-
-| Vessel | Bodies | Elements, second and first order | Weight held | Wall under pressure, around and along |
-|---|---|---|---|---|
-| `w01_on_legs` | 6 shells, 4 beams, 1 of hexahedra and wedges, 2 of tetrahedra | 68,462 and 45,577 | 100.08% of 10,982 N | 0.86% too little on average, 2.51% at worst; 0.11% too much |
-| `w02_on_saddles` | 22 plates as one shell | 1,494 and 1,486 | 100.76% of 10,156 N | no pressure in this test |
-| `w03_with_zone`, links | shells and a zone of tetrahedra | 65,503 and 65,634 | 100.00% of 2,718 N | 0.21% too little, 2.12% at worst; the vessel grows by 100.21% of theory |
-| the same, ties | hexahedra and tetrahedra | 67,170 | 100.00% | grows by 99.97% |
-| the same, pyramids | hexahedra, pyramids and tetrahedra, first order | 70,285 | 99.99% | grows by 99.93% |
-| `w04_on_lugs` | 2 shells, 4 beams, 6 of tetrahedra | 135,628 and 78,622 | 100.06% of 4,787 N | 0.66% too little, 1.28% at worst; 0.12% too much |
-| `w05_exchanger` | 3 shells, 19 beams, 1 of hexahedra and wedges, 2 of tetrahedra | 137,066 and 103,236 | 100.34% of 4,655 N, by a mesh of 92,783 | no pressure in this test |
-| `w06_leaning_legs` | 3 shells, 8 beams | 1,050 and 1,053 | 100.56% of 1,523 N | 0.16% too little, 0.19% at worst; 0.15% too much |
-
-14 runs, 0 failed. Under pressure, which is in balance, the supports are pulled by up to 0.26% of what presses on a head. No vessel moves by more than 0.06 mm under its weight, so nothing is loose.
-
-The vessel on legs, `w01_on_legs`, has 13 solids: 6 become shells (`quad8`, `tri6`), 4 legs become beams (`line3`), the base ring is swept into hexahedra and wedges, and the flange and its cover get
-tetrahedra. All of it is one connected part.
-
-**Three vessels were held back** until the engine was done: `w04_on_lugs`, `w05_exchanger` and `w06_leaning_legs`. **One of them passed at the first try**, `w04_on_lugs`.
-- `w06_leaning_legs` was refused with `not-supported`. Small pieces of its heads touch the ellipse that they turn from nowhere, and the reader couldn't tell which side is outside. The file's own drawing of
-  their edges says it. Then its legs ended beside the head that they stand on, since a pipe's end on a curved face has nothing in its middle.
-- `w05_exchanger` wasn't meshed within two minutes. A tube that stands around a hole didn't count as standing on the tube sheet, so the planner gave up 19 beams one after the other and filled them with
-  2.3 million tetrahedra. The checker was slow as well.
-
-All of it is mended (decisions 77 to 81), with tests that notice planted bugs. Both vessels pass now, in both orders. They have been seen, so phase 6 needs new ones.
-
-| Beside the gate | Command | Result |
-|---|---|---|
-| Solids from STEP files | `mesh_files.py --held-out` | 420 runs on 210 files, 0 failed |
-| Hexahedra | `mesh_files.py --hex --held-out` | 72 runs, 2 failed: `v32_support_bracket` in both orders, as in phase 4. 33 parts meshed, 2 refused rightly |
-| Shells and frames | `thin_files.py --held-out` | 112 runs, 0 failed |
-| the same in CalculiX | `solve_files.py --held-out` | 9 solved, 0 failed |
-| Every step of preparation | `try_files.py` | 201 files, 0 failed |
-| Two bodies of different elements in CalculiX, pulled, bent and twisted | `solve_joined.py` | 49 meshes, all within 5% of the same body in one piece |
-
-**Planted bugs**: in every crate that is new or that changed. A test notices each of them, but for a few that changed no result. Where such a line did nothing, it is out.
-
-`tools/rt gate 72` ends with `gate passed`: the proofs of all crates, all 44 test programs, 400,000 random signs against big integers with 0 wrong, and every solver file in CalculiX and VTK.
+**Phase 6, scale and assurance, is under way.** Phases 0 to 5 passed their gates between 2026-12-23 and 25, and [docs/GATES.md](docs/GATES.md) has what was measured then.
 
 ## The synthetic corpus
 
@@ -74,7 +29,8 @@ It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` i
 | Simplification: holes, bosses, engraved marks, fillets, chamfers | done |
 | Virtual topology | merging by job file; cutting faces and edges only from code |
 | Groups that survive every step and reach the solver | done |
-| Job file and `meshr inspect`, `prepare`, `plan`, `mesh`, `check` | done. `convert` is `not-supported` |
+| Job file and `meshr inspect`, `prepare`, `plan`, `mesh`, `check`, `convert` | done |
+| Several threads with the same bytes ([threads.md](docs/algorithms/threads.md)), and limits for time, memory and the number of elements | done |
 | Sizes from curvature, walls, gaps and wishes for single entities, with growth, and an estimate of the elements | done; 0.40 to 1.64 of the real count, over 48 meshes |
 | Graded edges, triangles on trimmed faces, tetrahedra, optimisation | done |
 | C3D10 with middle nodes on the true surface | done. In 37 of 210 files some stay beside it, and the report says how many and how far |
@@ -93,7 +49,7 @@ It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` i
 | Choice of beam, shell, hexahedra or tetrahedra for each body, with the reason ([planner.md](docs/algorithms/planner.md)) | done, by the word `auto`. It is a rule of thumb about shape, not a judgement of the engineering |
 | Files | native, Abaqus, CalculiX and VTK, for all of these |
 
-32 crates of the engine and the checker are proved memory-safe, and 2 more functionally: `docs/PROOF-STATUS.md`.
+33 crates of the engine and the checker are proved memory-safe, and 3 more functionally: `docs/PROOF-STATUS.md`.
 
 ## Numbers
 
@@ -156,7 +112,7 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 - Thin skins that others made can leave flat tetrahedra, down to 1.4 degrees in `mesh_tet_test`. Our own surface meshes don't: 15 degrees above.
 - CalculiX runs out of 16 GB with the 273,000 nodes that the exchanger gets by itself, and its iterative solver doesn't converge with links. With `turn 45` there are 189,000, and it takes 5 minutes.
 - A crossing of faces or a fold that is smaller than the grid with which `inspect` looks isn't found. The mesher then refuses with another reason.
-- Everything runs on one thread.
+- One large body is filled and optimised on one thread. Its faces, its sizes and its check are shared out.
 - Nothing has been read by Abaqus or Ansys, since neither is here. The file follows Abaqus's manual, and CalculiX reads it.
 
 ## Next three actions

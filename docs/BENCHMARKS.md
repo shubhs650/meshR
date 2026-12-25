@@ -59,9 +59,11 @@ No open set was found for this geometry. Build about 30 to 50 parametric parts:
 - [x] Skirts
 - [x] Flanges with bolt holes
 
-`tests/outside/vessel_parts.py` makes 36 parts, `v01` to `v36`. The last 16 were added for phase 4: stiffening rings, a tapered shell, a reducer, a tube sheet, an exchanger's
+`tests/outside/vessel_parts.py` makes 46 parts, `v01` to `v46`. 16 were added for phase 4: stiffening rings, a tapered shell, a reducer, a tube sheet, an exchanger's
 channel, a welded and a forged nozzle, a head with two nozzles, an elbow with a flange, a flat end, a jacket, a bracket, two close nozzles, a slip-on flange, a trunnion and a thick cylinder.
-**Held back** until a gate: `v08`, `v12`, `v16` and `v17` in phase 2, and `v23`, `v26`, `v29`, `v32` and `v35` in phase 4. All have been seen now, so a later gate needs new ones.
+Ten more for phase 6: a half ball on a thicker shell, a dished cover in a bolted ring, a flange with a ring groove, a flared expansion joint, a mitred bend, a lifting lug, a hand hole, a baffle, a
+forged ring for a skirt and a nozzle that stands square on a head.
+**Held back** until a gate: `v08`, `v12`, `v16` and `v17` in phase 2, `v23`, `v26`, `v29`, `v32` and `v35` in phase 4, and `v37` to `v46` in phase 6. A later gate needs new ones.
 
 **Checks:** use exact volumes for simple parts. For the rest, solve internal pressure and compare membrane stress away from joints with hand calculations. This tests the mesh and the solver together.
 
@@ -119,7 +121,8 @@ Added in phase 3, since the sets above end at solids. Everything but the first r
 `tests/outside/thin_parts.py` makes the vessels and frames with Gmsh's CAD kernel and lists the walls and profiles that it put into each. That list is what a run is
 compared with.
 
-**Held back** from the work on the engine until the gate: `t02`, `t03`, `f05` and `f06`. All have been seen now, so a later gate needs new ones.
+**Held back** from the work on the engine until a gate: `t02`, `t03`, `f05` and `f06` in phase 3, and in phase 6 `t04_silo`, `t05_ringed_vessel`, `f07_ladder` and `f08_flush_floor`.
+A later gate needs new ones.
 
 **Hexahedra**, added in phase 4:
 
@@ -150,7 +153,22 @@ compared with.
 
 `tests/outside/whole_parts.py` draws the whole vessels with Gmsh's CAD kernel, piece by piece as a workshop builds them.
 
-**Held back** until the gate of phase 5: `w04_on_lugs`, `w05_exchanger` and `w06_leaning_legs`. The first one passed at once and the others didn't, as `STATUS.md` says. All have been seen now.
+**Held back** until a gate: `w04_on_lugs`, `w05_exchanger` and `w06_leaning_legs` in phase 5, of which the first one passed at once and the others didn't, as `docs/GATES.md` says, and in phase 6
+`w07_tall_column`, `w08_ball_on_legs` and `w09_on_table`.
+
+**Large sets**, added in phase 6:
+
+| Set | What it tests | Run by |
+|---|---|---|
+| Thingi10K at a fixed version. 5,113 models are closed and don't cross themselves, by the measures that come with the set, and 500 more are picked by chance from all | triangles that others made, as the surface that tetrahedra have to keep: needles, sheets a ten-thousandth as thick as they are wide, and broken ones that have to be refused | `tests/outside/fetch_thingi10k.py`, then `tests/outside/facet_files.py` |
+| HexMe's 63 CAD models | from a file to a checked mesh, in both orders | `tools/fetch-benchmarks.sh`, then `tests/outside/mesh_files.py` |
+| All STEP files on one and on four threads, and with an older build | the same bytes | `tests/outside/thread_files.py` |
+| 52 gears of very thin layers, and shapes from files with facets | surfaces like the worst of Thingi10K | `tools/rt test facets_test` |
+
+`facet_files.py` asks for one mesh of C3D4 for each surface and keeps the surface's shape: a triangle may be divided, and nothing else. So a triangle too flat for a valid element is refused, and with it the model.
+A fifth of the 5,113 models, 1,022, is **held back** until the gate of phase 6 (`lists/held.txt`).
+
+ABC isn't here yet: its server, archive.nyu.edu, was down for maintenance on 24 and 25 December 2026.
 
 ## 10. The synthetic corpus
 

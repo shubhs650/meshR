@@ -69,7 +69,8 @@ fn good_files() {
 
     // Each statement of the tables is there, and the tables have all that there is.
     let mut statements = 0;
-    let tables = &page[page.find("**Settings**").expect("the statements start there")..];
+    // After them come the options of the command, which no job may have.
+    let tables = &page[page.find("**Settings**").expect("the statements start there")..page.find("## Running it").expect("the options start there")];
     for row in tables.lines().filter(|line| line.starts_with("| `")) {
         let word = row[3..].split(['`', ' ']).next().unwrap();
         if ["all", "3", "named", "at", "in", "on"].contains(&word) {
