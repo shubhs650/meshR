@@ -6,6 +6,7 @@ mod material;
 mod order;
 mod recover;
 mod refine;
+mod rows;
 mod table;
 mod tets;
 mod volume;

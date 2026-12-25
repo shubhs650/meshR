@@ -4,6 +4,7 @@ use fault::{Fault, INTERNAL, Reason, Subject};
 use geom_api::Geometry;
 use skin::Skin;
 
+use crate::rows::{Rows, sorted};
 use crate::tets::{BOX, NONE, Tets};
 
 /// Two triangles of the skin say different things about the space between them.
@@ -23,28 +24,32 @@ pub(crate) fn keep_material(geometry: &dyn Geometry, skin: &Skin, tets: &mut Tet
 
     // What the walls say. In front of a triangle is the body that the face's normal points into.
     let mut open = Vec::new();
-    let mut list = Vec::new();
-    for (number, triangle) in skin.triangles.iter().enumerate() {
-        let nodes = triangle.nodes.map(|node| numbers[node as usize]);
-        let [behind, before] = sides[triangle.face.index()].map(|body| body.map_or(OUTSIDE, |body| body.number()));
-        tets.around_node(nodes[0], &mut list);
-        let mut found = 0;
-        for &tet in &list {
-            let corners = tets.corners(tet);
-            if !nodes.iter().all(|node| corners.contains(node)) {
+    let nodes_of: Vec<[u32; 3]> = skin.triangles.iter().map(|triangle| triangle.nodes.map(|node| numbers[node as usize])).collect();
+    let rows = Rows::new(tets.home.len(), nodes_of.len(), |number| sorted(nodes_of[number as usize]));
+    let mut found = vec![0_u32; nodes_of.len()];
+    for tet in 0..tets.slots() {
+        if tets.is_empty_slot(tet) {
+            continue;
+        }
+        for corner in 0..4 {
+            if !tets.is_wall(tet, corner) {
                 continue;
             }
-            found += 1;
-            let corner = corners.iter().position(|node| !nodes.contains(node)).expect("four corners");
             let face = tets.face(tet, corner);
-            let start = face.iter().position(|&node| node == nodes[0]).expect("the face has it");
-            let body = if face[(start + 1) % 3] == nodes[1] { before } else { behind };
-            say(skin, tets, &mut open, tet, body)?;
+            let (lowest, others) = sorted(face);
+            for number in rows.of(lowest, others) {
+                let number = number as usize;
+                found[number] += 1;
+                let [behind, before] = sides[skin.triangles[number].face.index()].map(|body| body.map_or(OUTSIDE, |body| body.number()));
+                let start = face.iter().position(|&node| node == nodes_of[number][0]).expect("the face has it");
+                let body = if face[(start + 1) % 3] == nodes_of[number][1] { before } else { behind };
+                say(skin, tets, &mut open, tet, body)?;
+            }
         }
-        if found != 2 {
-            let detail = format!("triangle {} of the skin has {} tetrahedra", number, found);
-            return Err(Fault::new(INTERNAL, Subject::Face(triangle.face.number()), detail));
-        }
+    }
+    if let Some(number) = found.iter().position(|&found| found != 2) {
+        let detail = format!("triangle {} of the skin has {} tetrahedra", number, found[number]);
+        return Err(Fault::new(INTERNAL, Subject::Face(skin.triangles[number].face.number()), detail));
     }
     for node in 0..BOX {
         say(skin, tets, &mut open, tets.home[node as usize], OUTSIDE)?;

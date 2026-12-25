@@ -13,6 +13,7 @@ use skin::{Skin, Triangle, Turn};
 use crate::flips::{LARGEST_RING, best_fill};
 use crate::inside::{before, deepest};
 use crate::material::OPEN_SKIN;
+use crate::rows::{Rows, sorted};
 use crate::table::Table;
 use crate::tets::{BOX, Found, NONE, Ring, Tets};
 
@@ -333,40 +334,28 @@ impl Work<'_> {
             self.edges[edge as usize].pair = number as u32;
         }
 
-        // By their lowest node, so that one look around each node is enough
-        let mut edges: Vec<(u32, u32, u32)> =
-            self.edges.iter().enumerate().map(|(k, edge)| (edge.nodes[0], edge.nodes[1], k as u32)).collect();
-        edges.sort_unstable();
-        let mut triangles: Vec<([u32; 3], u32)> = (0..count).map(|number| { let mut t = self.triangle(number); t.sort_unstable(); (t, number) }).collect();
-        triangles.sort_unstable();
-        let (mut edges, mut triangles) = (&edges[..], &triangles[..]);
-        let mut list = std::mem::take(&mut self.list);
-        while let Some(&(node, _, _)) = edges.first() {
-            let (mine, rest) = edges.split_at(edges.partition_point(|edge| edge.0 == node));
-            let (my_triangles, other_triangles) = triangles.split_at(triangles.partition_point(|entry| entry.0[0] == node));
-            (edges, triangles) = (rest, other_triangles);
-            self.tets.around_node(node, &mut list);
-            for &tet in &list {
-                let corners = self.tets.corners(tet);
-                for corner in corners {
-                    if let Ok(place) = mine.binary_search_by_key(&corner, |edge| edge.1) {
-                        self.edges[mine[place].2 as usize].is_there = true;
-                    }
+        let nodes = self.tets.home.len();
+        let edges = Rows::new(nodes, self.edges.len(), |edge| (self.edges[edge as usize].nodes[0], self.edges[edge as usize].nodes[1]));
+        let triangles = Rows::new(nodes, count as usize, |number| sorted(self.triangle(number)));
+        for tet in 0..self.tets.slots() {
+            if self.tets.is_empty_slot(tet) {
+                continue;
+            }
+            let corners = self.tets.corners(tet);
+            for (a, b) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
+                let (a, b) = (corners[a].min(corners[b]), corners[a].max(corners[b]));
+                if let Some(edge) = edges.of(a, b).next() {
+                    self.edges[edge as usize].is_there = true;
                 }
-                for corner in 0..4 {
-                    let mut face = self.tets.face(tet, corner);
-                    face.sort_unstable();
-                    if face[0] != node {
-                        continue;
-                    }
-                    if let Ok(place) = my_triangles.binary_search_by_key(&face, |entry| entry.0) {
-                        self.is_wall[my_triangles[place].1 as usize] = true;
-                        self.tets.set_wall(tet, corner, true);
-                    }
+            }
+            for corner in 0..4 {
+                let (lowest, others) = sorted(self.tets.face(tet, corner));
+                if let Some(number) = triangles.of(lowest, others).next() {
+                    self.is_wall[number as usize] = true;
+                    self.tets.set_wall(tet, corner, true);
                 }
             }
         }
-        self.list = list;
         self.missing_edges = (0..self.edges.len() as u32).rev().filter(|&edge| !self.edges[edge as usize].is_there).collect();
         self.missing_triangles = (0..count).rev().filter(|&number| !self.is_wall[number as usize]).collect();
         self.report.missing_edges = self.missing_edges.len();
