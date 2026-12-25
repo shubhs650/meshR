@@ -75,10 +75,10 @@ ours has everything but writing. The goal was to be within twice its time.
 
 | Shape, size | Gmsh | meshR | Smallest angle | Below 20 degrees |
 |---|---|---|---|---|
-| Hollow sphere, 0.1 | 8,476 in 0.32 s | 8,678 in 0.09 s | 8.5 and 15.4 | 1.24% and 0.05% |
-| Nozzle, 0.1 | 20,320 in 0.91 s | 21,804 in 0.26 s | 6.2 and 16.0 | 0.52% and 0.04% |
-| Flange, 0.1 | 20,663 in 0.46 s | 41,357 in 0.20 s | 12.2 and 30.0 | 1.59% and 0% |
-| Thin cylinder, 0.01 | 1,314,743 in 175 s | 1,347,550 in 22 s | 1.1 and 15.0 | 0.02% and 0.17% |
+| Hollow sphere, 0.1 | 8,476 in 0.37 s | 8,776 in 0.09 s | 8.5 and 16.5 | 1.24% and 0.02% |
+| Nozzle, 0.1 | 20,320 in 0.88 s | 21,804 in 0.23 s | 6.2 and 16.0 | 0.52% and 0.04% |
+| Flange, 0.1 | 20,663 in 0.46 s | 41,357 in 0.21 s | 12.2 and 30.0 | 1.59% and 0% |
+| Thin cylinder, 0.01 | 1,314,743 in 163 s | 1,347,550 in 17 s | 1.1 and 15.0 | 0.02% and 0.17% |
 
 This is four shapes with Gmsh's default methods, and no more than that.
 
