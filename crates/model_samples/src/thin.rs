@@ -245,6 +245,35 @@ fn of_folds(name: &'static str, ways: &[(f64, f64)], wall: f64) -> ThinSample {
     maker.thin(name, ways.iter().map(|way| [wall, 0.0, way.1]).collect(), [2 * ways.len() + 2, 0])
 }
 
+/// A plate whose end leans by an angle in degrees
+fn leaning(angle: f64) -> ThinSample {
+    let by = 0.01 * angle.to_radians().tan();
+    let mut maker = Maker::default();
+    maker.prism(&[[0.0, 0.0, 0.0], [1.0 - by, 0.0, 0.0], [1.0 + by, 0.02, 0.0], [0.0, 0.02, 0.0]].map(Side::Straight), 1.0);
+    maker.body("plate with a leaning end", BodyKind::Solid, &[]);
+    maker.thin("plate with a leaning end", vec![[0.02, 0.0, 1.0]], [4, 0])
+}
+
+/// A pipe below a ball that it holds. Its end leans by 42 degrees on the inner side and by 54 on the outer one.
+fn leg() -> ThinSample {
+    let (radius, long, aside, wall, ball) = (0.066, 1.7, 0.75, 0.008, crate::ball([0.0; 3], Z, 1.012));
+    let (from, down) = ([aside, 0.0, 0.0], [0.0, 0.0, -1.0]);
+    let mut maker = Maker::default();
+    let [outer, inner] = [radius + wall / 2.0, radius - wall / 2.0].map(|radius| {
+        [maker.junction(&ball, from, down, radius), maker.circle([aside, 0.0, -long], down, radius)]
+    });
+    maker.tube("outside", from, down, radius + wall / 2.0, outer, Vec::new());
+    let inside = maker.tube("inside", from, down, radius - wall / 2.0, inner, Vec::new());
+    let top = maker.face("top", ball, vec![vec![outer[0]], reversed(&[inner[0]])]);
+    maker.face("foot", crate::plane([aside, 0.0, -long], down), vec![vec![outer[1]], reversed(&[inner[1]])]);
+    maker.body("leg", BodyKind::Solid, &[inside, top]);
+    // Equal steps around a circle are exact for something as smooth as this.
+    let turn = std::f64::consts::TAU / 1000.0;
+    let below = |angle: f64| 1.012 * 1.012 - (aside + radius * angle.cos()).powi(2) - (radius * angle.sin()).powi(2);
+    let area = (0..1000).map(|k| radius * turn * (long - below(k as f64 * turn).sqrt())).sum::<f64>();
+    maker.thin("leg", vec![[wall, 0.0, area]], [2, 0])
+}
+
 /// A plate through another one, behind which it goes on at an angle in degrees. The middles of all three parts meet in one line.
 fn bent_within(angle: f64) -> ThinSample {
     let (s, c) = angle.to_radians().sin_cos();
@@ -280,6 +309,8 @@ pub fn thin_solids() -> Vec<ThinSample> {
     let disc = |outer: f64, inner: f64| TAU / 2.0 * (outer * outer - inner * inner);
     let mut all = vec![
         of_boxes("plate", &[plate], &[[0.02, 0.0, 2.0]], [4, 0]),
+        leaning(60.0),
+        leg(),
         // Its foot is a slit in the plate.
         of_boxes("rib within", &[plate, [[0.5, 0.49, 0.0], [1.5, 0.505, 0.3]]], &[[0.02, 0.0, 2.0], [0.015, 0.0, 0.3]], [7, 1]),
         // Nothing but the middle of the plate knows that the ribs cross.
@@ -417,6 +448,8 @@ pub fn thick_solids() -> Vec<(&'static str, Model, &'static str)> {
     };
     vec![
         of_boxes("cube", &[[[0.0; 3], [1.0; 3]]], "not-thin"),
+        // Its end looks like the other side of a wall.
+        ("plate with an end of 75 degrees", leaning(75.0).model, "tapered"),
         of_boxes("bar", &[[[0.0; 3], [0.1, 0.1, 2.0]]], "not-thin"),
         of_boxes("lug on a plate", &[plate, [[0.9, 0.4, 0.0], [1.1, 0.6, 0.2]]], "not-thin"),
 of_boxes(

@@ -77,6 +77,7 @@ impl Gathered {
         }
         for mut face in part.faces {
             face.loops.iter_mut().flatten().for_each(|step| step.0 += edges);
+            face.inner.iter_mut().for_each(|vertex| *vertex += vertices);
             // Its numbers of edges are those of the other draft.
             face.known = None;
             own.faces.push(face);

@@ -16,7 +16,7 @@ between them, and these go on until they meet.
   sides, and the third wall begins at an edge of such a face. So points beside the middles of those edges are asked, and the outer faces have to see
   each other there from both sides.
 - **Ends.** Any other face is the end of a wall, a step between two, or the inside of a hole. It has to be about as narrow as the walls beside it are thick.
-  If it isn't, the solid isn't thin there and is refused with that face.
+  An end that leans, as that of a pipe under a ball, is wider for that reason, up to three times the wall. If it is wider still, the solid isn't thin there and is refused with that face.
 
 ## 2. One surface for walls that go on into each other
 

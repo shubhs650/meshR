@@ -8,6 +8,7 @@ use arena::Id;
 use fault::Subject;
 use geom_api::vector::{Vector, add, cross, dot, length, scale, sub};
 use geom_api::{BodyKind, Edge, Geometry};
+use geom_shape::{Basic, Kind, Place, Surface};
 use geom_model::{Draft, Model};
 use idealise::{Limits, Thinned, thin};
 use model_samples::{Maker, ThinSample, reversed, thick_solids, thin_solids};
@@ -183,6 +184,31 @@ fn regions() -> usize {
     count
 }
 
+/// A roof that is a cone up to its tip, beside a cube. The sheet's tip is where the middles of the two sides meet, and no other corner belongs to it.
+fn roof() {
+    let mut maker = Maker::default();
+    maker.boxes("cube", &[[[5.0; 3], [6.0; 3]]]);
+    let up = [0.0, 0.0, 1.0];
+    let by = 0.02 * 2f64.sqrt();
+    let radii = [1.0, 1.0 - by];
+    let rims = radii.map(|radius| maker.circle([0.0; 3], up, radius));
+    maker.face("foot", model_samples::plane([0.0; 3], [0.0, 0.0, -1.0]), vec![reversed(&[rims[0]]), vec![rims[1]]]);
+    let sides = [0, 1].map(|k| {
+        let cone = Surface::Basic(Basic { place: Place::at([0.0; 3]), kind: Kind::Cone { radius: radii[k], slope: -1.0 } });
+        maker.face("roof", cone, vec![vec![rims[k]]])
+    });
+    maker.body("roof", BodyKind::Solid, &[sides[1]]);
+    let mut work = model_samples::work(maker);
+    idealise::shells(&mut work, &[1], &Limits::default()).unwrap_or_else(|fault| panic!("roof: {}", fault));
+    let model = work.model();
+    let all = model.topology();
+    let sheet = all.faces.ids().last().expect("it has faces");
+    let tips: Vec<Vector> = all.faces[sheet].points.iter().map(|&point| all.vertices[point].point).collect();
+    assert!(tips.len() == 1 && length(sub(tips[0], [0.0, 0.0, 1.0 - 0.5 * by])) < 1e-9, "the roof has its tips at {:?}", tips);
+    assert_eq!(all.vertices.len(), 9, "the cube has 8 corners, and the roof a tip");
+    model_samples::fits("a roof beside a cube", model);
+}
+
 /// The numbers of the faces, or edges if there is no such face, that lie at a value of one coordinate
 fn lying(model: &Model, along: usize, value: f64) -> [Vec<u32>; 2] {
     let all = model.topology();
@@ -329,6 +355,7 @@ fn both() {
 
 fn main() {
     varying();
+    roof();
     steps();
     both();
     let count = regions();

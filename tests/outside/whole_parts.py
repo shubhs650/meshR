@@ -202,7 +202,8 @@ def ball_on_legs():
     for k in range(6):
         x, y = (0.75 * r * wave(math.pi / 3 * k + 0.2) for wave in (math.cos, math.sin))
         part.cut(part.cylinder((x, y, -1700), (0, 0, 1700), 70), part.cylinder((x, y, -1701), (0, 0, 1702), 62), part.ball((0, 0, 0), r + t))
-    return part, {"solids": 9, "beam": 6, "shell": 3, "solid": 0}
+    # The legs are 7.9 times as long as wide, and a beam that touches no other one is at least 10 times.
+    return part, {"solids": 9, "beam": 0, "shell": 9, "solid": 0}
 
 
 def on_table():
