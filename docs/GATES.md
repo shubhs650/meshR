@@ -34,8 +34,12 @@ What that showed, all with tests that notice the bug when it is planted again:
 | the same with every choice left to the planner | `run.py --auto --as drawn` | 1,254 results, all right |
 | the same as hexahedra | `run.py --hex --as drawn` | 441 results: 369 meshes, 6 refusals that are right, and 66 of the 22 solids that can't be cut |
 | 500 models of Thingi10K by chance, most of them open or crossing | `facet_files.py` | all end with a mesh or a reason. 11 that the set calls crossing mesh. They cross by rounding only, by 1e-9 of their size and less, and their volumes agree with the file to 1.3e-7 |
-| All 5,109 valid models of Thingi10K that its archive has | `facet_files.py` | THINGI |
-| 1,000 models of ABC | | not done: the server of the set has been down for maintenance |
+| All 5,109 valid models of Thingi10K that its archive has | `facet_files.py` 4,671 mesh, 91.4%, and 438 are refused with a name and a place. 1,022 of them were held back: 927 mesh, 90.7%. No crash and no run without an end, with up to 14 GB and two hours for a model. The largest has 2.5 million triangles |
+| 1,000 models of ABC | | **not done**: `archive.nyu.edu`, which has the set, answers 503, down for maintenance |
+
+`tools/rt gate 91` ends with `gate passed`: the proofs of all crates, all 48 test programs, 400,000 random signs against big integers with 0 wrong, and every solver file in CalculiX and VTK.
+
+**So the gate is passed but for ABC.** Refusals of Thingi10K are mostly of triangles or elements that are flatter than the checker allows, and 23 times it was the checker that stopped a mesh. No vessel, part or frame has shown one of these.
 
 ## Gate of phase 5
 
