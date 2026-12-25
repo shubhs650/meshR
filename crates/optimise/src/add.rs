@@ -52,7 +52,7 @@ impl Work<'_> {
         let Some((a, b, point)) = best.1 else { return false };
         self.tets.ring(tet, a, b, &mut self.ring);
         let node = self.tets.add_node(point);
-        self.changed.push(self.round);
+        self.changed.push(self.clock);
         let new: Vec<[u32; 4]> =
             (0..self.ring.nodes.len()).map(|k| self.side(k)).flat_map(|[u, v]| [[a, u, v, node], [b, v, u, node]]).collect();
         let fits = self.tets.replace(&self.ring.tets, &new);
@@ -111,7 +111,7 @@ impl Work<'_> {
         let Some((space, point)) = best.1 else { return false };
         let faces: Vec<[u32; 3]> = self.border(&space).into_iter().map(|(tet, corner)| self.tets.face(tet, corner)).collect();
         let node = self.tets.add_node(point);
-        self.changed.push(self.round);
+        self.changed.push(self.clock);
         let new: Vec<[u32; 4]> = faces.into_iter().map(|[a, b, c]| [a, b, c, node]).collect();
         if !new.iter().all(|&tet| self.tets.is_positive(tet)) || !self.tets.replace(&space, &new) {
             self.tets.drop_last_node();

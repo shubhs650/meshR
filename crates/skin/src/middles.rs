@@ -252,12 +252,13 @@ impl Skin {
             sum.volume_doubt += more.volume_doubt;
             sum.area_doubt += more.area_doubt;
         }
+        let sides = topology.all_sides();
         let mut measures = Vec::new();
         for body in topology.bodies.ids().filter(|&body| topology.bodies[body].kind == BodyKind::Solid) {
             let volume = geometry.volume(body);
             let (mut difference, mut allowance) = (0.0, ROUNDING * volume.value + volume.error);
             for face in topology.faces.ids() {
-                let [behind, before] = topology.sides(face).map(|side| side == Some(body));
+                let [behind, before] = sides[face.index()].map(|side| side == Some(body));
                 // A body that has a face on both sides gains on one what it loses on the other.
                 if behind != before {
                     difference += if behind { -faces[face.index()].volume } else { faces[face.index()].volume };

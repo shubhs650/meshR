@@ -51,9 +51,12 @@ struct Work<'a> {
     ring: Ring,
     star: Vec<u32>,
     places: Vec<[Vector; 3]>,
-    /// The last round in which an element at each node changed
-    changed: Vec<u32>,
-    round: u32,
+    /// Counts the changes.
+    clock: u64,
+    /// When an element at each node changed last
+    changed: Vec<u64>,
+    /// When `smooth` last found no better place for each node
+    settled: Vec<u64>,
     /// How many tetrahedra the search for fillings may still look at. It is slow, and in thin places all elements are bad.
     budget: u64,
     /// The same for how many faces `dig_node` may still look at
@@ -81,8 +84,9 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
         ring: Ring::default(),
         star: Vec::new(),
         places: Vec::new(),
+        clock: 1,
         changed: Vec::new(),
-        round: 1,
+        settled: Vec::new(),
         budget: 500_000 + 50 * count,
         digs: 100_000 + 5 * count,
     };
@@ -92,51 +96,71 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
     for node in first_inside..work.tets.nodes().len() as u32 {
         outcome.moves += work.centre(node) as usize;
     }
+    // When the round before this one began
+    let mut before = 0;
+    // When all that depends on nothing but the elements at an element's nodes was tried on it, by its place
+    let mut tried: Vec<u64> = Vec::new();
     let half = (0.5 * goals.angle).to_radians().sin();
     while outcome.rounds < goals.rounds[0] + goals.rounds[1] {
         let mut bad = work.all_bad();
         if outcome.rounds >= goals.rounds[0] {
             // Going on with all of them helps little. The worst ones deserve more, along with those next to them.
-            work.gain = 0.003;
+            if work.gain != 0.003 {
+                work.gain = 0.003;
+                work.settled.clear();
+                tried.clear();
+            }
             let is_worst = |bad: &&Bad| bad.quality < half;
             let near: BTreeSet<u32> = bad.iter().take_while(is_worst).flat_map(|bad| bad.corners).collect();
             bad.retain(|bad| bad.corners.iter().any(|node| near.contains(node)));
         }
         let done = (outcome.swaps, outcome.moves, outcome.nodes);
+        let start = work.clock;
+        let is_last_part = outcome.rounds >= goals.rounds[0];
         for &bad in &bad {
             // Where nothing has changed since the last try, there is nothing to find.
             let last = bad.corners.iter().fold(0, |last, &node| last.max(work.changed[node as usize]));
-            if last + 1 < work.round && outcome.rounds != goals.rounds[0] || work.tets.corners(bad.tet) != bad.corners {
+            if last <= before && outcome.rounds != goals.rounds[0] || work.tets.corners(bad.tet) != bad.corners {
                 continue;
             }
-            if work.swap(bad.tet) {
+            tried.resize(tried.len().max(bad.tet as usize + 1), 0);
+            let is_new = tried[bad.tet as usize] < last;
+            if is_new && work.swap(bad.tet) {
                 outcome.swaps += 1;
                 continue;
             }
-            let mut has_moved = false;
+            let mut has_changed = false;
             for node in bad.corners {
                 if node >= first_inside && work.smooth(node) {
                     outcome.moves += 1;
-                    has_moved = true;
+                    has_changed = true;
                     if work.quality_of(bad.corners) >= work.goal {
                         break;
                     }
                 }
             }
-            if !has_moved && bad.quality < half && outcome.rounds >= goals.rounds[0] {
-                if work.drop_node(bad.tet) || work.refill_without_node(bad.tet) {
+            // Its quality is from the start of the round.
+            let is_worst = bad.quality < half;
+            if !has_changed && is_worst && is_last_part {
+                has_changed = true;
+                if is_new && work.drop_node(bad.tet) || work.refill_without_node(bad.tet) {
                     outcome.nodes[1] += 1;
-                } else if work.add_node(bad.tet) {
+                } else if is_new && work.add_node(bad.tet) {
                     outcome.nodes[0] += 1;
                 } else if work.refill(bad.tet) {
                     outcome.swaps += 1;
                 } else if work.dig_node(bad.tet) {
                     outcome.nodes[0] += 1;
+                } else {
+                    has_changed = false;
                 }
+            }
+            if !has_changed && (is_worst || !is_last_part) {
+                tried[bad.tet as usize] = work.clock;
             }
         }
         outcome.rounds += 1;
-        work.round += 1;
+        before = start;
         if (outcome.swaps, outcome.moves, outcome.nodes) == done {
             if outcome.rounds > goals.rounds[0] {
                 break;
@@ -171,8 +195,9 @@ impl Work<'_> {
     }
 
     fn note_change(&mut self, corners: [u32; 4]) {
+        self.clock += 1;
         for node in corners {
-            self.changed[node as usize] = self.round;
+            self.changed[node as usize] = self.clock;
         }
     }
 

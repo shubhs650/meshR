@@ -110,7 +110,7 @@ const DEEP: u32 = 3;
 pub fn samples(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, skin: &Skin) -> Vec<Sample> {
     let topology = geometry.topology();
     let solid = |body: &Id<Body>| topology.bodies[*body].kind == BodyKind::Solid;
-    let sides = topology.faces.ids().map(|face| topology.sides(face).map(|body| body.filter(solid))).collect();
+    let sides = topology.all_sides().into_iter().map(|sides| sides.map(|body| body.filter(solid))).collect();
     let corners: Vec<[Vector; 3]> = skin.triangles.iter().map(|triangle| triangle.nodes.map(|node| skin.position(node))).collect();
     let edges_of = |face| topology.faces[face].loops.iter().flat_map(|ring| ring.edges.iter().map(|step| step.edge)).collect();
     let edges = topology.faces.ids().map(edges_of).collect();

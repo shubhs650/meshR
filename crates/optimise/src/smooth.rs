@@ -71,8 +71,16 @@ impl Work<'_> {
 
     /// Moves the node uphill for as long as the worst of its elements gets better.
     pub(crate) fn smooth(&mut self, node: u32) -> bool {
+        // An element is tried for each of its nodes, and each node for many elements.
+        self.settled.resize(self.changed.len(), 0);
+        if self.settled[node as usize] >= self.changed[node as usize] {
+            return false;
+        }
         let worst = self.look_around(node);
-        let Some((point, _)) = self.climb(self.place(node), worst) else { return false };
+        let Some((point, _)) = self.climb(self.place(node), worst) else {
+            self.settled[node as usize] = self.clock;
+            return false;
+        };
         self.move_there(node, point);
         true
     }

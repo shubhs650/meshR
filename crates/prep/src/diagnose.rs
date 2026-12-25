@@ -352,7 +352,7 @@ fn box_of(model: &Model, face: Id<Face>, places: &[([f64; 2], Vector)]) -> [Vect
 const COUNT: usize = 12;
 
 /// Pairs of faces of one body that go through each other, by places on one that are on both sides of the other. What passes between the
-/// places isn't found.
+/// places isn't found. Close to an edge that is off its surfaces they always do, and that is said of the edge already.
 fn crossings(model: &Model, gap: f64) -> Vec<(Id<Face>, Id<Face>, Vector)> {
     let all = model.topology();
     let mut found = Vec::new();
@@ -395,6 +395,7 @@ fn passes_through(
         let steps = [one, other].into_iter().flat_map(|face| &model.topology().faces[face].loops).flat_map(|ring| &ring.edges);
         steps.map(|step| model.project_to_edge(step.edge, at).distance).all(|away| away > by)
     };
+    let off = [one, other].iter().fold(gap, |off, &face| off.max(model.gap_of_face(face).0));
     for (place, &(from, before, point)) in near.iter().enumerate() {
         // The nearest one on the other side
         let across = near[place + 1..].iter().filter(|(_, after, _)| (before > 0.0) != (*after > 0.0))
@@ -423,7 +424,7 @@ fn passes_through(
         let (_, away, uv) = side(at);
         let normals = [model.on_face(one, a).normal, model.on_face(other, uv).normal];
         let is_across = length(geom_api::vector::cross(normals[0], normals[1])) > 1e-3;
-        if away <= gap && is_across && is_free(at, 10.0 * gap) {
+        if away <= gap && is_across && is_free(at, 10.0 * off) {
             return Some(at);
         }
     }

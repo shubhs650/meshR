@@ -18,11 +18,7 @@ const OUTSIDE: u32 = NONE - 1;
 /// node of each node of the skin. After this, the skin's nodes come first and have the skin's numbers.
 pub(crate) fn keep_material(geometry: &dyn Geometry, skin: &Skin, tets: &mut Tets, numbers: &[u32]) -> Result<(), Fault> {
     let topology = geometry.topology();
-    let sides: Vec<[u32; 2]> = topology
-        .faces
-        .ids()
-        .map(|face| topology.sides(face).map(|body| body.map_or(OUTSIDE, |body| body.number())))
-        .collect();
+    let sides = topology.all_sides();
     tets.tags.fill(NONE);
 
     // What the walls say. In front of a triangle is the body that the face's normal points into.
@@ -30,7 +26,7 @@ pub(crate) fn keep_material(geometry: &dyn Geometry, skin: &Skin, tets: &mut Tet
     let mut list = Vec::new();
     for (number, triangle) in skin.triangles.iter().enumerate() {
         let nodes = triangle.nodes.map(|node| numbers[node as usize]);
-        let [behind, before] = sides[triangle.face.index()];
+        let [behind, before] = sides[triangle.face.index()].map(|body| body.map_or(OUTSIDE, |body| body.number()));
         tets.around_node(nodes[0], &mut list);
         let mut found = 0;
         for &tet in &list {

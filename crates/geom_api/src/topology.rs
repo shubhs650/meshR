@@ -111,6 +111,19 @@ impl Topology {
         sides
     }
 
+    /// The same for all faces, by their numbers
+    pub fn all_sides(&self) -> Vec<[Option<Id<Body>>; 2]> {
+        let mut sides = vec![[None, None]; self.faces.len()];
+        for body in self.bodies.ids() {
+            for &shell in self.bodies[body].shells.iter() {
+                for face_use in self.shells[shell].faces.iter() {
+                    sides[face_use.face.index()][if face_use.is_outward { 0 } else { 1 }] = Some(body);
+                }
+            }
+        }
+        sides
+    }
+
     /// Each solid shell that isn't closed, by its first bad edge, each sheet with two faces that don't agree on the front, and each loop that
     /// isn't closed. The two faces at an edge run along it in opposite directions, once both are seen from outside or from the front.
     pub fn faults(&self) -> Vec<Fault> {
@@ -122,6 +135,8 @@ impl Topology {
                 }
             }
         }
+        // The place of each edge in the balance of the shell at hand
+        let mut places = vec![usize::MAX; self.edges.len()];
         for body in self.bodies.ids() {
             let is_solid = match self.bodies[body].kind {
                 BodyKind::Wire => continue,
@@ -133,16 +148,17 @@ impl Topology {
                     for ring in self.faces[face_use.face].loops.iter() {
                         for step in ring.edges.iter() {
                             let turn = if step.is_forward == face_use.is_outward { 1 } else { -1 };
-                            match balance.iter_mut().find(|entry| entry.0 == step.edge) {
-                                Some(entry) => {
-                                    entry.1 += turn;
-                                    entry.2 += 1;
-                                }
-                                None => balance.push((step.edge, turn, 1)),
+                            let place = &mut places[step.edge.index()];
+                            if *place == usize::MAX {
+                                *place = balance.len();
+                                balance.push((step.edge, 0, 0));
                             }
+                            balance[*place].1 += turn;
+                            balance[*place].2 += 1;
                         }
                     }
                 }
+                balance.iter().for_each(|entry| places[entry.0.index()] = usize::MAX);
                 for (edge, turns, uses) in balance {
                     if !is_solid && turns != 0 && uses == 2 {
                         let detail = format!("the 2 faces at this edge of {} don't agree on which side is the front", self.bodies[body].name);

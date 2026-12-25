@@ -2,9 +2,10 @@
 
 use std::collections::VecDeque;
 
+use arena::Id;
 use exact::{Axis, Point, turn};
 use fault::{Fault, INTERNAL, Reason, Subject};
-use geom_api::Geometry;
+use geom_api::{Body, Geometry};
 use geom_api::vector::{Vector, add, between, cross, distance, dot, length, scale, sub, unit};
 use mesh_core::Frame;
 use skin::{Skin, Triangle, Turn};
@@ -53,6 +54,8 @@ struct SkinEdge {
 
 struct Work<'a> {
     geometry: &'a dyn Geometry,
+    /// The bodies behind and before each face
+    sides: Vec<[Option<Id<Body>>; 2]>,
     skin: Skin,
     tets: Tets,
     /// The skin's number of each node of `tets`, or none
@@ -105,6 +108,7 @@ pub(crate) fn recover(geometry: &dyn Geometry, skin: Skin) -> Result<(Skin, Tets
     let triangles = skin.triangles.clone();
     let mut work = Work {
         geometry,
+        sides: geometry.topology().all_sides(),
         names: (0..BOX).map(|_| NONE).chain(0..skin.nodes.len() as u32).collect(),
         numbers: (BOX..BOX + skin.nodes.len() as u32).collect(),
         skin,
@@ -418,8 +422,6 @@ impl Work<'_> {
     /// Leaves flat tetrahedra outside that lie on a face with two of their sides. Four nodes in one plane may be off it by rounding, and with the
     /// skin's diagonal between them one way and the other one inside, nothing but such an element fits there. The skin takes the diagonal inside.
     fn peel(&mut self) -> Result<(), Fault> {
-        let topology = self.geometry.topology();
-        let has_outside: Vec<bool> = topology.faces.ids().map(|face| topology.sides(face).contains(&None)).collect();
         let mut open: Vec<u32> = self.tets.all().collect();
         while let Some(tet) = open.pop() {
             if self.tets.is_empty_slot(tet) || !self.is_flat(tet) {
@@ -432,7 +434,7 @@ impl Work<'_> {
             let [a, b] = [0, 1, 2, 3].into_iter().filter(|&k| k != one && k != other).map(|k| corners[k]).collect::<Vec<u32>>()[..] else { continue };
             let edge = self.edge(a, b);
             let users = self.users(edge);
-            let is_face = |of: &u32| has_outside[self.skin.triangles[*of as usize / 3].face.index()];
+            let is_face = |of: &u32| self.sides[self.skin.triangles[*of as usize / 3].face.index()].contains(&None);
             if !users.iter().all(is_face) || !self.is_inside(users[0] / 3, tet) {
                 continue;
             }
@@ -449,8 +451,7 @@ impl Work<'_> {
     fn is_inside(&self, number: u32, tet: u32) -> bool {
         let nodes = self.triangle(number);
         let top = self.tets.corners(tet).into_iter().find(|node| !nodes.contains(node));
-        let topology = self.geometry.topology();
-        let [_, before] = topology.sides(self.skin.triangles[number as usize].face);
+        let [_, before] = self.sides[self.skin.triangles[number as usize].face.index()];
         top.is_some_and(|top| (self.tets.sign(nodes[0], nodes[1], nodes[2], top) > 0) == before.is_some())
     }
 
@@ -551,7 +552,7 @@ impl Work<'_> {
             return false;
         }
         let face = self.skin.triangles[one as usize / 3].face;
-        let [behind, before] = self.geometry.topology().sides(face);
+        let [behind, before] = self.sides[face.index()];
         let [a, c] = self.edges[edge as usize].nodes;
         let from = self.position(a);
         let up = self.geometry.on_face(face, self.geometry.project_to_face(face, from).uv).normal;
