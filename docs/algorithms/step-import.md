@@ -15,7 +15,7 @@ model that answers as `geom_api` asks. Repairs use the same way (`virtual-topolo
 4. **Splines with too many equal knots.** A curve of degree p uses p + 1 equal knots at most. With more, some functions are zero everywhere, and
    their control points count for nothing: they are left out. Where p + 1 equal knots are inside, the curve may jump. If it doesn't by more than
    the file's uncertainty or a millionth of its size, one of the two points there goes, and otherwise it is `step-content`. If all knots are equal and there are
-   p + 1 points, it is one piece from 0 to 1. Files have all of these where a piece was too short for the digits that were written.
+   p + 1 points, it is one piece from 0 to 1. Knots that go down by rounding count as equal. Files have all of these where a piece was too short for the digits that were written.
 5. **Offset surfaces** are another surface moved along its normal. A plane, a cylinder, a sphere, a torus and a cone give one of their own kind. If that would
    turn it inside out, it is `not-supported`. All others are followed point by point, with the curvature that comes from the base.
 6. **Faces.** Loops are turned until they keep the face on their left, as seen with the surface's own normal, whatever flags say it.

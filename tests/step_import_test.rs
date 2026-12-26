@@ -18,6 +18,10 @@ fn read_step(mut step: Step, items: &[Entity]) -> Result<Import, fault::Fault> {
     if step.varies && step.coin() {
         raise(&mut step);
     }
+    // Some programs write that their files are exact.
+    if step.varies && step.uncertainty == 1e-6 && step.coin() {
+        step.uncertainty = 1e-20;
+    }
     let context = step.metric();
     step.representation(items, context);
     read(step.text().as_bytes())
@@ -640,6 +644,22 @@ fn quarter(seed: u64, knots: &Knots, side: Side, gap: f64) -> Result<Import, fau
     read_step(step, &[solid])
 }
 
+/// A flat lid whose spline has knots that go down by a little at one end
+fn falling_knots(by: f64) -> Result<Import, fault::Fault> {
+    let mut step = Step::new(0, false);
+    let faces = block(&mut step, [0.0; 3], [4.0, 3.0, 2.0], 1.0);
+    let points = [[-1.0, -1.0], [-1.0, 5.0], [6.0, -1.0], [6.0, 5.0]].map(|[x, y]| step.point([x, y, 2.0]));
+    let surface = step.add(format!(
+        "B_SPLINE_SURFACE_WITH_KNOTS('',1,1,((#{0},#{1}),(#{0},#{1}),(#{2},#{3})),.UNSPECIFIED.,.F.,.F.,.F.,(2,1,2),(2,2),(0.,{4:?},0.001),(0.,1.),.UNSPECIFIED.)",
+        points[0], points[1], points[2], points[3], -by,
+    ));
+    let lid = step.entities[faces[1] - 1].clone();
+    let end = lid.rfind(",#").expect("it has a surface");
+    step.entities[faces[1] - 1] = format!("{},#{},.T.)", &lid[..end], surface);
+    let solid = step.solid(&faces, "");
+    read_step(step, &[solid])
+}
+
 /// Splines with more equal knots than they can use, and surfaces that are offset from others
 fn knotted(seed: u64) {
     // A piece whose knots are all equal is as good as one from 0 to 1, but there can't be several.
@@ -647,6 +667,8 @@ fn knotted(seed: u64) {
     assert!(all.knots == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] && all.places == [0, 1, 2] && all.jumps.is_empty());
     assert!(kept(2, &[7.0; 7], 4).is_none() && kept(2, &[0.0, 0.0, 0.0, 1.0, 1.0], 3).is_none() && kept(1, &[0.0, 1.0, 0.5, 2.0], 2).is_none());
     let content = geom_source::CONTENT;
+    is_close("a lid", volume_of(&falling_knots(3.9e-18).expect("knots that go down by rounding")), 24.0 - 2.0 * PI);
+    assert_eq!(falling_knots(1e-5).err().expect("knots that go down").reason, content);
     // Each of them has its turn with some seed.
     let sides = [Side::Swept, Side::Raised, Side::Spline, Side::RaisedSpline];
     let side = sides[seed as usize % sides.len()];

@@ -383,6 +383,29 @@ fn fillets() -> usize {
     count
 }
 
+/// Long pipes with rims that rise and fall. Far from both, triangles go once around and meet themselves.
+fn wavy_rims(random: &mut Random) -> usize {
+    let mut count = 0;
+    for _ in 0..200 {
+        let period = 6.0;
+        let long = number(random, 5.0, 28.0);
+        let mut rim = |level: f64| {
+            let around = number(random, 13.0, 25.0).floor();
+            let [start, first, wave, second] = [6.0, 6.0, 0.8, 0.4].map(|most| number(random, 0.0, most));
+            (0..around as usize).map(|k| {
+                let u = (start + k as f64 / around * period) % period;
+                [u, level + wave * ((u - first) * TAU / period).sin() + second * (2.0 * u * TAU / period).sin()]
+            }).collect::<Vec<_>>()
+        };
+        let sheet = Sheet::new([Some(period), None], vec![rim(0.0), reversed(rim(long))]);
+        let mut skin = sheet.skin();
+        mesh_faces(&sheet, &Uniform(0.7), &mut skin).unwrap_or_else(|fault| panic!("a pipe of length {}: {}", long, fault));
+        check("a pipe with wavy rims", &sheet, &skin);
+        count += 1;
+    }
+    count
+}
+
 fn refusals() -> usize {
     let square = |low: f64, high: f64| vec![[low, low], [high, low], [high, high], [low, high]];
     let plane = |polygons| Sheet::new([None, None], polygons);
@@ -423,9 +446,9 @@ fn main() {
         counts[k] = count;
         triangles += more;
     }
-    let (fillets, refused) = (fillets(), refusals());
+    let (fillets, pipes, refused) = (fillets(), wavy_rims(&mut Random(0x7069_7065)), refusals());
     println!(
-        "mesh_surface: ok, {} skins of 12 shapes with {} triangles, {} random sheets, {} fillets, {} refusals",
-        counts[..4].iter().sum::<usize>(), triangles, counts[4] + counts[5], fillets, refused
+        "mesh_surface: ok, {} skins of 12 shapes with {} triangles, {} random sheets, {} fillets, {} long pipes, {} refusals",
+        counts[..4].iter().sum::<usize>(), triangles, counts[4] + counts[5], fillets, pipes, refused
     );
 }

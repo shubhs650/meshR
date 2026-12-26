@@ -274,7 +274,7 @@ impl Shapes<'_> {
             None => None,
         };
         let misfit = || content(entity, String::from("its knots, points and weights don't fit each other"));
-        let left = kept(degree, &knots, points.len()).filter(|_| weights.as_ref().is_none_or(|weights| weights.len() == points.len())).ok_or_else(misfit)?;
+        let left = kept(degree, &risen(&knots), points.len()).filter(|_| weights.as_ref().is_none_or(|weights| weights.len() == points.len())).ok_or_else(misfit)?;
         for &[one, other] in &left.jumps {
             let is_even = weights.as_ref().is_none_or(|weights| is_same_weight(weights[one], weights[other]));
             self.close(entity, distance(points[one], points[other]), &points, is_even)?;
@@ -325,7 +325,7 @@ impl Shapes<'_> {
         let misfit = || content(entity, String::from("its knots, points and weights don't fit each other"));
         let is_grid = |lines: usize, row: &dyn Fn(usize) -> usize| lines == counts[0] && (0..lines).all(|i| row(i) == counts[1]);
         let fits = is_grid(points.len(), &|i| points[i].len()) && weights.as_ref().is_none_or(|weights| is_grid(weights.len(), &|i| weights[i].len()));
-        let [of_u, of_v] = [kept(degrees[0], &knots[0], counts[0]).filter(|_| fits).ok_or_else(misfit)?, kept(degrees[1], &knots[1], counts[1]).ok_or_else(misfit)?];
+        let [of_u, of_v] = [kept(degrees[0], &risen(&knots[0]), counts[0]).filter(|_| fits).ok_or_else(misfit)?, kept(degrees[1], &risen(&knots[1]), counts[1]).ok_or_else(misfit)?];
         if !(of_u.jumps.is_empty() && of_v.jumps.is_empty()) {
             let all: Vec<Vector> = points.iter().flatten().copied().collect();
             let along_u = of_u.jumps.iter().flat_map(|&[one, other]| (0..counts[1]).map(move |j| [[one, j], [other, j]]));
@@ -409,6 +409,16 @@ impl<'a> Part<'a> {
 
 /// The largest jump at a knot, as a part of the size of all control points, that counts as rounding
 const JUMP: f64 = 1e-6;
+
+/// Knots that go down by no more than rounding stay where they were.
+fn risen(knots: &[f64]) -> Vec<f64> {
+    let tiny = 1e-12 * knots.iter().fold(1.0f64, |most, knot| most.max(knot.abs()));
+    let mut last = f64::NEG_INFINITY;
+    knots.iter().map(|&knot| {
+        last = if last - tiny <= knot && knot < last { last } else { knot };
+        last
+    }).collect()
+}
 
 fn is_same_weight(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-9 * a.abs()

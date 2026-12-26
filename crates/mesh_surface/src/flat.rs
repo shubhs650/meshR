@@ -348,8 +348,10 @@ impl Flat {
         let limit = 100 + 20 * self.cells.len();
         for round in 0..limit {
             // Look around `from` for the segment, or for the triangle that it leaves through.
-            let first = self.some[from as usize];
-            let (mut cell, mut corner) = (first, self.corner(first, from));
+            let near = self.some[from as usize];
+            // Around a closed surface, a triangle may have the node at two corners.
+            let first = (near, self.corner(near, from));
+            let (mut cell, mut corner) = first;
             let start = loop {
                 let here = self.cells[cell as usize];
                 let (a, end) = (here.places[corner], plus(here.places[corner], steps));
@@ -374,7 +376,7 @@ impl Flat {
                     break (cell, corner);
                 }
                 let Some(next) = self.turned(cell, corner) else { return Err(Clash::Lost) };
-                if next.0 == first {
+                if next == first {
                     return Err(Clash::Lost);
                 }
                 (cell, corner) = next;

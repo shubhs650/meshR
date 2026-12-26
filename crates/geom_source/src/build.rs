@@ -214,7 +214,7 @@ impl<'a> Builder<'a> {
         let is_ellipse = matches!(curve, Curve::Ellipse { .. });
         let ends = [low, high].map(|t| curve.at(t).point);
         let size = diagonal(around((0..=16).map(|k| curve.at(low + (high - low) * k as f64 / 16.0).point)));
-        let closes = is_ellipse || distance(ends[0], ends[1]) <= self.shapes.uncertainty.max(1e-9 * size);
+        let closes = is_ellipse || self.meets(&curve, [low, high]);
         // An edge with one vertex, at which its curve starts and ends but for a gap
         let is_at_vertex = |end: Vector| distance(end, a) <= tolerance || is_near(self.shapes.uncertainty, distance(end, a), size);
         if !closes && is_ring && ends.into_iter().all(is_at_vertex) {
@@ -330,18 +330,24 @@ impl<'a> Builder<'a> {
                 } else if crosses(&around, range) {
                     return Err(not_supported(entity, "a curve that turns around an axis that it crosses"));
                 }
-                let closes = distance(curve.at(range[0]).point, curve.at(range[1]).point) <= self.shapes.uncertainty && !is_whole || is_whole && range[1] - range[0] > TAU - 1e-9;
+                let closes = self.meets(&curve, range) && !is_whole || is_whole && range[1] - range[0] > TAU - 1e-9;
                 Ok((Surface::Turned(Box::new(Turned::new(place, curve, range, closes))), false))
             }
             Raw::Swept { curve, direction, range } => {
                 let range = if range[0].is_finite() && range[1].is_finite() { Some(range) } else { reach(&curve, direction, on_loops()) };
                 let Some(range) = range else { return Err(not_supported(entity, "a curve without ends that is swept in its own plane")) };
-                let closes = distance(curve.at(range[0]).point, curve.at(range[1]).point) <= self.shapes.uncertainty;
+                let closes = self.meets(&curve, range);
                 let swept = Swept::new(curve, direction, range, closes);
                 let swept = swept.ok_or_else(|| content(entity, String::from("it is swept in no direction")))?;
                 Ok((Surface::Swept(Box::new(swept)), false))
             }
         }
+    }
+
+    /// Whether a curve ends where it starts, up to what the file calls exact or rounding
+    fn meets(&self, curve: &Curve, [low, high]: [f64; 2]) -> bool {
+        let size = diagonal(around((0..=16).map(|k| curve.at(low + (high - low) * k as f64 / 16.0).point)));
+        distance(curve.at(low).point, curve.at(high).point) <= self.shapes.uncertainty.max(1e-9 * size)
     }
 
     /// What a body needs after all its entities are read
