@@ -607,12 +607,14 @@ impl Path {
                     if gaps[k] < least {
                         (best, least) = (t, gaps[k]);
                     }
-                    // At a corner, the distance may fall on both sides.
+                    // At a corner, the distance may fall on both sides, and else on one. An end may be on the axis, where the radius has no slope.
+                    let is_smooth = before.is_some() && after.is_some() && !self.corners.contains(&k);
+                    let start = is_smooth.then(|| self.seen_at(t));
                     for (other, sign) in [(before, -1.0), (after, 1.0)] {
                         let Some(other) = other else { continue };
                         let gap = (self.samples[other].0 - t).abs();
                         let gap = period.map_or(gap, |period| gap.min(period - gap));
-                        let found = self.wrapped(self.descend(point, [t, t + sign * gap]));
+                        let found = self.wrapped(self.descend(point, [t, t + sign * gap], start.as_ref()));
                         let left = away(found);
                         if left < least {
                             (best, least) = (found, left);
@@ -624,14 +626,23 @@ impl Path {
         }
     }
 
-    /// Newton's steps for the zero of the distance's slope between two parameters, and halves where they lead out
-    fn descend(&self, point: Vector, ends: [f64; 2]) -> f64 {
+    /// Newton's steps for the zero of the distance's slope between two parameters, and halves where they lead out. `start` is the curve at
+    /// the first of them, if it has a slope there.
+    fn descend(&self, point: Vector, ends: [f64; 2], start: Option<&CurvePoint>) -> f64 {
         let (mut low, mut high) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
         let mut t = (low + high) / 2.0;
+        let ahead = ends[1] - ends[0];
+        let rises = |at: &CurvePoint| dot(sub(at.point, point), at.first) * ahead >= 0.0;
         let whole = self.range.high - self.range.low;
         let mut last = f64::INFINITY;
         for _ in 0..60 {
             let at = self.seen_at(t);
+            // Where the distance rises at the start and in the middle, the start is the nearest, unless the curve bends sharply between them.
+            if last == f64::INFINITY && start.is_some_and(|start| {
+                rises(start) && rises(&at) && dot(start.first, at.first) > 0.9 * length(start.first) * length(at.first)
+            }) {
+                return ends[0];
+            }
             let gap = sub(at.point, point);
             let (slope, bend) = (dot(gap, at.first), dot(at.first, at.first) + dot(gap, at.second));
             if slope > 0.0 { high = high.min(t) } else { low = low.max(t) }

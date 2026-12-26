@@ -82,6 +82,8 @@ struct Sample {
     point: Vector,
     /// To the samples beside it, or about there
     sides: [Vector; 2],
+    /// How far from it the part of the surface goes that it stands for
+    radius: f64,
 }
 
 impl Fan {
@@ -279,6 +281,11 @@ fn normal_at([du, dv]: [Vector; 2], nearby: impl Fn(f64) -> [Vector; 2]) -> Vect
 /// How many of the samples that are nearer than those around them a search starts from
 const STARTS: usize = 12;
 
+fn squared(a: Vector, b: Vector) -> f64 {
+    let gap = sub(a, b);
+    dot(gap, gap)
+}
+
 impl Free {
     /// `closes` says in which parameters the surface comes back to where it started.
     pub fn new(spline: SplineSurface, closes: [bool; 2]) -> Free {
@@ -319,10 +326,10 @@ impl Free {
         for (i, &u) in lines[0].iter().enumerate() {
             for (j, &v) in lines[1].iter().enumerate() {
                 let [point, du, dv, ..] = spline.at([u, v]);
-                samples.push(Sample { point, sides: [scale(du, step(0, i)), scale(dv, step(1, j))] });
+                samples.push(Sample { point, sides: [scale(du, step(0, i)), scale(dv, step(1, j))], radius: 0.0 });
             }
         }
-        let blocks = blocks([lines[0].len(), lines[1].len()], &samples);
+        let blocks = blocks([lines[0].len(), lines[1].len()], &mut samples);
         Free { spline, range, lines: lines.map(Arc::new), samples: Arc::new(samples), blocks: Arc::new(blocks) }
     }
 
@@ -363,21 +370,37 @@ impl Free {
 
     fn project(&self, point: Vector) -> OnSurface {
         let (rows, row) = (self.lines[0].len(), self.lines[1].len());
-        // The nearest point isn't further away than any sample, and that leaves out most blocks.
-        let to_blocks: Vec<f64> = self.blocks.iter().map(|block| distance(block.centre, point)).collect();
+        // The best sample around leads to a point that is about as near as any, and that leaves out most others.
+        let to_blocks: Vec<f64> = self.blocks.iter().map(|block| squared(block.centre, point)).collect();
         let nearest = (0..self.blocks.len()).min_by(|&a, &b| to_blocks[a].total_cmp(&to_blocks[b])).unwrap_or(0);
-        let limit = self.blocks[nearest].places(row).map(|place| distance(self.samples[place].point, point)).fold(f64::INFINITY, f64::min);
+        let mut first = (f64::INFINITY, 0);
+        let mut limit = f64::INFINITY;
+        for place in self.blocks[nearest].places(row) {
+            let [reach, own] = self.samples[place].reach(point);
+            limit = limit.min(own);
+            if reach < first.0 {
+                first = (reach, place);
+            }
+        }
+        let first = first.1;
+        let mut best = self.descend(point, [self.lines[0][first / row], self.lines[1][first % row]]);
+        let limit = limit.sqrt().min(best.distance);
+        // Whether something within `radius` of a place can be nearer than `limit`
+        let may_reach = |to: f64, radius: f64, limit: f64| to <= (limit + radius) * (limit + radius);
         // How near the tangent plane comes within the sample's part of the surface. The sample that is nearest itself can be
         // on the wrong side of a bend if the lines of the parameters aren't at right angles.
         let mut away: Vec<[[f64; 2]; BLOCK * BLOCK]> = Vec::new();
         let mut near: Vec<Option<usize>> = Vec::with_capacity(self.blocks.len());
         for (block, to) in self.blocks.iter().zip(to_blocks) {
-            let is_near = to - block.radius <= limit;
+            let is_near = may_reach(to, block.radius, limit);
             near.push(is_near.then_some(away.len()));
             if is_near {
                 let mut found = [[f64::INFINITY; 2]; BLOCK * BLOCK];
                 for place in block.places(row) {
-                    found[place / row % BLOCK * BLOCK + place % row % BLOCK] = self.samples[place].reach(point);
+                    let sample = &self.samples[place];
+                    if may_reach(squared(sample.point, point), sample.radius, limit) {
+                        found[place / row % BLOCK * BLOCK + place % row % BLOCK] = sample.reach(point);
+                    }
                 }
                 away.push(found);
             }
@@ -392,6 +415,9 @@ impl Free {
             for place in block.places(row) {
                 let (i, j) = (place / row, place % row);
                 let [here, there] = away_from(i, j);
+                if there == f64::INFINITY || place == first {
+                    continue;
+                }
                 if starts.len() == STARTS && here >= starts[STARTS - 1].0 {
                     continue;
                 }
@@ -409,12 +435,14 @@ impl Free {
                 }
             }
         }
-        let first = self.samples[0].point;
-        let mut best = OnSurface { uv: [self.lines[0][0], self.lines[1][0]], point: first, distance: distance(first, point) };
         for (reach, start) in starts {
             // The point is on the surface, and not where the others are.
             if best.distance * best.distance < 1e-12 * reach {
                 break;
+            }
+            let sample = &self.samples[start];
+            if !may_reach(squared(sample.point, point), sample.radius, best.distance) {
+                continue;
             }
             let found = self.descend(point, [self.lines[0][start / row], self.lines[1][start % row]]);
             if found.distance < best.distance {
@@ -451,13 +479,17 @@ impl Free {
             // At a pole one of them is 0, and the least weight keeps the step finite.
             let least = 1e-12 * (e / (far[1] * far[1]) + g / (far[0] * far[0])) * far[0] * far[1];
             let flat = [e + least * far[1] / far[0], f, g + least * far[0] / far[1]];
-            let step = if is_bowl(bowl) { step(bowl) } else { step(flat) };
+            let is_newton = is_bowl(bowl);
+            let step = if is_newton { step(bowl) } else { step(flat) };
             if !(step[0].is_finite() && step[1].is_finite()) {
                 break;
             }
+            // The distance can't show a gain below its own rounding. A shorter step gains less, so there is no use in trying one.
+            let (gain, away) = (-(slope[0] * step[0] + slope[1] * step[1]), length(gap));
+            let tries = if gain <= 1e-15 * away * (away + length(at[0])) { 1 } else { 30 };
             let mut part = 1.0;
             let mut next = None;
-            for _ in 0..30 {
+            for _ in 0..tries {
                 let to = self.wrapped([0, 1].map(|k| {
                     let t = uv[k] + part * step[k];
                     if self.range[k].period.is_some() { t } else { t.max(self.range[k].low).min(self.range[k].high) }
@@ -473,7 +505,8 @@ impl Free {
             let Some((to, there, left)) = next else { break };
             let moved = [0, 1].map(|k| part * step[k].abs() / far[k]);
             (uv, at, gap) = (to, there, left);
-            if moved[0].max(moved[1]) < 1e-15 {
+            // Each of Newton's steps leaves about the square of what it corrected.
+            if moved[0].max(moved[1]) < if is_newton && part == 1.0 { 1e-9 } else { 1e-15 } {
                 break;
             }
         }
@@ -484,7 +517,7 @@ impl Free {
 /// How many lines of each parameter a block has
 const BLOCK: usize = 4;
 
-fn blocks([rows, row]: [usize; 2], samples: &[Sample]) -> Vec<Block> {
+fn blocks([rows, row]: [usize; 2], samples: &mut [Sample]) -> Vec<Block> {
     let mut blocks = Vec::new();
     for first in (0..rows).step_by(BLOCK) {
         for second in (0..row).step_by(BLOCK) {
@@ -494,7 +527,7 @@ fn blocks([rows, row]: [usize; 2], samples: &[Sample]) -> Vec<Block> {
             let mut radius: f64 = 0.0;
             for place in block.places(row) {
                 let (i, j) = (place / row, place % row);
-                let sample = &samples[place];
+                let sample = samples[place];
                 // A sample stands for no more than what is between those around it.
                 let mut part = 0.6 * (length(sample.sides[0]) + length(sample.sides[1]));
                 for i in i.max(1) - 1..(i + 2).min(rows) {
@@ -502,6 +535,7 @@ fn blocks([rows, row]: [usize; 2], samples: &[Sample]) -> Vec<Block> {
                         part = part.max(distance(sample.point, other.point));
                     }
                 }
+                samples[place].radius = part;
                 radius = radius.max(distance(sample.point, centre) + part);
             }
             block.radius = radius;

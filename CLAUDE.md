@@ -30,6 +30,7 @@ python3 tests/outside/whole_files.py --held-out  whole vessels on supports, mesh
 python3 tests/outside/thread_files.py            the same bytes on one thread and on four, 10 min; --against PROGRAM compares with an older build
 python3 tests/outside/damage_files.py            files damaged at random, which have to end with a result or a reason; --count and --seed, --kind step|mesh|job|native
 python3 tests/outside/facet_files.py ...         closed surfaces of triangles from Thingi10K, after tests/outside/fetch_thingi10k.py; its docstring has the options
+python3 tests/outside/compare_files.py --report FILE   Gmsh and meshR on the same STEP files, 3 h; --again FILE takes Gmsh's half from an earlier report, 16 min
 python3 tests/corpus/run.py --hex --as drawn     its solids as hexahedra, 7 min; the 22 that it lists aren't cut yet
 python3 tests/corpus/run.py --auto --as drawn    its solids with every choice left to the planner, 25 min to an hour
 python3 tests/corpus/run.py                      our own synthetic shapes, which need no fetching, 30 min; --only NAME... takes some of them

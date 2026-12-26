@@ -23,15 +23,19 @@ Planes, cylinders, cones, spheres, tori, lines and circles have formulas. For th
 
 **Curves.** Samples are laid so that the curve turns by at most 15 degrees between two. Each sample that is no farther than its
 neighbours is a start, and so is each corner, where the distance may fall on both sides. Between a start and each neighbour, Newton's
-method looks for the zero of the distance's slope, and halves the stretch where a step leads out of it.
+method looks for the zero of the distance's slope, and halves the stretch where a step leads out of it. On the side where the distance
+rises, at the start and halfway to the neighbour, there is nothing to look for, unless the curve bends sharply between the two: at a cusp the
+distance can rise at both and fall between them.
 
 **Turned and swept surfaces.** The distance from a turned surface is that from its profile in the plane of radius and height, and the
 distance from a swept one is that from its curve seen along the direction. So the same search along a curve does.
 
 **B-spline surfaces.** A grid of samples is laid by the same rule. For each sample, the distance to its part of the tangent plane is
-found. A sample whose neighbours are all farther, by this distance or by its own, is a start. The best twelve are followed with Newton's
-method within the ranges. Where the distance has no bowl, a step leaves out the part of the bend, which always goes down, and each step
-is halved until the distance falls.
+found. The best sample of the block of 4 by 4 that is nearest is followed first, and what it leads to leaves out all samples whose part of the
+surface is farther away. Of the rest, one whose neighbours are all farther, by the distance to the tangent plane or by its own, is a start.
+The best twelve are followed with Newton's method within the ranges. Where the distance has no bowl, a step leaves out the part of the bend,
+which always goes down, and each step is halved until the distance falls. A step that would gain less than the distance is rounded by isn't
+halved, and after one of less than 1e-9 of the range there is no other, since each leaves about the square of what it corrected.
 
 **What can go wrong.** A nearest point can be missed where a surface comes back close to itself or has a crease. On random surfaces that fold
 wildly, 5 of 576,000 points of the surface weren't found from themselves, and 1 of 28,800 others had a nearer point. What comes out is still a

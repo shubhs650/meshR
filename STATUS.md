@@ -73,17 +73,37 @@ About 17,000 before that found two faults, which are mended.
 
 ## Numbers
 
-**Against Gmsh 4.12.1** at the same size on one thread, by `tests/outside/compare_gmsh.py`. Gmsh's time is its own for meshing alone, and
-ours has everything but writing. The goal was to be within twice its time.
+**Against Gmsh 4.12.1** on all 283 STEP files of the test sets, by `python3 tests/outside/compare_files.py`. Both have one thread and the same wishes, and Gmsh's sizes are
+changed until it makes as many elements as meshR, to 15%. Its judge belongs to neither program. "Better" is Gmsh with HXT for first order, and with its optimiser for second order.
 
-| Shape, size | Gmsh | meshR | Smallest angle | Below 20 degrees |
-|---|---|---|---|---|
-| Hollow sphere, 0.1 | 8,476 in 0.37 s | 8,776 in 0.09 s | 8.5 and 16.5 | 1.24% and 0.02% |
-| Nozzle, 0.1 | 20,320 in 0.88 s | 21,804 in 0.23 s | 6.2 and 16.0 | 0.52% and 0.04% |
-| Flange, 0.1 | 20,663 in 0.46 s | 41,357 in 0.21 s | 12.2 and 30.0 | 1.59% and 0% |
-| Thin cylinder, 0.01 | 1,314,743 in 163 s | 1,347,550 in 17 s | 1.1 and 15.0 | 0.02% and 0.17% |
+| Order 1 | meshR | Gmsh | Gmsh, better |
+|---|---|---|---|
+| Meshed, and right | 279 | 272 | 271 |
+| No mesh | 4 | 9 | 9, and 1 over 300 s |
+| A mesh with a wrong volume, without a word | 0 | 1 | 1 |
+| Time for the 257 files with as many elements, 26 to 28 million | 316 s | 1,380 s | 1,040 s |
+| Smallest angle, usually | 23.6 | 10.9 | 14.0 |
+| Elements below 20 degrees | 0.16% | 2.14% | 1.36% |
+| Volume, usually off by | 0.129% | 0.093% | 0.093% |
 
-This is four shapes with Gmsh's default methods, and no more than that.
+| Order 2 | meshR | Gmsh | Gmsh, better |
+|---|---|---|---|
+| Meshed, and right | 279 | 219 | 254 |
+| Folded elements, with a warning | 0 | 51 | 13 |
+| No mesh | 4 | 11, and 1 over 300 s | 11, and 4 over 300 s |
+| Time for the 264 files with as many elements, 25 million | 523 s | 2,197 s | 2,534 s |
+| Smallest angle, usually | 23.5 | 10.7 | 10.5 |
+| Volume, usually off by | 0.0004% | 0.0001% | 0.0001% |
+
+One of the 283 holds only triangles, which meshR refuses, and Gmsh wasn't asked about it. meshR never takes more than twice Gmsh's time on a file, which was the goal, and usually 0.25 of it in first order and 0.35 in second. What to keep in mind:
+- meshR was developed on these files, and Gmsh wasn't. Files that neither has seen would be fairer, and ABC is meant for that.
+- Gmsh follows curved faces more closely with as many elements.
+- Gmsh meshes one file that meshR refuses without a step of preparation: `i16o_s9`, with two edges 4e-7 mm long.
+- 6 of Gmsh's refusals are vessels with a whole dished head, "The 1D mesh seems not to be forming a closed loop". Other sizes and algorithms don't help, and version 5.0.0 says the
+  same on the 4 of them that were tried.
+- Nothing here says anything about several threads, or about what only Gmsh does: boundary layers, orders above two, a window, and bindings to other languages.
+
+On the four shapes of `compare_gmsh.py`, where only meshing is timed, a thin cylinder of 1.3 million elements takes meshR 17 s and Gmsh 163 s.
 
 **In CalculiX 2.21**: a constant stress is met to 2e-12 with straight elements, and the error for a cylinder and a sphere under pressure falls as
 theory says. Second-order elements, one through a wall of a tenth of the radius, are 0.2% to 0.4% off. First-order ones are 8% to 11% off, so
@@ -129,8 +149,6 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 - The checker can't tell that a file was misread. It compares with the geometry that the reader made. The volumes above are the evidence for that.
 - MAMBO's `S9` has a second-order element with an angle of 0.1 degrees, where two faces touch without an angle. It is valid, and the report
   names it.
-- MAMBO's `M8`, with 31 free-form faces, takes 14 s alone, and Gmsh takes 5 s for as many elements. Most of it goes into nearest points of
-  splines. The goal was twice Gmsh's time.
 - Thin skins that others made can leave flat tetrahedra, down to 1.4 degrees in `mesh_tet_test`. Our own surface meshes don't: 15 degrees above.
 - CalculiX runs out of 16 GB with the 273,000 nodes that the exchanger gets by itself, and its iterative solver doesn't converge with links. With `turn 45` there are 189,000, and it takes 5 minutes.
 - A crossing of faces or a fold that is smaller than the grid with which `inspect` looks isn't found. The mesher then refuses with another reason.
@@ -141,4 +159,4 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 
 1. 1,000 parts of ABC by a fixed list, a fifth of them held back, once `archive.nyu.edu` is up again.
 2. Cuts along the wall of a pipe that isn't round, for hand holes, and cuts for lugs and brackets, which are the vessel parts that can't be hexahedra yet.
-3. Nearest points of splines, which make MAMBO's `M8` the one timed model that misses twice Gmsh's time.
+3. More real vessel files that weren't made by our own scripts.

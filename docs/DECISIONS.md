@@ -163,3 +163,7 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 93. **A ring is halved only if no other cut helps.** Swept around, it takes any section, but a section that is meshed freely is less regular than layers through a wall. Tried first, it would win wherever two cuts are needed.
 94. **As many shells as go together become one, and only what touches something becomes a solid for it.** All or nothing made solids of every course of a column because of its skirt, and of a head because of a lug on the
     shell beside it.
+95. **A search for a nearest point ends where the distance can't show a gain any more, and doesn't follow what can't be nearer.** On free-form faces most of the time went into halving steps that gained less than rounding, and along
+    curves into the side on which the distance only rises. The first result bounds the rest. The searches miss no more points than before: on 400,000 points of surfaces that fold wildly and 40,000 beside them, 24 and 145 in
+    place of 32 and 164.
+96. **Gmsh is compared at as many elements, not at the same wishes.** It reads "12 elements to a turn" in another way, and time and angles depend on the number. `compare_files.py` changes its sizes until the numbers agree.

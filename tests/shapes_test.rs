@@ -415,7 +415,14 @@ fn nearest(random: &mut Random) -> f64 {
         worst = worst.max(distance_found - least);
         assert!(distance_found <= least + 1e-12, "{}: {:?} is nearer than {} at {:?}", name, least, distance_found, point);
     };
-    for (name, path) in curves(random) {
+    // It turns back within one step between samples, so the distance may rise on both ends of a part and fall between them.
+    let cusp = SplineCurve::new(3, [0, 0, 0, 0, 1, 1, 1, 1].map(f64::from).to_vec(), &[[0.0; 3], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]], None);
+    let cusp = Path::new(Curve::Spline(cusp.expect("a cusp")), [0.0, 1.0], false);
+    for k in 0..=1000 {
+        let on = cusp.project(cusp.at(k as f64 / 1000.0).point);
+        assert!(on.distance < 1e-12, "cusp: {} away from itself", on.distance);
+    }
+    for (name, path) in curves(random).into_iter().chain([("cusp", cusp)]) {
         let range = path.range();
         for _ in 0..40 {
             let point = add(path.at(random.within([range.low, range.high])).point, random.vector(1.5));
