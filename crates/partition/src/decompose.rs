@@ -552,6 +552,8 @@ pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<
     let [low, high] = work.model().bounds();
     work.merge_same_faces(SAME * distance(low, high));
     work.merge_smooth_edges(SMOOTH);
+    // Two arcs of one circle may be curves that are only near it, and turn more than that where they meet. Corners between straight edges stay.
+    work.merge_edges_where(EVEN, &|draft, edges| edges.iter().all(|&edge| !matches!(draft.edges[edge].path.curve(), Curve::Line { .. } | Curve::Straight(_))));
     if is_simple(work) {
         return Ok(Vec::new());
     }
