@@ -131,7 +131,8 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 - Skirts so thick that they reach the crown give folded `hex8` elements. The checker alone notices it, so the refusal comes late.
 - C3D8 is stiff in bending. Use `hex20`, which is written as C3D20R.
 - An expansion bellows takes 174 s with the planner, and 2.2 GB.
-- A disc with a V groove and a hole off its centre is refused. So are a lifting lug on a pad (`v42`) and a hand hole with straight sides (`v43`): a cut follows one surface, and the wall of such a pipe has four.
+- A disc with a V groove and a hole off its centre is refused. So is a hand hole with straight sides (`v43`): a cut follows one surface, and the wall of such a pipe has four.
+- Layers (`cut layers`) need faces square to one direction. Fillets around horizontal edges, threads and freeform faces are in the way, and `remove-fillets` has to come before.
 
 **Whole models**
 - Two walls that go on into each other, like the courses of a shell, need `unite` before `idealise`. The planner does that by itself.
@@ -147,6 +148,7 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 **All**
 - The argument that the checker's rules exclude overlaps is on paper, for straight and for curved elements.
 - The checker can't tell that a file was misread. It compares with the geometry that the reader made. The volumes above are the evidence for that.
+- Where two curved surfaces touch without an angle, the checker can't always prove that second-order facets stay apart, and refuses with `facets-not-shown-apart`. 5 of 800 ABC models have that. First order works there.
 - MAMBO's `S9` has a second-order element with an angle of 0.1 degrees, where two faces touch without an angle. It is valid, and the report
   names it.
 - Thin skins that others made can leave flat tetrahedra, down to 1.4 degrees in `mesh_tet_test`. Our own surface meshes don't: 15 degrees above.

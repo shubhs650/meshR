@@ -120,6 +120,22 @@ fn vertices() {
     assert!(fault.as_ref().is_some_and(|fault| fault.reason == partition::NO_CUTS), "{:?}", fault);
 }
 
+/// A ring that has to be halved, and beside it a solid with an inner corner. The cut through the ring's axis begins at no edge, and the search for the other
+/// solid's cuts comes across it, since the wall of the step is in the same plane.
+fn neighbours() {
+    let model = solid("neighbours", &|maker| {
+        maker.face("ring", Surface::Basic(Basic { place: Place::at([0.0; 3]), kind: Kind::Torus { major: 2.0, minor: 0.5 } }), Vec::new());
+        maker.body("ring", BodyKind::Solid, &[]);
+        maker.boxes("step", &[[[-1.0, 4.0, 0.0], [1.0, 5.0, 0.3]], [[-1.0, 4.0, 0.0], [0.0, 5.0, 0.9]]]);
+    });
+    let mut work = Work::new(model.clone(), Vec::new());
+    let bodies: Vec<usize> = (0..model.topology().bodies.len()).collect();
+    let judge = |model: &Model, body: Id<Body>| pipeline::strain(model, body, 0.25);
+    decompose(&mut work, &bodies, &judge).unwrap_or_else(|fault| panic!("{}", fault));
+    let now = work.model();
+    assert!(now.topology().bodies.ids().all(|body| judge(now, body).is_ok()) && (volume(now) - volume(&model)).abs() < 1e-7 * volume(&model));
+}
+
 /// A bar between two arcs that make corners of so many degrees where they meet, with one face around it. Its rim below is one edge, and that above two.
 fn lens(turn: f64) -> Model {
     solid("lens", &|maker| {
@@ -156,6 +172,7 @@ struct Case {
 fn main() {
     strains();
     vertices();
+    neighbours();
     ways_out();
     let mut cases: Vec<Case> = Vec::new();
     let mut add = |name: &'static str, model: Model, size: f64, pieces: usize, elements: usize, worst: f64| cases.push(Case { name, model, size, pieces, elements, worst });

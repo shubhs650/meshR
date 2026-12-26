@@ -322,7 +322,11 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
             }
             creases.extend(crease.filter(|_| !is_smooth));
             for (surface, what) in found {
-                let is_known = |start: &&mut Start| is_same(&surface, &start.surface, std::slice::from_ref(path), cutter.near) && is_same(&start.surface, &surface, &start.paths[..1], cutter.near);
+                // Those through the axis of another solid begin at no edge.
+                let is_known = |start: &&mut Start| {
+                    let Some(own) = start.paths.first() else { return false };
+                    is_same(&surface, &start.surface, std::slice::from_ref(path), cutter.near) && is_same(&start.surface, &surface, std::slice::from_ref(own), cutter.near)
+                };
                 match starts.iter_mut().find(is_known) {
                     Some(start) => {
                         has_known = true;
