@@ -89,9 +89,8 @@ pub fn mesh_checked(geometry: &dyn Geometry, request: &Request) -> Result<Checke
             Err(found) => found,
         };
         let sides: BTreeSet<[u32; 2]> = found
-            .first
+            .facets
             .iter()
-            .flat_map(|refusal| &refusal.facets)
             .flat_map(|&[a, b, c]| [[a.min(b), a.max(b)], [b.min(c), b.max(c)], [a.min(c), a.max(c)]])
             .collect();
         if rounds == ROUNDS || request.order == Order::First || sides.is_empty() {

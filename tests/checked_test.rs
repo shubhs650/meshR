@@ -2,6 +2,8 @@
 //! build: release
 //! The engine and the checker together: what the checker can't accept is made again, and what comes out was read and accepted.
 
+use std::collections::BTreeSet;
+
 use arena::Id;
 use checked::{Checked, Trouble, mesh_checked};
 use geom_api::vector::{Vector, add, cross};
@@ -89,7 +91,7 @@ fn main() {
                     Ok(_) => panic!("{}: no refusal", what),
                     Err(Trouble::Fault(fault)) => assert!(fault.reason == WOULD_FOLD && fault.place.is_some(), "{}: {}", what, fault),
                     Err(Trouble::Refused(found)) => {
-                        assert!(found.first[0].reason == "facets-not-shown-apart" && !found.first[0].facets.is_empty(), "{}: {}", what, found.first[0]);
+                        assert!(found.first[0].reason == "facets-not-shown-apart" && !found.facets.is_empty(), "{}: {}", what, found.first[0]);
                     }
                 }
                 request.order = Order::First;
@@ -99,6 +101,16 @@ fn main() {
             }
         }
     }
+    // Along an edge of 30 there are hundreds of such facets. The checker describes a few and names all, so that all give way at once.
+    let (import, truth) = knife(0, 2.2, 30.0);
+    let mut request = Request { order: Order::Second, ..Request::with(Wishes::new(0.5)) };
+    let found = mesh_checked(&import.model, &request).unwrap_or_else(|why| panic!("long knife: {}", why));
+    look("long knife", &import, &request, truth, &found);
+    assert!(found.rounds == 1, "long knife: {} rounds", found.rounds);
+    request.give = 0.0;
+    let Err(Trouble::Refused(found)) = mesh_checked(&import.model, &request) else { panic!("long knife: no refusal by the checker") };
+    let named: BTreeSet<[u32; 3]> = found.facets.iter().copied().collect();
+    assert!(found.count > 200 && named.len() > found.count && found.first.len() == 20, "long knife: {} found, and {} facets named", found.count, named.len());
     assert!(rounds > 6 && given > 200, "{} rounds, and {} nodes gave way", rounds, given);
     // Now the circle crosses the last side.
     let (import, _) = knife(0, 2.4, 1.0);
