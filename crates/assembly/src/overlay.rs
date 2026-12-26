@@ -94,8 +94,9 @@ fn cross_all(draft: &mut Draft, pairs: &[[usize; 2]], tolerance: f64) -> Result<
     Ok(())
 }
 
-/// Whether an edge that isn't in a face's loops is within them. Both lie on the same surface.
-fn is_within(draft: &Draft, region: &Region, face: usize, edge: usize) -> bool {
+/// Whether an edge that isn't in a face's loops is within them. The other face may go on where this one's surface ends, and there the nearest place
+/// on that surface says nothing.
+fn is_within(draft: &Draft, region: &Region, face: usize, edge: usize, tolerance: f64) -> bool {
     let surface = &draft.faces[face].surface;
     let path = &draft.edges[edge].path;
     let range = path.range();
@@ -103,7 +104,10 @@ fn is_within(draft: &Draft, region: &Region, face: usize, edge: usize) -> bool {
     let places = [0.5, 0.29, 0.77].map(|part| path.point(range.low + part * (range.high - range.low)));
     let room = |at: Vector| region.nearest(at).map_or(f64::INFINITY, |near| near.1.distance);
     let best = places.into_iter().map(|at| (room(at), at)).max_by(|a, b| a.0.total_cmp(&b.0));
-    best.is_some_and(|(_, at)| region.has(surface.project(at).uv))
+    best.is_some_and(|(_, at)| {
+        let on = surface.project(at);
+        on.distance <= 2.0 * tolerance && region.has(on.uv)
+    })
 }
 
 /// Divides both faces of all pairs, which lie on each other, and gives the parts of each. Lines on each other become one edge, up to the
@@ -123,7 +127,7 @@ pub fn overlay(draft: &mut Draft, pairs: &[[usize; 2]], tolerance: f64) -> Resul
         let others: BTreeSet<usize> = partners.flat_map(|partner| &own[&partner]).copied().filter(|edge| !own[&face].contains(edge)).collect();
         let new: Vec<usize> = {
             let region = Region::new(draft, &draft.faces[face].surface, &draft.faces[face].loops);
-            others.into_iter().filter(|&edge| is_within(draft, &region, face, edge)).collect()
+            others.into_iter().filter(|&edge| is_within(draft, &region, face, edge, tolerance)).collect()
         };
         parts.insert(face, if new.is_empty() { vec![face] } else { divide_face(draft, face, &new, TOUCH_UNCLEAR)? });
     }

@@ -11,13 +11,12 @@ use fault::Reason;
 
 pub use contact::{Contact, contacts, touching};
 pub use ends::{End, Sections, ends};
+pub use fault::BODIES_OVERLAP;
 pub use steps::{Side, check_joined, note_touching, share, tie, tolerance_of};
 pub use unite::unite;
 
 /// None of the solids touch in a face.
 pub const NOTHING_TOUCHES: Reason = Reason("nothing-touches");
-/// Two solids have material in the same place.
-pub const BODIES_OVERLAP: Reason = Reason("bodies-overlap");
 /// The lines of two faces that lie on each other can't be told apart, or don't divide them.
 pub const TOUCH_UNCLEAR: Reason = Reason("touch-unclear");
 /// Solids that are to be tied also hang together through others.

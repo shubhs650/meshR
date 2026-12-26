@@ -6,11 +6,11 @@ use std::collections::BTreeSet;
 
 use assembly::{BODIES_OVERLAP, NOTHING_TOUCHES, STILL_JOINED, Side, TOUCHING_BODIES, TOUCH_UNCLEAR, check_joined, contacts, share, tie, tolerance_of, unite};
 use fault::{Fault, Subject};
-use geom_api::Geometry;
+use geom_api::{BodyKind, Geometry};
 use geom_api::vector::Vector;
 use geom_model::Model;
-use geom_shape::{Free, Place, SplineSurface, Surface};
-use model_samples::{X, Y, Z, bar, boxed, changed, counts, fits, holed, is_close, plugged, state, together, touching, volume, whole_ball};
+use geom_shape::{Curve, Free, Path, Place, SplineCurve, SplineSurface, Surface};
+use model_samples::{Maker, X, Y, Z, alone, bar, boxed, changed, counts, cylinder, fits, holed, is_close, plane, plugged, reversed, state, together, touching, volume, whole_ball};
 use prep::Work;
 
 fn all_bodies(work: &Work) -> Vec<usize> {
@@ -335,6 +335,61 @@ fn small_on_large_among(bodies: &[Model]) {
     is_close("the common area", common_area(work.model()), 1.0);
 }
 
+/// A letter with a bent side stands on a plate. The bent surface ends at the plate, so it is nearest there for all other edges on the plate, wherever
+/// they are, and still none of them is on it.
+fn beyond_the_end() {
+    for turn in 0..12 {
+        let angle = 0.1 + turn as f64;
+        let at = |x: f64, y: f64, z: f64| [40.0 + x * angle.cos() - y * angle.sin(), -30.0 + x * angle.sin() + y * angle.cos(), 22.5 + z];
+        let plate = alone("plate", &|maker| {
+            let (low, high) = (-1.0, 0.0);
+            let corners = [[-9.0, -7.0], [8.0, -7.0], [8.0, 5.0], [1.0, 6.0], [-9.0, 5.0]];
+            let on = |k: usize, z: f64| at(corners[k % 5][0], corners[k % 5][1], z);
+            let hole = |maker: &mut Maker, z: f64| maker.circle(at(-4.0, -2.0, z), Z, 1.5);
+            let [below, above] = [low, high].map(|z| hole(maker, z));
+            maker.flat("below", &[4, 3, 2, 1, 0].map(|k| on(k, low)), vec![vec![below]]);
+            maker.flat("above", &[0, 1, 2, 3, 4].map(|k| on(k, high)), vec![reversed(&[above])]);
+            for k in 0..5 {
+                maker.flat("side", &[on(k, low), on(k + 1, low), on(k + 1, high), on(k, high)], Vec::new());
+            }
+            let round = maker.face("hole", cylinder(at(-4.0, -2.0, 0.0), Z, 1.5), vec![vec![below], reversed(&[above])]);
+            maker.body("plate", BodyKind::Solid, &[round]);
+        });
+        let letter = alone("letter", &|maker| {
+            let ways: [&[[f64; 2]]; 4] = [&[[0.0, 0.0], [2.0, 0.0]], &[[2.0, 0.0], [2.8, 0.7], [2.0, 2.0]], &[[2.0, 2.0], [0.0, 2.0]], &[[0.0, 2.0], [0.0, 0.0]]];
+            let points = |k: usize, z: f64| ways[k].iter().map(|&[x, y]| at(x, y, z)).collect::<Vec<Vector>>();
+            let ring = |maker: &mut Maker, z: f64| (0..4).map(|k| {
+                let points = points(k, z);
+                let ends = [points[0], points[points.len() - 1]];
+                if points.len() == 2 {
+                    return maker.line(ends[0], ends[1]);
+                }
+                let curve = SplineCurve::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], &points, None).expect("a curve");
+                let ends = ends.map(|end| maker.vertex(end));
+                maker.edge(ends, Path::new(Curve::Spline(curve), [0.0, 1.0], false))
+            }).collect::<Vec<(usize, bool)>>();
+            let [foot, top] = [0.0, 0.2].map(|z| ring(maker, z));
+            maker.face("foot", plane(at(0.0, 0.0, 0.0), [0.0, 0.0, -1.0]), vec![reversed(&foot)]);
+            maker.face("top", plane(at(0.0, 0.0, 0.2), Z), vec![top]);
+            for k in 0..4 {
+                let [low, high] = [0.0, 0.2].map(|z| points(k, z));
+                if low.len() == 2 {
+                    maker.flat("side", &[low[0], low[1], high[1], high[0]], Vec::new());
+                } else {
+                    maker.patch("bent", &low.iter().zip(&high).map(|(&low, &high)| vec![low, high]).collect::<Vec<Vec<Vector>>>());
+                }
+            }
+            maker.body("letter", BodyKind::Solid, &[]);
+        });
+        let mut work = Work::new(together(&[plate, letter]), Vec::new());
+        shared(&mut work).unwrap_or_else(|fault| panic!("a letter on a plate, turn {}: {}", turn, fault));
+        // The plate's top has the letter's outline now, so the bent side has that in common with it.
+        check_joined(&work).unwrap_or_else(|fault| panic!("a letter that is joined to a plate, turn {}: {}", turn, fault));
+        // The parabola adds two thirds of its triangle.
+        is_near("the common area", common_area(work.model()), 4.0 + 2.0 / 3.0 * 0.8, 1e-9);
+    }
+}
+
 /// The tips of two cones that become one face are one vertex, and a group that has either of them has that.
 fn tips() {
     let model = together(&plugged());
@@ -445,6 +500,7 @@ fn main() {
     gaps();
     corners();
     small_on_large();
+    beyond_the_end();
     tips();
     let refused = refusals();
     let cut = round_trip();
