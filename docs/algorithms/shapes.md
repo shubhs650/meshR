@@ -37,9 +37,9 @@ The best twelve are followed with Newton's method within the ranges. Where the d
 which always goes down, and each step is halved until the distance falls. A step that would gain less than the distance is rounded by isn't
 halved, and after one of less than 1e-9 of the range there is no other, since each leaves about the square of what it corrected.
 
-**What can go wrong.** A nearest point can be missed where a surface comes back close to itself or has a crease. On random surfaces that fold
-wildly, 5 of 576,000 points of the surface weren't found from themselves, and 1 of 28,800 others had a nearer point. What comes out is still a
-point of the surface, and only its distance is too large. So nothing wrong is accepted: a node that seems too far from its face is
+**What can go wrong.** A nearest point can be missed where a surface comes back close to itself or has a crease. On 600 random
+surfaces that fold wildly, 84 of 1,200,000 points of the surface weren't found from themselves, and 421 of 120,000 others had a nearer
+point. What comes out is still a point of the surface, and only its distance is too large. So nothing wrong is accepted: a node that seems too far from its face is
 refused.
 
 ## A cone that is cut through its tip
