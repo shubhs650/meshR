@@ -438,6 +438,29 @@ fn open_solids() {
     assert!(fault.reason == prep::NOT_SEWN && fault.detail.starts_with("line 3 of the job: "), "{}", fault);
 }
 
+/// A vertex beside its edges is refused, until `sew` says that as much may pass. Then the report says how much it is.
+fn loose_vertices() {
+    let mut step = Sample::new(0, false);
+    let solid = plate(&mut step, SIZE, &HOLES);
+    let at = step.entities.iter().position(|text| text.starts_with("VERTEX_POINT")).unwrap();
+    let point = step.point([0.03, -0.04, 0.0]);
+    step.entities[at] = format!("VERTEX_POINT('',#{})", point);
+    let context = step.metric();
+    step.representation(&[solid], context);
+    let text = step.text().into_bytes();
+    for lines in ["size 5", "sew 0.02\nsize 5", "sew 0.02\nsew 0.01"] {
+        let fault = prepare(&job(lines), &text).err().unwrap_or_else(|| panic!("{} lets a vertex pass that is 0.05 off its edge", lines));
+        assert!(fault.reason.0 == "edge-off-curve" && fault.detail.contains("`sew`"), "{}: {}", lines, fault);
+    }
+    for lines in ["sew 0.06\nsize 5", "sew 0.01\nsew 0.06\nsize 5"] {
+        let loaded = prepare(&job(lines), &text).unwrap_or_else(|fault| panic!("{}: {}", lines, fault));
+        let said = job::summary(&loaded);
+        assert!(said.contains("vertices are up to 5.0e-2 mm away from their edges"), "{}: {}", lines, said);
+        assert!(job::mesh(&job(lines), &loaded).is_ok(), "{} gives no mesh", lines);
+    }
+    assert!(!job::summary(&prepared("size 5")).contains("away from their edges"));
+}
+
 /// Two flat faces that share the edge from (0, 0, 0) to (0, 30, 0): one leads along x, and the other one up. If `is_turned`, they don't agree on
 /// which side is the front.
 fn corner(is_turned: bool) -> Vec<u8> {
@@ -936,7 +959,7 @@ fn choices() -> usize {
             let words = |line: &&str| if line.starts_with("idealise") { line.split(' ').take(2).collect::<Vec<&str>>().join("-") } else { String::from(line.split(' ').next().unwrap()) };
             assert_eq!(lines.iter().map(words).collect::<Vec<String>>().join(" "), steps, "{}", file);
             let bodies = ready.done.iter().filter(|done| done.what.starts_with("body ")).count();
-            assert_eq!(bodies, load(&text, None).expect("a model").model().topology().bodies.len(), "{}: each body has a reason", file);
+            assert_eq!(bodies, load(&text, None, 0.0).expect("a model").model().topology().bodies.len(), "{}: each body has a reason", file);
             if order.is_empty() {
                 assert_eq!(filled.iter().filter(|own| own.filling != Filling::Tets).count(), swept, "{}", file);
             }
@@ -978,6 +1001,7 @@ fn main() {
     let found = selections();
     steps();
     open_solids();
+    loose_vertices();
     touching_edges();
     let elements = meshes() + thin_meshes() + cuts() + joints() + links() + choices();
     println!("job: ok, {} wrong files refused, {} entities found by their places, {} elements", bad, found, elements);

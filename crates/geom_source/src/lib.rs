@@ -41,7 +41,7 @@ const UNCERTAINTY: f64 = 1e-6;
 
 /// Reads the text of a STEP file.
 pub fn read(text: &[u8]) -> Result<Import, Fault> {
-    let import = read_open(text, None)?;
+    let import = read_open(text, None, 0.0)?;
     match import.open.first() {
         Some(fault) => Err(fault.clone()),
         None => Ok(import),
@@ -49,8 +49,9 @@ pub fn read(text: &[u8]) -> Result<Import, Fault> {
 }
 
 /// Reads the text of a STEP file whose solids may be open. Their volumes mean nothing. `unit` is the name of the model's unit of length and its
-/// size in metres, if that isn't to be the file's.
-pub fn read_open(text: &[u8], unit: Option<(&str, f64)>) -> Result<Import, Fault> {
+/// size in metres, if that isn't to be the file's. Vertices may be up to `tolerance` away from their edges and edges from their faces, or more if the
+/// file's own exactness or their size allows it.
+pub fn read_open(text: &[u8], unit: Option<(&str, f64)>, tolerance: f64) -> Result<Import, Fault> {
     let file = File::read(text)?;
     let bodies = bodies::bodies(&file)?;
     let mut first = bodies.found[0].units.clone();
@@ -65,7 +66,7 @@ pub fn read_open(text: &[u8], unit: Option<(&str, f64)>) -> Result<Import, Fault
         notes.push(Fault::new(LEFT_OUT, Subject::Request, detail));
     }
     let uncertainty = first.uncertainty.filter(|given| *given > 0.0 && given.is_finite()).unwrap_or(UNCERTAINTY);
-    let mut draft = Draft { uncertainty, ..Draft::default() };
+    let mut draft = Draft { uncertainty, tolerance, ..Draft::default() };
     let mut names: Vec<String> = Vec::new();
     for found in &bodies.found {
         let own = entities::part(found.item, &["MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS", "SHELL_BASED_SURFACE_MODEL"]);
@@ -79,8 +80,8 @@ pub fn read_open(text: &[u8], unit: Option<(&str, f64)>) -> Result<Import, Fault
         }
         names.push(full.clone());
         let place = Place { origin: scale(found.place.origin, 1.0 / first.metres), ..found.place };
-        let shapes = shapes::Shapes { file: &file, size: found.units.metres / first.metres, radians: found.units.radians, place };
-        let mut builder = build::Builder::new(shapes, uncertainty);
+        let shapes = shapes::Shapes { file: &file, size: found.units.metres / first.metres, radians: found.units.radians, place, uncertainty };
+        let mut builder = build::Builder::new(shapes);
         builder.add_body(found, full, &mut draft)?;
         notes.append(&mut builder.notes);
     }

@@ -262,7 +262,7 @@ fn placement(file: &File, id: u64, metres: f64) -> Result<Place, Fault> {
     if entity.part("AXIS2_PLACEMENT_3D").is_none() {
         return Err(not_supported(entity, &format!("a part that is placed by a {}", entity.parts[0].name)));
     }
-    let shapes = crate::shapes::Shapes { file, size: 1.0, radians: 1.0, place: Place::HOME };
+    let shapes = crate::shapes::Shapes { file, size: 1.0, radians: 1.0, place: Place::HOME, uncertainty: 0.0 };
     let place = shapes.placement(id)?;
     if !(metres > 0.0) {
         return Err(content(entity, String::from("its unit of length has no size")));

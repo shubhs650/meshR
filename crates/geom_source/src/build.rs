@@ -33,8 +33,6 @@ struct Numbers {
 
 pub(crate) struct Builder<'a> {
     pub shapes: Shapes<'a>,
-    /// How exact the file says it is, in the model's unit
-    pub uncertainty: f64,
     pub notes: Vec<Fault>,
     numbers: Numbers,
 }
@@ -47,8 +45,8 @@ fn name_of(part: &Part, id: u64) -> String {
 }
 
 impl<'a> Builder<'a> {
-    pub fn new(shapes: Shapes<'a>, uncertainty: f64) -> Builder<'a> {
-        Builder { shapes, uncertainty, notes: Vec::new(), numbers: Numbers::default() }
+    pub fn new(shapes: Shapes<'a>) -> Builder<'a> {
+        Builder { shapes, notes: Vec::new(), numbers: Numbers::default() }
     }
 
     pub fn add_body(&mut self, found: &Found<'a>, name: String, draft: &mut Draft) -> Result<(), Fault> {
@@ -178,7 +176,7 @@ impl<'a> Builder<'a> {
         let points = ends.map(|end| draft.vertices[end].point);
         let is_ring = ends[0] == ends[1];
         let wanted = if is_forward { points } else { [points[1], points[0]] };
-        let (path, runs_as_wanted) = self.stretch(edge.entity, traced.curve, wanted, is_ring)?;
+        let (path, runs_as_wanted) = self.stretch(edge.entity, traced.curve, wanted, is_ring, draft.tolerance)?;
         let is_same = is_forward == runs_as_wanted;
         if !runs_as_wanted {
             let detail = format!("#{}: its curve runs from its end to its start, against what the edge says", id);
@@ -189,10 +187,7 @@ impl<'a> Builder<'a> {
         let reach = [range.low, range.high].map(|t| path.point(t));
         let off = [0, 1].map(|k| distance(reach[k], draft.vertices[ends[k]].point)).into_iter().fold(0.0, f64::max);
         let size = diagonal(around(path.points().into_iter()));
-        is_near(self.uncertainty, off, size).then_some(()).ok_or_else(|| {
-            let detail = format!("#{}: a vertex is {:.3e} away from the edge's curve, whose size is {:.3e}", id, off, size);
-            Fault::new(EDGE_OFF_CURVE, Subject::Line(edge.entity.line), detail).at(points[0])
-        })?;
+        (off <= draft.tolerance || is_near(self.shapes.uncertainty, off, size)).then_some(()).ok_or_else(|| off_curve(edge.entity, off, size, points[0]))?;
         draft.edges.push(DraftEdge { name: name_of(&edge, id), ends, path, off, from: Vec::new(), length: None });
         self.numbers.edges.insert(id, (draft.edges.len() - 1, is_same));
         Ok((draft.edges.len() - 1, is_same))
@@ -200,7 +195,7 @@ impl<'a> Builder<'a> {
 
     /// The part of a curve from one point to the other, in the direction in which its parameter grows. If it has to run the other way
     /// to join them, false comes with it.
-    fn stretch(&mut self, entity: &Entity, curve: Curve, [a, b]: [Vector; 2], is_ring: bool) -> Result<(Path, bool), Fault> {
+    fn stretch(&mut self, entity: &Entity, curve: Curve, [a, b]: [Vector; 2], is_ring: bool, tolerance: f64) -> Result<(Path, bool), Fault> {
         let short = || content(entity, String::from("its ends are the same place on its curve"));
         // Parameters by a formula, for curves that have no end
         let t_of = |point: Vector| match &curve {
@@ -219,13 +214,26 @@ impl<'a> Builder<'a> {
         let is_ellipse = matches!(curve, Curve::Ellipse { .. });
         let ends = [low, high].map(|t| curve.at(t).point);
         let size = diagonal(around((0..=16).map(|k| curve.at(low + (high - low) * k as f64 / 16.0).point)));
-        let closes = is_ellipse || distance(ends[0], ends[1]) <= self.uncertainty.max(1e-9 * size);
+        let closes = is_ellipse || distance(ends[0], ends[1]) <= self.shapes.uncertainty.max(1e-9 * size);
+        // An edge with one vertex, at which its curve starts and ends but for a gap
+        let is_at_vertex = |end: Vector| distance(end, a) <= tolerance || is_near(self.shapes.uncertainty, distance(end, a), size);
+        if !closes && is_ring && ends.into_iter().all(is_at_vertex) {
+            return Ok((Path::new(curve, [low, high], true), true));
+        }
         let whole = Path::new(curve.clone(), [low, high], closes);
         let [mut from, mut to] = [a, b].map(|point| whole.project(point).t);
         let period = high - low;
         if !closes {
             if is_ring || from == to {
-                return Err(short());
+                // Both may be nowhere near the curve.
+                let off = if is_ring {
+                    // From one end of the curve to the vertex, over the gap
+                    ends.into_iter().map(|end| distance(end, a)).fold(0.0, f64::max)
+                } else {
+                    [a, b].map(|point| whole.project(point).distance).into_iter().fold(0.0, f64::max)
+                };
+                let is_there = off <= tolerance || is_near(self.shapes.uncertainty, off, size);
+                return Err(if is_there { short() } else { off_curve(entity, off, size, a) });
             }
             return Ok((Path::new(curve, [from.min(to), from.max(to)], false), from < to));
         }
@@ -257,6 +265,16 @@ impl<'a> Builder<'a> {
                 let part = part_of_torus(&place, [major, minor], &on_loops().collect::<Vec<Vector>>());
                 Ok((part.ok_or_else(|| not_supported(entity, "a face on both parts of a torus that crosses itself, or without edges there"))?, false))
             }
+            Raw::Raised { base, by } => {
+                let (surface, is_turned) = self.fit(entity, *base, id, uses, draft)?;
+                let raised = surface.raised(if is_turned { -by } else { by });
+                let is_there = match &raised {
+                    Surface::Basic(Basic { kind: Kind::Cylinder { radius } | Kind::Sphere { radius }, .. }) => *radius > 0.0,
+                    Surface::Basic(Basic { kind: Kind::Torus { major, minor }, .. }) => *minor > 0.0 && minor < major,
+                    _ => true,
+                };
+                is_there.then_some((raised, is_turned)).ok_or_else(|| not_supported(entity, "a surface that is offset by more than it bends"))
+            }
             Raw::Basic(basic) => Ok((fitted(basic, &on_loops().collect::<Vec<Vector>>()), false)),
             Raw::Spline(spline) => {
                 let range = spline.range();
@@ -268,7 +286,7 @@ impl<'a> Builder<'a> {
                     (0..=8).all(|j| {
                         let other = range[1 - k][0] + (range[1 - k][1] - range[1 - k][0]) * j as f64 / 8.0;
                         let ends = range[k].map(|t| spline.at(if k == 0 { [t, other] } else { [other, t] })[0]);
-                        distance(ends[0], ends[1]) <= self.uncertainty.max(1e-9 * size)
+                        distance(ends[0], ends[1]) <= self.shapes.uncertainty.max(1e-9 * size)
                     })
                 });
                 // A side that shrinks to a point is closed too, and doesn't count.
@@ -312,13 +330,13 @@ impl<'a> Builder<'a> {
                 } else if crosses(&around, range) {
                     return Err(not_supported(entity, "a curve that turns around an axis that it crosses"));
                 }
-                let closes = distance(curve.at(range[0]).point, curve.at(range[1]).point) <= self.uncertainty && !is_whole || is_whole && range[1] - range[0] > TAU - 1e-9;
+                let closes = distance(curve.at(range[0]).point, curve.at(range[1]).point) <= self.shapes.uncertainty && !is_whole || is_whole && range[1] - range[0] > TAU - 1e-9;
                 Ok((Surface::Turned(Box::new(Turned::new(place, curve, range, closes))), false))
             }
             Raw::Swept { curve, direction, range } => {
                 let range = if range[0].is_finite() && range[1].is_finite() { Some(range) } else { reach(&curve, direction, on_loops()) };
                 let Some(range) = range else { return Err(not_supported(entity, "a curve without ends that is swept in its own plane")) };
-                let closes = distance(curve.at(range[0]).point, curve.at(range[1]).point) <= self.uncertainty;
+                let closes = distance(curve.at(range[0]).point, curve.at(range[1]).point) <= self.shapes.uncertainty;
                 let swept = Swept::new(curve, direction, range, closes);
                 let swept = swept.ok_or_else(|| content(entity, String::from("it is swept in no direction")))?;
                 Ok((Surface::Swept(Box::new(swept)), false))
@@ -369,6 +387,11 @@ impl<'a> Builder<'a> {
             draft.take_out(number, edge);
         }
     }
+}
+
+fn off_curve(entity: &Entity, off: f64, size: f64, at: Vector) -> Fault {
+    let detail = format!("#{}: a vertex is {:.3e} away from the edge's curve, whose size is {:.3e}. `sew` with a tolerance above that lets it pass", entity.id, off, size);
+    Fault::new(EDGE_OFF_CURVE, Subject::Line(entity.line), detail).at(at)
 }
 
 /// Whether a curve goes through an axis or around it, by its samples as seen along the axis

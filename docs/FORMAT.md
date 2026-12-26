@@ -138,7 +138,7 @@ counts. A body in a selection means its faces or edges.
 
 | Statement | Meaning |
 |---|---|
-| `sew TOLERANCE` | join faces whose edges lie on each other up to the tolerance, and close solids |
+| `sew TOLERANCE` | join faces whose edges lie on each other up to the tolerance, and close solids. Vertices may be as far from their edges, and edges from their faces, when the file is read |
 | `remove-short-edges LENGTH` | make one vertex of edges up to this length |
 | `remove-slivers WIDTH` | take out faces that are nowhere wider |
 | `merge-edges DEGREES` | make one edge of those that follow each other with up to this corner |
