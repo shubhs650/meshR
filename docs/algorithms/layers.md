@@ -20,8 +20,9 @@ meshR sees ordinary solids that share faces.
 ## Method
 
 1. **Levels.** A flat face is an end if its normal is along the direction. From each end with an inner corner on its outline, the solid is cut along the end's
-   plane, by [cut.md](cut.md) and only from those edges. This is repeated in the pieces until no end has an inner corner. A piece in which all other faces
-   are along the direction is then a straight prism with one top and one bottom. Each may be in several faces.
+   plane, by [cut.md](cut.md) and only from those edges. This is repeated in the pieces until no end has an inner corner. Then come the edges at one height
+   where one face at the side goes over into another at an angle, as where a hole begins to widen or a chamfer begins. Each piece now has one top and one
+   bottom, which may be in several faces, and each face at its side leads from one to the other.
 2. **Down.** From the highest piece to the lowest, the lines between the faces of its top are moved to its bottom and drawn there. The bottom is shared
    with the next pieces, which therefore have them on their tops. An outline may also have a corner where no line ends, because the layer next to it sticks out
    further there. Such a corner is given to the other end as well, since a face at the side needs as many edges below as above.
@@ -31,10 +32,11 @@ meshR sees ordinary solids that share faces.
 **Drawing lines on faces** is what solids that touch need as well, so it is the same code ([touching.md](touching.md)): vertices and edges that lie on
 each other within the tolerance become one, lines are cut where they cross, and each face is divided along those within it.
 
-**Slopes.** A piece may also have cones or other faces that lead from one end to the other, as in a countersunk hole. Its lines are carried over as
-well. If one of them ends at a slope, its copy doesn't end where the slope does, and the piece can't be swept. The sweep notices that.
+**Slopes.** The faces at the side needn't be along the direction. Around a countersunk hole they are cones, and one end of the layer has a wider hole than the
+other. A line that ends at the wide hole would end short of the narrow one. So its copy leads on straight to the nearest point of the outline there, and both
+parts are one line, because they are one on the other end. In the other direction the copy goes on into the hole, and is cut off at the outline.
 
-**Which direction.** `cut corners` tries the normals of all flat faces with an inner corner on their outline, and keeps the one that leaves the least that can't be
+**Which direction.** `cut corners` tries the normals of flat faces, those with the most inner corners on their outline first and four at most, and keeps the one that leaves the least that can't be
 swept, by the same measure as for its other cuts. If there are many inner corners, layers come first, since one search through single cuts takes minutes there.
 
 ## What can go wrong
@@ -43,7 +45,7 @@ swept, by the same measure as for its other cuts. If there are many inner corner
   are closer than ten tolerances and don't lie on each other, that is refused as `touch-unclear`.
 - Two outlines that cross at a small angle leave sharp corners. The strain of the sweep counts them, and the checker judges the elements.
 - Every line goes through the whole column, so a part with many small holes at many levels gets many small faces.
-- A cross hole, or a fillet around a horizontal edge, isn't along the direction. Its piece is left for other cuts, or the solid is refused.
+- A cross hole, or a fillet around a horizontal edge, makes no layers. Its piece is left for other cuts, or the solid is refused.
 
 ## Sources
 

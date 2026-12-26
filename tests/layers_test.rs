@@ -7,6 +7,7 @@ use std::f64::consts::PI;
 use checked::mesh_checked;
 use geom_api::{BodyKind, Geometry};
 use geom_model::Model;
+use geom_shape::{Basic, Kind, Place, Surface};
 use model_samples::{Maker, Side, Z, changed, fits, reversed, volume};
 use partition::{NOTHING_TO_CUT, cut_layers, decompose};
 use pipeline::{Filling, Order, Request};
@@ -95,12 +96,50 @@ impl Plate {
     }
 }
 
+/// The first plate with a hole of 0.25 that widens to 0.45 at the top, and a block of 2 by 3 by 0.4 on one half whose wall goes through the middle of it
+fn countersunk() -> Model {
+    let mut maker = Maker::default();
+    let ring = |maker: &mut Maker, z: f64, radius: f64| {
+        let [low, high] = [-radius, radius].map(|y| [2.0, 1.5 + y, z]);
+        [maker.arc([2.0, 1.5, z], Z, low, high), maker.arc([2.0, 1.5, z], Z, high, low)]
+    };
+    let hole = [(0.0, 0.25), (0.7, 0.25), (1.0, 0.45)];
+    let rings = hole.map(|(z, radius)| ring(&mut maker, z, radius));
+    maker.flat("below", &[[0.0; 3], [0.0, 3.0, 0.0], [4.0, 3.0, 0.0], [4.0, 0.0, 0.0]], vec![rings[0].to_vec()]);
+    let around = [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]];
+    for k in 0..4 {
+        let ([x, y], [p, q]) = (around[k], around[(k + 1) % 4]);
+        let mut corners = vec![[x, y, 0.0], [p, q, 0.0], [p, q, 1.0], [x, y, 1.0]];
+        if k % 2 == 0 {
+            corners.insert(3, [2.0, y, 1.0]);
+        }
+        maker.flat("side", &corners, Vec::new());
+    }
+    let first = maker.draft.faces.len();
+    let cone = Surface::Basic(Basic { place: Place::at([2.0, 1.5, 0.7]), kind: Kind::Cone { radius: 0.25, slope: 0.2 / 0.3 } });
+    maker.face("hole", model_samples::cylinder([2.0, 1.5, 0.0], Z, 0.25), vec![rings[0].to_vec(), reversed(&rings[1])]);
+    maker.face("slope", cone, vec![rings[1].to_vec(), reversed(&rings[2])]);
+    let corners = [[2.0, 1.95, 1.0], [2.0, 3.0, 1.0], [2.0, 0.0, 1.0], [2.0, 1.05, 1.0]];
+    let upper = [
+        Side::Straight([0.0; 3]), Side::Straight([2.0, 0.0, 0.0]), Side::Around([2.0, 1.05, 0.0], [2.0, 1.5, 0.0], false), Side::Straight([2.0, 1.95, 0.0]),
+        Side::Straight([2.0, 3.0, 0.0]), Side::Straight([0.0, 3.0, 0.0]),
+    ];
+    let block = maker.prism_between(&upper, [1.0, 1.4]);
+    maker.draft.faces.remove(block[0]);
+    let mut outline = vec![maker.line(corners[2], [4.0, 0.0, 1.0]), maker.line([4.0, 0.0, 1.0], [4.0, 3.0, 1.0]), maker.line([4.0, 3.0, 1.0], corners[1]), maker.line(corners[1], corners[0])];
+    outline.extend(reversed(&rings[2][..1]));
+    outline.push(maker.line(corners[3], corners[2]));
+    maker.face("above", model_samples::plane([0.0, 0.0, 1.0], Z), vec![outline]);
+    maker.body("countersunk", BodyKind::Solid, &[first, first + 1, block[4] - 1]);
+    maker.finished("countersunk")
+}
+
 struct Case {
     name: &'static str,
     model: Model,
     volume: f64,
     pieces: usize,
-    /// How many elements of about 0.2 there are, and the least scaled Jacobian, up to a tenth
+    /// How many elements of about 0.21 there are. No layer is a whole number and a half of them high, where a rounding would decide, and the least scaled Jacobian, up to a tenth
     elements: usize,
     worst: f64,
 }
@@ -112,15 +151,15 @@ fn cases() -> Vec<Case> {
         build(&mut plate);
         cases.push(Case { name, model: plate.finished(name), volume, pieces, elements, worst });
     };
-    add("a pocket above and a boss below that cross", 12.0 - 0.6 + 1.2, 3, 2050, 0.70, &|plate| {
+    add("a pocket above and a boss below that cross", 12.0 - 0.6 + 1.2, 3, 1450, 0.74, &|plate| {
         plate.add(&rectangle([0.5, 0.5], [2.5, 1.5]), [0.7, 1.0], [None, Some(ABOVE)], true);
         plate.add(&rectangle([1.5, 1.0], [3.5, 2.5]), [-0.4, 0.0], [None, Some(BELOW)], false);
     });
-    add("pockets on both sides whose outlines have parts in common", 12.0 - 1.2, 3, 1780, 0.75, &|plate| {
+    add("pockets on both sides whose outlines have parts in common", 12.0 - 1.2, 3, 1524, 0.75, &|plate| {
         plate.add(&rectangle([0.5, 0.5], [2.5, 1.5]), [0.7, 1.0], [None, Some(ABOVE)], true);
         plate.add(&rectangle([1.5, 0.5], [3.5, 1.5]), [0.0, 0.3], [Some(BELOW), None], true);
     });
-    add("a slot above a round boss", 12.0 - 0.3 * (2.0 + 0.25 * PI) + 0.3 * 0.64 * PI, 3, 1940, 0.57, &|plate| {
+    add("a slot above a round boss", 12.0 - 0.3 * (2.0 + 0.25 * PI) + 0.3 * 0.64 * PI, 3, 1480, 0.56, &|plate| {
         plate.add(&slot([1.0, 1.5], 3.0, 0.5), [0.7, 1.0], [None, Some(ABOVE)], true);
         plate.add(&round([3.0, 1.6], 0.8), [-0.3, 0.0], [None, Some(BELOW)], false);
     });
@@ -134,6 +173,9 @@ fn cases() -> Vec<Case> {
     add("a step with a pocket beside its edge", 19.5 - 0.18, 3, 2811, 0.75, &|plate| {
         plate.add(&rectangle([4.0, 1.0], [4.6, 2.0]), [1.2, 1.5], [None, Some(ABOVE)], true);
     });
+    // The wall of the block ends at the wide end of the slope, and further down its line has to go on to the narrow end.
+    let hole = PI * (0.0625 * 0.7 + 0.1 * (0.0625 + 0.2025 + 0.1125));
+    cases.push(Case { name: "a countersunk hole under the wall of a block", model: countersunk(), volume: 12.0 - hole + 0.4 * (6.0 - 0.10125 * PI), pieces: 3, elements: 2490, worst: 0.45 });
     cases
 }
 
@@ -168,7 +210,7 @@ fn main() {
             assert!(found == case.pieces, "{}: {} pieces and not {}", what, found, case.pieces);
             assert!((volume(now) / size.powi(3) - case.volume).abs() < 1e-7 * case.volume, "{}: a volume of {}", what, volume(now));
             for order in [Order::First, Order::Second] {
-                let request = Request { order, filling: Filling::Hexes, ..Request::with(Wishes::new(0.2 * size)) };
+                let request = Request { order, filling: Filling::Hexes, ..Request::with(Wishes::new(0.21 * size)) };
                 let checked = mesh_checked(now, &request).unwrap_or_else(|trouble| panic!("{}: {}", what, trouble));
                 let elements = checked.made.mesh.element_count();
                 let least = checked.accepted.solid.expect("it is solid").quality.scaled_jacobian.value;
@@ -178,9 +220,9 @@ fn main() {
             }
             // The search for cuts finds these layers, or something else that can be swept.
             let mut work = Work::new(model.clone(), Vec::new());
-            let cuts = decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, 0.2 * size)).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+            let cuts = decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, 0.21 * size)).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
             let bodies = work.model().topology().bodies.ids();
-            let strains: Vec<f64> = bodies.map(|body| pipeline::strain(work.model(), body, 0.2 * size).unwrap_or_else(|fault| panic!("{}: {}", what, fault))).collect();
+            let strains: Vec<f64> = bodies.map(|body| pipeline::strain(work.model(), body, 0.21 * size).unwrap_or_else(|fault| panic!("{}: {}", what, fault))).collect();
             assert!(strains.iter().all(|&strain| strain <= 1.0) && !cuts.is_empty(), "{}: strains of {:?} after {:?}", what, strains, cuts);
             assert!((volume(work.model()) / size.powi(3) - case.volume).abs() < 1e-7 * case.volume, "{}: a volume of {}", what, volume(work.model()));
             println!("{}: {:?}", what, cuts);

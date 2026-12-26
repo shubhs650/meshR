@@ -176,7 +176,7 @@ def main():
         jobs = [pool.submit(run, file, options.kind, order, true[file], longest, options.memory) for order in orders for file in files]
         for job in concurrent.futures.as_completed(jobs):
             rows.append(job.result())
-            if len(rows) % 100 == 0:
+            if len(rows) % 25 == 0:
                 print(f"{len(rows)} of {len(jobs)}, {time.time() - start:.0f} s", flush=True)
                 if options.report:
                     pathlib.Path(options.report).write_text(json.dumps(rows, indent=1))

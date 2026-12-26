@@ -1,18 +1,18 @@
 //! Cuts a solid into layers that are straight prisms, and carries the lines on each end of one over to its other end. `docs/algorithms/layers.md`
 //! has the method.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use assembly::{draw_on, is_free_ring, tolerance_of};
 use fault::{Fault, Subject};
-use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, unit};
+use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
 use geom_model::{Draft, DraftEdge, DraftVertex};
 use geom_shape::{Basic, Curve, Kind, Path, Place, Surface};
 use prep::Work;
 use virtual_topo::{Deviation, split_edge, split_ring};
 
-use crate::decompose::{INNER, angle_at};
-use crate::lines::{Cutter, middle};
+use crate::decompose::{EVEN, INNER, angle_at};
+use crate::lines::middle;
 use crate::steps::sides;
 use crate::{Cut, NO_CUTS, NOT_PARTED, NOTHING_TO_CUT, cut};
 
@@ -45,24 +45,55 @@ fn inner_edges(draft: &Draft, sides: &[(usize, bool)], face: usize) -> Vec<usize
     edges.filter(|&edge| angle_at(draft, sides, edge).is_some_and(|found| found.0 >= INNER)).collect()
 }
 
-/// The directions along which a solid may be made of layers: the normals of flat faces with an inner corner on their outline, those with the most
-/// such edges first
+/// The directions along which a solid may be made of layers: the normals of flat faces that have an inner corner on their outline, those with the most
+/// such edges first, and then those of other flat faces along which one side goes over into another
 pub(crate) fn directions(draft: &Draft, body: usize) -> Vec<Vector> {
     let sides = sides(draft, body);
     let mut found: Vec<(Vector, usize)> = Vec::new();
     for &(face, _) in &sides {
         let Surface::Basic(Basic { place, kind: Kind::Plane }) = &draft.faces[face].surface else { continue };
         let count = inner_edges(draft, &sides, face).len();
-        if count == 0 {
-            continue;
-        }
         match found.iter_mut().find(|known| length(cross(known.0, place.z)) <= SQUARE) {
             Some(known) => known.1 += count,
             None => found.push((place.z, count)),
         }
     }
+    let near = 1e-7 * size(draft, &sides);
+    found.retain(|&(way, count)| count > 0 || level_edge(draft, &sides, way, near).is_some());
     found.sort_by_key(|known| std::cmp::Reverse(known.1));
     found.into_iter().map(|known| known.0).collect()
+}
+
+/// Any direction square to another one
+fn across(way: Vector) -> Vector {
+    let least = (0..3).min_by(|&a, &b| way[a].abs().total_cmp(&way[b].abs())).expect("there are three");
+    let mut x = [0.0; 3];
+    x[least] = 1.0;
+    unit(cross(way, x)).expect("they aren't along each other")
+}
+
+/// The longest side of the box around a solid's vertices and the points of its edges
+fn size(draft: &Draft, sides: &[(usize, bool)]) -> f64 {
+    let points = sides.iter().flat_map(|side| draft.faces[side.0].loops.iter().flatten()).flat_map(|step| draft.edges[step.0].path.points());
+    let [low, high] = points.fold([[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]], |[low, high], at| [[0, 1, 2].map(|k| low[k].min(at[k])), [0, 1, 2].map(|k| high[k].max(at[k]))]);
+    (0..3).map(|k| high[k] - low[k]).fold(0.0, f64::max)
+}
+
+/// The lowest edges between two faces at the side that stay at one height and don't go over into each other smoothly, and that height
+fn level_edge(draft: &Draft, sides: &[(usize, bool)], way: Vector, near: f64) -> Option<(f64, Vec<usize>)> {
+    let mut uses: BTreeMap<usize, usize> = BTreeMap::new();
+    for &(face, _) in sides.iter().filter(|side| level(draft, side.0, way).is_none()) {
+        draft.faces[face].loops.iter().flatten().for_each(|step| *uses.entry(step.0).or_default() += 1);
+    }
+    let mut found: Vec<(f64, usize)> = uses.into_iter().filter(|own| own.1 == 2).filter_map(|(edge, _)| {
+        let heights = draft.edges[edge].path.points().into_iter().map(|at| height(way, at));
+        let [low, high] = heights.fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], at| [low.min(at), high.max(at)]);
+        let is_corner = || angle_at(draft, sides, edge).is_some_and(|found| (found.0 - 180.0).abs() >= EVEN);
+        (high - low <= near && is_corner()).then_some((low, edge))
+    }).collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let low = found.first()?.0;
+    Some((low, found.into_iter().filter(|own| own.0 - low <= near).map(|own| own.1).collect()))
 }
 
 /// Cuts a solid along its ends with inner corners until there is none left, and gives the pieces.
@@ -73,19 +104,26 @@ fn cut_levels(draft: &mut Draft, body: usize, way: Vector) -> Result<Vec<usize>,
     while let Some(body) = open.pop() {
         let sides = sides(draft, body);
         let ends = || sides.iter().filter_map(|&(face, _)| Some((face, level(draft, face, way)?.0)));
-        let first = ends().find(|&(face, _)| !inner_edges(draft, &sides, face).is_empty());
-        let Some((face, high)) = first else {
-            done.push(body);
-            continue;
+        // From flat ends first. What is left is cut where one side goes over into another, as where a hole begins to widen.
+        let near = 1e-7 * size(draft, &sides);
+        let flat = ends().map(|(face, high)| (high, inner_edges(draft, &sides, face))).find(|found| !found.1.is_empty());
+        let (high, own) = match flat.or_else(|| level_edge(draft, &sides, way, near)) {
+            Some(found) => found,
+            None => {
+                done.push(body);
+                continue;
+            }
         };
         count += 1;
         if count > MOST {
             let detail = format!("{} has more than {} layers", draft.bodies[body].name, MOST);
             return Err(Fault::new(NO_CUTS, Subject::Body(body as u32), detail));
         }
-        let surface = draft.faces[face].surface.clone();
-        let near = Cutter::new(draft, body, &surface).near;
+        let at = draft.edges[own[0]].path.point(draft.edges[own[0]].path.range().low);
+        let place = Place::along(at, way, across(way)).expect("the other direction is square to it");
+        let surface = Surface::Basic(Basic { place, kind: Kind::Plane });
         let mut edges: Vec<usize> = ends().filter(|end| (end.1 - high).abs() <= near).flat_map(|end| inner_edges(draft, &sides, end.0)).collect();
+        edges.extend(own);
         edges.sort();
         edges.dedup();
         let mut trial = draft.clone();
@@ -159,18 +197,54 @@ impl Prism {
         let mut copies = Vec::new();
         for line in lines {
             let own = draft.edges[line].clone();
-            let ends = own.ends.map(|end| *vertices.entry(end).or_insert_with(|| {
-                draft.vertices.push(DraftVertex { point: add(draft.vertices[end].point, by), from: Vec::new(), ..draft.vertices[end].clone() });
-                draft.vertices.len() - 1
-            }));
-            let path = moved(&own.path, by, tolerance).ok_or_else(|| {
+            let mut path = moved(&own.path, by, tolerance).ok_or_else(|| {
                 let detail = format!("{} has no form that can be moved", own.name);
                 Fault::new(crate::CUT_UNCLEAR, Subject::Edge(line as u32), detail).at(own.path.point(middle(&own.path)))
             })?;
+            let mut ends = own.ends;
+            for (k, old) in own.ends.into_iter().enumerate() {
+                let copy = add(draft.vertices[old].point, by);
+                // It is one line with what leads on, because it is one on the other end.
+                let on = self.wider(draft, way, from, old, tolerance);
+                if let Some(at) = on {
+                    let straight = Path::new(Curve::Line { start: copy, direction: sub(at, copy) }, [0.0, 1.0], false);
+                    path = if k == 0 { Path::joined(&[(&straight, false), (&path, true)], false) } else { Path::joined(&[(&path, true), (&straight, true)], false) };
+                }
+                ends[k] = *vertices.entry(old).or_insert_with(|| {
+                    draft.vertices.push(DraftVertex { point: on.unwrap_or(copy), from: Vec::new(), ..draft.vertices[old].clone() });
+                    draft.vertices.len() - 1
+                });
+            }
             copies.push(draft.edges.len());
             draft.edges.push(DraftEdge { ends, path, from: Vec::new(), length: None, ..own });
         }
         draw_on(draft, &self.ends[to], &copies, tolerance)
+    }
+
+    /// The edges of a face at the side that are on the outline of an end
+    fn rim(&self, draft: &Draft, face: usize, end: usize) -> Vec<usize> {
+        let on = |edge: usize| self.ends[end].iter().any(|&own| draft.faces[own].loops.iter().flatten().any(|step| step.0 == edge));
+        draft.faces[face].loops.iter().flatten().map(|step| step.0).filter(|&edge| on(edge)).collect()
+    }
+
+    /// Where a line that ends at a sloped side has to go on to on the other end, if the solid is wider there
+    fn wider(&self, draft: &Draft, way: Vector, from: usize, vertex: usize, tolerance: f64) -> Option<Vector> {
+        let to = 1 - from;
+        let by = scale(way, self.heights[to] - self.heights[from]);
+        let at = draft.vertices[vertex].point;
+        sides(draft, self.body).into_iter().filter(|side| self.ends.iter().all(|end| !end.contains(&side.0))).find_map(|(face, is_out)| {
+            if !self.rim(draft, face, from).iter().any(|&edge| draft.edges[edge].ends.contains(&vertex)) {
+                return None;
+            }
+            let surface = &draft.faces[face].surface;
+            let normal = unit(surface.at(surface.project(at).uv).normal)?;
+            // The way out leads back where the solid gets wider.
+            if dot(normal, by) * if is_out { 1.0 } else { -1.0 } >= -SQUARE * length(by) {
+                return None;
+            }
+            let there = self.rim(draft, face, to).into_iter().map(|edge| draft.edges[edge].path.project(add(at, by)));
+            there.min_by(|a, b| a.distance.total_cmp(&b.distance)).filter(|found| found.distance > 2.0 * tolerance).map(|found| found.point)
+        })
     }
 
     /// Gives the outline of one end a corner at each corner of the other end's outline, where that has none: along each side the same number of edges
@@ -178,18 +252,13 @@ impl Prism {
     fn carry_corners(&self, draft: &mut Draft, way: Vector, from: usize, tolerance: f64) -> Result<(), Fault> {
         let to = 1 - from;
         let by = scale(way, self.heights[to] - self.heights[from]);
-        let outlines = self.ends.each_ref().map(|faces| {
-            faces.iter().flat_map(|&face| draft.faces[face].loops.iter().flatten()).map(|step| step.0).collect::<BTreeSet<usize>>()
-        });
         for (face, _) in sides(draft, self.body) {
             if self.ends.iter().any(|end| end.contains(&face)) {
                 continue;
             }
-            let own = draft.faces[face].loops.iter().flatten().map(|step| step.0);
-            let [below, above] = [from, to].map(|end| own.clone().filter(|edge| outlines[end].contains(edge)).collect::<Vec<usize>>());
+            let [below, mut pieces] = [from, to].map(|end| self.rim(draft, face, end));
             let mut uses: BTreeMap<usize, usize> = BTreeMap::new();
             below.iter().filter(|&&edge| !is_free_ring(draft, edge)).flat_map(|&edge| draft.edges[edge].ends).for_each(|end| *uses.entry(end).or_default() += 1);
-            let mut pieces = above;
             for corner in uses.into_iter().filter(|own| own.1 == 2).map(|own| own.0) {
                 let at = add(draft.vertices[corner].point, by);
                 let nearest = pieces.iter().map(|&edge| (edge, draft.edges[edge].path.project(at))).min_by(|a, b| a.1.distance.total_cmp(&b.1.distance));

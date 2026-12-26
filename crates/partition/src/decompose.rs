@@ -28,7 +28,7 @@ pub type Judge<'a> = &'a dyn Fn(&Model, Id<Body>) -> Result<f64, Fault>;
 pub(crate) const INNER: f64 = 205.0;
 
 /// Faces go on into each other if the angle between them is less than this off a straight one, in degrees.
-const EVEN: f64 = 5.0;
+pub(crate) const EVEN: f64 = 5.0;
 
 /// Two faces are square if the cosine between their normals is less than this: 5 degrees.
 const SQUARE: f64 = 0.087;
