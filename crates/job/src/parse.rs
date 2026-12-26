@@ -42,6 +42,8 @@ pub enum Step {
     Cut { by: Cutter, selection: Option<Selection> },
     /// The surfaces of faces go on into the material
     CutAlong(Selection),
+    /// Cuts solids into layers square to a direction
+    CutLayers { way: Vector, selection: Option<Selection> },
     /// Cuts at inner corners until everything can be swept
     CutCorners { selection: Option<Selection> },
     /// One face for two wherever solids touch, up to a tolerance
@@ -562,7 +564,7 @@ pub fn read(text: &str) -> Result<Job, Fault> {
                 step = Some(if is_beams { Step::Beams { selection } } else { Step::Shells { taper, selection } });
             }
             "cut" => {
-                let way = String::from(line.word("`plane`, `cylinder`, `along` or `corners`")?);
+                let way = String::from(line.word("`plane`, `cylinder`, `along`, `layers` or `corners`")?);
                 step = Some(match way.as_str() {
                     "plane" => {
                         let (point, normal) = (line.vector("a point of the plane")?, line.direction("the plane's normal")?);
@@ -580,9 +582,10 @@ pub fn read(text: &str) -> Result<Job, Fault> {
                         }
                         Step::CutAlong(selection)
                     }
+                    "layers" => Step::CutLayers { way: line.direction("the direction from layer to layer")?, selection: line.bodies("cut layers")? },
                     "corners" => Step::CutCorners { selection: line.bodies("cut corners")? },
                     other => {
-                        let detail = format!("`{}` is where `plane`, `cylinder`, `along` or `corners` should be", other);
+                        let detail = format!("`{}` is where `plane`, `cylinder`, `along`, `layers` or `corners` should be", other);
                         return Err(line.wrong(detail));
                     }
                 });

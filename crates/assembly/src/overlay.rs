@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fault::{Fault, Subject};
 use geom_api::vector::{Vector, distance, dot};
-use geom_model::{Draft, DraftVertex};
+use geom_model::{Draft, DraftFace, DraftVertex};
+use geom_shape::Surface;
 use prep::zip;
 use virtual_topo::{Deviation, Region, divide_face, split_edge, split_ring};
 
@@ -36,26 +37,26 @@ pub fn is_apart(a: &[Vector; 2], b: &[Vector; 2]) -> bool {
 }
 
 /// Whether an edge closes and nothing else needs the vertex where it starts
-fn is_free_ring(draft: &Draft, edge: usize) -> bool {
+pub fn is_free_ring(draft: &Draft, edge: usize) -> bool {
     let start = draft.edges[edge].ends[0];
     draft.edges[edge].path.range().period.is_some()
         && !draft.edges.iter().enumerate().any(|(other, entity)| other != edge && entity.ends.contains(&start))
         && !draft.faces.iter().any(|face| face.inner.contains(&start))
 }
 
-/// Cuts edges where they cross, by one vertex for all that cross at one place.
-fn cross_all(draft: &mut Draft, pairs: &[[usize; 2]], tolerance: f64) -> Result<(), Fault> {
+/// Cuts edges of the first list of each pair where they cross some of the second one, by one vertex for all that cross at one place. Both are on
+/// the pair's surface.
+fn cross_all(draft: &mut Draft, pairs: &[([Vec<usize>; 2], Surface)], tolerance: f64) -> Result<(), Fault> {
     let mut places: Vec<(Vector, BTreeSet<usize>)> = Vec::new();
     let mut is_done: BTreeSet<[usize; 2]> = BTreeSet::new();
-    for &[one, other] in pairs {
-        let edges = [one, other].map(|face| edges_of(draft, &[face]));
+    for (edges, surface) in pairs {
         let boxes = edges.each_ref().map(|edges| edges.iter().map(|&edge| bounds(draft, edge, tolerance)).collect::<Vec<[Vector; 2]>>());
         for (&a, a_box) in edges[0].iter().zip(&boxes[0]).filter(|(edge, _)| !edges[1].contains(edge)) {
             for (&b, b_box) in edges[1].iter().zip(&boxes[1]).filter(|(edge, _)| !edges[0].contains(edge)) {
                 if is_apart(a_box, b_box) || !is_done.insert([a.min(b), a.max(b)]) {
                     continue;
                 }
-                let found = meetings([&draft.edges[a].path, &draft.edges[b].path], &draft.faces[one].surface, tolerance).map_err(|at| {
+                let found = meetings([&draft.edges[a].path, &draft.edges[b].path], surface, tolerance).map_err(|at| {
                     let detail = format!(
                         "{} and {} run beside each other, a little further apart than the tolerance {:.3e}. A larger one makes one edge of them", draft.edges[a].name, draft.edges[b].name, tolerance
                     );
@@ -116,7 +117,8 @@ pub fn overlay(draft: &mut Draft, pairs: &[[usize; 2]], tolerance: f64) -> Resul
     let faces: Vec<usize> = pairs.iter().flatten().copied().collect::<BTreeSet<usize>>().into_iter().collect();
     let edges = edges_of(draft, &faces);
     let (_, first) = zip(draft, edges, tolerance, true)?;
-    cross_all(draft, pairs, tolerance)?;
+    let crossing: Vec<([Vec<usize>; 2], Surface)> = pairs.iter().map(|pair| (pair.map(|face| edges_of(draft, &[face])), draft.faces[pair[0]].surface.clone())).collect();
+    cross_all(draft, &crossing, tolerance)?;
     let edges = edges_of(draft, &faces);
     let (_, second) = zip(draft, edges, tolerance, true)?;
 
@@ -132,6 +134,47 @@ pub fn overlay(draft: &mut Draft, pairs: &[[usize; 2]], tolerance: f64) -> Resul
         parts.insert(face, if new.is_empty() { vec![face] } else { divide_face(draft, face, &new, TOUCH_UNCLEAR)? });
     }
     Ok((parts, first.or(second)))
+}
+
+/// Draws new lines, which are edges of no face yet, on faces of one surface, and divides those. What lies on an edge of a face becomes that edge, up to
+/// the tolerance. Lines that end within a face divide nothing, so they are left out.
+pub fn draw_on(draft: &mut Draft, faces: &[usize], lines: &[usize], tolerance: f64) -> Result<Deviation, Fault> {
+    let Some(&first) = faces.first() else { return Ok(Deviation::default()) };
+    // A face of no solid holds them, so that they change with the others.
+    let holder = draft.faces.len();
+    let own = draft.faces[first].clone();
+    let loops = lines.iter().map(|&line| vec![(line, true)]).collect();
+    draft.faces.push(DraftFace { loops, inner: Vec::new(), from: Vec::new(), known: None, ..own });
+    let all: Vec<usize> = faces.iter().copied().chain([holder]).collect();
+    let edges = edges_of(draft, &all);
+    let (_, before) = zip(draft, edges, tolerance, true)?;
+    let crossing = [([edges_of(draft, &[holder]), edges_of(draft, faces)], draft.faces[first].surface.clone())];
+    cross_all(draft, &crossing, tolerance)?;
+    let edges = edges_of(draft, &all);
+    let (_, after) = zip(draft, edges, tolerance, true)?;
+
+    let drawn = edges_of(draft, &[holder]);
+    draft.faces.remove(holder);
+    for &face in faces {
+        let own = edges_of(draft, &[face]);
+        let mut new: Vec<usize> = {
+            let region = Region::new(draft, &draft.faces[face].surface, &draft.faces[face].loops);
+            drawn.iter().copied().filter(|edge| !own.contains(edge) && is_within(draft, &region, face, *edge, tolerance)).collect()
+        };
+        loop {
+            let mut uses: BTreeMap<usize, usize> = BTreeMap::new();
+            own.iter().chain(&new).flat_map(|&edge| draft.edges[edge].ends).for_each(|end| *uses.entry(end).or_default() += 1);
+            let count = new.len();
+            new.retain(|&edge| draft.edges[edge].ends.iter().all(|end| uses[end] > 1));
+            if new.len() == count {
+                break;
+            }
+        }
+        if !new.is_empty() {
+            divide_face(draft, face, &new, TOUCH_UNCLEAR)?;
+        }
+    }
+    Ok(before.or(after))
 }
 
 /// If two faces have the same outline and lie on each other: whether their normals are opposite, and a place on both

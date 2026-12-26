@@ -1,7 +1,10 @@
-//! Cuts solids along surfaces, so that each piece can be swept. The pieces share the new faces. `docs/algorithms/cut.md` has the method.
+//! Cuts solids along surfaces, so that each piece can be swept. The pieces share the new faces. `docs/algorithms/cut.md` and
+//! `docs/algorithms/layers.md` have the method.
 
+mod between;
 mod decompose;
 mod follow;
+mod layers;
 mod lines;
 mod pieces;
 mod steps;
@@ -10,6 +13,7 @@ use fault::Reason;
 use geom_shape::Surface;
 
 pub use decompose::{Judge, NO_CUTS, decompose};
+pub use layers::{cut_layers, layers};
 pub use pieces::cut;
 pub use steps::{cut_along, cut_through};
 

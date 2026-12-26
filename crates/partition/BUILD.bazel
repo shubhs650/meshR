@@ -5,6 +5,7 @@ rattle_library(
     name = "partition",
     deps = [
         "//crates/arena",
+        "//crates/assembly",
         "//crates/fault",
         "//crates/geom_api",
         "//crates/geom_model",

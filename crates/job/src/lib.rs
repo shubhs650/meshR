@@ -181,6 +181,11 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
             partition::cut_along(work, &faces)?;
             Vec::new()
         }
+        Step::CutLayers { way, selection } => {
+            let bodies = solids(work, selection.as_ref())?;
+            partition::cut_layers(work, &bodies, *way)?;
+            Vec::new()
+        }
         Step::CutCorners { selection } => {
             let bodies = solids(work, selection.as_ref())?;
             let size = in_model(size.unwrap_or(Length::Part(0.05)), work.model());

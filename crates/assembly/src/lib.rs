@@ -12,6 +12,7 @@ use fault::Reason;
 pub use contact::{Contact, contacts, touching};
 pub use ends::{End, Sections, ends};
 pub use fault::BODIES_OVERLAP;
+pub use overlay::{draw_on, is_free_ring};
 pub use steps::{Side, check_joined, note_touching, share, tie, tolerance_of};
 pub use unite::unite;
 

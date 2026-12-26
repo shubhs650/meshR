@@ -50,14 +50,21 @@ still a place to cut from, because the inside of the wall needs an edge across f
 solid that isn't, tries all surfaces, and keeps the cut that leaves the least: first the volume of what can't be swept or only badly, then the number of
 inner corners. For the first cut the three best are gone on from. Cuts of a solid that can be swept count only if they make it better.
 
+**Layers.** What single cuts can't solve is cut into layers with the same lines on both ends ([layers.md](layers.md)): the whole solid, and also the pieces
+that are left over. The better of the two is gone on from. Layers come before the search if its first cut alone would take a twentieth of all the work.
+
+**Planes between features.** A plate with holes from one side and others through its edge has no inner corner that helps, but a plane between the two kinds
+makes a piece for each. For each direction of a flat face, the faces that aren't flat are put in order along it. Between two neighbours that don't have the
+same axis, the plane halfway is one to try. These come after the layers, and the pieces are then cut like a whole solid is.
+
 **Rings as a last resort.** If a piece still can't be swept in the end, and all its edges close, it is halved by a plane through its axis. Its halves are
 swept around, whatever their section looks like, as with the foot of a forged skirt ring. That comes last because a section that is meshed freely is less
 regular than layers through a wall. The ends of the halves then lie on the faces of the solids beside it, so one of these that can't be swept any more is tried
 with the same plane first. For this last part the search gets its work once more.
 
 **Work.** Tries are measured roughly, by areas and volumes to a few digits, and only the result exactly. The search stops after 200 cuts, or when the
-solids that it tried to cut had 20,000 faces together, twice if it comes to the last resort. That is a few minutes at most, and the same on every machine,
-so a result never depends on the time.
+solids that it tried to cut had 20,000 faces together. It gets as much again for each of the parts after the first: layers, planes between features, and the last
+resort. That is several minutes at most, and the same on every machine, so a result never depends on the time.
 
 The result is refused as a whole, with the edge that is left, if a piece can't be swept. If the search ran out of work, the refusal says so.
 

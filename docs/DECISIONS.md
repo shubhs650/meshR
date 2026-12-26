@@ -173,3 +173,7 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 99. **Bodies that touch without a common face are refused and not joined in a point.** `too-close` and `bodies-overlap` tell the user which of the two it is, as the way out differs: a contact or a gap for the first, and a cut or another
     drawing for the second.
 100. **Outlines that run beside each other within ten tolerances stay `touch-unclear`.** In ten of 800 models of ABC they are a few thousandths of a millimetre apart. A guess would join faces that aren't alike, or leave slivers.
+101. **Outlines are carried through a solid as lines on its layers, and nothing is cut along them.** A cut along the wall of a pocket would have to end where the wall goes over into a rounded corner, and there a plane only touches
+     the cylinder. Lines need no such cut, and the sweep takes ends of several faces anyway.
+102. **The search for cuts tries single cuts first, then layers, and planes between features last.** Single cuts give the fewest pieces and are what the vessel parts are tested with. Only where the first of them would take a
+     twentieth of all the work do layers come first, and then they count only if every piece can be swept well.

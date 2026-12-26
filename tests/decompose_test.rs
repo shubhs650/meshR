@@ -6,7 +6,7 @@ use arena::Id;
 use checked::mesh_checked;
 use fault::Fault;
 use geom_api::{Body, BodyKind, Geometry};
-use geom_api::vector::scale;
+use geom_api::vector::{Vector, add as add_to, scale};
 use geom_model::Model;
 use geom_shape::{Basic, Kind, Place, Surface};
 use model_samples::{Bend, Maker, X, Z, cylinder, head_solid, plane, reversed, volume};
@@ -145,6 +145,21 @@ fn main() {
         ], true);
         maker.body("fork", BodyKind::Solid, &inwards);
     }), 0.1, 5, 5866, 0.34);
+    // One hole from below and one through the side. No edge has an inner corner, so what parts them is a plane between them.
+    add("crossing holes", solid("crossing holes", &|maker| {
+        let hole = |maker: &mut Maker, centre: Vector, way: Vector, long: f64, radius: f64| {
+            let ends = [0.0, long].map(|high| maker.circle(add_to(centre, scale(way, high)), way, radius));
+            let first = maker.draft.faces.len();
+            maker.face("hole", cylinder(centre, way, radius), vec![vec![ends[0]], reversed(&[ends[1]])]);
+            (ends, first)
+        };
+        let ([below, above], one) = hole(maker, [1.0, 1.0, 0.0], Z, 1.0, 0.3);
+        let ([front, back], other) = hole(maker, [3.0, 0.0, 0.5], [0.0, 1.0, 0.0], 2.0, 0.2);
+        let faces = maker.block([4.0, 2.0, 1.0], [vec![vec![below]], vec![reversed(&[above])]]);
+        maker.draft.faces[faces[2]].loops.push(vec![front]);
+        maker.draft.faces[faces[4]].loops.push(reversed(&[back]));
+        maker.body("plate", BodyKind::Solid, &[one, other]);
+    }), 0.2, 2, 2446, 0.62);
     // A net of rings on its crown would have many times the cells that the crown needs.
     add("thin head", head_solid(1.0, 0.004, 1.8, 0.2, 0.1), 0.2, 1, 2292, 0.7);
     let (mut elements, mut wrong) = (0, 0);

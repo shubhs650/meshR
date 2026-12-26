@@ -10,7 +10,7 @@ use virtual_topo::Deviation;
 use crate::decompose::{INNER, angle_at};
 use crate::{Cut, NOTHING_TO_CUT, cut};
 
-fn sides(draft: &Draft, body: usize) -> Vec<(usize, bool)> {
+pub(crate) fn sides(draft: &Draft, body: usize) -> Vec<(usize, bool)> {
     draft.bodies[body].shells.iter().flatten().copied().collect()
 }
 
