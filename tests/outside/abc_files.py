@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Meshes the 1,000 models of ABC that `fetch_abc.py` draws, and says what came of each.
 
-usage: abc_files.py [--order 1|2|both] [--held-out | --all] [--only ID...] [--failed REPORT] [--report FILE] [--processes N] [--time SECONDS] [--memory MB]. Without --held-out or --all it takes the
+usage: abc_files.py [--kind tet|hex|auto] [--order 1|2|both] [--held-out | --all] [--only ID...] [--failed REPORT] [--report FILE] [--processes N] [--time SECONDS] [--memory MB]. Without --held-out or --all it takes the
 800 that may be looked at. --failed takes only those that weren't meshed or were wrong in an earlier report. MESHR_DATA/abc is where the models are.
 
 Nobody chose these files, so there is no list of what has to come out. Each gets the same job as in mesh_files.py: a size of 1/20 of the model's diagonal, not below 1/400 of it. Bodies that touch need a word
@@ -12,6 +12,8 @@ on how they are joined, so a model that is refused for that gets another job wit
   other volume  meshed, but the two volumes differ. Each one has to be looked at: files with gaps or crossing faces have no volume that is beyond doubt
   wrong         the judge found fault with the mesh, and meshR didn't
   crash, timeout
+With --kind hex, solids are cut at their corners and swept, with a size of 1/30 of the diagonal and 2 minutes for each. Most of these models can't be, and the reasons say why. With --kind auto, the planner
+chooses: shells and beams for what is thin, hexahedra where a body can be swept, and tetrahedra for the rest, all joined where they touch. The judge of tests/corpus looks at both kinds.
 The last three are faults of meshR until someone has shown otherwise. The reasons are counted at the end, and the exit code is 1 if there is a wrong mesh, a crash or a timeout."""
 
 import argparse
@@ -28,19 +30,23 @@ import time
 import compare_files
 import mesh_files
 
+sys.path.append(str(mesh_files.HERE / "tests/corpus"))
+import run as corpus  # noqa: E402
+
 HERE, FOLDER = mesh_files.HERE, mesh_files.DATA / "abc"
+
+
+def ask(file):
+    try:
+        return mesh_files.ask_gmsh(file, 120)
+    except subprocess.TimeoutExpired:
+        return 0.0
 
 
 def volumes(files, pool):
     """What Gmsh finds, asked once, or None if it finds none"""
     kept = FOLDER / "volumes.json"
     known = json.loads(kept.read_text()) if kept.exists() else {}
-
-    def ask(file):
-        try:
-            return mesh_files.ask_gmsh(file, 120)
-        except subprocess.TimeoutExpired:
-            return 0.0
     missing = [file for file in files if file.stem not in known]
     known |= {file.stem: volume for file, volume in zip(missing, pool.map(ask, missing))}
     kept.write_text(json.dumps(known, indent=0, sort_keys=True))
@@ -57,12 +63,20 @@ def diagonal(file):
     return unit * sum((max(axis) - min(axis)) ** 2 for axis in zip(*vertices)) ** 0.5
 
 
-def run(file, order, true, longest, memory):
+# The lines of a job by its kind, for elements of the first and of the second order
+KINDS = {
+    "tet": (["size 1/20", "smallest 1/400", "turn 30"], ["elements tet4 quad4", "elements tet10 quad8"], []),
+    "hex": (["size 1/30", "turn 30"], ["elements hex8", "elements hex20"], ["cut corners"]),
+    "auto": (["size 1/20", "smallest 1/400", "turn 30"], ["elements auto first-order", "elements auto"], ["auto"]),
+}
+
+
+def run(file, kind, order, true, longest, memory):
     """As the job is, and again with what the refusal asks for, as often as that is something new"""
     share, sewn = "", 0.0
     while True:
         steps = ([f"sew {sewn:.3g}"] if sewn else []) + ([share] if share else [])
-        row = attempt(file, order, true, longest, memory, "\n".join(steps))
+        row = attempt(file, kind, order, true, longest, memory, steps)
         if steps:
             row["step"] = ", ".join(steps)
         gap = re.search(r" is (\S+) away from ", row["said"]) if reason(row) in ("edge-off-curve", "edge-off-surface") else None
@@ -74,14 +88,37 @@ def run(file, order, true, longest, memory):
             return row
 
 
-def attempt(file, order, true, longest, memory, step):
+def known_of(folder, file):
+    """What meshR reads in the file, for the judge: bodies, volume and area in mm. Its reading is compared with that of Gmsh apart from this."""
+    (folder / "read.job").write_text(f'meshr-job 1\ngeometry "{file}"\nunit mm\n')
+    said = subprocess.run([HERE / "build/meshr", "--threads", "1", "prepare", "read.job"], capture_output=True, text=True, errors="replace", timeout=120, cwd=folder).stdout
+    bodies, volume, area = (re.search(pattern, said, re.M)[1] for pattern in (r"^model: (\d+) bodies", r"^volume (\S+) mm", r"^area (\S+) mm"))
+    return {"bodies": int(bodies), "volume": float(volume), "area": float(area), "curved": True, "close": 1e-3}
+
+
+def look(folder, file, kind, order, job, inside, log):
+    """What a judge has to say who shares nothing with meshR"""
+    if kind == "tet":
+        return compare_files.judged(folder / "mesh.inp", order, inside)
+    truth, mesh = known_of(folder, file), corpus.sf.Input((folder / "mesh.inp").read_text())
+    if "share" in job or kind == "auto":
+        # Whether bodies hang together afterwards depends on where they touch, and the checker sees that.
+        del truth["bodies"], truth["area"]
+    judge = corpus.Judge(truth, job, log, mesh)
+    judge.all()
+    return {"wrong": judge.faults, "elements": sum(len(nodes) for *_, nodes in mesh.elements), "shapes": collections.Counter({shape: len(nodes) for shape, _, _, nodes in mesh.elements})}
+
+
+def attempt(file, kind, order, true, longest, memory, steps):
     row = {"id": file.stem, "order": order}
+    first, elements, last_steps = KINDS[kind]
+    job = [*first, *steps, *last_steps, elements[order - 1]]
     with tempfile.TemporaryDirectory() as folder:
         folder = pathlib.Path(folder)
-        (folder / "a.job").write_text(mesh_files.JOB.format(file, ["tet4 quad4", "tet10 quad8"][order - 1], step))
+        (folder / "a.job").write_text("\n".join(["meshr-job 1", f'geometry "{file}"', "unit mm", *job, "output mesh.inp"]) + "\n")
         start = time.time()
         try:
-            done = subprocess.run(["bash", "-c", f'ulimit -v {memory * 1024}; exec "$0" --threads 1 mesh a.job', HERE / "build/meshr"], capture_output=True, text=True, errors="replace",
+            done = subprocess.run(["bash", "-c", f'ulimit -v {2 * memory * 1024}; exec "$0" --threads 1 --memory {memory} mesh a.job', HERE / "build/meshr"], capture_output=True, text=True, errors="replace",
                                   timeout=longest, cwd=folder)
         except subprocess.TimeoutExpired:
             return row | {"outcome": "timeout", "said": f"after {longest} s", "seconds": longest}
@@ -93,12 +130,13 @@ def attempt(file, order, true, longest, memory, step):
         if done.returncode != 0 or last != "meshed" or not has_file:
             return row | {"outcome": "crash", "said": f"exit {done.returncode}: {last[:200]} {done.stderr[-300:]}"}
         inside = float(re.search(r"^volume of the geometry (\S+) mm", done.stdout, re.M)[1])
-        own = compare_files.judged(folder / "mesh.inp", order, inside)
+        own = look(folder, file, kind, order, job, inside, done.stdout)
         moved = re.search(r"^(\d+) middle nodes are up to (\S+) mm off the surface", done.stdout, re.M)
-        row |= {"elements": own["elements"], "angle": own.get("angle"), "volume": inside, "true": true, "said": "; ".join(own["wrong"]), "moved": moved and moved[0]}
+        row |= {"elements": own["elements"], "angle": own.get("angle"), "volume": inside, "true": true, "said": "; ".join(own["wrong"]), "moved": moved and moved[0], "shapes": own.get("shapes")}
         if own["wrong"] or not own["elements"]:
             return row | {"outcome": "wrong"}
-        if true is not None and not abs(inside - true) <= 1e-3 * true:
+        # Shells and beams have the volume of their solids only about.
+        if true is not None and not abs(inside - true) <= (1e-3 if kind != "auto" else 0.1) * true:
             return row | {"outcome": "other volume", "said": f"{inside!r} and Gmsh {true!r}"}
         return row | {"outcome": "meshed"}
 
@@ -111,6 +149,7 @@ def reason(row):
 
 def main():
     options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    options.add_argument("--kind", choices=KINDS, default="tet")
     options.add_argument("--order", default="both")
     options.add_argument("--held-out", action="store_true")
     options.add_argument("--all", action="store_true")
@@ -118,9 +157,10 @@ def main():
     options.add_argument("--failed")
     options.add_argument("--report")
     options.add_argument("--processes", type=int, default=4)
-    options.add_argument("--time", type=int, default=300)
+    options.add_argument("--time", type=int, help="300 s, or 120 with --kind hex")
     options.add_argument("--memory", type=int, default=3500, help="in MB, for each process")
     options = options.parse_args()
+    longest = options.time or (120 if options.kind == "hex" else 300)
     lists = ["seen", "held"] if options.all else ["held"] if options.held_out else ["seen"]
     ids = [line for name in lists for line in (FOLDER / "lists" / f"{name}.txt").read_text().split()]
     if options.failed:
@@ -130,9 +170,10 @@ def main():
     subprocess.run([HERE / "tools/rt", "build", "meshr"], check=True, cwd=HERE)
     orders = [1, 2] if options.order == "both" else [int(options.order)]
     rows, start = [], time.time()
-    with concurrent.futures.ThreadPoolExecutor(options.processes) as pool:
+    # The judge takes as long as meshR for large meshes, and one interpreter runs only one of them at a time.
+    with concurrent.futures.ProcessPoolExecutor(options.processes) as pool:
         true = volumes(files, pool)
-        jobs = [pool.submit(run, file, order, true[file], options.time, options.memory) for order in orders for file in files]
+        jobs = [pool.submit(run, file, options.kind, order, true[file], longest, options.memory) for order in orders for file in files]
         for job in concurrent.futures.as_completed(jobs):
             rows.append(job.result())
             if len(rows) % 100 == 0:
