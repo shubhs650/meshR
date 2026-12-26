@@ -81,6 +81,9 @@ forged ring for a skirt and a nozzle that stands square on a head.
 
 Run Gmsh, TetGen and fTetWild as separate programs. Do not treat any of them, or OpenCascade, as the truth: in step-conformance's results of 22 November 2026, OpenCascade passes only 1 of 4 runs on the freeform panel.
 
+`tests/outside/compare_files.py` compares with Gmsh on the 283 STEP files of the sets above, and `STATUS.md` has the result. TetGen and fTetWild
+start from triangles and don't read STEP files, so they aren't compared yet.
+
 ## 6. When to run what
 
 | When | Sets |

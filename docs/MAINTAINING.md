@@ -30,7 +30,7 @@ Nothing runs in GitHub's CI, so a pull request has to say what was run and what 
 | What touches, and how it is joined | `crates/assembly` | `touching.md`, `links.md` | `links_test`, `whole_files.py` |
 | How large elements are | `crates/survey`, `crates/size_field` | `sizes.md` | `survey_test` |
 | Triangles and quadrilaterals | `crates/mesh_surface` | `surface-mesh.md`, `quad-mesh.md` | `mesh_files.py` |
-| Tetrahedra | `crates/mesh_tet`, `crates/optimise` | `tet-mesh.md`, `optimise.md` | `mesh_tet_test`, `facets_test`, `mesh_files.py`, `facet_files.py`, `compare_gmsh.py` |
+| Tetrahedra | `crates/mesh_tet`, `crates/optimise` | `tet-mesh.md`, `optimise.md` | `mesh_tet_test`, `facets_test`, `mesh_files.py`, `facet_files.py`, `compare_gmsh.py`, `compare_files.py` |
 | Hexahedra, and where to cut for them | `crates/mesh_hex`, `crates/partition` | `sweep.md`, `cut.md`, `recipes.md` | `recipes_test`, `mesh_files.py --hex` |
 | Curved elements | `crates/high_order` | `curved-tets.md` | `high_order_test` |
 | Which method a body gets | `crates/planner` | `planner.md` | `planner_test`, `run.py --auto` |
