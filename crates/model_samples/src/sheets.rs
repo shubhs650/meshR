@@ -40,7 +40,7 @@ impl Maker {
         let [shell, nozzle] = radii;
         let surfaces = [cylinder([0.0; 3], Z, shell), cylinder([0.0, 0.0, height], X, nozzle)];
         let guide = Curve::Ellipse { place: place([shell, 0.0, height], X, Y), radii: [nozzle; 2] };
-        let path = Path::new(Curve::Crossing(Box::new(Crossing { surfaces, guide, range: [0.0, TAU] })), [0.0, TAU], true);
+        let path = Path::new(Curve::Crossing(Box::new(Crossing::new(surfaces, guide, [0.0, TAU]))), [0.0, TAU], true);
         let start = self.vertex(path.point(0.0));
         self.edge([start; 2], path)
     }

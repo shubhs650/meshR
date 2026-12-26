@@ -266,7 +266,7 @@ impl Finder<'_, '_> {
             }
             Way::Cross(places) => {
                 let surfaces = places.map(|place| self.surface(place).clone());
-                let crossing = Crossing { surfaces, guide: curve, range: stretch };
+                let crossing = Crossing::new(surfaces, curve, stretch);
                 if !crossing.holds(1e-3 * self.near) {
                     return Err(self.fault(edge, String::from("the surfaces between the walls on both sides of it don't cross all along it")));
                 }

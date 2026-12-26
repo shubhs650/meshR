@@ -183,8 +183,13 @@ impl<'a> Cutter<'a> {
             let at = path.point(t);
             (t, at, self.away(at))
         };
-        let samples: Vec<(f64, Vector, f64)> = path.parameters().into_iter().zip(path.points()).map(|(t, at)| (t, at, self.away(at))).collect();
-        let whole: f64 = samples.windows(2).map(|pair| distance(pair[0].1, pair[1].1)).sum();
+        let points = path.points();
+        let whole: f64 = points.windows(2).map(|pair| distance(pair[0], pair[1])).sum();
+        // Most edges are farther away than they are long. The pieces turn little, so the way along them is about the straight one.
+        if self.away(points[points.len() / 2]).abs() > 1.05 * whole + 4.0 * self.near {
+            return Ok(Lie::Through(Vec::new()));
+        }
+        let samples: Vec<(f64, Vector, f64)> = path.parameters().into_iter().zip(points).map(|(t, at)| (t, at, self.away(at))).collect();
         let is_near = |t: f64| place(t).2.abs() <= self.near;
         let range = path.range();
         if samples.iter().all(|sample| sample.2.abs() <= self.near) && (1..32).all(|k| is_near(range.low + (range.high - range.low) * k as f64 / 32.0)) {

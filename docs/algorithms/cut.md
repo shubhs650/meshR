@@ -23,7 +23,8 @@ more solids that share the new faces. All other faces and edges keep their surfa
 6. **Pieces.** Around each edge, faces are sorted by angle. Two neighbours with material between them belong to the same piece, by the sides that they
    turn to each other. A new face has a side in each of two pieces. A hollow that no new face touches belongs to the piece around it.
 
-Lines become true lines, circles or splines within 1e-9 of the solid's size where they fit, so later steps are fast.
+Lines become true lines, circles or splines within 1e-9 of the solid's size where they fit, so later steps are fast. An edge that is farther from the surface
+than it is long is looked at once.
 
 ## What is refused
 
@@ -46,6 +47,9 @@ corner and go on along one of its two faces, or square to a flat one [1]. The su
 and, for a ring that has no end to start a sweep from, planes through its axis. A circle on the outside of a wall that was an inner corner before a cut is
 still a place to cut from, because the inside of the wall needs an edge across from it.
 
+First, vertices at which edges go straight on are taken out, since nothing is across from them. Two edges may turn by 1 degree there, and by 5 if neither is a
+straight line: the arcs of one hole in a file are often curves that are only near its circle.
+
 `partition::decompose` judges a solid by its strain ([sweep.md](sweep.md)): none if it can't be swept, and up to 1 if it is good enough. It takes the first
 solid that isn't, tries all surfaces, and keeps the cut that leaves the least: first the volume of what can't be swept or only badly, then the number of
 inner corners. For the first cut the three best are gone on from. Cuts of a solid that can be swept count only if they make it better.
@@ -64,7 +68,8 @@ with the same plane first. For this last part the search gets its work once more
 
 **Work.** Tries are measured roughly, by areas and volumes to a few digits, and only the result exactly. The search stops after 200 cuts, or when the
 solids that it tried to cut had 20,000 faces together. It gets as much again for each of the parts after the first: layers, planes between features, and the last
-resort. That is several minutes at most, and the same on every machine, so a result never depends on the time.
+resort. The count is the same on every machine, so a result never depends on the time. With plain faces that is several minutes at most. A cut through a
+B-spline surface with thousands of points takes seconds, so a model full of these can take much longer, and `meshr --time` puts an end to it.
 
 The result is refused as a whole, with the edge that is left, if a piece can't be swept. If the search ran out of work, the refusal says so.
 

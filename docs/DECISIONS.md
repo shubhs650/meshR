@@ -177,3 +177,6 @@ Newest last. Each says what was chosen, why, and what would make us think again.
      the cylinder. Lines need no such cut, and the sweep takes ends of several faces anyway.
 102. **The search for cuts tries single cuts first, then layers, and planes between features last.** Single cuts give the fewest pieces and are what the vessel parts are tested with. Only where the first of them would take a
      twentieth of all the work do layers come first, and then they count only if every piece can be swept well.
+103. **Before a search for cuts, two curved edges count as one if they turn by up to 5 degrees where they meet.** With 1 degree, as elsewhere, a bracket of ABC had a hole with a vertex on one rim only, and no sweep. Corners between straight edges
+     stay from 1 degree on, since a user who draws one means it.
+104. **The checker describes 20 findings and names all facets.** What can't be shown apart is made again, and with 20 at a time that never ended where two rounded surfaces touch along an edge. The report stays short.

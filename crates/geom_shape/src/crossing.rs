@@ -1,6 +1,6 @@
 //! Curves that surfaces define: where two of them meet, and lines that are straight in the parameters of one
 
-use geom_api::{CurvePoint, SurfacePoint};
+use geom_api::{CurvePoint, OnSurface, SurfacePoint};
 use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
 
 use crate::{Curve, Surface};
@@ -8,10 +8,22 @@ use crate::{Curve, Surface};
 /// Where two surfaces meet. A guide that runs beside the place gives the parameter: the point at t is in the plane across the guide there.
 #[derive(Clone, Debug)]
 pub struct Crossing {
-    pub surfaces: [Surface; 2],
-    pub guide: Curve,
+    surfaces: [Surface; 2],
+    pub(crate) guide: Curve,
     pub range: [f64; 2],
+    /// Places of the guide, from which those beside them are found quickly. Only B-spline surfaces need them.
+    marks: Vec<Mark>,
 }
+
+/// A place of a guide, and what is nearest to it on both surfaces
+#[derive(Clone, Copy, Debug)]
+struct Mark {
+    point: Vector,
+    on: [OnSurface; 2],
+}
+
+/// How many pieces the marks make of a guide
+const PIECES: usize = 32;
 
 /// The vector whose products with three others are given
 fn solved(rows: [Vector; 3], right: Vector) -> Option<Vector> {
@@ -22,12 +34,37 @@ fn solved(rows: [Vector; 3], right: Vector) -> Option<Vector> {
 }
 
 impl Crossing {
+    pub fn new(surfaces: [Surface; 2], guide: Curve, range: [f64; 2]) -> Crossing {
+        let is_slow = surfaces.iter().any(|surface| matches!(surface, Surface::Free(_)));
+        let mark = |k: usize| {
+            let point = guide.point(range[0] + (range[1] - range[0]) * k as f64 / PIECES as f64);
+            Mark { point, on: surfaces.each_ref().map(|surface| surface.project(point)) }
+        };
+        let marks = if is_slow { (0..=PIECES).map(mark).collect() } else { Vec::new() };
+        Crossing { surfaces, guide, range, marks }
+    }
+
+    /// The parameters on both surfaces of what is nearest to a point of the guide
+    fn nearest(&self, t: f64, point: Vector) -> [[f64; 2]; 2] {
+        let part = (t - self.range[0]) / (self.range[1] - self.range[0]);
+        // A closed guide goes on beyond its range, and so may one that is asked a little too far.
+        let Some(mark) = self.marks.get((part * PIECES as f64).round().max(0.0) as usize) else {
+            return self.surfaces.each_ref().map(|surface| surface.project(point).uv);
+        };
+        [0, 1].map(|k| {
+            // The distance to a surface changes by no more than the way, and by less where a guide runs beside it. What is farther may be on
+            // another part of the surface, and is looked for on all of it.
+            let close = mark.on[k].distance + 0.5 * distance(point, mark.point);
+            self.surfaces[k].project_near(point, mark.on[k].uv, close).uv
+        })
+    }
+
     /// The point, and both surfaces' normals there. If the surfaces don't meet, it is some point that is off at least one of them.
     fn meet(&self, t: f64) -> (Vector, [Vector; 2]) {
         let on = self.guide.at(t);
         let way = unit(on.first).unwrap_or([0.0; 3]);
         let mut point = on.point;
-        let mut uvs = self.surfaces.each_ref().map(|surface| surface.project(point).uv);
+        let mut uvs = self.nearest(t, point);
         let mut normals = [[0.0; 3]; 2];
         let mut last = f64::INFINITY;
         let size = length(on.first) * (self.range[1] - self.range[0]) + length(point);
