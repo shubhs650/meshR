@@ -34,6 +34,10 @@ Code: `crates/survey`, which gives a `Sizes` for all generators, and `crates/siz
   less than half of that length.
 - **Gap of width d on a face:** `d / across`. A gap is between two edges without a common vertex that see each other: the face
   lies between them, and each is within 45 degrees of straight ahead.
+- **Gap of width d between bodies**, or between two sides of one: triangles of both sides have to stay on their own side, so chords as below, with d in place of the
+  wall and the larger k of both sides. No elements are asked for in it, as there is no material. Only where triangles of the wanted size could reach through the gap is there a look for one.
+  If the size would be below a 64th of the largest one, the two sides count as touching, and the rule says nothing: around a ball that
+  lies on a plate, elements would become smaller without end. Then skins may cross, and [touching.md](touching.md) says what comes of that.
 - **Chords.** An edge of length h leaves a curve by about k h² / 8. If that is more than the wall or the gap, the skin runs
   through itself. So `h <= sqrt(1.6 t / k)`, which keeps it below a fifth of t, even if `through` and `across` are 0.
 - **Short edges:** their own length at both ends and in the middle, so that neighbours aren't much larger.
@@ -46,13 +50,15 @@ around a small hole is fine there as well.
 
 This takes a rough skin: edges and faces meshed with the rules for curvature, chords and short edges alone, and at least 20
 steps along the model's diagonal, however fine the mesh will be. From the true surface
-above each of its triangles, a ray goes into the material. Where neighbours find thicknesses that differ much, the triangle is cut
+above each of its triangles, a ray goes into the material, and one out of it where a gap could matter. Where neighbours find thicknesses that differ much, the triangle is cut
 further, up to a depth that keeps this fast. Rough triangles tell what it may hit, and Newton steps on the true
 surface tell where, so a wall much thinner than the skin is rough still has its true thickness. Because the skin of a thin wall
 may cross itself here, hits a little behind the start count too, and the true surface decides. The start's own triangle leads back to the start
 and doesn't count. A triangle much larger than the wall is thick is cut into up to 16 for this, and a segment longer
 than 1.5 times the size at a gap is halved again and again, up to 14 times, since other parts may see something else. Each half answers for its own part, so elements are
 small only along the gap and not all around it.
+
+The nearest other edge on a face is found among boxes around the edges, nearest box first, until no other box can be nearer. On a face with 2,000 edges that is most of the time.
 
 ## Estimate
 

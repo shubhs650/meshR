@@ -7,7 +7,7 @@ use size_field::{Sizes, Source};
 use skin::Skin;
 
 use crate::rays::Rays;
-use crate::{Rules, Thinnest, Wishes, chord};
+use crate::{CHORD, Rules, Thinnest, Wishes, chord};
 
 /// A triangle of the rough skin, seen from one of its bodies, or of no solid
 pub struct Sample {
@@ -26,11 +26,13 @@ pub struct Sample {
     /// How much the surface bends, positive if it narrows into the material
     bends: [f64; 2],
     behind: Option<Behind>,
+    /// What is across a gap that is so narrow that the surface's triangles could reach through it
+    ahead: Option<Behind>,
     /// Whether it is seen from a solid that is swept
     is_swept: bool,
 }
 
-/// The other side of the body
+/// The other side of the body, or of a gap
 #[derive(Clone, Copy)]
 struct Behind {
     /// How far away it is
@@ -47,6 +49,9 @@ struct Behind {
 /// The least size that a wedge asks for, as a part of the distance to its edge. Closer to that than the length of a triangle of the
 /// rough skin, it is this part of that length.
 const WEDGE: f64 = 0.5;
+
+/// Where a gap asks for sizes below this part of the largest one, both sides count as touching.
+const TOUCHING: f64 = 1.0 / 64.0;
 
 /// The cosine of how far the other side of a wall may be turned: 45 degrees
 const ACROSS: f64 = 0.707_106_781_186_547_5;
@@ -74,19 +79,38 @@ impl Search<'_> {
 
     /// What is behind a point of a body's face
     fn behind(&self, body: Id<Body>, face: Id<Face>, at: Vector, way: Vector, longest: f64) -> Option<Behind> {
+        let is_mine = |other: Id<Face>| self.sides[other.index()].contains(&Some(body));
+        // The ray leaves the body there.
+        let turned = |other: Id<Face>| self.sides[other.index()][0] == Some(body);
+        self.across(face, at, way, longest, f64::INFINITY, &is_mine, &turned)
+    }
+
+    /// What is across the space in front of a point of a face, up to `most` away. The other side is that of any solid.
+    fn ahead(&self, face: Id<Face>, at: Vector, way: Vector, longest: f64, most: f64) -> Option<Behind> {
+        let has_front = |other: Id<Face>| self.sides[other.index()].iter().filter(|side| side.is_some()).count() == 1;
+        // The ray enters a solid there.
+        let turned = |other: Id<Face>| self.sides[other.index()][0].is_none();
+        self.across(face, at, way, longest, most, &has_front, &turned).filter(|across| across.far <= most)
+    }
+
+    /// The first face along a ray among those wanted, whose normal, or its opposite where it isn't `is_along`, is on the ray's side
+    #[allow(clippy::too_many_arguments)]
+    fn across(
+        &self, face: Id<Face>, at: Vector, way: Vector, longest: f64, most: f64, is_wanted: &dyn Fn(Id<Face>) -> bool, is_along: &dyn Fn(Id<Face>) -> bool,
+    ) -> Option<Behind> {
         let mut hits: Vec<(f64, u32)> = Vec::new();
-        self.rays.hits(at, way, 0.5 * longest, &mut hits);
+        // The rough skin is that far away from the true surface at the most.
+        self.rays.hits(at, way, [0.5 * longest, most + 0.5 * longest], &mut hits);
         let found = hits
             .iter()
             .map(|&(far, triangle)| (far, self.skin.triangles[triangle as usize].face))
-            .filter(|&(_, other)| self.sides[other.index()].contains(&Some(body)))
+            .filter(|&(_, other)| is_wanted(other))
             .take(TRIES)
             .filter_map(|(far, other)| {
                 let (far, uv) = meet(self.geometry, other, at, way, far)?;
                 let there = self.geometry.on_face(other, uv);
-                // The ray leaves the body there. From its own triangle, it comes back to the start.
-                let is_front = self.sides[other.index()][0] == Some(body);
-                let outwards = if is_front { there.normal } else { scale(there.normal, -1.0) };
+                // From its own triangle, it comes back to the start.
+                let outwards = if is_along(other) { there.normal } else { scale(there.normal, -1.0) };
                 let bend = there.bends().map_or(0.0, |[a, b]| a.abs().max(b.abs()));
                 let along = dot(outwards, way);
                 (far > 1e-9 * longest && along > 0.0).then_some((Behind { far, bend, is_wall: along > ACROSS, wedge: None }, other))
@@ -145,8 +169,12 @@ fn samples_of(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, search: &
             let way = scale(on.normal, inwards);
             let behind = body.and_then(|body| search.behind(body, face, on.point, way, longest));
             let bends = on.bends().unwrap_or([0.0; 2]).map(|bend| inwards * bend);
+            let has_front = body.is_some() && search.sides[face.index()][1 - side].is_none();
+            // Triangles of the wanted size reach no further from a surface that bends like this.
+            let reach = rules.on_face(face, &on).powi(2) * bends[0].abs().max(bends[1].abs()) / CHORD;
+            let ahead = if has_front && reach > 0.0 { search.ahead(face, on.point, scale(way, -1.0), longest, reach) } else { None };
             let area = length(cross(sub(b, a), sub(c, a))) / 2.0;
-            Sample { face, at: on.point, radius: longest / 3.0f64.sqrt(), rough, way, area, corners, bends, behind, is_swept }
+            Sample { face, at: on.point, radius: longest / 3.0f64.sqrt(), rough, way, area, corners, bends, behind, ahead, is_swept }
         };
         // One sample is enough for a triangle that is no larger than the sizes that it finds.
         let mut open = vec![([a, b, c], sample([a, b, c]), 0)];
@@ -191,8 +219,23 @@ fn pieces([a, b, c]: [Vector; 3], count: usize) -> Vec<[Vector; 3]> {
 }
 
 impl Sample {
-    /// The size that the wall allows
+    /// The size that the wall and the gap allow
     fn limit(&self, wishes: &Wishes) -> f64 {
+        self.by_wall(wishes).min(self.by_gap(wishes))
+    }
+
+    fn by_gap(&self, wishes: &Wishes) -> f64 {
+        let Some(Behind { far, bend, is_wall: true, wedge }) = self.ahead else { return f64::INFINITY };
+        let limit = chord(far, bend.max(self.bends[0].abs()).max(self.bends[1].abs()));
+        match wedge {
+            Some(away) => limit.max(WEDGE * away.max(self.rough)),
+            // Both sides touch, or nearly. Elements beside such a place would have to be smaller and smaller, and never fit.
+            None if limit < TOUCHING * wishes.size => f64::INFINITY,
+            None => limit,
+        }
+    }
+
+    fn by_wall(&self, wishes: &Wishes) -> f64 {
         let Some(Behind { far: thickness, bend, is_wall: true, wedge }) = self.behind else { return f64::INFINITY };
         let bend = bend.max(self.bends[0].abs()).max(self.bends[1].abs());
         let layer = if wishes.through > 0.0 && !self.is_swept { thickness / wishes.through } else { f64::INFINITY };
@@ -237,9 +280,9 @@ pub fn add_sources(
             if wedge.is_none() && thinnest.is_none_or(|least| thickness < least.thickness) {
                 thinnest = Some(Thinnest { thickness, face: sample.face, at: sample.at });
             }
-            if rules.faces[sample.face.index()].is_none() {
-                size = size.min(sample.limit(wishes).max(rules.floors[sample.face.index()]));
-            }
+        }
+        if rules.faces[sample.face.index()].is_none() {
+            size = size.min(sample.limit(wishes).max(rules.floors[sample.face.index()]));
         }
         sources.push(Source { point: sample.at, radius: sample.radius, size });
     }

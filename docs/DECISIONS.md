@@ -167,3 +167,9 @@ Newest last. Each says what was chosen, why, and what would make us think again.
     curves into the side on which the distance only rises. The first result bounds the rest. The searches miss no more points than before: on 400,000 points of surfaces that fold wildly and 40,000 beside them, 24 and 145 in
     place of 32 and 164.
 96. **Gmsh is compared at as many elements, not at the same wishes.** It reads "12 elements to a turn" in another way, and time and angles depend on the number. `compare_files.py` changes its sizes until the numbers agree.
+97. **`sew` also says how far vertices may be from their edges when the file is read.** The reader comes before all steps, and it refused files whose gaps the user had already allowed. The largest tolerance of the job counts.
+    Without the word nothing changes.
+98. **Elements in a gap between bodies follow the chords and nothing else.** Skins that cross are the only harm that a gap can do. As many elements as across a wall would cost millions for nothing.
+99. **Bodies that touch without a common face are refused and not joined in a point.** `too-close` and `bodies-overlap` tell the user which of the two it is, as the way out differs: a contact or a gap for the first, and a cut or another
+    drawing for the second.
+100. **Outlines that run beside each other within ten tolerances stay `touch-unclear`.** In ten of 800 models of ABC they are a few thousandths of a millimetre apart. A guess would join faces that aren't alike, or leave slivers.

@@ -4,12 +4,12 @@ use fault::{Fault, INTERNAL, NOT_SUPPORTED, Reason, Subject};
 use geom_api::{Geometry, View};
 use mesh_core::{Frame, Mesh};
 use mesh_mixed::Taken;
-use mesh_tet::{Options, Volume};
+use mesh_tet::{COINCIDENT, Options, SKIN_CROSSES, Volume};
 use optimise::Goals;
 use size_field::Sizes;
 use skin::Skin;
 
-use crate::{Clock, Order, Request};
+use crate::{Clock, Order, Request, clash};
 
 /// Tetrahedra can't take over a face as hexahedra have it.
 pub const FACE_NOT_KEPT: Reason = Reason("face-not-kept");
@@ -29,7 +29,12 @@ pub(crate) fn fill(view: &View, sizes: &dyn Sizes, frame: Frame, request: &Reque
     mesh_surface::mesh_faces(view, sizes, &mut skin)?;
     clock.done("surfaces");
     crew::begin("tetrahedra");
-    let mut volume = mesh_tet::fill(view, skin, sizes, Options { limit: request.limit })?;
+    let kept = if view.topology().bodies.len() > 1 { Some(skin.clone()) } else { None };
+    let explained = |fault: Fault| match &kept {
+        Some(skin) if [SKIN_CROSSES, COINCIDENT].contains(&fault.reason) => clash::explain(view, skin, fault),
+        _ => fault,
+    };
+    let mut volume = mesh_tet::fill(view, skin, sizes, Options { limit: request.limit }).map_err(explained)?;
     clock.done("volumes");
     crew::begin("the quality of the tetrahedra");
     optimise::optimise(&mut volume, Goals::default());

@@ -117,7 +117,7 @@ def assemblies():
     parts = [(ell, places), (box((8, 8, 8)), [(NONE, (0, 40, 0)), (rotation((1, 1, 1), 1.0), (40, 60, 0))])]
     all = [moved(shape, *place) for shape, own in parts for place in own]
     solid("instances", "two parts that an assembly uses five times and twice", *all, text=assembled(parts, "instances"))
-    touching = "coincident-nodes not-supported skin-crosses faces-cross duplicate-face duplicate-facet facets-not-shown-apart overlapping-elements"
+    touching = "too-close coincident-nodes not-supported skin-crosses faces-cross duplicate-face duplicate-facet facets-not-shown-apart overlapping-elements"
 
     def later(name, about, shapes):
         """Bodies that touch in a point or along an edge can't be joined there, and a mesh of them has two parts."""
