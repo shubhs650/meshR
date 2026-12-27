@@ -14,7 +14,7 @@ use prep::Work;
 use virtual_topo::Deviation;
 
 use crate::between::between;
-use crate::layers::{directions, layers};
+use crate::layers::{Lead, directions, layers};
 use crate::lines::{Cutter, middle};
 use crate::{Cut, cut};
 
@@ -501,13 +501,18 @@ impl Search<'_> {
             let Some(body) = (0..now.strain.len()).find(is_open) else { break };
             let mut best: Option<(Judged, Vector)> = None;
             for way in directions(&now.draft, body).into_iter().take(WAYS) {
-                let mut draft = now.draft.clone();
-                if layers(&mut draft, body, way, tolerance).is_err() {
-                    continue;
-                }
-                let Some(next) = self.judged(draft) else { continue };
-                if next.rest.is_less(best.as_ref().map_or(&now.rest, |best| &best.0.rest)) {
-                    best = Some((next, way));
+                // Lines that end at a sloped side are led on to it, as beside a countersunk hole. Beside a lug on a round shell that spoils the sides, so both are tried.
+                let mut leads_on = Lead::Always;
+                loop {
+                    let mut draft = now.draft.clone();
+                    let next = layers(&mut draft, body, way, tolerance, &mut leads_on).ok().and_then(|_| self.judged(draft));
+                    if let Some(next) = next.filter(|next| next.rest.is_less(best.as_ref().map_or(&now.rest, |best| &best.0.rest))) {
+                        best = Some((next, way));
+                    }
+                    if leads_on != Lead::Did {
+                        break;
+                    }
+                    leads_on = Lead::Never;
                 }
             }
             match best {

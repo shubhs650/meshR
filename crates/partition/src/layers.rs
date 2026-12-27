@@ -140,6 +140,15 @@ fn cut_levels(draft: &mut Draft, body: usize, way: Vector) -> Result<Vec<usize>,
     Ok(done)
 }
 
+/// Whether a line that ends at a sloped side is led on to that side at the other end, where the solid is wider
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lead {
+    Never,
+    Always,
+    /// Always, and there was such a line
+    Did,
+}
+
 /// A straight prism: its faces at the bottom and the top, and how high these are. None if a solid's ends are at more than two heights.
 struct Prism {
     body: usize,
@@ -173,7 +182,7 @@ impl Prism {
     }
 
     /// Draws the lines of one end on the other one. The largest distance that something moved comes back.
-    fn carry(&self, draft: &mut Draft, way: Vector, from: usize, tolerance: f64) -> Result<Deviation, Fault> {
+    fn carry(&self, draft: &mut Draft, way: Vector, from: usize, tolerance: f64, leads_on: &mut Lead) -> Result<Deviation, Fault> {
         let to = 1 - from;
         let by = scale(way, self.heights[to] - self.heights[from]);
         let there = self.lines(draft, to);
@@ -205,8 +214,9 @@ impl Prism {
             for (k, old) in own.ends.into_iter().enumerate() {
                 let copy = add(draft.vertices[old].point, by);
                 // It is one line with what leads on, because it is one on the other end.
-                let on = self.wider(draft, way, from, old, tolerance);
+                let on = if *leads_on == Lead::Never { None } else { self.wider(draft, way, from, old, tolerance) };
                 if let Some(at) = on {
+                    *leads_on = Lead::Did;
                     let straight = Path::new(Curve::Line { start: copy, direction: sub(at, copy) }, [0.0, 1.0], false);
                     path = if k == 0 { Path::joined(&[(&straight, false), (&path, true)], false) } else { Path::joined(&[(&path, true), (&straight, true)], false) };
                 }
@@ -284,9 +294,8 @@ fn moved(path: &Path, by: Vector, tolerance: f64) -> Option<Path> {
     Some(Path::new(path.curve().moved(&Place::at(by), 1.0), [range.low, range.high], range.period.is_some()))
 }
 
-/// Cuts a solid of a draft into layers square to a direction, and gives them the same lines on both ends. The pieces come back, from the lowest to
-/// the highest.
-pub fn layers(draft: &mut Draft, body: usize, way: Vector, tolerance: f64) -> Result<(Vec<usize>, Deviation), Fault> {
+/// Cuts a solid of a draft into layers square to a direction, and gives them the same lines on both ends.
+pub(crate) fn layers(draft: &mut Draft, body: usize, way: Vector, tolerance: f64, leads_on: &mut Lead) -> Result<Deviation, Fault> {
     let name = draft.bodies[body].name.clone();
     let way = unit(way).ok_or_else(|| Fault::new(NOTHING_TO_CUT, Subject::Request, String::from("the direction has no length")))?;
     let pieces = cut_levels(draft, body, way)?;
@@ -305,14 +314,14 @@ pub fn layers(draft: &mut Draft, body: usize, way: Vector, tolerance: f64) -> Re
     let count = numbers.len();
     for (place, from) in (0..count).rev().map(|place| (place, 1)).chain((0..count).map(|place| (place, 0))) {
         if let Some(prism) = Prism::of(draft, numbers[place], way, tolerance) {
-            worst = worst.or(prism.carry(draft, way, from, tolerance)?);
+            worst = worst.or(prism.carry(draft, way, from, tolerance, leads_on)?);
         }
         // Its ends may have more faces now.
         if let Some(prism) = Prism::of(draft, numbers[place], way, tolerance) {
             prism.carry_corners(draft, way, from, tolerance)?;
         }
     }
-    Ok((numbers, worst))
+    Ok(worst)
 }
 
 /// Cuts solids into layers by one step of the work, and is refused if none of them has any.
@@ -323,8 +332,8 @@ pub fn cut_layers(work: &mut Work, bodies: &[usize], way: Vector) -> Result<(), 
         let mut worst: Option<Deviation> = None;
         for &body in bodies {
             let mut trial = draft.clone();
-            match layers(&mut trial, body, way, tolerance) {
-                Ok((_, deviation)) => {
+            match layers(&mut trial, body, way, tolerance, &mut Lead::Always) {
+                Ok(deviation) => {
                     *draft = trial;
                     worst = Some(worst.take().unwrap_or_default().or(deviation));
                 }
