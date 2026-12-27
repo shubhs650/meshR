@@ -248,6 +248,12 @@ impl Ring {
         }
     }
 
+    /// Whether another ring has the same walls and the material on the same side, as where bodies with one section lie on each other
+    pub fn is_same(&self, other: &Ring) -> bool {
+        let is_on = |wall: &Wall| [0.0, 0.5, 1.0].map(|part| wall.path.point(wall.path.range().low + part * (wall.path.range().high - wall.path.range().low))).iter().all(|&at| self.wall_at(at).is_some());
+        self.is_boss == other.is_boss && (self.long - other.long).abs() <= 1e-6 * self.long && length(cross(self.way, other.way)) < ALONG && other.walls.iter().all(is_on)
+    }
+
     /// One of its faces
     pub fn first(&self) -> usize {
         self.walls[0].face
@@ -263,10 +269,18 @@ impl Ring {
         let mut ends = [[f64::NEG_INFINITY, f64::INFINITY], [f64::NEG_INFINITY, f64::INFINITY]];
         let mut count = 0;
         // A cut before this one may have divided the walls, so all faces are looked at.
-        for own in sides.iter().map(|side| &draft.faces[side.0]).filter(|own| runs_along(&own.surface, self.way)) {
+        let along = sides.iter().map(|side| &draft.faces[side.0]).filter(|own| runs_along(&own.surface, self.way));
+        let on_walls: Vec<Vec<(Vector, (&Wall, f64))>> = along.map(|own| {
             let places = Region::new(draft, &own.surface, &own.loops).places(5);
             let every = places.len().div_ceil(LINES).max(1);
-            for (at, (wall, t)) in places.into_iter().filter_map(|at| Some((at, self.wall_at(at)?))).step_by(every) {
+            places.into_iter().filter_map(|at| Some((at, self.wall_at(at)?))).step_by(every).collect()
+        }).collect();
+        // Another solid may have a face in the plane of one wall.
+        if !self.walls.iter().all(|wall| on_walls.iter().flatten().any(|place| place.1.0.face == wall.face)) {
+            return None;
+        }
+        for places in on_walls {
+            for (at, (wall, t)) in places {
                 let on = wall.path.at(t);
                 let out = unit(cross(if wall.is_forward { on.first } else { scale(on.first, -1.0) }, self.way))?;
                 let start = add(at, scale(out, if self.is_boss { -1.0 } else { 1.0 } * BESIDE * self.long));

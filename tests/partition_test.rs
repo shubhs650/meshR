@@ -9,7 +9,7 @@ use geom_api::Geometry;
 use geom_api::vector::{Vector, scale};
 use geom_model::Model;
 use geom_shape::{Basic, Kind, Place, Surface};
-use model_samples::{Maker, changed, cylinder, fits, plane};
+use model_samples::{Maker, changed, cylinder, fits, jumping, plane};
 use partition::{CUT_UNCLEAR, Cut, NOT_PARTED, NOTHING_TO_CUT, cut};
 use prep::Work;
 use step_samples::Random;
@@ -220,7 +220,15 @@ fn refusals() -> usize {
     });
     let fault = parted(&frame, &plane([1.4, 0.0, 0.0], X), &|at| at[0] == 1.4 && at[2] == 1.0).err().expect("it stays in one piece");
     assert!(fault.reason == NOT_PARTED, "{}", fault);
-    cases.len() + 1
+    // An edge that jumps over the plane has no place on it, however near one looks.
+    let mut draft = solid("block", &|maker| maker.boxes("block", &[[[0.0, -1.0, -1.0], [2.2, 0.0, 0.0]]])).draft();
+    let is_on = |at: Vector| at[1].abs().max(at[2].abs()) < 1e-9;
+    let edge = (0..draft.edges.len()).find(|&edge| draft.edges[edge].ends.iter().all(|&end| is_on(draft.vertices[end].point))).expect("an edge on the axis");
+    let is_forward = draft.vertices[draft.edges[edge].ends[0]].point[0] < 1.0;
+    draft.edges[edge].path = jumping(is_forward);
+    let fault = cut(&mut draft, 0, &Cut::through(plane([1.02, 0.0, 0.0], X))).expect_err("it can't be cut");
+    assert!(fault.reason == CUT_UNCLEAR && fault.detail.contains("jumps") && fault.place.is_some_and(|at| (at[0] - 1.02).abs() < 0.021), "{}", fault);
+    cases.len() + 2
 }
 
 /// A cut through one solid divides the face that it shares with another one, which stays closed.

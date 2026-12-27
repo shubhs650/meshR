@@ -24,7 +24,7 @@ use fault::Subject;
 use geom_api::{BodyKind, Geometry};
 use geom_api::vector::{Vector, add, cross, distance, dot, scale, sub, unit};
 use geom_model::{Draft, DraftBody, DraftEdge, DraftFace, DraftVertex, Model};
-use geom_shape::{Basic, Curve, Free, Kind, Path, Place, SplineCurve, SplineSurface, Surface, Swept};
+use geom_shape::{Basic, Crossing, Curve, Free, Kind, Path, Place, SplineCurve, SplineSurface, Surface, Swept};
 use prep::Work;
 
 pub type Step = (usize, bool);
@@ -52,6 +52,17 @@ pub fn place(origin: Vector, z: Vector, x: Vector) -> Place {
 pub fn cylinder(origin: Vector, z: Vector, radius: f64) -> Surface {
     let x = if z[0].abs() < 0.9 { X } else { Y };
     Surface::Basic(Basic { place: place(origin, z, x), kind: Kind::Cylinder { radius } })
+}
+
+/// Along the x axis from 0 to 2.2, but nothing of it is between 1 and 1.04: the guide has a corner there, and it is a way off the line.
+pub fn jumping(is_forward: bool) -> Path {
+    let mut guide = vec![[0.0, 0.1, 0.0], [1.0, 0.1, 0.0], [2.0, 0.5, 0.0]];
+    if !is_forward {
+        guide.reverse();
+    }
+    let guide = Curve::Spline(SplineCurve::through(&guide).expect("three points"));
+    let range = guide.range();
+    Path::new(Curve::Crossing(Box::new(Crossing::new([plane([0.0; 3], [0.0, 1.0, 0.0]), plane([0.0; 3], [0.0, 0.0, 1.0])], guide, range))), range, false)
 }
 
 /// A sphere whose poles are on an axis. An importer keeps them away from edges as well.

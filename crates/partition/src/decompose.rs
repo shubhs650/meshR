@@ -353,6 +353,9 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
             starts.extend(halves(draft, &sides, &cutter));
         }
         for ring in rings(draft, &sides, cutter.near) {
+            if starts.iter().any(|start| start.ring.as_ref().is_some_and(|known| known.is_same(&ring))) {
+                continue;
+            }
             let face = ring.first();
             let what = format!("around the walls that {} is one of", draft.faces[face].name);
             starts.push(Start { surface: draft.faces[face].surface.clone(), paths: Vec::new(), towards: None, what, ring: Some(ring) });

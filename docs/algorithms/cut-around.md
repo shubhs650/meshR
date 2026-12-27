@@ -18,7 +18,7 @@ and the second half of `overlap.rs`. Tests: `tests/around_test.rs`, and `hand_ho
 4. **Parting.** What the prism and the solid have in common, and what the solid has without it, come from the steps of [overlap.md](overlap.md): lines where faces meet, parts inside and outside, and closed skins. The sides of the prism
    lie on the walls, and faces on one surface become one there. So nothing new is needed for walls that touch the surface of the solid.
 
-`cut corners` and the planner try each ring of the solid along with all other cuts, and keep it only if it leaves less to do. `cut around` in a job takes the faces that name the ring.
+`cut corners` and the planner try each ring along with all other cuts on solids that have a part of each of its walls, and keep it only if it leaves less to do. `cut around` in a job takes the faces that name the ring.
 
 ## What is refused
 

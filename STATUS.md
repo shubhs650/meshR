@@ -12,7 +12,7 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
 |---|---|---|---|---|---|
 | Tetrahedra, C3D4 | 597, 75% | 636, 80% | 762, 95% | 167, 84% | 196, 98% |
 | Tetrahedra, C3D10 | not run at first | 631, 79% | 757, 95% | 167, 84% | 194, 97% |
-| Hexahedra alone, C3D8, cut without help | not run at first | about 335, 42% | not run | 88, 44% | not run |
+| Hexahedra alone, C3D8, cut without help | not run at first | about 350, 44% | not run | 88, 44% | not run |
 | Every choice left to the planner, second order | not run at first | 639, 80%, of which 144 have hexahedra | not run yet | 166, 83%, of which 32 have hexahedra | not run |
 
 - For the column with overlaps, the 185 models that had failed for any reason ran again, and 147 mesh: 42 with `overlap cut`, 22 with `overlap keep`, 52 with `overlap keep touching` and 31 without such a line. The other 615 ran with the code before
@@ -26,6 +26,8 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
   `00006038`, `00007713`, `00013558`, `00017377` and `00017485`. `00016712` and `00008768` are open: of the second, Gmsh can't mesh one face, and the areas agree to 0.05%.
 - With `hex8 tet4`, 200 of the 800 ran, drawn by chance: 183 mesh, and hexahedra and wedges have at least half of the volume in 137 of these, three quarters in 70 and nine tenths in 45. The least is a third. 9 are refused, 7 take over two minutes,
   and `00011632` got 4.2 times the elements that the planner expected, and now gets 1.5 times.
+- Cuts around walls that aren't round and vertices across from others helped 15 of the 288 models for which no cuts had been found. What stops most of the others: sides with other numbers of edges below and above (61), faces that don't lead from
+  one end to the other (59), and ends that touch (56). `00024516` takes over two minutes to be refused, most of it for the forecast in its hint.
 - A person who looks at a part does better than the search for cuts: of 24 that it gave up on, 7 mesh as hexahedra with cuts chosen by eye. 5 of the others are faulty, and 8 have no way that anyone sees.
 
 ## The synthetic corpus
@@ -236,3 +238,5 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 1. Balls, capsules and rounded corners as hexahedra: solids whose vertices all have three edges can be cut from their middle.
 2. Faces of a side in several steps beside others in one, which is the next thing that keeps pieces from being swept.
 3. More real vessel files that weren't made by our own scripts.
+
+Also open: `plan` with `hex8 tet4` takes as long as a small mesh on parts with millions of elements (55 s for `00024516` on four threads).

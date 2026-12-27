@@ -32,7 +32,7 @@ than it is long is looked at once.
 |---|---|
 | `nothing-to-cut` | the surface doesn't go through the solid, or only touches it |
 | `not-parted` | the new face has the same piece on both sides, like one cut through a ring |
-| `cut-unclear` | the surface touches an edge or a face without crossing it, lines leave a corner in the same direction, or a line can't be followed to its end |
+| `cut-unclear` | the surface touches an edge or a face without crossing it, an edge jumps over it, lines leave a corner in the same direction, or a line can't be followed to its end |
 
 ## Cutting at inner corners
 
