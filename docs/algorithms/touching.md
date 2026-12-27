@@ -34,6 +34,14 @@ All edges of the faces in question go through these steps together, so that thre
 
 Then the common parts have the same loops. A closed surface has two parts at the same loop, like the halves of a ball, and the direction of the loop tells them apart.
 
+Some places have to be looked at with care, since the lines of two parts seldom agree to the last digit:
+
+- A place on a face is within the common part only if it is within reach of the other's surface, which is twice the tolerance.
+- Whether a line is within a face is asked at the nearest place of the face's edges. If that is a corner, both edges there have to say it, since each alone is right only in front of itself.
+- Where the ends of two edges don't quite meet, a short step joins them. Such steps say nothing about the direction of a loop, so no search starts on one, unless it goes along a side that is a
+  single point.
+- A line that joins two loops of a face is taken where it is clear on which side of the others it runs. Only if there is no such place does an unclear one count.
+
 ## Sharing
 
 One face stands for both, with one body in front of it and one behind. A third body can't have it too: that is `bodies-overlap`.
@@ -65,25 +73,39 @@ Once solids are shells or beams, their walls no longer touch: the sheets are hal
 contact isn't clear, since frames are often drawn that way. After all steps, both bodies of each pair have to hang together through common points, ties, links or other bodies. If they don't,
 that is `touching-bodies` too. If they only do so through others, the output says how many such pairs there are, as a weld may be missing.
 
+## Skins that cross
+
+Two bodies that touch or overlap without a common face are found when their skins are filled with tetrahedra. Then the nodes near the place, up to 400 of each body, are asked whether they are inside the other
+one: the solid angle of its whole skin, as seen from the node, is a full turn inside and nothing outside. The angle of one triangle has a formula, and the sum of them is right for closed skins. If a
+node is deeper inside than the skin is off the true surface there, the bodies overlap, and the message names both and says how deep. If none is, they touch, or the gap is too narrow for the elements beside it. All this
+only chooses between two refusals, so rounding may decide it.
+
 ## What is refused
 
 | Reason | When |
 |---|---|
 | `nothing-touches` | none of the chosen bodies touch in a face. The nearest gap is given if it is small |
-| `bodies-overlap` | two bodies have material in the same place beside a common face |
+| `bodies-overlap` | two bodies have material in the same place beside a common face, or their skins cross and a node of one is within the other |
+| `too-close` | the skins of two bodies meet, but none is within the other: they touch in a point or a line, or nearly, or in a face that nothing says is shared |
 | `touch-unclear` | edges run beside each other up to 10 tolerances apart, or lines on a face don't divide it |
 | `still-joined` | a tie between bodies that also hang together through others, or a common face that would join both sides of a tie |
 | `touching-bodies` | bodies touch and nothing says whether they are joined |
 
 ## What can go wrong
 
-- **Bodies that overlap without a common face** aren't seen here. The checker refuses the mesh.
-- **A line or a point as the only contact**, like a tube that lies on a plate: nothing to share. The checker refuses the mesh, because the facets meet where they share nothing.
+- **Bodies that overlap without a common face** aren't seen before there are skins. `share` accepts them.
+- **A line or a point as the only contact**, like a tube that lies on a plate: nothing to share. If skins cross there, it is `too-close`. If only a node meets a facet, the checker refuses the mesh.
+- **A small overlap below the elements' chords** may be hidden: both skins are inside their own round surfaces. The mesh is then valid, and two bodies that overlap by less than its own error are apart.
 - **Free-form surfaces that agree only in part of their overlap** count as different.
 - **A round part whose edge just touches the edge of a square one** leaves corners of 0 degrees. Straight elements can fill them and curved ones can't.
 
 ## Sources
 
-Our own argument, from the distances used in [cut.md](cut.md). That all lines are cut together before any face is divided is the usual order for regions in a plane: M. de Berg, M. van Kreveld,
+- A. Jacobson, L. Kavan and O. Sorkine-Hornung, "Robust Inside-Outside Segmentation using Generalized Winding Numbers", ACM Transactions on Graphics 32(4), 2013.
+  [page](https://users.cs.utah.edu/~ladislav/jacobson13robust/jacobson13robust.html). For the solid angle of a whole skin.
+- A. Van Oosterom and J. Strackee, "The Solid Angle of a Plane Triangle", IEEE Transactions on Biomedical Engineering, 1983. [record](https://scilit.com/publications/de480c073ea976b9c17d7b59e8991b23).
+  Both were looked up on 2026-12-26, and the formula was used from general knowledge.
+
+For the rest, our own argument, from the distances used in [cut.md](cut.md). That all lines are cut together before any face is divided is the usual order for regions in a plane: M. de Berg, M. van Kreveld,
 M. Overmars, O. Schwarzkopf, *Computational Geometry*, 2nd edition, 2000, chapter 2 "Line Segment Intersection", [doi:10.1007/978-3-662-04245-8_2](https://doi.org/10.1007/978-3-662-04245-8_2),
 looked up on 2026-12-24. We know of the overlay of two subdivisions in it from general knowledge and didn't read it again.

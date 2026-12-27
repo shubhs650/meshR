@@ -1,10 +1,13 @@
-//! crates: section arena fault geom_api geom_model prep idealise pipeline io mesh_core survey meshcheck checked job
+//! crates: section arena fault geom_api geom_model prep idealise partition pipeline io mesh_core survey meshcheck checked job
 //! build: release
 //! Parts of the collection that once were broken, refused or never done, cut and meshed again. `tests/corpus/run.py` judges the
 //! whole collection by other means. This is what has to stay as it is in the few that each showed a fault of its own.
 
+use arena::Id;
 use checked::Trouble;
-use geom_api::Geometry;
+use fault::{Fault, Reason, Subject};
+use geom_api::{Body, Geometry};
+use geom_model::Model;
 use job::{mesh, prepare, read};
 
 struct Part {
@@ -23,7 +26,9 @@ const fn part(file: &'static str, size: u32, pieces: usize, elements: [usize; 2]
     Part { file, size, pieces, elements, worst }
 }
 
-const PARTS: [Part; 12] = [
+const PARTS: [Part; 13] = [
+    // 20 times 20 cubes, with tunnels in all three directions. Layers cut it, where a search from corner to corner found no end.
+    part("polyhedra/sponge_2", 12, 60, [400, 400], [0.999, 0.999]),
     // Five ridges that turn by 54 degrees: layers follow the ridges, and the ends are no discs.
     part("freeform/star_column", 10, 1, [8937, 10923], [0.66, 0.66]),
     // A steep move of the hole from one end to the other
@@ -46,8 +51,7 @@ const PARTS: [Part; 12] = [
 ];
 
 /// Parts that can't be cut into sweeps, with what the reason says
-const REFUSED: [(&str, u32, &str, &str); 4] = [
-    ("polyhedra/sponge_2", 12, "no-cuts-found", "after as much work as one search may do"),
+const REFUSED: [(&str, u32, &str, &str); 3] = [
     ("pierced/rod_cross_hole", 10, "no-cuts-found", "2 cuts at inner corners leave a piece"),
     ("turned/ball_half", 10, "no-cuts-found", "the source and the target touch"),
     ("polyhedra/octahedron", 10, "no-cuts-found", "between two others"),
@@ -92,7 +96,19 @@ fn done(file: &str, lines: &str) -> Result<(usize, f64, meshcheck::Accepted), Tr
     Ok((ready.model().topology().bodies.ids().count(), checked.made.estimate, checked.accepted))
 }
 
+/// If no piece is ever good enough, the search ends once it has done as much work as it may, and says so. A gear has a place to cut from beside each of its 24 teeth.
+fn endless() {
+    let text = std::fs::read("tests/corpus/parts/prisms/gear.step").expect("the tests run in the repository");
+    let ready = prepare(&read("meshr-job 1\ngeometry part.step\nsize 1/12\nelements hex8\n").expect("a good job"), &text).unwrap_or_else(|fault| panic!("the gear: {}", fault));
+    let mut work = ready.work.clone();
+    let judge = |_: &Model, body: Id<Body>| -> Result<f64, Fault> { Err(Fault::new(Reason("not-sweepable"), Subject::Body(body.number()), String::from("it is never good enough"))) };
+    let fault = partition::decompose(&mut work, &[0], &judge).err().expect("nothing is good enough");
+    assert!(fault.reason.0 == "no-cuts-found" && fault.detail.contains("after as much work as one search may do") && fault.detail.ends_with("it is never good enough"), "{}", fault);
+    assert!(work.changes().is_empty(), "a search without success changes nothing");
+}
+
 fn main() {
+    endless();
     let mut wrong = 0;
     let mut all = 0;
     for part in &PARTS {
@@ -177,5 +193,5 @@ fn main() {
     let ridge = done("freeform/roof_in_one_face", "size 1/10\nelements tet4").err().expect("no triangle can lie on it");
     assert!(matches!(&ridge, Trouble::Fault(fault) if fault.reason.0 == "creased-surface" && fault.detail.contains("70 degrees")), "{}", ridge);
     assert!(wrong == 0, "{} results have changed", wrong);
-    println!("parts: ok, {} meshed twice with {} elements, {} refused for the right reason", PARTS.len() + TETS.len(), all, REFUSED.len() + FAULTS.len() + 1);
+    println!("parts: ok, {} meshed twice with {} elements, {} refused for the right reason", PARTS.len() + TETS.len(), all, REFUSED.len() + FAULTS.len() + 2);
 }

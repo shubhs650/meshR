@@ -102,29 +102,34 @@ fn between_edges(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, face: 
         let gap = |at: &CurvePoint| {
             let way = inwards(at, one.is_forward)?;
             let mut least = f64::INFINITY;
-            for other in &uses {
+            // How near each other edge can be at least. The nearest ones come first, since most of the rest needn't be looked at then.
+            let mut order: Vec<(f64, usize)> = uses.iter().enumerate().filter_map(|(number, other)| {
                 let course = &courses[other.edge.index()];
                 let is_next = ends.is_some_and(|ends| {
                     topology.edges[other.edge].ends.is_some_and(|others| ends.iter().any(|end| others.contains(end)))
                 });
-                // No gap that is wider than the largest size matters.
                 let away = |k: usize| (course.low[k] - at.point[k]).max(at.point[k] - course.high[k]).max(0.0);
-                let nearest = away(0).max(away(1)).max(away(2));
                 // The box holds the rough course, and the true one leaves that by less than a tenth.
-                let slack = 0.1 * distance(course.low, course.high);
-                if is_next && one.edge != other.edge || nearest > rules.size * wishes.across.max(1.0) + slack {
-                    continue;
+                let nearest = away(0).max(away(1)).max(away(2)) - 0.1 * distance(course.low, course.high);
+                // No gap that is wider than the largest size matters.
+                (!(is_next && one.edge != other.edge) && nearest <= rules.size * wishes.across.max(1.0)).then_some((nearest, number))
+            }).collect();
+            order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            for (nearest, number) in order {
+                if nearest > least {
+                    break;
                 }
-                let sees = |to: &CurvePoint| faces(at, way, to, inwards(to, other.is_forward));
+                let other = uses[number];
+                let mut look = |to: &CurvePoint| {
+                    let far = distance(at.point, to.point);
+                    if far < least && is_ahead(at.point, way, to.point) && inwards(to, other.is_forward).is_some_and(|back| is_ahead(to.point, back, at.point)) {
+                        least = far;
+                    }
+                };
                 if one.edge == other.edge {
-                    for to in course.middles.iter().filter(|to| sees(to)) {
-                        least = least.min(distance(at.point, to.point));
-                    }
+                    courses[other.edge.index()].middles.iter().for_each(look);
                 } else {
-                    let to = geometry.on_edge(other.edge, geometry.project_to_edge(other.edge, at.point).t);
-                    if sees(&to) {
-                        least = least.min(distance(at.point, to.point));
-                    }
+                    look(&geometry.on_edge(other.edge, geometry.project_to_edge(other.edge, at.point).t));
                 }
             }
             if least.is_finite() { Some(least) } else { None }
@@ -152,9 +157,9 @@ fn between_edges(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, face: 
     sources
 }
 
-/// Whether two points of edges look at each other across the face
-fn faces(from: &CurvePoint, way: Vector, to: &CurvePoint, back: Option<Vector>) -> bool {
-    let step = sub(to.point, from.point);
+/// Whether a point is about straight ahead of another one
+fn is_ahead(from: Vector, way: Vector, to: Vector) -> bool {
+    let step = sub(to, from);
     let far = dot(step, step).sqrt();
-    far > 0.0 && dot(step, way) > AHEAD * far && back.is_some_and(|back| -dot(step, back) > AHEAD * far)
+    far > 0.0 && dot(step, way) > AHEAD * far
 }

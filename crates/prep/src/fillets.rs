@@ -379,7 +379,7 @@ fn remove(draft: &mut Draft, faces: &[usize]) -> Result<Deviation, Fault> {
             let [start, end] = ends.map(|end| points[&end]);
             Path::new(Curve::Line { start, direction: sub(end, start) }, [0.0, 1.0], false)
         } else {
-            let crossing = Crossing { surfaces, guide: guide.curve().clone(), range: stretch };
+            let crossing = Crossing::new(surfaces, guide.curve().clone(), stretch);
             if !crossing.holds((10.0 * draft.uncertainty).max(1e-9 * one.long)) {
                 let names = [one, other].map(|rail| draft.faces[rail.face].name.as_str());
                 return Err(no(format!("{} and {} don't meet all along it", names[0], names[1])));
@@ -430,7 +430,7 @@ fn remove(draft: &mut Draft, faces: &[usize]) -> Result<Deviation, Fault> {
                     let &[one, other] = &sides[..] else { return Err(no(format!("{} can't go on", draft.edges[edge].name))) };
                     let surfaces = [one, other].map(|face| draft.faces[face].surface.clone());
                     let guide = Curve::Line { start: old, direction: sub(point, old) };
-                    let crossing = Crossing { surfaces, guide, range: [0.0, 1.0] };
+                    let crossing = Crossing::new(surfaces, guide, [0.0, 1.0]);
                     if !crossing.holds(near) {
                         return Err(no(format!("{} can't go on", draft.edges[edge].name)));
                     }

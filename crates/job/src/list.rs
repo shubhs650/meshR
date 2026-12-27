@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use fault::Fault;
-use geom_api::vector::Vector;
+use geom_api::vector::{Vector, distance};
 use geom_api::{BodyKind, Geometry};
 use geom_shape::{Basic, Curve, Surface};
 use pipeline::Request;
@@ -148,6 +148,10 @@ pub fn summary(prepared: &Prepared) -> String {
     lines.push(format!("area {:?} {}^2", area, unit));
     lines.push(format!("within {} and {}", at(low), at(high)));
     lines.push(format!("edges are up to {:.1e} {} away from their faces", gap, unit));
+    let gap = all.edges.ids().map(|edge| model.gap_of_edge(edge)).fold(0.0, f64::max);
+    if gap > 1e-9 * distance(low, high) {
+        lines.push(format!("vertices are up to {:.1e} {} away from their edges", gap, unit));
+    }
     for group in prepared.work.groups() {
         let members: Vec<String> = group.members.iter().map(|member| member.to_string()).collect();
         lines.push(format!("group {}: {}", group.name, members.join(", ")));

@@ -23,10 +23,11 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Check of shells, 2D elements and beams | [shell-check.md](algorithms/shell-check.md) | `crates/meshcheck/src/thin.rs` | Farin's book; Johnen, Remacle and Geuzaine 2013 |
 | Which bodies can be swept, counts that fit, and hexahedra in layers | [sweep.md](algorithms/sweep.md) | `crates/mesh_hex`, `crates/mesh_surface/src/{mapped,way,even}.rs` | White and Tautges 2000; Mitchell 2000; Roca and Sarrate 2010; Garanzha et al. 2021 |
 | Cutting solids, and where to cut them | [cut.md](algorithms/cut.md) | `crates/partition`, `crates/virtual_topo/src/cells.rs` | Barnhill and Kersey 1990; Lu, Gadh and Tautges 2001 |
+| Cutting solids into layers | [layers.md](algorithms/layers.md) | `crates/partition/src/layers.rs`, `crates/assembly/src/overlay.rs` | Blacker 1996; White, Saigal and Owen 2004 |
 | What that makes of vessel parts, and in which ranges | [recipes.md](algorithms/recipes.md) | `tests/recipes_test.rs` | our own |
 | Check of hexahedra and wedges | [hex-check.md](algorithms/hex-check.md) | `crates/meshcheck/src/{bricks,whole,apart}.rs` | Johnen, Weill and Remacle 2017 |
 | Check of mixed solids, pyramids, ties, links, springs and masses | [joined-check.md](algorithms/joined-check.md) | `crates/meshcheck/src/{joined,ties,around}.rs` | our own argument |
-| Bodies that touch: common faces, ties, one solid of several | [touching.md](algorithms/touching.md) | `crates/assembly/src/{contact,overlay,steps}.rs` | our own; de Berg et al. 2000 |
+| Bodies that touch: common faces, ties, one solid of several | [touching.md](algorithms/touching.md) | `crates/assembly/src/{contact,overlay,steps}.rs`, `crates/pipeline/src/clash.rs` | our own; de Berg et al. 2000; Jacobson, Kavan and Sorkine-Hornung 2013; Van Oosterom and Strackee 1983 |
 | Pyramids between hexahedra and tetrahedra | [mixed.md](algorithms/mixed.md) | `crates/mesh_mixed` | Owen, Canann and Saigal 1997 |
 | Links from shells and beams to what they end on | [links.md](algorithms/links.md) | `crates/assembly/src/meet.rs`, `crates/mesh_mixed` | our own |
 | Choosing a method for each body | [planner.md](algorithms/planner.md) | `crates/planner` | the guides of Abaqus |

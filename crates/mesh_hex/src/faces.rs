@@ -191,7 +191,8 @@ const KEPT: f64 = 0.8;
 pub fn estimate(
     geometry: &dyn Geometry, sizes: &dyn Sizes, sweeps: &[Sweep], through: usize, has_wedges: bool, triangles: &[f64],
 ) -> Result<f64, Fault> {
-    let methods = leaders(geometry, sweeps, &links(geometry, sweeps));
+    let links = links(geometry, sweeps);
+    let methods = leaders(geometry, sweeps, &links);
     let counts = counts_for(geometry, sizes, sweeps, &methods, through, has_wedges)?;
     let long = |side: &Side| side.iter().map(|step| counts.segments(step.0)).sum::<usize>() as f64;
     let on_face = |face: Id<Face>| {
@@ -216,9 +217,14 @@ pub fn estimate(
             _ => filled,
         }
     };
-    Ok(sweeps.iter().zip(&counts.layers).map(|(sweep, &layers)| {
-        layers as f64 * sweep.caps.iter().map(|cap| on_face(cap[0]).max(on_face(cap[1]))).sum::<f64>()
-    }).sum())
+    // All faces of a group get the cells of the one that leads it. Where a band sets their cells, none does.
+    let mut leader_of: BTreeMap<Id<Face>, Id<Face>> = BTreeMap::new();
+    for group in &links.groups {
+        let leader = group.iter().copied().find(|face| methods.contains_key(face));
+        leader_of.extend(leader.into_iter().flat_map(|leader| group.iter().map(move |&face| (face, leader))));
+    }
+    let on_cap = |[from, to]: [Id<Face>; 2]| leader_of.get(&from).map_or_else(|| on_face(from).max(on_face(to)), |&leader| on_face(leader));
+    Ok(sweeps.iter().zip(&counts.layers).map(|(sweep, &layers)| layers as f64 * sweep.caps.iter().map(|&cap| on_cap(cap)).sum::<f64>()).sum())
 }
 
 /// How many cells a net on a disc has, unless that is far more than the face wants, or they would be too uneven. `side` is what goes around it.

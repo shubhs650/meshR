@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use fault::{Fault, NOT_SUPPORTED, Reason, Subject};
 use geom_api::Range;
 use geom_api::vector::{Vector, cross, distance, dot, sub, unit};
-use geom_model::Draft;
+use geom_model::{Draft, Stretch};
 use geom_shape::{Basic, Kind, Place, Surface};
 
 use crate::is_tip_or_pole;
@@ -18,6 +18,8 @@ pub type Ring = Vec<(usize, bool)>;
 struct Step {
     ends: [[f64; 2]; 2],
     ring: usize,
+    /// Whether it only leads over the gap between two edges that don't quite meet. Such steps cross others next to the vertex.
+    is_joint: bool,
 }
 
 /// The steps that run towards larger u, by where they are
@@ -69,15 +71,19 @@ fn cells_of(rings: &[Vec<Step>], turns: &[i64], period: Option<f64>) -> Vec<usiz
     let above = Above::new(rings, [ends[0], ends[1]], tiny);
     for (number, ring) in rings.iter().enumerate() {
         // With the step itself, whose other way is in the ring on its other side and is as high but for rounding
-        let mut starts: Vec<([f64; 2], [[f64; 2]; 2])> = ring.iter().filter(|step| step.ends[1][0] < step.ends[0][0] - tiny)
+        let mut starts: Vec<([f64; 2], [[f64; 2]; 2])> = ring.iter().filter(|step| !step.is_joint && step.ends[1][0] < step.ends[0][0] - tiny)
             .map(|Step { ends: [a, b], .. }| ([0, 1].map(|k| 0.63 * a[k] + 0.37 * b[k]), [*a, *b])).collect();
         if starts.is_empty() && turns[number] == 0 {
             // Both sides of lines along v
             let lowest = ring.iter().map(|step| step.ends[0]).min_by(|a, b| a[1].total_cmp(&b[1]));
             starts.extend(lowest.map(|[u, v]| ([u + 3.0 * tiny, v], [[f64::NAN; 2]; 2])));
         }
+        // What is below each of them, and whether that is clear. Where one line leaves another without a corner, both are as high for a while, and
+        // nobody can say which one is below.
+        let mut links: Vec<(usize, bool)> = Vec::new();
         for ([u, v], own) in starts {
             let mut best: Option<(f64, usize)> = None;
+            let mut is_clear = true;
             let shifts = if period.is_some() { -3..=3 } else { 0..=0 };
             for k in shifts {
                 let by = k as f64 * period.unwrap_or(0.0);
@@ -90,12 +96,16 @@ fn cells_of(rings: &[Vec<Step>], turns: &[i64], period: Option<f64>) -> Vec<usiz
                     }
                     let height = a[1] + (at - a[0]) / (b[0] - a[0]) * (b[1] - a[1]);
                     let room = 1e-9 * (v.abs() + height.abs());
+                    is_clear &= (height - v).abs() > room;
                     if height < v - room && best.is_none_or(|best| height > best.0) {
                         best = Some((height, step.ring));
                     }
                 }
             }
-            let below = best.map_or(rings.len(), |best| best.1);
+            links.push((best.map_or(rings.len(), |best| best.1), is_clear));
+        }
+        let any_clear = links.iter().any(|link| link.1);
+        for (below, _) in links.into_iter().filter(|link| link.1 || !any_clear) {
             let (a, b) = (first(&group, number), first(&group, below));
             group[a.min(b)] = a.max(b);
         }
@@ -194,8 +204,9 @@ pub fn cells(draft: &Draft, surface: &Surface, lines: &[usize], reason: Reason, 
     // The rings in u and v. If v closes too, it is cut where no line is.
     let trace = traced(draft, &surface, &rings).0;
     let mut steps: Vec<Vec<Step>> = trace.loops.iter().enumerate().map(|(ring, stretches)| {
-        let pairs = stretches.iter().flat_map(|stretch| stretch.samples.windows(2).map(|pair| [pair[0].1, pair[1].1]));
-        pairs.map(|ends| Step { ends, ring }).collect()
+        let is_joint = |stretch: &Stretch| stretch.edge.is_none() && !stretch.samples.iter().all(|sample| is_tip_or_pole(&surface, sample.1[1]));
+        let pairs = stretches.iter().flat_map(|stretch| stretch.samples.windows(2).map(|pair| ([pair[0].1, pair[1].1], is_joint(stretch))));
+        pairs.map(|(ends, is_joint)| Step { ends, ring, is_joint }).collect()
     }).collect();
     let no = |detail: &str| Fault::new(reason, Subject::Request, format!("{} {}", what, detail)).at(points.first().copied().unwrap_or([0.0; 3]));
     let mut turns = trace.turns(ranges).ok_or_else(|| no("don't close"))?;

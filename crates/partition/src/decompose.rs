@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use arena::Id;
+use assembly::tolerance_of;
 use fault::{Fault, Reason, Subject};
 use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
 use geom_api::{Body, BodyKind, Geometry};
@@ -12,6 +13,8 @@ use geom_shape::{Basic, Curve, Kind, Path, Place, Surface};
 use prep::Work;
 use virtual_topo::Deviation;
 
+use crate::between::between;
+use crate::layers::{Lead, directions, layers};
 use crate::lines::{Cutter, middle};
 use crate::{Cut, cut};
 
@@ -25,7 +28,7 @@ pub type Judge<'a> = &'a dyn Fn(&Model, Id<Body>) -> Result<f64, Fault>;
 pub(crate) const INNER: f64 = 205.0;
 
 /// Faces go on into each other if the angle between them is less than this off a straight one, in degrees.
-const EVEN: f64 = 5.0;
+pub(crate) const EVEN: f64 = 5.0;
 
 /// Two faces are square if the cosine between their normals is less than this: 5 degrees.
 const SQUARE: f64 = 0.087;
@@ -45,6 +48,12 @@ const MOST: usize = 200;
 /// How much the search may do, and as much again once it halves rings: the sum of the numbers of faces of the solids that it tries to cut. This is a
 /// minute or two, and doesn't depend on the machine.
 const WORK: usize = 20_000;
+
+/// In how many directions a solid is cut into layers to see which is best
+const WAYS: usize = 4;
+
+/// If the first cut alone would take more than this part of `WORK`, the search can't come to an end, so layers are tried before it.
+const LONG: usize = 20;
 
 /// A place to cut from: an edge that had an inner corner, and the surface of one of its faces or one that is square to it, or two such edges with a
 /// cone between them
@@ -313,7 +322,11 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
             }
             creases.extend(crease.filter(|_| !is_smooth));
             for (surface, what) in found {
-                let is_known = |start: &&mut Start| is_same(&surface, &start.surface, std::slice::from_ref(path), cutter.near) && is_same(&start.surface, &surface, &start.paths[..1], cutter.near);
+                // Those through the axis of another solid begin at no edge.
+                let is_known = |start: &&mut Start| {
+                    let Some(own) = start.paths.first() else { return false };
+                    is_same(&surface, &start.surface, std::slice::from_ref(path), cutter.near) && is_same(&start.surface, &surface, std::slice::from_ref(own), cutter.near)
+                };
                 match starts.iter_mut().find(is_known) {
                     Some(start) => {
                         has_known = true;
@@ -480,9 +493,42 @@ impl Search<'_> {
         (0..now.strain.len()).find(|&body| now.strain[body].is_none_or(|strain| strain > 1.0) && !given_up.contains(&now.draft.bodies[body].name))
     }
 
+    /// Cuts what can't be swept into layers, each solid along the direction that leaves the least to do, as long as that helps.
+    fn layered(&self, mut now: Judged, mut done: Vec<String>, tolerance: f64) -> (Judged, Vec<String>) {
+        let mut given_up: Vec<String> = Vec::new();
+        while done.len() < MOST {
+            let is_open = |body: &usize| now.strain[*body].is_none() && !given_up.contains(&now.draft.bodies[*body].name);
+            let Some(body) = (0..now.strain.len()).find(is_open) else { break };
+            let mut best: Option<(Judged, Vector)> = None;
+            for way in directions(&now.draft, body).into_iter().take(WAYS) {
+                // Lines that end at a sloped side are led on to it, as beside a countersunk hole. Beside a lug on a round shell that spoils the sides, so both are tried.
+                let mut leads_on = Lead::Always;
+                loop {
+                    let mut draft = now.draft.clone();
+                    let next = layers(&mut draft, body, way, tolerance, &mut leads_on).ok().and_then(|_| self.judged(draft));
+                    if let Some(next) = next.filter(|next| next.rest.is_less(best.as_ref().map_or(&now.rest, |best| &best.0.rest))) {
+                        best = Some((next, way));
+                    }
+                    if leads_on != Lead::Did {
+                        break;
+                    }
+                    leads_on = Lead::Never;
+                }
+            }
+            match best {
+                Some((next, [x, y, z])) => {
+                    now = next;
+                    done.push(format!("in layers square to {:.6} {:.6} {:.6}", x, y, z));
+                }
+                None => given_up.push(now.draft.bodies[body].name.clone()),
+            }
+        }
+        (now, done)
+    }
+
     /// Takes the best cut again and again until nothing is left to do, or nothing helps. A ring that no cut helps may be halved as a last resort,
     /// and is then swept around, whatever its section looks like.
-    fn go_on(&self, mut now: Judged, mut done: Vec<String>, may_halve: bool) -> (Judged, Vec<String>) {
+    fn go_on(&self, mut now: Judged, mut done: Vec<String>, starts: &[Start], may_halve: bool) -> (Judged, Vec<String>) {
         // Solids whose elements will be shaped badly, and no cut helps
         let mut given_up: Vec<String> = Vec::new();
         let mut planes: Vec<Start> = Vec::new();
@@ -490,7 +536,7 @@ impl Search<'_> {
             let Some(body) = Search::open(&now, &given_up) else { break };
             // Those beside a halved ring have the ends of its halves on their faces, so what halved it comes first.
             let beside = self.cuts(&now, body, &planes, 1).pop().filter(|next| next.0.rest.stuck < now.rest.stuck);
-            let next = beside.or_else(|| self.cuts(&now, body, &self.starts, 1).pop());
+            let next = beside.or_else(|| self.cuts(&now, body, starts, 1).pop());
             match next.or_else(|| if may_halve && now.strain[body].is_none() { self.halved(&now, body, &mut planes) } else { None }) {
                 Some((next, what)) => {
                     now = next;
@@ -515,6 +561,8 @@ pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<
     let [low, high] = work.model().bounds();
     work.merge_same_faces(SAME * distance(low, high));
     work.merge_smooth_edges(SMOOTH);
+    // Two arcs of one circle may be curves that are only near it, and turn more than that where they meet. Corners between straight edges stay.
+    work.merge_edges_where(EVEN, &|draft, edges| edges.iter().all(|&edge| !matches!(draft.edges[edge].path.curve(), Curve::Line { .. } | Curve::Straight(_))));
     if is_simple(work) {
         return Ok(Vec::new());
     }
@@ -522,12 +570,22 @@ pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<
     let names: Vec<String> = bodies.iter().map(|&body| draft.bodies[body].name.clone()).collect();
     let is_mine = |name: &str| names.iter().any(|own| name.strip_prefix(own.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
     let search = Search { starts: starts(&draft, bodies), is_mine: &is_mine, judge, known: RefCell::default(), left: Cell::new(WORK) };
+    let tolerance = tolerance_of(work.model());
     // All tries are measured roughly, and what comes out exactly.
-    let first = search.judged(Draft { rough: Some(Vec::new()), ..draft }).ok_or_else(|| Fault::new(NO_CUTS, Subject::Request, String::from("the model isn't closed")))?;
+    let first = || {
+        let judged = search.judged(Draft { rough: Some(Vec::new()), ..draft.clone() });
+        judged.ok_or_else(|| Fault::new(NO_CUTS, Subject::Request, String::from("the model isn't closed")))
+    };
+    let start = first()?;
+    let open = Search::open(&start, &[]);
+    let faces: usize = open.map_or(0, |body| start.draft.bodies[body].shells.iter().map(Vec::len).sum());
     let mut best: Option<(Judged, Vec<String>)> = None;
-    let choices = Search::open(&first, &[]).map_or(Vec::new(), |body| search.cuts(&first, body, &search.starts, TRIES));
+    if faces * search.starts.len() * LONG > WORK {
+        best = Some(search.layered(first()?, Vec::new(), tolerance)).filter(|end| end.0.rest.volume == 0.0);
+    }
+    let choices = open.filter(|_| best.is_none()).map_or(Vec::new(), |body| search.cuts(&start, body, &search.starts, TRIES));
     for (next, what) in choices {
-        let end = search.go_on(next, vec![what], false);
+        let end = search.go_on(next, vec![what], &search.starts, false);
         if best.as_ref().is_none_or(|best| end.0.rest.is_less(&best.0.rest)) {
             best = Some(end);
         }
@@ -535,10 +593,36 @@ pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<
             break;
         }
     }
-    let (mut now, mut done) = best.unwrap_or((first, Vec::new()));
+    let (mut now, mut done) = best.unwrap_or((start, Vec::new()));
+    if now.rest.volume > 0.0 {
+        // Layers of the whole or of what is left, with more cuts if they need them
+        let whole = search.layered(first()?, Vec::new(), tolerance);
+        let rest = now.rest;
+        let parts = search.layered(now, done, tolerance);
+        let (one, other) = if whole.0.rest.is_less(&parts.0.rest) { (whole, parts) } else { (parts, whole) };
+        search.left.set(WORK);
+        (now, done) = if one.0.rest.stuck > 0.0 && one.0.rest.is_less(&rest) { search.go_on(one.0, one.1, &search.starts, false) } else { one };
+        if now.rest.stuck > 0.0 && other.0.rest.is_less(&now.rest) {
+            (now, done) = other;
+        }
+    }
+    if now.rest.stuck > 0.0 {
+        // Features that cross are parted first, and then the pieces are cut like the whole was.
+        let planes = bodies.iter().flat_map(|&body| between(&draft, body));
+        let planes: Vec<Start> = planes.map(|(surface, what)| Start { surface, paths: Vec::new(), towards: None, what }).collect();
+        if !planes.is_empty() {
+            search.left.set(WORK);
+            let (apart, cuts) = search.go_on(first()?, Vec::new(), &planes, false);
+            let (apart, cuts) = search.layered(apart, cuts, tolerance);
+            let end = search.go_on(apart, cuts, &search.starts, false);
+            if end.0.rest.is_less(&now.rest) {
+                (now, done) = end;
+            }
+        }
+    }
     if now.rest.stuck > 0.0 {
         search.left.set(WORK);
-        (now, done) = search.go_on(now, done, true);
+        (now, done) = search.go_on(now, done, &search.starts, true);
     }
     if now.rest.stuck > 0.0 {
         let body = now.strain.iter().position(|strain| strain.is_none()).expect("one can't be swept");

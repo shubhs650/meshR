@@ -6,12 +6,12 @@ use std::f64::consts::PI;
 
 use fault::{Fault, Subject};
 use geom_api::{BodyKind, Geometry};
-use geom_api::vector::{Vector, cross, distance};
+use geom_api::vector::{Vector, add, cross, distance, sub};
 use geom_model::Draft;
-use geom_shape::{Basic, Curve, Kind, Place, Surface, Turned};
+use geom_shape::{Basic, Curve, Kind, Path, Place, SplineCurve, Surface, Turned};
 use model_samples::{Maker, Side, X, Z, check, counts, fits, is_close, plane, reversed, scaled, state, volume, work};
 use prep::Work;
-use virtual_topo::{Deviation, NOT_JOINABLE, merge_edges, merge_faces, plan_edge_merge, plan_face_merge, split_edge, split_face, split_ring};
+use virtual_topo::{Deviation, NOT_JOINABLE, Region, divide_face, merge_edges, merge_faces, plan_edge_merge, plan_face_merge, split_edge, split_face, split_ring};
 
 /// Does one edit that moves nothing.
 fn edit(work: &mut Work, step: &mut dyn FnMut(&mut Draft) -> Result<(), Fault>) {
@@ -341,6 +341,109 @@ fn poles() {
     }
 }
 
+/// Areas of the parts that a new line leaves of a sheet
+fn divided(what: &str, maker: Maker, new: usize) -> Vec<f64> {
+    let mut draft = maker.draft.clone();
+    draft.tolerance = 1e-2;
+    let reason = NOT_JOINABLE;
+    let parts = divide_face(&mut draft, 0, &[new], reason).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+    let model = draft.finish().unwrap_or_else(|fault| panic!("{}: {}", what, fault)).model;
+    assert_eq!(model.topology().faces.len(), parts.len(), "{}", what);
+    let mut areas: Vec<f64> = model.topology().faces.ids().map(|face| model.area(face).value).collect();
+    areas.sort_by(f64::total_cmp);
+    areas
+}
+
+/// Faces that a line divides in ways that rounding makes hard to see. The lines of imported parts are like that.
+fn divides() -> usize {
+    let mut count = 0;
+    // An arc leaves the lower side without a corner, so both are as high for a while. The sheet is far from the origin, in all four positions.
+    for (x, y) in [(0.0, 17.5), (0.0, -17.5), (17.5, 0.0), (-500.0, 800.0)] {
+        for turn in 0..4 {
+            let angle = turn as f64 * PI / 2.0;
+            let at = |u: f64, v: f64| {
+                let (u, v) = (u - 1.0, v - 1.0);
+                [x + (u * angle.cos() - v * angle.sin()).round(), y + (u * angle.sin() + v * angle.cos()).round(), 0.0]
+            };
+            let mut maker = Maker::default();
+            maker.flat("sheet", &[at(0.0, 0.0), at(1.0, 0.0), at(2.0, 0.0), at(2.0, 1.0), at(2.0, 2.0), at(0.0, 2.0)], Vec::new());
+            // The plane's own origin stays where all have it.
+            maker.draft.faces[0].surface = plane([0.0; 3], Z);
+            maker.body("sheet", BodyKind::Sheet, &[]);
+            let (arc, _) = maker.arc(at(1.0, 1.0), Z, at(1.0, 0.0), at(2.0, 1.0));
+            let areas = divided("an arc beside a side", maker, arc);
+            assert!(areas.len() == 2 && (areas[0] - (1.0 - PI / 4.0)).abs() < 1e-9 && (areas[0] + areas[1] - 4.0).abs() < 1e-9, "at {} {}, turn {}: {:?}", x, y, turn, areas);
+            count += 1;
+        }
+    }
+    // A line that ends a little beside both vertices, before or behind them, across a leaning strip as wide as the way up
+    let gap = 1e-3;
+    for lean in [0.0, 0.3, -0.7] {
+        for number in 0..81 {
+            let step = |power: u32| ((number / 3usize.pow(power)) % 3) as f64 - 1.0;
+            let corners = [[lean * 4.0, 0.0, 0.0], [lean * 4.0 + 1.0, 0.0, 0.0], [lean * 2.0 + 1.0, 2.0, 0.0], [1.0, 4.0, 0.0], [0.0, 4.0, 0.0], [lean * 2.4, 1.6, 0.0]];
+            let mut maker = Maker::default();
+            maker.flat("sheet", &corners, Vec::new());
+            maker.body("sheet", BodyKind::Sheet, &[]);
+            let ends = [2, 5].map(|k| maker.vertex(corners[k]));
+            let start = add(corners[2], [gap * step(0), gap * step(1), 0.0]);
+            let end = add(corners[5], [gap * step(2), gap * step(3), 0.0]);
+            let path = Path::new(Curve::Line { start, direction: sub(end, start) }, [0.0, 1.0], false);
+            let (line, _) = maker.edge(ends, path);
+            let what = format!("a loose line, {} at a lean of {}", number, lean);
+            let areas = divided(&what, maker, line);
+            // The lower part is a quadrilateral, by the formula for polygons.
+            let lower: Vec<Vector> = [0, 1, 2, 5].map(|k| corners[k]).to_vec();
+            let part = (0..4).map(|k| cross(lower[k], lower[(k + 1) % 4])[2]).sum::<f64>() / 2.0;
+            let expected = [part.min(4.0 - part), part.max(4.0 - part)];
+            assert!(areas.len() == 2 && (0..2).all(|k| (areas[k] - expected[k]).abs() < 4.0 * gap), "{}: {:?} for {:?}", what, areas, expected);
+            count += 1;
+        }
+    }
+    count
+}
+
+/// Beyond a corner, the nearest place on the outline is the corner, and the edges there don't tell inside from outside. Edges that are splines
+/// have it almost at their ends, and not quite.
+fn beyond_corners() -> usize {
+    let mut count = 0;
+    for number in 0..24 {
+        let angle = number as f64 * PI / 12.0 + 0.1;
+        let turned = |[x, y]: [f64; 2]| [x * angle.cos() - y * angle.sin(), x * angle.sin() + y * angle.cos(), 0.0];
+        // A flat strip with a blunt nose, as between two parts of a housing
+        let outline = [[-10.0, 0.0], [10.0, 0.0], [10.02, 0.1], [9.9, 0.02], [-9.9, 0.02], [-10.02, 0.1]];
+        let corners = outline.map(turned);
+        let mut maker = Maker::default();
+        let steps: Vec<(usize, bool)> = (0..6).map(|k| {
+            let [a, b] = [corners[k], corners[(k + 1) % 6]];
+            let points = [0.0, 0.31, 0.72, 1.0].map(|part| add(a, scaled(sub(b, a), part)));
+            let curve = SplineCurve::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], &points, None).expect("a curve");
+            let ends = [maker.vertex(a), maker.vertex(b)];
+            maker.edge(ends, Path::new(Curve::Spline(curve), [0.0, 1.0], false))
+        }).collect();
+        let surface = plane([0.0; 3], Z);
+        let loops = vec![steps];
+        let region = Region::new(&maker.draft, &surface, &loops);
+        for corner in outline {
+            for k in 0..64 {
+                let way = k as f64 * PI / 32.0 + 0.01;
+                for far in [0.001, 0.05, 2.0] {
+                    let at = [corner[0] + far * way.cos(), corner[1] + far * way.sin()];
+                    // Even and odd crossings of a ray along y
+                    let crossings = (0..6).filter(|&k| {
+                        let ([a, b], [c, d]) = (outline[k], outline[(k + 1) % 6]);
+                        (a <= at[0]) != (c <= at[0]) && b + (at[0] - a) / (c - a) * (d - b) > at[1]
+                    }).count();
+                    let uv = surface.project(turned(at)).uv;
+                    assert_eq!(region.has(uv), crossings % 2 == 1, "turned by {}: {:?} beside {:?}", angle, at, corner);
+                    count += 1;
+                }
+            }
+        }
+    }
+    count
+}
+
 fn main() {
     edges();
     merges();
@@ -348,5 +451,6 @@ fn main() {
     bands();
     cut_balls();
     poles();
-    println!("topology: ok");
+    let (lines, places) = (divides(), beyond_corners());
+    println!("topology: ok, {} faces divided by lines that are hard to follow, {} places around sharp corners", lines, places);
 }

@@ -122,9 +122,21 @@ impl<'a> Side<'a> {
         scale(self.surface.at(self.surface.project(point).uv).normal, self.sign)
     }
 
-    fn is_beyond(&self, point: Vector, far: f64) -> bool {
-        let gaps = [0, 1, 2].map(|k| (self.around[0][k] - point[k]).max(point[k] - self.around[1][k]).max(0.0));
-        length(gaps) > far
+    /// How far a point is from the box around the face
+    fn gap(&self, point: Vector) -> f64 {
+        length([0, 1, 2].map(|k| (self.around[0][k] - point[k]).max(point[k] - self.around[1][k]).max(0.0)))
+    }
+
+    /// Whether something of the box around the face may lie behind a place whose normal is this, in about the opposite direction
+    fn is_behind(&self, place: Vector, out: Vector) -> bool {
+        let [low, high] = self.around;
+        // A face that bends may stand out of the box a little, which knows only some of its places.
+        let radius = 0.6 * length(sub(high, low));
+        let to = sub(scale(add(low, high), 0.5), place);
+        let deep = -dot(to, out);
+        let aside = length(add(to, scale(out, deep)));
+        // From the centre to the cone around that direction
+        aside * OPPOSITE - deep * (1.0 - OPPOSITE * OPPOSITE).sqrt() <= radius
     }
 
     /// How far the face is from a point whose nearest place on the surface it has
@@ -137,12 +149,18 @@ impl<'a> Side<'a> {
 /// The nearest face across the material from a place on a face, and how far it is
 fn across(sides: &BTreeMap<usize, Side>, face: usize, from: Vector) -> Option<(usize, f64)> {
     let out = sides[&face].normal(from);
+    // Those whose boxes are nearest come first, and most of the others are farther than the face that is found then.
+    let behind = |side: &&Side| side.is_behind(from, out);
+    let mut order: Vec<(f64, usize)> =
+        sides.iter().filter(|(other, _)| **other != face).filter(|(_, side)| behind(side)).map(|(&other, side)| (side.gap(from), other)).collect();
+    order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     let mut best: Option<(usize, f64)> = None;
-    for (&other, side) in sides.iter().filter(|(other, _)| **other != face) {
+    for (gap, other) in order {
         let limit = best.map_or(f64::INFINITY, |best| best.1);
-        if side.is_beyond(from, limit) {
-            continue;
+        if gap > limit {
+            break;
         }
+        let side = &sides[&other];
         let on = side.surface.project(from);
         if !(on.distance < limit && on.distance > 0.0) {
             continue;

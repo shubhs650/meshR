@@ -138,7 +138,7 @@ A later gate needs new ones.
 | Shapes of the corpus that each showed a fault, 16 to mesh and 14 to refuse | that it doesn't come back | `tools/rt test parts_test` |
 | The 36 vessel parts, cut and filled | the way from a file to a checked mesh | `tests/outside/mesh_files.py --hex --held-out` |
 | A closed vessel and a tapered shell as hexahedra under pressure | forces against membrane theory | `tests/outside/solve_files.py` |
-| 147 solids of the corpus | shapes of all kinds | `tests/corpus/run.py --hex` |
+| 148 solids of the corpus | shapes of all kinds | `tests/corpus/run.py --hex` |
 
 **Mixed models and assemblies**, added in phase 5:
 
@@ -172,13 +172,26 @@ A later gate needs new ones.
 `facet_files.py` asks for one mesh of C3D4 for each surface and keeps the surface's shape: a triangle may be divided, and nothing else. So a triangle too flat for a valid element is refused, and with it the model.
 A fifth of the 5,113 models, 1,022, is **held back** until the gate of phase 6 (`lists/held.txt`).
 
-ABC isn't here yet: its server, archive.nyu.edu, was down for maintenance on 24 and 25 December 2026.
+**ABC**, added after the gate of phase 6. `tests/outside/fetch_abc.py` draws 1,000 STEP files by chance, with a fixed seed, from the first 30,000 models. 800 may be looked at (`lists/seen.txt`), and 200 are held back (`lists/held.txt`) for
+one run at the end. The authors' server, archive.nyu.edu, was down for maintenance from 24 December 2026 on, so the script takes the same archives from the copy `Mask2X/abc_dataset` on ModelScope and compares them with the MD5 sums that the authors
+publish. The mirror on Hugging Face, `TimSchneider42/abc-dataset`, has simplified triangles only and no STEP files. The authors of each model keep their rights, so nothing of them is in this repository.
+
+| Run | What for |
+|---|---|
+| `abc_files.py` | tetrahedra in both orders |
+| `abc_files.py --kind hex` | hexahedra alone, with automatic cuts |
+| `abc_files.py --kind auto` | every choice left to the planner |
+| `abc_files.py --held-out` with each kind | the 200, once |
+| `compare_files.py --abc held` | the same models in Gmsh |
+
+Nobody chose these files, so there is no list of what has to come out. A mesh is judged by programs that share nothing with meshR, and its volume is compared with what Gmsh's CAD kernel finds. A refusal needs a name and a place.
+**The 200 have been run now.** Whoever changes the engine for them has to draw new ones for a later gate: the script's archives have 29,000 more.
 
 ## 10. The synthetic corpus
 
-`tests/corpus` holds 457 STEP files of our own with 1,300 jobs: shapes whose volume, area and connections are known by calculation, features to
+`tests/corpus` holds 458 STEP files of our own with 1,302 jobs: shapes whose volume, area and connections are known by calculation, features to
 remove, ways to write a file, and broken files. Unlike the sets above it is committed. `python3 tests/corpus/run.py` judges each result by what is known of
 the shape, and each file also turned, moved and with its entities in another order. `tests/corpus/README.md` has the families and what a mesh is judged by.
 
-It is for finding what fails, so it isn't part of `tools/rt gate`. `tests/corpus/open.json` lists the failures that are known, by the bug behind each. 147 of
+It is for finding what fails, so it isn't part of `tools/rt gate`. `tests/corpus/open.json` lists the failures that are known, by the bug behind each. 148 of
 its solids say how hexahedra could fill them, and `run.py --hex` asks for that.

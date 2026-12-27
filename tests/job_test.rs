@@ -80,7 +80,7 @@ fn good_files() {
         assert!(fault.reason == BAD_JOB && !fault.detail.contains("is no statement"), "{}: {}", word, fault);
         statements += 1;
     }
-    assert_eq!(statements, 50);
+    assert_eq!(statements, 51);
 
     let all = job(
         "# nothing\n\n  \"unit\"   in # inches\nsmallest 1/400\nsize 1/20 # of the diagonal\ngrowth 0.5\nturn 20\nthrough 0\nacross 2.5\nelements tet4\n\
@@ -146,7 +146,7 @@ fn good_files() {
     ]);
     let cuts = job(
         "cut plane 1 2 3 0 0 2\ncut plane 0 0 0 1 0 0 bodies 1-2\ncut cylinder 1 2 3 0 1 0 4\ncut cylinder 0 0 0 0 0 1 5 body 7\ncut along faces 3\n\
-         cut corners\ncut corners bodies 4\n",
+         cut corners\ncut corners bodies 4\ncut layers 0 1 2\ncut layers 1 0 0 bodies 5\n",
     );
     let bodies = |from: u32, to: u32| Some(Selection { kind: Kind::Body, rule: Rule::Numbers(vec![[from, to]]) });
     let plane = |point: Vector, normal: Vector, selection| Step::Cut { by: Cutter::Plane { point, normal }, selection };
@@ -156,6 +156,7 @@ fn good_files() {
         plane([1.0, 2.0, 3.0], [0.0, 0.0, 2.0], None), plane([0.0; 3], [1.0, 0.0, 0.0], bodies(1, 2)),
         cylinder([1.0, 2.0, 3.0], [0.0, 1.0, 0.0], 4.0, None), cylinder([0.0; 3], [0.0, 0.0, 1.0], 5.0, bodies(7, 7)),
         Step::CutAlong(faces(Rule::Numbers(vec![[3, 3]]))), Step::CutCorners { selection: None }, Step::CutCorners { selection: bodies(4, 4) },
+        Step::CutLayers { way: [0.0, 1.0, 2.0], selection: None }, Step::CutLayers { way: [1.0, 0.0, 0.0], selection: bodies(5, 5) },
     ]);
 }
 
@@ -266,7 +267,8 @@ fn bad_files() -> usize {
         ("beam i 5 1 1 0.5 0.5 1.1 along 0 0 1 edges 1", "bad-job"), ("material", "bad-job"), ("material 1st", "bad-name"),
         ("cut", "bad-job"), ("cut cone 0 0 0 0 0 1 1", "bad-job"), ("cut plane 0 0 0", "bad-job"), ("cut plane 0 0 0 0 0 0", "bad-job"),
         ("cut plane 0 0 0 0 0 1 faces 1", "bad-job"), ("cut cylinder 0 0 0 0 0 1", "bad-job"), ("cut cylinder 0 0 0 0 0 1 0", "bad-job"),
-        ("cut along", "bad-job"), ("cut along edges 1", "bad-job"), ("cut corners faces 1", "bad-job"), ("cut corners 1", "bad-job"),
+        ("cut along", "bad-job"), ("cut along edges 1", "bad-job"), ("cut corners faces 1", "bad-job"), ("cut corners 1", "bad-job"), ("cut layers", "bad-job"), ("cut layers 0 0", "bad-job"),
+        ("cut layers 0 0 0", "bad-job"), ("cut layers 0 0 1 faces 1", "bad-job"),
         ("share 0.1", "bad-job"), ("share faces 1", "bad-job"), ("share within bodies 1", "bad-job"), ("share within 0", "bad-job"),
         ("tie", "bad-job"), ("tie bodies 0", "bad-job"), ("tie bodies 0 bodies 1", "bad-job"), ("tie bodies 0 to", "bad-job"),
         ("tie edges 0 to faces 1", "bad-job"), ("tie faces 0 to vertices 1", "bad-job"), ("tie bodies 0 to bodies 1 2 x", "bad-job"),
@@ -436,6 +438,29 @@ fn open_solids() {
     assert_eq!(fault.reason, geom_api::OPEN_SHELL);
     let fault = prepare(&job("sew 0.01"), &text).err().unwrap();
     assert!(fault.reason == prep::NOT_SEWN && fault.detail.starts_with("line 3 of the job: "), "{}", fault);
+}
+
+/// A vertex beside its edges is refused, until `sew` says that as much may pass. Then the report says how much it is.
+fn loose_vertices() {
+    let mut step = Sample::new(0, false);
+    let solid = plate(&mut step, SIZE, &HOLES);
+    let at = step.entities.iter().position(|text| text.starts_with("VERTEX_POINT")).unwrap();
+    let point = step.point([0.03, -0.04, 0.0]);
+    step.entities[at] = format!("VERTEX_POINT('',#{})", point);
+    let context = step.metric();
+    step.representation(&[solid], context);
+    let text = step.text().into_bytes();
+    for lines in ["size 5", "sew 0.02\nsize 5", "sew 0.02\nsew 0.01"] {
+        let fault = prepare(&job(lines), &text).err().unwrap_or_else(|| panic!("{} lets a vertex pass that is 0.05 off its edge", lines));
+        assert!(fault.reason.0 == "edge-off-curve" && fault.detail.contains("`sew`"), "{}: {}", lines, fault);
+    }
+    for lines in ["sew 0.06\nsize 5", "sew 0.01\nsew 0.06\nsize 5"] {
+        let loaded = prepare(&job(lines), &text).unwrap_or_else(|fault| panic!("{}: {}", lines, fault));
+        let said = job::summary(&loaded);
+        assert!(said.contains("vertices are up to 5.0e-2 mm away from their edges"), "{}: {}", lines, said);
+        assert!(job::mesh(&job(lines), &loaded).is_ok(), "{} gives no mesh", lines);
+    }
+    assert!(!job::summary(&prepared("size 5")).contains("away from their edges"));
 }
 
 /// Two flat faces that share the edge from (0, 0, 0) to (0, 30, 0): one leads along x, and the other one up. If `is_turned`, they don't agree on
@@ -723,6 +748,9 @@ fn cuts() -> usize {
     let fault = |lines: &str| prepare(&job(lines), &sample(0).1).err().unwrap_or_else(|| panic!("{} was done", lines));
     let nothing = fault("cut plane 50 0 0 1 0 0");
     assert!(nothing.reason == partition::NOTHING_TO_CUT && nothing.detail.starts_with("line 3 of the job: "), "{}", nothing);
+    // A plate with holes through it is one layer already.
+    let one = fault("cut layers 0 0 1");
+    assert!(one.reason == partition::NOTHING_TO_CUT && one.detail.contains("square to the direction"), "{}", one);
 
     // The pieces of a tee can be swept, and those of half a ball can't.
     let offered = |file: &str, lines: &str| {
@@ -936,7 +964,7 @@ fn choices() -> usize {
             let words = |line: &&str| if line.starts_with("idealise") { line.split(' ').take(2).collect::<Vec<&str>>().join("-") } else { String::from(line.split(' ').next().unwrap()) };
             assert_eq!(lines.iter().map(words).collect::<Vec<String>>().join(" "), steps, "{}", file);
             let bodies = ready.done.iter().filter(|done| done.what.starts_with("body ")).count();
-            assert_eq!(bodies, load(&text, None).expect("a model").model().topology().bodies.len(), "{}: each body has a reason", file);
+            assert_eq!(bodies, load(&text, None, 0.0).expect("a model").model().topology().bodies.len(), "{}: each body has a reason", file);
             if order.is_empty() {
                 assert_eq!(filled.iter().filter(|own| own.filling != Filling::Tets).count(), swept, "{}", file);
             }
@@ -978,6 +1006,7 @@ fn main() {
     let found = selections();
     steps();
     open_solids();
+    loose_vertices();
     touching_edges();
     let elements = meshes() + thin_meshes() + cuts() + joints() + links() + choices();
     println!("job: ok, {} wrong files refused, {} entities found by their places, {} elements", bad, found, elements);

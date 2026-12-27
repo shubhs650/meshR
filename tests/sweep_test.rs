@@ -5,6 +5,7 @@
 use checked::{Checked, mesh_checked};
 use fault::Subject;
 use geom_api::Geometry;
+use geom_api::vector::Vector;
 use geom_model::Model;
 use mesh_core::Shape;
 use mesh_hex::{NOT_SWEPT, sweep};
@@ -87,6 +88,29 @@ fn meshes_pass(samples: &[SweepSample]) -> (usize, [f64; 2]) {
     (count, estimates)
 }
 
+/// A fine place in the middle of one end changes the elements only if that end is the one that is meshed, and the estimate has to know which one it is.
+/// A block isn't among them: its net has to give way to such a place, and the estimate doesn't know that.
+fn fine_ends(samples: &[SweepSample]) -> usize {
+    let mut count = 0;
+    for sample in samples.iter().filter(|sample| ["bar", "prism"].contains(&sample.name)) {
+        let body = sample.model.topology().bodies.ids().next().expect("a body");
+        let ends = sweep(&sample.model, body, 0.2).expect("a way to sweep").caps[0];
+        for end in ends {
+            let corners: Vec<Vector> = sample.model.topology().faces[end].loops[0].edges.iter().flat_map(|step| {
+                let range = sample.model.edge_range(step.edge);
+                [0.0, 0.5].map(|part| sample.model.on_edge(step.edge, range.low + part * (range.high - range.low)).point)
+            }).collect();
+            let middle = [0, 1, 2].map(|k| corners.iter().map(|at| at[k]).sum::<f64>() / corners.len() as f64);
+            let wishes = Wishes { places: vec![(middle, 0.01)], ..Wishes::new(0.2) };
+            let checked = mesh_checked(&sample.model, &Request { filling: Filling::Hexes, ..Request::with(wishes) }).unwrap_or_else(|why| panic!("{}: {}", sample.name, why));
+            let part = checked.made.mesh.element_count() as f64 / checked.made.estimate;
+            assert!((0.4..3.0).contains(&part), "{} with a fine end has {:.3} of the elements that were expected", sample.name, part);
+            count += 1;
+        }
+    }
+    count
+}
+
 /// A model that was moved, turned, scaled and reordered can be meshed too.
 fn change_nothing(samples: &[SweepSample]) -> usize {
     let mut random = Random(5);
@@ -132,6 +156,7 @@ fn main() {
     if is_wanted("meshes") {
         let (count, [least, most]) = meshes_pass(&samples);
         println!("sweep: {} meshes pass, with {:.2} to {:.2} of the elements that were expected", count, least, most);
+        println!("sweep: {} bodies with one fine end have about as many as expected", fine_ends(&samples));
     }
     if is_wanted("changes") {
         println!("sweep: {} meshes of changed models pass", change_nothing(&samples));

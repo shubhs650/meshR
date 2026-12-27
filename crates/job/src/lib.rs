@@ -63,9 +63,10 @@ impl Prepared {
     }
 }
 
-/// Reads the geometry, in a unit if there is one, and does nothing with it. Its solids may be open.
-pub fn load(geometry: &[u8], unit: Option<(&str, f64)>) -> Result<Prepared, Fault> {
-    let import = geom_source::read_open(geometry, unit)?;
+/// Reads the geometry, in a unit if there is one, and does nothing with it. Its solids may be open. Vertices may be up to `tolerance` away from
+/// their edges and edges from their faces, or as far as the reader allows without being asked.
+pub fn load(geometry: &[u8], unit: Option<(&str, f64)>, tolerance: f64) -> Result<Prepared, Fault> {
+    let import = geom_source::read_open(geometry, unit, tolerance)?;
     let work = Work::new(import.model, import.open);
     let (unit, metres, uncertainty, notes) = (import.unit, import.metres, import.uncertainty, import.notes);
     Ok(Prepared { work, unit, metres, uncertainty, notes, done: Vec::new(), joints: Vec::new() })
@@ -180,6 +181,11 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
             partition::cut_along(work, &faces)?;
             Vec::new()
         }
+        Step::CutLayers { way, selection } => {
+            let bodies = solids(work, selection.as_ref())?;
+            partition::cut_layers(work, &bodies, *way)?;
+            Vec::new()
+        }
         Step::CutCorners { selection } => {
             let bodies = solids(work, selection.as_ref())?;
             let size = in_model(size.unwrap_or(Length::Part(0.05)), work.model());
@@ -214,7 +220,9 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
 /// Reads the geometry and does all steps. If one can't be done, the fault names its line.
 pub fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Fault> {
     crew::begin("reading the geometry");
-    let mut prepared = load(geometry, job.unit.as_ref().map(|unit| (unit.0.as_str(), unit.1)))?;
+    // Sewing lets gaps pass that the reader wouldn't, and the reader comes before all steps.
+    let tolerance = job.steps.iter().filter_map(|(_, step)| if let Step::Sew(tolerance) = step { Some(*tolerance) } else { None }).fold(0.0, f64::max);
+    let mut prepared = load(geometry, job.unit.as_ref().map(|unit| (unit.0.as_str(), unit.1)), tolerance)?;
     crew::begin("the steps of the job");
     for (line, step) in &job.steps {
         let done = match step {

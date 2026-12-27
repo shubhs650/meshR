@@ -144,7 +144,7 @@ impl Follow<'_> {
         kept.push(points[points.len() - 1]);
         let guide = Curve::Spline(SplineCurve::through(&kept)?);
         let range = guide.range();
-        let crossing = Crossing { surfaces: self.surfaces.map(|surface| surface.clone()), guide, range };
+        let crossing = Crossing::new(self.surfaces.map(|surface| surface.clone()), guide, range);
         let path = Path::new(Curve::Crossing(Box::new(crossing)), range, closes);
         let near = 1e-9 * self.size;
         Some(path.plain(near).or_else(|| path.spline(near)).unwrap_or(path))

@@ -232,8 +232,16 @@ pub(crate) fn enclosed<'a>(
 ) -> Result<Enclosed, Trouble> {
     let ranges = surface.range();
     let turns = trace.turns(ranges).ok_or(Trouble::Open)?;
-    // Where loops run around the tube of a torus, the lines of v don't separate them.
-    let along = if ranges[1].period.is_some() && turns.iter().any(|turns| turns[1] != 0) { 0 } else { 1 };
+    // Where loops run around the tube of a torus, the lines of v don't separate them. Otherwise either will do on a surface that closes in no way, and
+    // a line that crosses fewer pieces of it is faster to follow.
+    let is_open = ranges.iter().all(|range| range.period.is_none()) && matches!(surface, Surface::Free(_));
+    // Where a side at an end of u is a single point, v runs along it at once, and no rule follows that.
+    let is_long = |u: f64| {
+        let points: Vec<Vector> = (0..=8).map(|k| surface.at([u, ranges[1].low + (ranges[1].high - ranges[1].low) * k as f64 / 8.0]).point).collect();
+        points.windows(2).map(|pair| length(sub(pair[1], pair[0]))).sum::<f64>() > 0.01 * size
+    };
+    let has_fewer = is_open && surface.breaks()[0].len() < surface.breaks()[1].len() && is_long(ranges[0].low) && is_long(ranges[0].high);
+    let along = if ranges[1].period.is_some() && turns.iter().any(|turns| turns[1] != 0) || has_fewer { 0 } else { 1 };
     if turns.iter().any(|turns| turns[along] != 0) {
         return Err(Trouble::Open);
     }

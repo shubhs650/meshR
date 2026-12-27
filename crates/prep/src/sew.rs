@@ -36,6 +36,20 @@ fn runs_along(path: &Path, other: &Path) -> bool {
     step > 0.0
 }
 
+/// The smallest and the largest coordinates of a path, with some room around it
+fn bounds(path: &Path, room: f64) -> [Vector; 2] {
+    let mut around = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+    for pair in path.points().windows(2) {
+        // Between two points it turns by up to a sixteenth of a turn, so it is less than a tenth of the way between them away from the straight step.
+        let room = 0.1 * distance(pair[0], pair[1]) + room;
+        for k in 0..3 {
+            around[0][k] = around[0][k].min(pair[0][k].min(pair[1][k]) - room);
+            around[1][k] = around[1][k].max(pair[0][k].max(pair[1][k]) + room);
+        }
+    }
+    around
+}
+
 /// How often the faces of a body run along each edge
 fn uses(draft: &Draft, body: usize) -> Vec<(u32, i32)> {
     let mut uses = vec![(0, 0); draft.edges.len()];
@@ -121,8 +135,13 @@ pub fn zip(draft: &mut Draft, mut edges: Vec<usize>, tolerance: f64, is_for_all:
     while place < edges.len() {
         let edge = edges[place];
         place += 1;
+        let [low, high] = bounds(&draft.edges[edge].path, tolerance);
+        let is_close = |point: Vector| (0..3).all(|k| point[k] >= low[k] && point[k] <= high[k]);
         let near = kept.iter().copied().filter(|vertex| !draft.edges[edge].ends.contains(vertex)).find_map(|vertex| {
             let point = draft.vertices[vertex].point;
+            if !is_close(point) {
+                return None;
+            }
             let on = draft.edges[edge].path.project(point);
             let is_ring = is_free_ring(draft, draft.edges[edge].ends[0]);
             let is_inside = is_ring || draft.edges[edge].ends.iter().all(|&end| distance(draft.vertices[end].point, on.point) > tolerance);

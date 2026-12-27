@@ -101,12 +101,18 @@ impl Work {
     /// Makes one edge of edges that follow each other without a corner, where nothing else meets them. `turn` is the largest corner to
     /// ignore, in degrees.
     pub fn merge_smooth_edges(&mut self, turn: f64) -> Vec<(usize, Fault)> {
+        self.merge_edges_where(turn, &|_, _| true)
+    }
+
+    /// The same only for pairs of edges that a rule allows
+    pub fn merge_edges_where(&mut self, turn: f64, is_allowed: &dyn Fn(&Draft, [usize; 2]) -> bool) -> Vec<(usize, Fault)> {
         let all = self.model().topology();
         let mut uses = vec![0; all.vertices.len()];
         all.edges.ids().filter_map(|edge| all.edges[edge].ends).flatten().for_each(|end| uses[end.index()] += 1);
         let draft = self.model().draft();
         // Corners are meant to stay.
-        let vertices: Vec<usize> = (0..uses.len()).filter(|&vertex| uses[vertex] == 2 && plan_edge_merge(&draft, vertex, turn).is_ok()).collect();
+        let is_smooth = |vertex: usize| plan_edge_merge(&draft, vertex, turn).is_ok_and(|plan| is_allowed(&draft, plan.edges));
+        let vertices: Vec<usize> = (0..uses.len()).filter(|&vertex| uses[vertex] == 2 && is_smooth(vertex)).collect();
         let mut failed = self.apply_each(&format!("merge edges that turn by up to {} degrees", turn), &vertices, &mut |draft, &vertex| {
             merge_edges(draft, vertex, turn).map(|_| Deviation::default())
         });

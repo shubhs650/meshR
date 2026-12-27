@@ -17,6 +17,8 @@ pub const BAD_REQUEST: Reason = Reason("bad-request");
 pub const INTERNAL: Reason = Reason("internal");
 /// More elements would be needed than the caller allows.
 pub const TOO_MANY: Reason = Reason("too-many-elements");
+/// Two bodies have material in the same place.
+pub const BODIES_OVERLAP: Reason = Reason("bodies-overlap");
 /// The run took longer than the caller allows.
 pub const OUT_OF_TIME: Reason = Reason("out-of-time");
 /// The run needs more memory than the caller allows, or than the machine has.

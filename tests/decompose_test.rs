@@ -6,10 +6,10 @@ use arena::Id;
 use checked::mesh_checked;
 use fault::Fault;
 use geom_api::{Body, BodyKind, Geometry};
-use geom_api::vector::scale;
+use geom_api::vector::{Vector, add as add_to, scale};
 use geom_model::Model;
-use geom_shape::{Basic, Kind, Place, Surface};
-use model_samples::{Bend, Maker, X, Z, cylinder, head_solid, plane, reversed, volume};
+use geom_shape::{Basic, Kind, Path, Place, Surface, Swept};
+use model_samples::{Bend, Maker, Side, X, Z, cylinder, head_solid, plane, reversed, volume};
 use partition::decompose;
 use pipeline::{Filling, Order, Request};
 use prep::Work;
@@ -111,6 +111,53 @@ fn vertices() {
     let mut work = Work::new(arcs(180.0, 60.0), Vec::new());
     let cuts = decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, 0.2)).unwrap_or_else(|fault| panic!("{}", fault));
     assert!(cuts.is_empty() && work.model().topology().edges.len() == 2, "{:?}", cuts);
+    // Curves in files are often only near what they stand for, and turn a little where they meet. Then the same has to come out for a corner of 3 degrees.
+    let mut work = Work::new(lens(3.0), Vec::new());
+    let cuts = decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, 0.2)).unwrap_or_else(|fault| panic!("{}", fault));
+    assert!(cuts.is_empty() && work.model().topology().edges.len() == 2, "{:?}", cuts);
+    // At 8 degrees they are corners that somebody drew.
+    let fault = decompose(&mut Work::new(lens(8.0), Vec::new()), &[0], &|model, body| pipeline::strain(model, body, 0.2)).err();
+    assert!(fault.as_ref().is_some_and(|fault| fault.reason == partition::NO_CUTS), "{:?}", fault);
+}
+
+/// A ring that has to be halved, and beside it a solid with an inner corner. The cut through the ring's axis begins at no edge, and the search for the other
+/// solid's cuts comes across it, since the wall of the step is in the same plane.
+fn neighbours() {
+    let model = solid("neighbours", &|maker| {
+        maker.face("ring", Surface::Basic(Basic { place: Place::at([0.0; 3]), kind: Kind::Torus { major: 2.0, minor: 0.5 } }), Vec::new());
+        maker.body("ring", BodyKind::Solid, &[]);
+        maker.boxes("step", &[[[-1.0, 4.0, 0.0], [1.0, 5.0, 0.3]], [[-1.0, 4.0, 0.0], [0.0, 5.0, 0.9]]]);
+    });
+    let mut work = Work::new(model.clone(), Vec::new());
+    let bodies: Vec<usize> = (0..model.topology().bodies.len()).collect();
+    let judge = |model: &Model, body: Id<Body>| pipeline::strain(model, body, 0.25);
+    decompose(&mut work, &bodies, &judge).unwrap_or_else(|fault| panic!("{}", fault));
+    let now = work.model();
+    assert!(now.topology().bodies.ids().all(|body| judge(now, body).is_ok()) && (volume(now) - volume(&model)).abs() < 1e-7 * volume(&model));
+}
+
+/// A bar between two arcs that make corners of so many degrees where they meet, with one face around it. Its rim below is one edge, and that above two.
+fn lens(turn: f64) -> Model {
+    solid("lens", &|maker| {
+        let half = 0.5 * turn.to_radians();
+        let ends = [[half.cos(), 0.0], [-half.cos(), 0.0]];
+        let high = [-1.0, 1.0].map(|side| {
+            let [from, to] = if side < 0.0 { ends } else { [ends[1], ends[0]] };
+            maker.arc([0.0, side * half.sin(), 1.0], Z, [from[0], 0.0, 1.0], [to[0], 0.0, 1.0])
+        });
+        let below = high.map(|step| {
+            let path = maker.draft.edges[step.0].path.clone();
+            Path::new(path.curve().moved(&Place::at([0.0, 0.0, -1.0]), 1.0), [path.range().low, path.range().high], false)
+        });
+        let whole = Path::joined(&[(&below[0], true), (&below[1], true)], true);
+        let start = maker.vertex([ends[0][0], 0.0, 0.0]);
+        let low = maker.edge([start; 2], whole.clone());
+        let side = Swept::new(whole.curve().clone(), Z, [whole.range().low, whole.range().high], true).expect("it has a direction");
+        maker.face("below", plane([0.0; 3], [0.0, 0.0, -1.0]), vec![reversed(&[low])]);
+        maker.face("above", plane([0.0, 0.0, 1.0], Z), vec![high.to_vec()]);
+        maker.face("side", Surface::Swept(Box::new(side)), vec![vec![low], reversed(&high)]);
+        maker.body("lens", BodyKind::Solid, &[]);
+    })
 }
 
 struct Case {
@@ -125,6 +172,7 @@ struct Case {
 fn main() {
     strains();
     vertices();
+    neighbours();
     ways_out();
     let mut cases: Vec<Case> = Vec::new();
     let mut add = |name: &'static str, model: Model, size: f64, pieces: usize, elements: usize, worst: f64| cases.push(Case { name, model, size, pieces, elements, worst });
@@ -145,6 +193,38 @@ fn main() {
         ], true);
         maker.body("fork", BodyKind::Solid, &inwards);
     }), 0.1, 5, 5866, 0.34);
+    // One hole from below and one through the side. No edge has an inner corner, so what parts them is a plane between them.
+    add("crossing holes", solid("crossing holes", &|maker| {
+        let hole = |maker: &mut Maker, centre: Vector, way: Vector, long: f64, radius: f64| {
+            let ends = [0.0, long].map(|high| maker.circle(add_to(centre, scale(way, high)), way, radius));
+            let first = maker.draft.faces.len();
+            maker.face("hole", cylinder(centre, way, radius), vec![vec![ends[0]], reversed(&[ends[1]])]);
+            (ends, first)
+        };
+        let ([below, above], one) = hole(maker, [1.0, 1.0, 0.0], Z, 1.0, 0.3);
+        let ([front, back], other) = hole(maker, [3.0, 0.0, 0.5], [0.0, 1.0, 0.0], 2.0, 0.2);
+        let faces = maker.block([4.0, 2.0, 1.0], [vec![vec![below]], vec![reversed(&[above])]]);
+        maker.draft.faces[faces[2]].loops.push(vec![front]);
+        maker.draft.faces[faces[4]].loops.push(reversed(&[back]));
+        maker.body("plate", BodyKind::Solid, &[one, other]);
+    }), 0.2, 2, 2446, 0.62);
+    // A bent sheet with a hole in each leg can be swept through its wall as it is.
+    add("bent sheet", solid("bent sheet", &|maker| {
+        let centre = [0.5, 0.5, 0.0];
+        let faces = maker.prism(&[
+            Side::Straight([0.5, 0.0, 0.0]), Side::Straight([3.0, 0.0, 0.0]), Side::Straight([3.0, 0.2, 0.0]), Side::Around([0.5, 0.2, 0.0], centre, false),
+            Side::Straight([0.2, 0.5, 0.0]), Side::Straight([0.2, 3.0, 0.0]), Side::Straight([0.0, 3.0, 0.0]), Side::Around([0.0, 0.5, 0.0], centre, true),
+        ], 2.0);
+        let mut inwards = vec![faces[2 + 3]];
+        for (at, way, sides) in [([2.0, 0.0, 1.0], [0.0, 1.0, 0.0], [0, 2]), ([0.0, 2.0, 1.0], X, [6, 4])] {
+            let ends = [0.0, 0.2].map(|high| maker.circle(add_to(at, scale(way, high)), way, 0.3));
+            maker.draft.faces[faces[2 + sides[0]]].loops.push(vec![ends[0]]);
+            maker.draft.faces[faces[2 + sides[1]]].loops.push(reversed(&[ends[1]]));
+            inwards.push(maker.draft.faces.len());
+            maker.face("hole", cylinder(at, way, 0.3), vec![vec![ends[0]], reversed(&[ends[1]])]);
+        }
+        maker.body("sheet", BodyKind::Solid, &inwards);
+    }), 0.11, 1, 1896, 0.7);
     // A net of rings on its crown would have many times the cells that the crown needs.
     add("thin head", head_solid(1.0, 0.004, 1.8, 0.2, 0.1), 0.2, 1, 2292, 0.7);
     let (mut elements, mut wrong) = (0, 0);

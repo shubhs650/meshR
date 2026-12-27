@@ -226,7 +226,7 @@ fn run(words: &[String]) -> Result<(), Stop> {
     let (command, words) = words.split_first().ok_or_else(|| Stop::Usage(String::from(USAGE)))?;
     match (command.as_str(), words) {
         ("inspect", [path, lists @ ..]) => {
-            let prepared = job::load(&read(path)?, None)?;
+            let prepared = job::load(&read(path)?, None, 0.0)?;
             show(&prepared, &kinds(lists)?, usual_size(&prepared));
         }
         ("prepare", [path, lists @ ..]) => {

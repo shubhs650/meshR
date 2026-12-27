@@ -9,15 +9,58 @@ use arena::Id;
 use fault::Reason;
 use geom_api::vector::{Vector, add, cross, distance, dot, length, scale};
 use geom_api::{Body, BodyKind, Face, Geometry, OPEN_SHELL, Where};
-use geom_shape::Place;
-use geom_source::{EDGE_OFF_CURVE, EDGE_OFF_SURFACE, Import, LEFT_OUT, LOOPS_REVERSED, NO_BODIES, OPEN_FACE, SENSE_IGNORED, read};
+use geom_shape::{Place, kept};
+use geom_source::{EDGE_OFF_CURVE, EDGE_OFF_SURFACE, Import, LEFT_OUT, LOOPS_REVERSED, NO_BODIES, OPEN_FACE, SENSE_IGNORED, read, read_open};
 use step_samples::{Arc, Entity, Step, X, Y, Z, flag, list, opposite};
 
 /// Closes the file around some solids or sheets, and reads it.
 fn read_step(mut step: Step, items: &[Entity]) -> Result<Import, fault::Fault> {
+    if step.varies && step.coin() {
+        raise(&mut step);
+    }
+    // Some programs write that their files are exact.
+    if step.varies && step.uncertainty == 1e-6 && step.coin() {
+        step.uncertainty = 1e-20;
+    }
     let context = step.metric();
     step.representation(items, context);
     read(step.text().as_bytes())
+}
+
+/// Writes each surface that has a radius, and each plane, as another one that is moved along its normal.
+fn raise(step: &mut Step) {
+    for at in 0..step.entities.len() {
+        let text = step.entities[at].clone();
+        let by = 0.4 * step.random.next();
+        let kind = text.split('(').next().unwrap_or("");
+        let base = if kind == "PLANE" {
+            // Its axes are "('',#point,#z,#x)", and the point moves against z.
+            let axes: usize = text.trim_end_matches(')').rsplit('#').next().unwrap().parse().expect("a plane has axes");
+            let parts: Vec<usize> = step.entities[axes - 1].split('#').skip(1).map(|part| part.trim_end_matches([')', ',']).parse().unwrap()).collect();
+            let numbers = |entity: usize| -> Vec<f64> {
+                step.entities[entity - 1].rsplit('(').next().unwrap().trim_end_matches(')').split(',').map(|part| part.parse().unwrap()).collect()
+            };
+            let (origin, z) = (numbers(parts[0]), numbers(parts[1]));
+            let size = z.iter().map(|part| part * part).sum::<f64>().sqrt();
+            let moved: Vec<String> = (0..3).map(|k| format!("{:?}", origin[k] - by * z[k] / size)).collect();
+            let point = step.add(format!("CARTESIAN_POINT('',({}))", moved.join(",")));
+            let axes = step.add(format!("AXIS2_PLACEMENT_3D('',#{},#{},#{})", point, parts[1], parts[2]));
+            format!("PLANE('',#{})", axes)
+        } else if ["CYLINDRICAL_SURFACE", "SPHERICAL_SURFACE", "TOROIDAL_SURFACE"].contains(&kind) {
+            let (start, radius) = text.trim_end_matches(')').rsplit_once(',').unwrap();
+            let radius: f64 = radius.parse().expect("a radius");
+            // A torus that crosses itself isn't what its offset is.
+            if kind == "TOROIDAL_SURFACE" && start.rsplit(',').next().unwrap().parse::<f64>().unwrap() <= 1.5 * radius {
+                continue;
+            }
+            format!("{},{:?})", start, radius - radius * by)
+        } else {
+            continue;
+        };
+        let by = if kind == "PLANE" { by } else { text.trim_end_matches(')').rsplit_once(',').unwrap().1.parse::<f64>().unwrap() * by };
+        let base = step.add(base);
+        step.entities[at] = format!("OFFSET_SURFACE('',#{},{:?},.F.)", base, by);
+    }
 }
 
 /// The side of a full cylinder, cone or other surface that turns around z, between two rings, with a seam. `up` and `down` are the
@@ -100,6 +143,10 @@ fn volume(what: &str, import: &Import, body: usize) -> f64 {
     let volume = import.model.volume(Id::new(body));
     assert!(volume.error <= 1e-7 * (1.0 + volume.value.abs()), "{}: the error of a volume is {:e}", what, volume.error);
     volume.value
+}
+
+fn volume_of(import: &Import) -> f64 {
+    import.model.volume(Id::new(0)).value
 }
 
 fn area(import: &Import) -> f64 {
@@ -238,7 +285,7 @@ fn solids(seed: u64, varies: bool) {
     check(&name, &import, [1, 0, 0]);
 
     // A side that is swept, and one that is turned, between the same ellipses or circles
-    for (kind, radii) in [("swept", [2.0, 1.0]), ("swept", [1.0, 1.0]), ("turned", [1.0, 1.0])] {
+    for (kind, radii) in [("swept", [2.0, 1.0]), ("swept", [1.0, 1.0]), ("turned", [1.0, 1.0]), ("turned and raised", [1.0, 1.0])] {
         let name = what(&format!("{} {:?}", kind, radii));
         let mut step = Step::new(seed, varies);
         let centres = [[0.0; 3], [0.0, 0.0, 3.0]];
@@ -259,11 +306,15 @@ fn solids(seed: u64, varies: bool) {
             let curve = if is_against { step.cut(curve, [step.turn, 0.0], false) } else { curve };
             step.add(format!("SURFACE_OF_LINEAR_EXTRUSION('',#{},#{})", curve, way))
         } else {
-            let start = step.point([1.0, 0.0, -1.0]);
+            let by = if kind == "turned" { 0.0 } else { 0.3 };
+            let start = step.point([1.0 - by, 0.0, -1.0]);
             let curve = step.add(format!("LINE('',#{},#{})", start, way));
             let (origin, z) = (step.point([0.0, 0.0, 7.0]), step.way(if is_against { opposite(Z) } else { Z }));
             let axis = step.add(format!("AXIS1_PLACEMENT('',#{},#{})", origin, z));
-            step.add(format!("SURFACE_OF_REVOLUTION('',#{},#{})", curve, axis))
+            let surface = step.add(format!("SURFACE_OF_REVOLUTION('',#{},#{})", curve, axis));
+            // Up along the line and counterclockwise around the axis, the normal points out.
+            let by = if is_up == is_against { -by } else { by };
+            if by == 0.0 { surface } else { step.add(format!("OFFSET_SURFACE('',#{},{:?},.F.)", surface, by)) }
         };
         let around = step.ring(&[(rings[0], true), (seam, true), (rings[1], false), (seam, false)]);
         let around = step.face(&[around], surface, is_up != is_against);
@@ -460,6 +511,274 @@ fn prisms(seed: u64) {
     let import = read(step.text().as_bytes()).unwrap_or_else(|fault| panic!("a prism in inches with seed {}: {}", seed, fault));
     let found = import.model.volume(Id::new(1)).value;
     assert!((found / truth / 25.4f64.powi(3) - 1.0).abs() < 1e-9, "a prism in inches has a volume of {} in place of {}", found, truth);
+}
+
+/// How the round side of a quarter of a disc is written
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Side {
+    /// Swept from the curve, or from a smaller one and then moved out
+    Swept,
+    Raised,
+    /// A spline in both directions, or a smaller one that is moved out
+    Spline,
+    RaisedSpline,
+}
+
+/// Knots of a quarter of a circle, with the control points that go with them: 0 to 4 are those of its two halves, and the others are far away.
+struct Knots {
+    what: &'static str,
+    counts: &'static [usize],
+    points: &'static [usize],
+}
+
+const KNOTS: [Knots; 6] = [
+    Knots { what: "no knot too many", counts: &[3, 2, 3], points: &[0, 1, 2, 3, 4] },
+    Knots { what: "a point twice in the middle", counts: &[3, 3, 3], points: &[0, 1, 2, 2, 3, 4] },
+    Knots { what: "a point for nothing in the middle", counts: &[3, 4, 3], points: &[0, 1, 2, 9, 2, 3, 4] },
+    Knots { what: "a point for nothing at the start", counts: &[4, 2, 3], points: &[9, 0, 1, 2, 3, 4] },
+    Knots { what: "two points for nothing at the end", counts: &[3, 2, 5], points: &[0, 1, 2, 3, 4, 9, 9] },
+    Knots { what: "a point too many everywhere", counts: &[4, 4, 4], points: &[9, 0, 1, 2, 9, 2, 3, 4, 9] },
+];
+
+/// The quarter of a disc of radius 2 and height 1.5. The second half of its arcs starts `gap` beside the first one.
+fn quarter(seed: u64, knots: &Knots, side: Side, gap: f64) -> Result<Import, fault::Fault> {
+    let mut step = Step::new(seed, true);
+    let (radius, height) = (2.0, 1.5);
+    let half = (PI / 8.0).cos();
+    let is_twice = knots.points.iter().filter(|&&k| k == 2).count() == 2;
+    // The points and weights of the arc of some radius at some height
+    let arc = |radius: f64, z: f64| -> Vec<(Vector, f64)> {
+        let mut has_passed = false;
+        knots.points.iter().map(|&k| {
+            if k == 9 {
+                return ([70.0, -30.0, 20.0], 1.0);
+            }
+            let (angle, far) = (k as f64 * PI / 8.0, if k % 2 == 1 { radius / half } else { radius });
+            let beside = if k == 2 && has_passed && is_twice { gap } else { 0.0 };
+            has_passed |= k == 2;
+            ([far * angle.cos() + beside, far * angle.sin(), z], if k % 2 == 1 { half } else { 1.0 })
+        }).collect()
+    };
+    let numbers = |values: &[f64]| values.iter().map(|value| format!("{:?}", value)).collect::<Vec<_>>().join(",");
+    let counts = knots.counts.iter().map(|count| count.to_string()).collect::<Vec<_>>().join(",");
+    let curve = |step: &mut Step, radius: f64, z: f64| {
+        let all = arc(radius, z);
+        let points: Vec<Entity> = all.iter().map(|&(at, _)| step.point(at)).collect();
+        let weights: Vec<f64> = all.iter().map(|&(_, weight)| weight).collect();
+        step.add(format!(
+            "(BOUNDED_CURVE() B_SPLINE_CURVE(2,{},.UNSPECIFIED.,.F.,.F.) B_SPLINE_CURVE_WITH_KNOTS(({}),(0.,1.,3.),.UNSPECIFIED.) CURVE() \
+             GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE(({})) REPRESENTATION_ITEM(''))",
+            list(&points), counts, numbers(&weights),
+        ))
+    };
+    let feet = [[0.0; 3], [radius, 0.0, 0.0], [0.0, radius, 0.0]];
+    let heads = feet.map(|foot| add(foot, [0.0, 0.0, height]));
+    let (low, high) = (feet.map(|at| step.vertex(at)), heads.map(|at| step.vertex(at)));
+    let mut rims = [([feet, heads][0], low), (heads, high)].map(|(at, ends)| {
+        let round = curve(&mut step, radius, at[0][2]);
+        [step.line([ends[0], ends[1]], [at[0], at[1]]), step.edge([ends[1], ends[2]], round, true), step.line([ends[2], ends[0]], [at[2], at[0]])]
+    });
+    let [below, above] = &mut rims;
+    let posts = [0, 1, 2].map(|k| step.line([low[k], high[k]], [feet[k], heads[k]]));
+    let floor = step.ring(&[(below[2], false), (below[1], false), (below[0], false)]);
+    let lid = step.ring(&[(above[0], true), (above[1], true), (above[2], true)]);
+    let walls = [0, 1, 2].map(|k| step.ring(&[(below[k], true), (posts[(k + 1) % 3], true), (above[k], false), (posts[k], false)]));
+    let by = if matches!(side, Side::Raised | Side::RaisedSpline) { 0.7 } else { 0.0 };
+    // A spline whose control points are some arcs, with the knots of the other direction after those of the arc
+    let patch = |step: &mut Step, rows: &[Vec<(Vector, f64)>], knots: &str| {
+        let mut lines = Vec::new();
+        let mut weights = Vec::new();
+        for k in 0..rows[0].len() {
+            let points: Vec<Entity> = rows.iter().map(|row| step.point(row[k].0)).collect();
+            lines.push(list(&points));
+            weights.push(format!("({})", numbers(&rows.iter().map(|row| row[k].1).collect::<Vec<_>>())));
+        }
+        step.add(format!(
+            "(BOUNDED_SURFACE() B_SPLINE_SURFACE(2,1,({}),.UNSPECIFIED.,.F.,.F.,.F.) \
+             B_SPLINE_SURFACE_WITH_KNOTS(({}),{},.UNSPECIFIED.) GEOMETRIC_REPRESENTATION_ITEM() \
+             RATIONAL_B_SPLINE_SURFACE(({})) REPRESENTATION_ITEM('') SURFACE())",
+            lines.join(","), counts, knots, weights.join(","),
+        ))
+    };
+    // Swept down, its normal points in.
+    let is_out = !matches!(side, Side::Swept | Side::Raised) || !step.coin();
+    let surface = if matches!(side, Side::Swept | Side::Raised) {
+        let base = curve(&mut step, radius - by, 0.5);
+        let way = step.vector(if is_out { Z } else { opposite(Z) }, 1.0);
+        step.add(format!("SURFACE_OF_LINEAR_EXTRUSION('',#{},#{})", base, way))
+    } else {
+        // Along the axis, the first line of points counts for nothing, and one in the middle is there twice.
+        let rows = [arc(1.0, 40.0), arc(radius - by, 0.0), arc(radius - by, 0.3), arc(radius - by, 0.4), arc(radius - by, 0.4), arc(radius - by, height)];
+        patch(&mut step, &rows, "(3,1,2,2),(0.,1.,3.),(0.,0.5,1.,2.)")
+    };
+    let surface = if by > 0.0 { step.add(format!("OFFSET_SURFACE('',#{},{:?},.F.)", surface, if is_out { by } else { -by })) } else { surface };
+    let lid = if side == Side::Spline {
+        // A flat one, one of whose sides is a single point. This is written the other way around, so that the arc runs along v.
+        let tip: Vec<(Vector, f64)> = arc(radius, height).into_iter().map(|(_, weight)| (heads[0], weight)).collect();
+        let rows = [arc(radius, height), tip];
+        let mut lines = Vec::new();
+        let mut weights = Vec::new();
+        for row in &rows {
+            let points: Vec<Entity> = row.iter().map(|&(at, _)| step.point(at)).collect();
+            lines.push(list(&points));
+            weights.push(format!("({})", numbers(&row.iter().map(|&(_, weight)| weight).collect::<Vec<_>>())));
+        }
+        let surface = step.add(format!(
+            "(BOUNDED_SURFACE() B_SPLINE_SURFACE(1,2,({}),.UNSPECIFIED.,.F.,.F.,.F.) \
+             B_SPLINE_SURFACE_WITH_KNOTS((2,2),({}),(0.,1.),(0.,1.,3.),.UNSPECIFIED.) GEOMETRIC_REPRESENTATION_ITEM() \
+             RATIONAL_B_SPLINE_SURFACE(({})) REPRESENTATION_ITEM('') SURFACE())",
+            lines.join(","), counts, weights.join(","),
+        ));
+        step.face(&[lid], surface, false)
+    } else {
+        step.flat(&[lid], heads[0], Z, X)
+    };
+    let faces = [
+        step.flat(&[floor], feet[0], opposite(Z), X),
+        lid,
+        step.flat(&[walls[0]], feet[0], opposite(Y), X),
+        step.face(&[walls[1]], surface, is_out),
+        step.flat(&[walls[2]], feet[0], opposite(X), Y),
+    ];
+    let solid = step.solid(&faces, "");
+    read_step(step, &[solid])
+}
+
+/// A flat lid whose spline has knots that go down by a little at one end
+fn falling_knots(by: f64) -> Result<Import, fault::Fault> {
+    let mut step = Step::new(0, false);
+    let faces = block(&mut step, [0.0; 3], [4.0, 3.0, 2.0], 1.0);
+    let points = [[-1.0, -1.0], [-1.0, 5.0], [6.0, -1.0], [6.0, 5.0]].map(|[x, y]| step.point([x, y, 2.0]));
+    let surface = step.add(format!(
+        "B_SPLINE_SURFACE_WITH_KNOTS('',1,1,((#{0},#{1}),(#{0},#{1}),(#{2},#{3})),.UNSPECIFIED.,.F.,.F.,.F.,(2,1,2),(2,2),(0.,{4:?},0.001),(0.,1.),.UNSPECIFIED.)",
+        points[0], points[1], points[2], points[3], -by,
+    ));
+    let lid = step.entities[faces[1] - 1].clone();
+    let end = lid.rfind(",#").expect("it has a surface");
+    step.entities[faces[1] - 1] = format!("{},#{},.T.)", &lid[..end], surface);
+    let solid = step.solid(&faces, "");
+    read_step(step, &[solid])
+}
+
+/// Splines with more equal knots than they can use, and surfaces that are offset from others
+fn knotted(seed: u64) {
+    // A piece whose knots are all equal is as good as one from 0 to 1, but there can't be several.
+    let all = kept(2, &[7.0; 6], 3).expect("a single piece");
+    assert!(all.knots == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] && all.places == [0, 1, 2] && all.jumps.is_empty());
+    assert!(kept(2, &[7.0; 7], 4).is_none() && kept(2, &[0.0, 0.0, 0.0, 1.0, 1.0], 3).is_none() && kept(1, &[0.0, 1.0, 0.5, 2.0], 2).is_none());
+    let content = geom_source::CONTENT;
+    is_close("a lid", volume_of(&falling_knots(3.9e-18).expect("knots that go down by rounding")), 24.0 - 2.0 * PI);
+    assert_eq!(falling_knots(1e-5).err().expect("knots that go down").reason, content);
+    // Each of them has its turn with some seed.
+    let sides = [Side::Swept, Side::Raised, Side::Spline, Side::RaisedSpline];
+    let side = sides[seed as usize % sides.len()];
+    for knots in &KNOTS {
+        let name = format!("a quarter with {}, {:?}, with seed {}", knots.what, side, seed);
+        let import = quarter(seed, knots, side, 0.0).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
+        // What the rule says of its own error is careful, most of all for a surface that is moved out.
+        let found = import.model.volume(Id::new(0));
+        assert!(found.error < 1e-6, "{}: the error of a volume is {:e}", name, found.error);
+        is_close(&name, found.value, 1.5 * PI);
+        check(&name, &import, [5, 9, 6]);
+        // A jump is a fault, unless it is nothing but rounding.
+        if knots.points.iter().filter(|&&k| k == 2).count() == 2 {
+            quarter(seed, knots, side, 1e-7).unwrap_or_else(|fault| panic!("{} and a jump of 1e-7: {}", name, fault));
+            match quarter(seed, knots, side, 0.01) {
+                Ok(_) => panic!("{} and a jump of 0.01 is accepted", name),
+                Err(fault) => assert!(fault.reason == content && fault.detail.contains("jumps"), "{} and a jump of 0.01: {}", name, fault),
+            }
+        }
+    }
+}
+
+/// The volume between a floor and a spheroid that turns around z, with half axes `a` and `c`, whose surface is moved out by a distance
+fn raised_dome(a: f64, c: f64, by: f64) -> f64 {
+    let count = 4000;
+    let step = PI / 2.0 / count as f64;
+    // Along an angle t, the point is (a cos t, c sin t) and its normal (c cos t, a sin t) / s.
+    let part = |k: usize| {
+        let (sin, cos) = (k as f64 * step).sin_cos();
+        let size = (c * cos).hypot(a * sin);
+        let radius = a * cos + by * c * cos / size;
+        let turns = (c * c - a * a) * sin * cos / size.powi(3);
+        let rises = c * cos + by * (a * cos / size + a * sin * turns);
+        let weight = if k == 0 || k == count { 1.0 } else if k % 2 == 1 { 4.0 } else { 2.0 };
+        weight * PI * radius * radius * rises
+    };
+    (0..=count).map(part).sum::<f64>() * step / 3.0
+}
+
+/// Domes whose surface is a distance away from a spheroid. Its seam is no ellipse, and the file has it as a spline.
+fn raised_domes(seed: u64) {
+    for (a, c, by) in [(2.0, 1.0, 0.5), (1.0, 1.5, 0.25), (3.0, 2.0, -0.4)] {
+        let name = format!("a dome {} away from half axes {} and {} with seed {}", by, a, c, seed);
+        let mut step = Step::new(seed, true);
+        let place = |t: f64| -> [Vector; 2] {
+            let (sin, cos) = t.sin_cos();
+            let size = (c * cos).hypot(a * sin);
+            let turns = (c * c - a * a) * sin * cos / size.powi(3);
+            let point = [a * cos + by * c * cos / size, 0.0, c * sin + by * a * sin / size];
+            [point, [-a * sin + by * (-c * sin / size + c * cos * turns), 0.0, c * cos + by * (a * cos / size + a * sin * turns)]]
+        };
+        let count = 400;
+        let width = PI / 2.0 / count as f64;
+        let mut points = Vec::new();
+        for k in 0..count {
+            let ([p, along], [q, on]) = (place(k as f64 * width), place((k + 1) as f64 * width));
+            points.extend([p, add(p, scale(along, width / 3.0)), add(q, scale(on, -width / 3.0))]);
+        }
+        points.push([0.0, 0.0, c + by]);
+        let points: Vec<Entity> = points.into_iter().map(|at| step.point(at)).collect();
+        let inner = |text: &dyn Fn(usize) -> String| (1..count).map(text).collect::<Vec<_>>().join(",");
+        let seam = step.add(format!(
+            "B_SPLINE_CURVE_WITH_KNOTS('',3,{},.UNSPECIFIED.,.F.,.F.,(4,{},4),(0.,{},{:?}),.UNSPECIFIED.)",
+            list(&points), inner(&|_| String::from("3")), inner(&|k| format!("{:?}", k as f64)), count as f64,
+        ));
+        let (rim, top) = (step.vertex([a + by, 0.0, 0.0]), step.vertex([0.0, 0.0, c + by]));
+        let around = step.circle([rim; 2], [0.0; 3], Z, X, [a + by; 2]);
+        let seam = step.edge([rim, top], seam, true);
+        let (base, is_outward) = dome(&mut step, "cut", a, c);
+        let surface = step.add(format!("OFFSET_SURFACE('',#{},{:?},.F.)", base, if is_outward { by } else { -by }));
+        let ring = step.ring(&[(around, true), (seam, true), (seam, false)]);
+        let above = step.face(&[ring], surface, is_outward);
+        let floor = step.ring(&[(around, false)]);
+        let faces = [above, step.flat(&[floor], [0.0; 3], opposite(Z), X)];
+        let solid = step.solid(&faces, "");
+        let import = read_step(step, &[solid]).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
+        is_close(&name, volume(&name, &import, 0), raised_dome(a, c, by));
+        check(&name, &import, [2, 1, 0]);
+    }
+}
+
+/// A cylinder whose lower edge is a spline that ends `gap` beside its start, read with a tolerance
+fn unclosed(seed: u64, gap: f64, tolerance: f64) -> Result<Import, fault::Fault> {
+    let mut step = Step::new(seed, false);
+    let height = 2.0;
+    let starts = [[1.0, 0.0, 0.0], [1.0, 0.0, height]];
+    let ends = starts.map(|start| step.vertex(start));
+    let half = 0.5f64.sqrt();
+    let points: Vec<Entity> = (0..9).map(|k| {
+        let (sin, cos) = (k as f64 * PI / 4.0).sin_cos();
+        let far = if k % 2 == 1 { 1.0 / half } else { 1.0 };
+        step.point([far * cos, far * sin - if k == 8 { gap } else { 0.0 }, 0.0])
+    }).collect();
+    let weights = (0..9).map(|k| if k % 2 == 1 { format!("{:?}", half) } else { String::from("1.") }).collect::<Vec<_>>().join(",");
+    let low = step.add(format!(
+        "(BOUNDED_CURVE() B_SPLINE_CURVE(2,{},.UNSPECIFIED.,.F.,.F.) B_SPLINE_CURVE_WITH_KNOTS((3,2,2,2,3),(0.,1.,2.,3.,4.),.UNSPECIFIED.) CURVE() \
+         GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE(({})) REPRESENTATION_ITEM(''))",
+        list(&points), weights,
+    ));
+    let rings = [step.edge([ends[0]; 2], low, true), step.circle([ends[1]; 2], [0.0, 0.0, height], Z, X, [1.0; 2])];
+    let seam = step.line(ends, starts);
+    let axes = step.axes([0.0; 3], Z, X);
+    let surface = step.add(format!("CYLINDRICAL_SURFACE('',#{},1.)", axes));
+    let around = self::side(&mut step, surface, rings, seam, true);
+    let (floor, lid) = (step.ring(&[(rings[0], false)]), step.ring(&[(rings[1], true)]));
+    let faces = [around, step.flat(&[floor], [0.0; 3], opposite(Z), X), step.flat(&[lid], [0.0, 0.0, height], Z, X)];
+    let solid = step.solid(&faces, "");
+    let context = step.metric();
+    step.representation(&[solid], context);
+    read_open(step.text().as_bytes(), None, tolerance)
 }
 
 /// The surface of a dome of an ellipse that turns, and whether its normal points out
@@ -978,7 +1297,29 @@ fn refusals(seed: u64) {
         let point = step.point([0.1, -0.1, 0.0]);
         step.entities[at] = format!("VERTEX_POINT('',#{})", point);
     });
+    assert!(matches!(&moved_vertex, Err(fault) if fault.detail.contains("`sew`")), "{:?}", moved_vertex.err());
     refused("a vertex off its edges", moved_vertex, EDGE_OFF_CURVE);
+    // It is 0.1 away from one edge, which goes on for as much beyond it on the other one.
+    let with_vertex = |off: f64, tolerance: f64| {
+        let mut step = Step::new(seed, false);
+        let faces = block(&mut step, [0.0; 3], [4.0, 3.0, 2.0], 1.0);
+        let at = find(&step, "VERTEX_POINT", 0);
+        let point = step.point([off, -off, 0.0]);
+        step.entities[at] = format!("VERTEX_POINT('',#{})", point);
+        let solid = step.solid(&faces, "");
+        let context = step.metric();
+        step.representation(&[solid], context);
+        read_open(step.text().as_bytes(), None, tolerance)
+    };
+    refused("a vertex off its edges by more than the tolerance", with_vertex(0.1, 0.05), EDGE_OFF_CURVE);
+    let import = with_vertex(0.1, 0.2).expect("a vertex off its edges by less than the tolerance");
+    assert!((volume_of(&import) - (24.0 - 2.0 * PI)).abs() < 0.2 && import.open.is_empty(), "a volume of {}", volume_of(&import));
+    refused("an edge that doesn't close", unclosed(seed, 0.01, 0.0), EDGE_OFF_CURVE);
+    refused("an edge that doesn't close by more than the tolerance", unclosed(seed, 0.01, 0.005), EDGE_OFF_CURVE);
+    for (gap, tolerance) in [(1e-8, 0.0), (0.01, 0.02)] {
+        let import = unclosed(seed, gap, tolerance).unwrap_or_else(|fault| panic!("an edge with a gap of {}: {}", gap, fault));
+        assert!((volume_of(&import) - 2.0 * PI).abs() < 2.0 * gap && import.open.is_empty(), "a volume of {} with a gap of {}", volume_of(&import), gap);
+    }
     let raised_lid = block_with(&|step, _| {
         let at = find(step, "PLANE", 1);
         let axes = step.axes([0.0, 0.0, 2.1], Z, X);
@@ -1112,10 +1453,10 @@ fn refusals(seed: u64) {
 
 fn main() {
     let first: u64 = std::env::args().nth(1).and_then(|seed| seed.parse().ok()).unwrap_or(1);
-    let parts: [fn(u64); 7] = [|seed| solids(seed, true), prisms, domes, files, pieces, drawn, crossed_tori];
+    let parts: [fn(u64); 9] = [|seed| solids(seed, true), prisms, domes, files, pieces, drawn, crossed_tori, knotted, raised_domes];
     let threads: Vec<_> = (0..4u64).map(|k| std::thread::spawn(move || {
-        for number in (0..42).filter(|number| number % 4 == k) {
-            parts[number as usize % 7](first + number / 7);
+        for number in (0..54).filter(|number| number % 4 == k) {
+            parts[number as usize % 9](first + number / 9);
         }
     })).collect();
     solids(first, false);

@@ -198,8 +198,11 @@ fn bend_of_surface(at: &SurfacePoint) -> f64 {
 
 /// The longest edge over something that bends by `bend`, beside something else at a distance of `room`
 fn chord(room: f64, bend: f64) -> f64 {
-    (1.6 * room / bend).sqrt()
+    (CHORD * room / bend).sqrt()
 }
+
+/// An edge of length h leaves a curve by h^2 / 8 for each unit of its bend, and may use up a fifth of the room.
+const CHORD: f64 = 1.6;
 
 /// The rough skin has at least this many segments along the model's diagonal.
 const ROUGH: f64 = 20.0;

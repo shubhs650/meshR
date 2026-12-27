@@ -52,19 +52,19 @@ impl Rays {
         self.split(2 * node + 1, start + half, end);
     }
 
-    /// Every triangle on the ray, with its distance, from `behind` the start on
-    pub fn hits(&self, start: Vector, way: Vector, behind: f64, hits: &mut Vec<(f64, u32)>) {
+    /// Every triangle on the ray, with its distance, from `behind` the start up to `most` after it
+    pub fn hits(&self, start: Vector, way: Vector, [behind, most]: [f64; 2], hits: &mut Vec<(f64, u32)>) {
         hits.clear();
-        self.visit(1, 0, self.corners.len(), start, way, behind, hits);
+        self.visit(1, 0, self.corners.len(), start, way, [behind, most], hits);
         hits.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     }
 
     #[allow(clippy::too_many_arguments)]
     fn visit(
-        &self, node: usize, first: usize, last: usize, start: Vector, way: Vector, behind: f64, hits: &mut Vec<(f64, u32)>,
+        &self, node: usize, first: usize, last: usize, start: Vector, way: Vector, [behind, most]: [f64; 2], hits: &mut Vec<(f64, u32)>,
     ) {
         let around = &self.nodes[node];
-        let (mut enter, mut leave) = (-behind, f64::INFINITY);
+        let (mut enter, mut leave) = (-behind, most);
         for k in 0..3 {
             if way[k] == 0.0 {
                 if start[k] < around.low[k] || start[k] > around.high[k] {
@@ -83,15 +83,15 @@ impl Rays {
         }
         if last - first <= LEAF {
             for &triangle in &self.order[first..last] {
-                if let Some(far) = meet(self.corners[triangle as usize], start, way) && far >= -behind {
+                if let Some(far) = meet(self.corners[triangle as usize], start, way) && far >= -behind && far <= most {
                     hits.push((far, triangle));
                 }
             }
             return;
         }
         let half = first + (last - first) / 2;
-        self.visit(2 * node, first, half, start, way, behind, hits);
-        self.visit(2 * node + 1, half, last, start, way, behind, hits);
+        self.visit(2 * node, first, half, start, way, [behind, most], hits);
+        self.visit(2 * node + 1, half, last, start, way, [behind, most], hits);
     }
 }
 

@@ -256,7 +256,7 @@ impl Draft {
         let box_of_loops = around(points);
         let size_of_loops = diagonal(box_of_loops);
         let check = |off: f64, at: Vector| {
-            let detail = format!("an edge is {:.3e} away from the face's surface, and the face's size is {:.3e}", off, size_of_loops);
+            let detail = format!("an edge is {:.3e} away from the face's surface, and the face's size is {:.3e}. `sew` with a tolerance above that lets it pass", off, size_of_loops);
             if off <= self.tolerance || is_near(self.uncertainty, off, size_of_loops) { Ok(()) } else { Err(fault(EDGE_OFF_SURFACE, detail).at(at)) }
         };
         check(trace.off, trace.off_at)?;

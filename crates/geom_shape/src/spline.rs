@@ -113,6 +113,45 @@ impl Knots {
     }
 }
 
+/// What is left of a file's knots and control points where more knots are equal than a curve can use. A piece that is too short for the file's
+/// digits comes out like that.
+pub struct Kept {
+    pub knots: Vec<f64>,
+    /// The control points that count
+    pub places: Vec<usize>,
+    /// Pairs of them between which the curve jumps. Only the first of each is in `places`, so they have to be in one place.
+    pub jumps: Vec<[usize; 2]>,
+}
+
+/// Leaves out each function that is zero everywhere, because all its knots are equal, and one of two at a knot where nothing else joins them. If all
+/// knots are equal, those of a single piece are as good. None if the knots don't fit the number of points or don't grow.
+pub fn kept(degree: usize, knots: &[f64], points: usize) -> Option<Kept> {
+    if degree == 0 || points <= degree || knots.len() != points + degree + 1 || !knots.windows(2).all(|pair| pair[0] <= pair[1]) {
+        return None;
+    }
+    if knots[0] == knots[knots.len() - 1] {
+        let knots = (0..2 * degree + 2).map(|k| if k <= degree { 0.0 } else { 1.0 }).collect();
+        return (points == degree + 1).then(|| Kept { knots, places: (0..points).collect(), jumps: Vec::new() });
+    }
+    let places: Vec<usize> = (0..points).filter(|&k| knots[k] < knots[k + degree + 1]).collect();
+    // One knot goes with each function, the first of its own.
+    let is_kept = |k: usize| k >= points || knots[k] < knots[k + degree + 1];
+    let left: Vec<f64> = (0..knots.len()).filter(|&k| is_kept(k)).map(|k| knots[k]).collect();
+    let mut all = Kept { knots: Vec::new(), places: Vec::new(), jumps: Vec::new() };
+    for (k, &place) in places.iter().enumerate() {
+        // Between the functions k - 1 and k, no other one reaches over the knot if it counts more often than the degree.
+        let jumps = k > 0 && left[k] == left[k + degree];
+        if jumps {
+            all.jumps.push([places[k - 1], place]);
+        } else {
+            all.places.push(place);
+            all.knots.push(left[k]);
+        }
+    }
+    all.knots.extend(&left[places.len()..]);
+    Some(all)
+}
+
 /// The point and derivatives of `at / w`, in the order 1, u, v, uu, uv, vv
 fn divided([s, su, sv, suu, suv, svv]: [f64x4; 6]) -> [Vector; 6] {
     let weight = |sum: f64x4| f64x4::splat(sum[3]);

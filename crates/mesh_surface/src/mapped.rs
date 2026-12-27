@@ -397,27 +397,85 @@ fn rectangle(geometry: &dyn Geometry, skin: &Skin, face: Id<Face>, [low, right, 
     let places = [&low, &right, &high, &left].map(|side| side.iter().map(|&node| skin.position(node)).collect::<Vec<Vector>>());
     let [along_low, along_right, along_high, along_left] = places.each_ref().map(|side| parts(side));
     let (width, height) = (low.len(), right.len());
-    let mut points = Vec::with_capacity(width * height);
-    for j in 0..height {
-        for i in 0..width {
-            let node = if j == 0 { Some(low[i]) } else if j == height - 1 { Some(high[i]) } else if i == 0 { Some(left[j]) } else if i == width - 1 { Some(right[j]) } else { None };
-            if let Some(node) = node {
-                let at = skin.position(node);
-                points.push((at, geometry.project_to_face(face, at).uv, Some(node)));
-                continue;
+    // Where the lines between opposite sides cross in the unit square
+    let cross_at = |i: usize, j: usize| {
+        let (a, b, c, d) = (along_low[i], along_high[i], along_left[j], along_right[j]);
+        let v = (c + a * (d - c)) / (1.0 - (b - a) * (d - c));
+        (a + v * (b - a), v)
+    };
+    let laid = |inner: &dyn Fn(usize, usize) -> (Vector, [f64; 2])| {
+        let mut points = Vec::with_capacity(width * height);
+        for j in 0..height {
+            for i in 0..width {
+                let node = if j == 0 { Some(low[i]) } else if j == height - 1 { Some(high[i]) } else if i == 0 { Some(left[j]) } else if i == width - 1 { Some(right[j]) } else { None };
+                points.push(match node {
+                    Some(node) => {
+                        let at = skin.position(node);
+                        (at, geometry.project_to_face(face, at).uv, Some(node))
+                    }
+                    None => {
+                        let (at, uv) = inner(i, j);
+                        (at, uv, None)
+                    }
+                });
             }
-            // Where the lines between opposite sides cross in the unit square
-            let (a, b, c, d) = (along_low[i], along_high[i], along_left[j], along_right[j]);
-            let v = (c + a * (d - c)) / (1.0 - (b - a) * (d - c));
-            let u = a + v * (b - a);
-            let mix = |p: Vector, q: Vector, t: f64| add(scale(p, 1.0 - t), scale(q, t));
-            let between_ends = add(mix(places[0][i], places[2][i], v), mix(places[3][j], places[1][j], u));
-            let corners = mix(mix(places[0][0], places[0][width - 1], u), mix(places[2][0], places[2][width - 1], u), v);
-            let on = geometry.project_to_face(face, sub(between_ends, corners));
-            points.push((on.point, on.uv, None));
         }
+        Net { width, points, is_ring: false }
+    };
+    let mix = |p: Vector, q: Vector, t: f64| add(scale(p, 1.0 - t), scale(q, t));
+    let net = laid(&|i, j| {
+        let (u, v) = cross_at(i, j);
+        let between_ends = add(mix(places[0][i], places[2][i], v), mix(places[3][j], places[1][j], u));
+        let corners = mix(mix(places[0][0], places[0][width - 1], u), mix(places[2][0], places[2][width - 1], u), v);
+        let on = geometry.project_to_face(face, sub(between_ends, corners));
+        (on.point, on.uv)
+    });
+    // Where opposite sides bulge different ways, as at the two ends of a bent tube, a point between them is far from the surface, and its projection may be anywhere. The
+    // parameters know nothing of that.
+    let Some(ways) = unrolled(geometry, face, &places).filter(|_| width > 2 && height > 2) else { return Some(net) };
+    let ranges = geometry.face_range(face);
+    let in_parameters = laid(&|i, j| {
+        let (u, v) = cross_at(i, j);
+        let uv = [0, 1].map(|x| {
+            let [low, right, high, left] = ways.each_ref().map(|side| |k: usize| side[k][x]);
+            let mix = |p: f64, q: f64, t: f64| p + t * (q - p);
+            let at = mix(low(i), high(i), v) + mix(left(j), right(j), u) - mix(mix(low(0), low(width - 1), u), mix(high(0), high(width - 1), u), v);
+            ranges[x].period.map_or(at, |period| ranges[x].low + (at - ranges[x].low).rem_euclid(period))
+        });
+        (geometry.on_face(face, uv).point, uv)
+    });
+    Some(if in_parameters.evenness() > CLEARLY * net.evenness() { in_parameters } else { net })
+}
+
+/// The net in space stays unless the one in the parameters is this many times as even.
+const CLEARLY: f64 = 1.1;
+
+/// The parameters along the sides of a net, going on over the end of a period, for a surface that has one. None if they don't come back to where they began
+fn unrolled(geometry: &dyn Geometry, face: Id<Face>, places: &[Vec<Vector>; 4]) -> Option<[Vec<[f64; 2]>; 4]> {
+    let ranges = geometry.face_range(face);
+    if ranges.iter().all(|range| range.period.is_none()) {
+        return None;
     }
-    Some(Net { width, points, is_ring: false })
+    let along = |side: &[Vector], from: Option<[f64; 2]>| {
+        let mut last = from;
+        side.iter().map(|&point| {
+            let mut uv = geometry.project_to_face(face, point).uv;
+            if let Some(last) = last {
+                for x in 0..2 {
+                    uv[x] += ranges[x].period.map_or(0.0, |period| period * ((last[x] - uv[x]) / period).round());
+                }
+            }
+            last = Some(uv);
+            uv
+        }).collect::<Vec<[f64; 2]>>()
+    };
+    let low = along(&places[0], None);
+    let right = along(&places[1], low.last().copied());
+    let left = along(&places[3], low.first().copied());
+    let high = along(&places[2], left.last().copied());
+    let [one, other] = [*high.last()?, *right.last()?];
+    let closes = (0..2).all(|x| (one[x] - other[x]).abs() <= 1e-6 * (ranges[x].high - ranges[x].low));
+    closes.then_some([low, right, high, left])
 }
 
 /// The net between two rings, with rows as the sizes ask for on average, or `is_least` everywhere
@@ -502,6 +560,17 @@ fn between_rings(geometry: &dyn Geometry, skin: &Skin, face: Id<Face>, [one, oth
 impl Net {
     fn height(&self) -> usize {
         self.points.len() / self.width
+    }
+
+    /// The shortest step over the longest one in the row or column where that is the least
+    fn evenness(&self) -> f64 {
+        let ratio = |steps: &mut dyn Iterator<Item = [usize; 2]>| {
+            let [least, most] = steps.map(|[a, b]| distance(self.points[a].0, self.points[b].0)).fold([f64::INFINITY, 0.0], |[least, most], step| [step.min(least), step.max(most)]);
+            if most > 0.0 { least / most } else { 0.0 }
+        };
+        let rows = (0..self.height()).map(|j| ratio(&mut (1..self.width).map(|i| [j * self.width + i - 1, j * self.width + i])));
+        let columns = (0..self.width).map(|i| ratio(&mut (1..self.height()).map(|j| [(j - 1) * self.width + i, j * self.width + i])));
+        rows.chain(columns).fold(f64::INFINITY, f64::min)
     }
 
     /// All cells row by row, by the numbers of their points

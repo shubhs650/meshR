@@ -97,14 +97,14 @@ def truth(file):
     return solids + prisms or None
 
 
-def ask_gmsh(file):
+def ask_gmsh(file, longest=None):
     script = "\n".join(['SetFactory("OpenCASCADE");', 'Geometry.OCCTargetUnit="MM";', f'v[]=ShapeFromFile("{file}");', "all[]=Volume{:};", "m=0;",
                         "For k In {0:#all[]-1}", "m+=Mass Volume{all[k]};", "EndFor", 'Printf("volume %.15g", m);', "Exit;"])
     name = file.with_suffix(".geo").name.replace(" ", "_")
     with tempfile.TemporaryDirectory() as folder:
         path = pathlib.Path(folder) / name
         path.write_text(script)
-        found = subprocess.run(["gmsh", "-", str(path), "-v", "5"], capture_output=True, text=True, cwd=folder)
+        found = subprocess.run(["gmsh", "-", str(path), "-v", "5"], capture_output=True, text=True, errors="replace", cwd=folder, timeout=longest)
     words = [line.split()[-1] for line in found.stdout.splitlines() if line.startswith("volume ")]
     return float(words[0]) if words else 0.0
 

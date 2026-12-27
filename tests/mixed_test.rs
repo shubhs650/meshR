@@ -7,14 +7,14 @@ use std::collections::BTreeSet;
 use arena::Id;
 use assembly::{Side, share, tie, tolerance_of};
 use checked::{Checked, Trouble, mesh_checked};
-use fault::{Fault, NOT_SUPPORTED, Subject};
+use fault::{BODIES_OVERLAP, Fault, NOT_SUPPORTED, Subject};
 use geom_api::vector::{Vector, add, cross, distance, dot, scale, sub};
 use geom_api::{Body, Geometry, View};
 use geom_model::Model;
 use mesh_core::{Entity, Facet, Frame, Measure, Mesh, Region, Shape};
 use mesh_mixed::{Near, Parts, Taken, Tied, groups};
-use model_samples::{alone, boxed, hollowed, together, touching};
-use pipeline::{Filling, Order, Request};
+use model_samples::{alone, bar, boxed, holed, hollowed, together, touching, whole_ball};
+use pipeline::{Filling, Order, Request, TOO_CLOSE};
 use prep::Work;
 use skin::Skin;
 
@@ -385,7 +385,36 @@ fn refusals() -> usize {
     let both = vec![own(0, Filling::Hexes), own(1, Filling::HexesAndWedges)];
     refuse("wedges in one body only", &pair, Request { fillings: both, ..Request::new(0.5) }, NOT_SUPPORTED);
     let apart = together(&[cube("a", 0.0), cube("b", 1.0)]);
-    refuse("two bodies that touch without a word of it", &apart, Request::new(0.5), mesh_tet::COINCIDENT);
+    refuse("two bodies that touch without a word of it", &apart, Request::new(0.5), TOO_CLOSE);
+    let block = || boxed("block", &[[[0.0; 3], [2.0, 2.0, 1.0]]]);
+    let plate = || holed("plate", [2.0, 2.0, 1.0], [1.0, 1.0], 0.5);
+    let own = |radius: f64| bar("bar", [1.0, 1.0, -0.4], radius, 2.0);
+    refuse("two blocks that touch in a corner", &together(&[block(), boxed("other", &[[[2.0, 2.0, 1.0], [3.0; 3]]])]), Request::new(0.3), TOO_CLOSE);
+    refuse("a bar as wide as its hole", &together(&[plate(), own(0.5)]), Request::new(0.3), TOO_CLOSE);
+    refuse("a bar through a block", &together(&[block(), own(0.3)]), Request::new(0.3), BODIES_OVERLAP);
+    refuse("a bar a little wider than its hole", &together(&[plate(), own(0.502)]), Request::new(0.3), BODIES_OVERLAP);
+    refuse("a ball that goes a little into a block", &together(&[block(), whole_ball("ball", [1.0, 1.0, 1.49], 0.5)]), Request::new(0.3), BODIES_OVERLAP);
+    count
+}
+
+/// Bodies with a narrow gap between them. The triangles beside it have to be small enough to stay on their own sides.
+fn gaps() -> usize {
+    let mut count = 0;
+    for gap in [0.1, 0.02, 0.004, 0.0008] {
+        // Seen from a hole, from a bar, and from both sides of a slit in one body
+        let plate = holed("plate", [2.0, 2.0, 1.0], [1.0, 1.0], 0.5);
+        let close = together(&[plate.clone(), bar("bar", [1.0, 1.0, -0.4], 0.5 - gap, 2.0)]);
+        let aside = together(&[plate, bar("bar", [1.0 + 0.1 - gap, 1.0, -0.4], 0.4, 2.0)]);
+        let ball = together(&[boxed("block", &[[[0.0; 3], [2.0, 2.0, 1.0]]]), whole_ball("ball", [1.0, 1.0, 1.5 + gap], 0.5)]);
+        for (what, model) in [("a bar in a hole", close), ("a bar that is aside in its hole", aside), ("a ball above a block", ball)] {
+            for order in [Order::First, Order::Second] {
+                let request = Request { order, ..Request::new(0.3) };
+                let what = format!("{} with a gap of {}, {:?}", what, gap, order);
+                mesh_checked(&model, &request).unwrap_or_else(|trouble| panic!("{}: {}", what, trouble));
+                count += 1;
+            }
+        }
+    }
     count
 }
 
@@ -400,8 +429,9 @@ fn main() {
     mixes(&mut tally);
     assert!(tally.pyramids > 1000 && tally.worst > 0.1, "{} pyramids, the worst scaled Jacobian is {}", tally.pyramids, tally.worst);
     let refused = refusals();
+    let narrow = gaps();
     println!(
-        "mixed: ok, {} meshes with {} elements, {} pyramids and {} ties, scaled Jacobians from {:.3}, {} kinds refused",
-        tally.meshes, tally.elements, tally.pyramids, tally.ties, tally.worst, refused
+        "mixed: ok, {} meshes with {} elements, {} pyramids and {} ties, scaled Jacobians from {:.3}, {} with narrow gaps, {} kinds refused",
+        tally.meshes, tally.elements, tally.pyramids, tally.ties, tally.worst, narrow, refused
     );
 }

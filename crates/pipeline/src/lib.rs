@@ -3,6 +3,7 @@
 //! What comes out still has to pass `meshcheck`, which reads the written file and knows nothing of all this.
 
 mod bricks;
+mod clash;
 mod hinge;
 mod pieces;
 mod sheets;
@@ -20,6 +21,7 @@ use mesh_tet::{Options, TOO_MANY};
 use survey::{Survey, Thinnest, Wishes};
 
 pub use bricks::{Way, strain, ways};
+pub use clash::TOO_CLOSE;
 pub use mesh_mixed::{LINK_TOO_COARSE, Linked, Parts, Point, Sprung, Tied};
 pub use pieces::Pieces;
 pub use sheets::{BEHIND_AXIS, NO_SECTION, OFF_PLANE, WRONG_SECTION};

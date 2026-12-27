@@ -3,3 +3,5 @@
 /user.bazelrc
 MODULE.bazel.lock
 __pycache__/
+/meshcheck
+/write_sample

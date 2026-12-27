@@ -138,7 +138,7 @@ counts. A body in a selection means its faces or edges.
 
 | Statement | Meaning |
 |---|---|
-| `sew TOLERANCE` | join faces whose edges lie on each other up to the tolerance, and close solids |
+| `sew TOLERANCE` | join faces whose edges lie on each other up to the tolerance, and close solids. Vertices may be as far from their edges, and edges from their faces, when the file is read |
 | `remove-short-edges LENGTH` | make one vertex of edges up to this length |
 | `remove-slivers WIDTH` | take out faces that are nowhere wider |
 | `merge-edges DEGREES` | make one edge of those that follow each other with up to this corner |
@@ -152,7 +152,8 @@ counts. A body in a selection means its faces or edges.
 | `cut plane X Y Z  NX NY NZ [SELECTION]` | divide solids along the plane through a point with a normal, so that the pieces share the new faces. Without a selection it means all solids that the plane goes through |
 | `cut cylinder X Y Z  AX AY AZ  R [SELECTION]` | the same along a cylinder around an axis |
 | `cut along SELECTION` | the same along the surfaces of these faces, which go on into their solids from the faces' own edges |
-| `cut corners [SELECTION]` | find such cuts for each solid until all pieces can be swept with elements of the job's `size`, or refuse |
+| `cut layers NX NY NZ [SELECTION]` | divide solids at each flat face that is square to a direction, and draw the outline of every pocket, hole and boss on all layers, so that each layer can be swept. For plates, covers and machined blocks |
+| `cut corners [SELECTION]` | find cuts at inner corners, or layers, for each solid until all pieces can be swept with elements of the job's `size`, or refuse |
 | `idealise shells [taper T] [SELECTION]` | make sheets of thin solids, with thickness and offset. Walls may be thinner at one end by a part T of their thickness, or 0.1. Without a selection it means all solids |
 | `idealise beams [SELECTION]` | make wires of straight members, with profile, direction and offset, that share a point where they meet. All members of a frame have to come in one such step |
 | `share [within T] [SELECTION]` | solids that touch get common faces where they do, so that their elements share nodes there. Faces count as touching if they are up to T apart, or as far as the file is exact. Without a selection it means all solids |

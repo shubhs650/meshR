@@ -50,7 +50,7 @@ impl Maker {
         let side = if way[1].abs() < 0.9 { Y } else { X };
         let guide = Curve::Ellipse { place: place(exit(surface, from, way), way, side), radii: [radius; 2] };
         let surfaces = [surface.clone(), cylinder(from, way, radius)];
-        let path = Path::new(Curve::Crossing(Box::new(Crossing { surfaces, guide, range: [0.0, TAU] })), [0.0, TAU], true);
+        let path = Path::new(Curve::Crossing(Box::new(Crossing::new(surfaces, guide, [0.0, TAU]))), [0.0, TAU], true);
         let start = self.vertex(path.point(0.0));
         self.edge([start; 2], path)
     }

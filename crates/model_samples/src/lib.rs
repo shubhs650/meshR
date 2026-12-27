@@ -272,7 +272,12 @@ impl Maker {
     /// A prism over an outline in the plane of x and y, counterclockwise as seen from above. The faces are below, above, and then one for each
     /// side.
     pub fn prism(&mut self, outline: &[Side], height: f64) -> Vec<usize> {
-        let up = [0.0, 0.0, height];
+        self.prism_between(outline, [0.0, height])
+    }
+
+    /// The same between two heights
+    pub fn prism_between(&mut self, outline: &[Side], heights: [f64; 2]) -> Vec<usize> {
+        let [base, up] = heights.map(|height| [0.0, 0.0, height]);
         let count = outline.len();
         let ring = |maker: &mut Maker, by: Vector| {
             (0..count).map(|k| {
@@ -288,13 +293,13 @@ impl Maker {
                 }
             }).collect::<Vec<Step>>()
         };
-        let low = ring(self, [0.0; 3]);
-        let mut faces = vec![self.face("below", plane([0.0; 3], scale(Z, -1.0)), vec![reversed(&low)])];
+        let low = ring(self, base);
+        let mut faces = vec![self.face("below", plane(base, scale(Z, -1.0)), vec![reversed(&low)])];
         let high = ring(self, up);
         faces.push(self.face("above", plane(up, Z), vec![high]));
         for k in 0..count {
             let (a, b) = (outline[k].start(), outline[(k + 1) % count].start());
-            let [low, high] = [[0.0; 3], up].map(|by| match outline[k] {
+            let [low, high] = [base, up].map(|by| match outline[k] {
                 Side::Straight(_) => self.line(add(a, by), add(b, by)),
                 Side::Oval(_, centre) => self.oval(add(centre, by), add(a, by), add(b, by)),
                 Side::Around(_, centre, true) => self.arc(add(centre, by), Z, add(a, by), add(b, by)),
@@ -303,7 +308,7 @@ impl Maker {
                     (edge, !is_forward)
                 }
             });
-            let posts = [self.line(b, add(b, up)), self.line(a, add(a, up))];
+            let posts = [self.line(add(b, base), add(b, up)), self.line(add(a, base), add(a, up))];
             let mut loops = vec![low, posts[0], (high.0, !high.1), (posts[1].0, !posts[1].1)];
             let surface = match outline[k] {
                 Side::Straight(_) => plane(a, unit(cross(sub(b, a), Z)).expect("it has a length")),

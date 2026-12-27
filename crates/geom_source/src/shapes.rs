@@ -5,7 +5,8 @@ use std::f64::consts::TAU;
 
 use fault::Fault;
 use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
-use geom_shape::{Basic, Curve, Kind, Piece, Place, SplineCurve, SplineSurface, Surface, Turned};
+use geom_model::{around, diagonal};
+use geom_shape::{Basic, Curve, Kind, Piece, Place, SplineCurve, SplineSurface, Surface, Turned, kept};
 use step_file::{Entity, File, Value};
 
 use crate::entities::{Part, content, expect, get, not_supported, part, reference};
@@ -17,6 +18,8 @@ pub(crate) struct Shapes<'a> {
     pub size: f64,
     pub radians: f64,
     pub place: Place,
+    /// A jump in a curve that is no larger than this may be closed.
+    pub uncertainty: f64,
 }
 
 /// A curve, the part of it that is meant, if the file says so, and whether it is to be run through backwards
@@ -32,6 +35,8 @@ pub(crate) enum Raw {
     Spline(SplineSurface),
     Turned { place: Place, curve: Curve, range: [f64; 2] },
     Swept { curve: Curve, direction: Vector, range: [f64; 2] },
+    /// Another one, moved along its own normal by a distance
+    Raised { base: Box<Raw>, by: f64 },
 }
 
 /// Where a curve is on a surface that turns an ellipse: the angle of the turn, and that on the ellipse
@@ -268,8 +273,24 @@ impl Shapes<'_> {
             Some(_) => Some(expect(self.file, entity.id, "RATIONAL_B_SPLINE_CURVE")?.reals(0)?),
             None => None,
         };
-        let spline = SplineCurve::new(degree, knots, &points, weights.as_deref());
-        spline.map(Some).ok_or_else(|| content(entity, String::from("its knots, points and weights don't fit each other")))
+        let misfit = || content(entity, String::from("its knots, points and weights don't fit each other"));
+        let left = kept(degree, &risen(&knots), points.len()).filter(|_| weights.as_ref().is_none_or(|weights| weights.len() == points.len())).ok_or_else(misfit)?;
+        for &[one, other] in &left.jumps {
+            let is_even = weights.as_ref().is_none_or(|weights| is_same_weight(weights[one], weights[other]));
+            self.close(entity, distance(points[one], points[other]), &points, is_even)?;
+        }
+        let weights: Option<Vec<f64>> = weights.map(|weights| left.places.iter().map(|&k| weights[k]).collect());
+        let points: Vec<Vector> = left.places.iter().map(|&k| points[k]).collect();
+        SplineCurve::new(degree, left.knots, &points, weights.as_deref()).map(Some).ok_or_else(misfit)
+    }
+
+    /// Lets a jump at a knot pass if it is no more than rounding or what the file calls exact
+    fn close(&self, entity: &Entity, gap: f64, points: &[Vector], is_even: bool) -> Result<(), Fault> {
+        let size = diagonal(around(points.iter().copied()));
+        if is_even && gap <= self.uncertainty.max(JUMP * size) {
+            return Ok(());
+        }
+        Err(content(entity, format!("it jumps by {:.3e} at a knot, and its size is {:.3e}", gap, size)))
     }
 
     fn degree(&self, part: &Part, place: usize) -> Result<usize, Fault> {
@@ -301,13 +322,34 @@ impl Shapes<'_> {
             Some(_) => Some(expect(self.file, entity.id, "RATIONAL_B_SPLINE_SURFACE")?.rows(0, "rows of weights", crate::entities::real)?),
             None => None,
         };
-        let spline = SplineSurface::new(degrees, knots, &points, weights.as_deref());
-        spline.map(Some).ok_or_else(|| content(entity, String::from("its knots, points and weights don't fit each other")))
+        let misfit = || content(entity, String::from("its knots, points and weights don't fit each other"));
+        let is_grid = |lines: usize, row: &dyn Fn(usize) -> usize| lines == counts[0] && (0..lines).all(|i| row(i) == counts[1]);
+        let fits = is_grid(points.len(), &|i| points[i].len()) && weights.as_ref().is_none_or(|weights| is_grid(weights.len(), &|i| weights[i].len()));
+        let [of_u, of_v] = [kept(degrees[0], &risen(&knots[0]), counts[0]).filter(|_| fits).ok_or_else(misfit)?, kept(degrees[1], &risen(&knots[1]), counts[1]).ok_or_else(misfit)?];
+        if !(of_u.jumps.is_empty() && of_v.jumps.is_empty()) {
+            let all: Vec<Vector> = points.iter().flatten().copied().collect();
+            let along_u = of_u.jumps.iter().flat_map(|&[one, other]| (0..counts[1]).map(move |j| [[one, j], [other, j]]));
+            let along_v = of_v.jumps.iter().flat_map(|&[one, other]| (0..counts[0]).map(move |i| [[i, one], [i, other]]));
+            for [[a, b], [c, d]] in along_u.chain(along_v) {
+                let is_even = weights.as_ref().is_none_or(|weights| is_same_weight(weights[a][b], weights[c][d]));
+                self.close(entity, distance(points[a][b], points[c][d]), &all, is_even)?;
+            }
+        }
+        let weights: Option<Vec<Vec<f64>>> = weights.map(|weights| of_u.places.iter().map(|&i| of_v.places.iter().map(|&j| weights[i][j]).collect()).collect());
+        let points: Vec<Vec<Vector>> = of_u.places.iter().map(|&i| of_v.places.iter().map(|&j| points[i][j]).collect()).collect();
+        SplineSurface::new(degrees, [of_u.knots, of_v.knots], &points, weights.as_deref()).map(Some).ok_or_else(misfit)
     }
 
     /// A surface, and whether its normal points against that of the file's
     pub fn surface(&self, id: u64) -> Result<(Raw, bool), Fault> {
+        self.surface_at(id, 0)
+    }
+
+    fn surface_at(&self, id: u64, depth: u32) -> Result<(Raw, bool), Fault> {
         let entity = get(self.file, id)?;
+        if depth > 8 {
+            return Err(content(entity, String::from("surfaces refer to each other without an end")));
+        }
         if let Some(spline) = self.spline_surface(entity)? {
             return Ok((Raw::Spline(spline), false));
         }
@@ -341,6 +383,11 @@ impl Shapes<'_> {
                 let (raw, is_flipped) = swept(curve, direction, range);
                 Ok((raw, is_flipped != is_reversed))
             }
+            "OFFSET_SURFACE" => {
+                let (base, is_flipped) = self.surface_at(only.reference(1)?, depth + 1)?;
+                let by = only.real(2)? * self.size;
+                Ok((Raw::Raised { base: Box::new(base), by: if is_flipped { -by } else { by } }, is_flipped))
+            }
             name => Err(not_supported(entity, &format!("a surface of the kind {}", name))),
         }
     }
@@ -358,6 +405,23 @@ impl<'a> Part<'a> {
             }
         }
     }
+}
+
+/// The largest jump at a knot, as a part of the size of all control points, that counts as rounding
+const JUMP: f64 = 1e-6;
+
+/// Knots that go down by no more than rounding stay where they were.
+fn risen(knots: &[f64]) -> Vec<f64> {
+    let tiny = 1e-12 * knots.iter().fold(1.0f64, |most, knot| most.max(knot.abs()));
+    let mut last = f64::NEG_INFINITY;
+    knots.iter().map(|&knot| {
+        last = if last - tiny <= knot && knot < last { last } else { knot };
+        last
+    }).collect()
+}
+
+fn is_same_weight(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-9 * a.abs()
 }
 
 /// Each knot as often as it counts

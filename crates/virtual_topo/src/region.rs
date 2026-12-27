@@ -141,10 +141,12 @@ impl<'a> Region<'a> {
         let at = self.surface.at(uv);
         if let Some((rim, on)) = self.nearest(at.point) {
             let range = rim.path.range();
-            // Next to a corner the straight steps are right.
-            let is_within = range.period.is_some() || on.t > range.low && on.t < range.high;
+            // Next to a corner the straight steps are right. An edge may end a little before or after it, so its parameter there doesn't tell, but
+            // the way from a corner isn't square to the edge.
             let way = sub(at.point, on.point);
             let along = scale(rim.path.at(on.t).first, if rim.is_forward { 1.0 } else { -1.0 });
+            let is_square = dot(way, along).abs() <= 0.1 * length(way) * length(along);
+            let is_within = is_square && (range.period.is_some() || on.t > range.low && on.t < range.high);
             let left = cross(at.normal, along);
             let aside = dot(way, left) / (length(way) * length(left));
             if is_within && on.distance < rim.least(at.point)[1] && aside.abs() > 0.5 {

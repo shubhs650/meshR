@@ -159,7 +159,7 @@ fn plain(random: &mut Random) {
         let angles = [random.within([0.0, 2.0]), random.within([0.5, 4.0])];
         let guide = Curve::Ellipse { place, radii: [radius + 0.1; 2] };
         let crossing = |other: Surface, guide: Curve, range: [f64; 2], closes: bool| {
-            Path::new(Curve::Crossing(Box::new(Crossing { surfaces: [pipe.clone(), other], guide, range })), range, closes)
+            Path::new(Curve::Crossing(Box::new(Crossing::new([pipe.clone(), other], guide, range))), range, closes)
         };
         let flat = of(place.moved([0.0, 0.0, 0.05]), Kind::Plane);
         for (range, closes) in [([0.0, TAU], true), ([angles[0], angles[0] + angles[1]], false)] {
@@ -200,7 +200,7 @@ fn splined(random: &mut Random) {
         let uneven = Curve::Spline(SplineCurve::new(2, knots, &corners, None).expect("a spline"));
         for (guide, closes) in [(circle, true), (uneven, false)] {
             let range = guide.range();
-            let path = Path::new(Curve::Crossing(Box::new(Crossing { surfaces: surfaces.clone(), guide, range })), range, closes);
+            let path = Path::new(Curve::Crossing(Box::new(Crossing::new(surfaces.clone(), guide, range))), range, closes);
             let near = 1e-9;
             let found = path.spline(near).expect("a spline");
             assert_eq!(found.range().period.is_some(), closes);
@@ -230,6 +230,37 @@ fn free(spline: SplineSurface, closes: [bool; 2]) -> Surface {
 fn turned(place: Place, curve: Curve) -> Surface {
     let range = curve.range();
     Surface::Turned(Box::new(Turned::new(place, curve, range, false)))
+}
+
+/// The curve where a plane meets a sheet that is folded back on itself, so that its two leaves are close. It has to stay on the leaf beside its guide.
+fn folded(random: &mut Random) {
+    for gap in [0.4, 0.1, 0.02] {
+        let profile = [[3.0, 0.0], [2.2, 0.0], [1.4, 0.0], [0.6, 0.0], [0.0, 0.0], [0.0, gap], [0.6, gap], [1.4, gap], [2.2, gap], [3.0, gap]];
+        let place = random.place();
+        let points: Vec<Vec<Vector>> = profile.iter().map(|&[x, y]| [0.0, 1.0, 2.0].map(|z| place.point([x, y, z])).to_vec()).collect();
+        let knots = [[0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 7, 7, 7].map(f64::from).to_vec(), [0, 0, 1, 2, 2].map(f64::from).to_vec()];
+        let sheet = free(SplineSurface::new([3, 1], knots, &points, None).expect("a surface"), [false; 2]);
+        let slope = random.within([0.1, 0.5]);
+        let across = Place::along(place.point([0.0, 0.0, 0.2]), sub(place.z, scale(place.x, slope)), place.y).expect("a place");
+        let flat = Surface::Basic(Basic { place: across, kind: Kind::Plane });
+        for (leaf, beside) in [(0.0, -0.1 * gap), (gap, 0.1 * gap)] {
+            let [start, end] = [2.8, 0.9].map(|x| place.point([x, leaf + beside, 0.2 + slope * x]));
+            let guide = Curve::Line { start, direction: sub(end, start) };
+            let path = Path::new(Curve::Crossing(Box::new(Crossing::new([sheet.clone(), flat.clone()], guide, [0.0, 1.0]))), [0.0, 1.0], false);
+            for k in 0..=200 {
+                let t = k as f64 / 200.0;
+                let on = path.at(t);
+                let away = [&sheet, &flat].map(|surface| surface.project(on.point).distance);
+                assert!(away.iter().all(|&away| away < 1e-11), "{:?} away from a folded sheet and a plane at {}", away, t);
+                let [_, y, _] = place.local(on.point);
+                assert!((y - leaf).abs() < 0.3 * gap, "at {} the curve is at {} and not on the leaf at {}", t, y, leaf);
+                if k > 0 && k < 200 {
+                    let [before, after] = [-1e-5, 1e-5].map(|by| path.point(t + by));
+                    is_near("a folded sheet", scale(sub(after, before), 0.5e5), on.first, 1e-5);
+                }
+            }
+        }
+    }
 }
 
 /// Each with a range to take samples from
@@ -530,6 +561,7 @@ fn main() {
     raised(&mut random);
     plain(&mut random);
     splined(&mut random);
+    folded(&mut random);
     let worst = nearest(&mut random);
     println!("ok: no sample is nearer than the nearest point by more than {:.1e}", worst.max(0.0));
 }

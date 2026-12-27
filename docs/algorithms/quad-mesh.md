@@ -8,7 +8,9 @@ faces can have different methods.
 
 - **Four corners.** The face has one loop, in which exactly four vertices have an angle of 45 to 135 degrees by the tangents of their edges, and
   all others 150 to 210. Opposite sides need the same number of segments. The nodes inside come from a transfinite interpolation of the
-  four sides (Gordon and Hall 1973), and go to the nearest point of the surface.
+  four sides (Gordon and Hall 1973), and go to the nearest point of the surface. On a surface that closes, the same is also done with its
+  parameters, and that net is taken if its steps along each row are clearly more even. In space it can fail: at the two ends of a bent tube
+  the sides bulge different ways, and halfway between them the interpolation is flat, far from the surface.
 - **Rings.** The face has two loops with the same number of segments and no corners. Each node on one is joined with one on the other, turned
   so that the sum of the squared distances is the least. On a surface that closes in one parameter the way between them is straight in
   the parameters, and on others in space and then on the surface. The number of rows fits the sizes on the way.

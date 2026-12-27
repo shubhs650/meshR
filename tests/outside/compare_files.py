@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Meshes the STEP files of the test sets with Gmsh and with meshR, and judges both meshes in the same way.
 
-usage: compare_files.py [--order 1|2|both] [--only TEXT...] [--report FILE] [--again FILE] [--processes N]. It needs what mesh_files.py needs, and
+usage: compare_files.py [--order 1|2|both] [--only TEXT...] [--report FILE] [--again FILE] [--processes N] [--abc seen|held]. It needs what mesh_files.py needs, and
 Gmsh is a separate program that has to be installed. Neither mesh is the truth, and this isn't a part of the gate. --again takes Gmsh's results from
-the report of an earlier run for each file where meshR's number of elements is still about the same, so that only meshR runs.
+the report of an earlier run for each file where meshR's number of elements is still about the same, so that only meshR runs. --abc takes the models of fetch_abc.py in place of the other files. There, a model whose bodies touch gets `share` when meshR asks for it. Gmsh meshes such bodies
+one by one without a word, and its mesh counts as good although they don't hang together.
 
 Both get the same wishes: a size of 1/20 of the model's diagonal, not below 1/400 of it, and 12 elements to a full turn. They still don't make the same number of elements
 of them. So Gmsh runs again with its size factor changed until it is within 15% of meshR's number, four times at most, and its last run counts. If it makes no mesh, it may try with 1/2 and
@@ -48,13 +49,19 @@ Mesh.MeshSizeFactor={factor!r};
 BETTER = {1: "Mesh.Algorithm3D=10;", 2: "Mesh.HighOrderOptimize=1;"}
 
 
-# Runs a command from a small process, since a large one would pass its own memory on as that of its child
+# Runs a command from a small process, since a large one would pass its own memory on as that of its child. The limit is the processor's time, so that it doesn't matter
+# what else the machine does. A program that only waits is stopped as well.
 LAUNCHER = """
-import resource, subprocess, sys
+import resource, signal, subprocess, sys
 resource.setrlimit(resource.RLIMIT_AS, (6 << 30, 6 << 30))
+longest = int(sys.argv[1])
+def limit():
+    resource.setrlimit(resource.RLIMIT_CPU, (longest, longest + 5))
 with open("log", "w") as log:
     try:
-        code = subprocess.run(sys.argv[2:], stdout=log, stderr=subprocess.STDOUT, timeout=float(sys.argv[1])).returncode
+        code = subprocess.run(sys.argv[2:], stdout=log, stderr=subprocess.STDOUT, timeout=5 * longest, preexec_fn=limit).returncode
+        if code in (-signal.SIGXCPU, -signal.SIGKILL):
+            code = None
     except subprocess.TimeoutExpired:
         code = None
 used = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -166,9 +173,12 @@ def compare(file, orders, true, earlier):
         rows.append(found)
         with tempfile.TemporaryDirectory() as folder:
             folder = pathlib.Path(folder)
-            (folder / "a.job").write_text(mesh_files.JOB.format(file, ["tet4 quad4", "tet10 quad8"][order - 1], ""))
-            code, log, seconds, memory = measured([HERE / "build/meshr", "--threads", "1", "mesh", "a.job"], folder)
-            why = re.search(r"^refused.*", log, re.M)
+            for step in ("", "share\n") if mesh_files.DATA / "abc" in file.parents else ("",):
+                (folder / "a.job").write_text(mesh_files.JOB.format(file, ["tet4 quad4", "tet10 quad8"][order - 1], step))
+                code, log, seconds, memory = measured([HERE / "build/meshr", "--threads", "1", "mesh", "a.job"], folder)
+                why = re.search(r"^refused.*", log, re.M)
+                if not (why and "touching-bodies" in why[0]):
+                    break
             ours = found["meshR"] = judged(folder / "mesh.inp", order, true) | {"seconds": seconds, "memory": memory, "said": why[0] if why else ""}
             ours["outcome"] = outcome(ours, code, False)
             box = re.search(r"^within (\S+) (\S+) (\S+) and (\S+) (\S+) (\S+)$", log, re.M)
@@ -242,15 +252,22 @@ def main():
     options.add_argument("--report")
     options.add_argument("--again")
     options.add_argument("--processes", type=int, default=3)
+    options.add_argument("--abc", choices=["seen", "held"])
     options = options.parse_args()
     subprocess.run([HERE / "tools/rt", "build", "meshr"], check=True, cwd=HERE)
-    todo = [file for file in mesh_files.files(True, False) if any(text in str(file) for text in options.only)]
+    abc = mesh_files.DATA / "abc"
+    files = [abc / "models" / f"{one}.step" for one in (abc / f"lists/{options.abc}.txt").read_text().split()] if options.abc else mesh_files.files(True, False)
+    todo = [file for file in files if any(text in str(file) for text in options.only)]
     todo.sort(key=lambda file: -file.stat().st_size)
     orders = [1, 2] if options.order == "both" else [int(options.order)]
     earlier = {(row["file"], row["order"]): row for row in json.loads(pathlib.Path(options.again).read_text())} if options.again else {}
     rows, broken = [], 0
     with concurrent.futures.ThreadPoolExecutor(options.processes) as pool:
-        true = mesh_files.volumes(todo, pool)
+        if options.abc:
+            import abc_files  # It needs this script itself.
+            true = {file: (volume, 0) for file, volume in abc_files.volumes(todo, pool).items()}
+        else:
+            true = mesh_files.volumes(todo, pool)
         jobs = {pool.submit(compare, file, orders, true[file][0], earlier): file for file in todo}
         for job in concurrent.futures.as_completed(jobs):
             if job.exception():

@@ -103,6 +103,23 @@ fn gaps() {
     assert!(with.at(wide) > 0.1);
 }
 
+/// A bar in a tube, with a gap between them that is no wall of either. Chords stay on their own sides of it.
+fn between_bodies() {
+    for gap in [0.1, 0.02, 0.002, 1e-5] {
+        let mut model = tube(0.5, 1.0, 3.0);
+        let bar = model.cylinder("b", Place::HOME, 0.5 - gap, 3.0).unwrap();
+        model.add_body("bar", bar);
+        let found = survey(&model, &Wishes { through: 0.0, across: 0.0, ..Wishes::new(1.0) }).unwrap();
+        let (chord, round) = ((1.6 * gap * (0.5 - gap)).sqrt(), 0.5 * 30f64.to_radians());
+        // Both sides are the same place for elements that are never as small as that.
+        let wanted = if gap < 1e-4 { round } else { chord.min(round) };
+        for name in ["t.inside", "b.side"] {
+            let [least, most] = on_face(&model, &found, name);
+            assert!(least > 0.9 * wanted * (1.0 - 2.0 * gap) && most < 1.1 * wanted, "{} with a gap of {}: {} to {} for {}", name, gap, least, most, wanted);
+        }
+    }
+}
+
 fn own_sizes() {
     let model = tube(1.0, 1.1, 2.0);
     let topology = model.topology();
@@ -173,6 +190,7 @@ fn main() {
     walls();
     curvature();
     gaps();
+    between_bodies();
     own_sizes();
     bends();
     let wrong = wrong_wishes();

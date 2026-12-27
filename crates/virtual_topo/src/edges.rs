@@ -22,7 +22,7 @@ fn leaving(path: &Path, end: usize) -> Option<Vector> {
 /// How two edges become one: each with the end at which they meet
 #[derive(Clone, Debug)]
 pub struct EdgeMerge {
-    edges: [usize; 2],
+    pub edges: [usize; 2],
     ends: [usize; 2],
 }
 
