@@ -90,6 +90,38 @@ impl Maker {
         self.body(name, BodyKind::Solid, &inwards);
     }
 
+    /// A part of a rim around z that is flat inside and on both sides, and round outside: the radius to where the round part begins, the width up to there, and the
+    /// radius of the round part
+    pub fn rim(&mut self, name: &str, [major, width, minor]: [f64; 3], angle: f64) {
+        let profile = [[major - width, -minor], [major, -minor], [major, minor], [major - width, minor]];
+        let at = |[r, z]: [f64; 2], turn: f64| [r * turn.cos(), r * turn.sin(), z];
+        let along = profile.map(|corner| self.arc([0.0, 0.0, corner[1]], Z, at(corner, 0.0), at(corner, angle)));
+        let ends = [0.0, angle].map(|turn| {
+            let [a, b, c, d] = profile.map(|corner| at(corner, turn));
+            [self.line(a, b), self.arc(at([major, 0.0], turn), [turn.sin(), -turn.cos(), 0.0], b, c), self.line(c, d), self.line(d, a)]
+        });
+        let mut inwards = Vec::new();
+        for k in 0..4 {
+            let mut ring = vec![along[k], ends[1][k]];
+            ring.extend(reversed(&[ends[0][k], along[(k + 1) % 4]]));
+            let surface = match k {
+                0 => plane(at(profile[0], 0.0), scaled(Z, -1.0)),
+                1 => Surface::Basic(Basic { place: Place::at([0.0; 3]), kind: Kind::Torus { major, minor } }),
+                2 => plane(at(profile[2], 0.0), Z),
+                _ => cylinder([0.0; 3], Z, major - width),
+            };
+            if k == 3 {
+                // Its normal looks away from the axis, and so into the rim.
+                inwards.push(self.draft.faces.len());
+                ring = reversed(&ring);
+            }
+            self.face("side", surface, vec![ring]);
+        }
+        self.face("start", plane(at(profile[0], 0.0), [0.0, -1.0, 0.0]), vec![ends[0].to_vec()]);
+        self.face("end", plane(at(profile[0], angle), [-angle.sin(), angle.cos(), 0.0]), vec![reversed(&ends[1])]);
+        self.body(name, BodyKind::Solid, &inwards);
+    }
+
     /// A cylindrical wall around z with a round hole towards x, all of whose sides are between the two surfaces
     pub fn window(&mut self, name: &str, [inner, outer]: [f64; 2], height: f64, hole: f64) {
         let start = self.draft.faces.len();
@@ -211,6 +243,8 @@ pub fn sweeps() -> Vec<SweepSample> {
     add_one("elbow", 1, &[[1, 1], [1, 1]], true, &|maker| maker.elbow("elbow", [0.25, 0.3], 1.0, PI / 2.0));
     add_one("return bend", 1, &[[1, 1], [1, 1]], true, &|maker| maker.elbow("elbow", [0.25, 0.3], 1.0, PI));
     add_one("bent bar", 1, &[[1, 1]], false, &|maker| maker.elbow("bar", [0.0, 0.3], 1.0, 1.5 * PI));
+    // Its round side bulges to the left at one end and to the right at the other one.
+    add_one("half rim", 1, &[[4, 1]], false, &|maker| maker.rim("rim", [1.0, 0.15, 0.15], PI));
     add_one("closed box", 6, &[], true, &|maker| {
         maker.boxes("outer", &[[[0.0; 3], [2.0, 1.0, 1.0]]]);
         let outer = maker.draft.bodies.pop().expect("a body");
