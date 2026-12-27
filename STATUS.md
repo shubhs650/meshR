@@ -11,13 +11,13 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
 | | The 800 to learn from, at first | The same 800, mended | With a line for overlaps | The 200 held back, without it | The same 200 with it |
 |---|---|---|---|---|---|
 | Tetrahedra, C3D4 | 597, 75% | 636, 80% | 762, 95% | 167, 84% | 196, 98% |
-| Tetrahedra, C3D10 | not run at first | 631, 79% | 754, 94% | 167, 84% | 194, 97% |
+| Tetrahedra, C3D10 | not run at first | 631, 79% | 756, 94% | 167, 84% | 194, 97% |
 | Hexahedra alone, C3D8, cut without help | not run at first | about 335, 42% | not run | 88, 44% | not run |
 | Every choice left to the planner, second order | not run at first | 639, 80%, of which 144 have hexahedra | not run yet | 166, 83%, of which 32 have hexahedra | not run |
 
 - For the column with overlaps, the 185 models that had failed for any reason ran again, and 147 mesh: 42 with `overlap cut`, 22 with `overlap keep`, 52 with `overlap keep touching` and 31 without such a line. The other 615 ran with the code before
   that. 38 are refused: 9 `segments-too-long`, 8 `loops-cross`, 4 `too-many-elements`, 4 `no-section`, 4 `edge-off-curve`, 3 `skin-crosses` and 6 others. Gmsh's CAD kernel finds no volume in 12 of these.
-  In second order 139 of the 185 mesh, 41 are refused, and 5 take more than 300 s: `00003495`, `00006038`, `00017485`, `00025680` and `00029851`.
+  In second order 141 of the 185 mesh and 42 are refused. `00006038` and `00025680` take more than 300 s. `00003495` and `00029851` mesh in 210 and 240 s if nothing else runs beside them.
 - Of the 200 held back, the 40 that had failed or had another volume than Gmsh ran again in the same way. Four are refused in both orders: `00007962` as `segments-too-long`, `00010617` as `skin-crosses`, `00028650` as `step-content` and
   `00029362` as `edge-off-curve`. In second order `00005698` and `00016016` take more than 300 s. Gmsh meshes 188 of the 200.
 - Most refusals are of faulty files. Of the 33 of 200 at first, 16 have bodies that run into each other, 8 have outlines that nearly touch, and 4 have parts that come too close to each other without touching.
@@ -191,8 +191,8 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 **Hexahedra**
 - Not every solid can be cut. Balls, capsules, equal wyes, nozzles that touch the shell at a tangent, saddles, brackets with ribs and most free-form parts are refused. The hint
   names `hex8 tet4` and tetrahedra, and nothing changes over by itself.
-- `hex8 tet4` puts hexahedra in rows into those, but only in first order, since no solver has a pyramid with nodes on its sides. Where rows from different sides meet there are tetrahedra, and up to 10 of 25,000 of them are nearly flat, with
-  angles from 1.6 degrees on the vessel parts and of 0.3 on one NIST part.
+- `hex8 tet4` puts hexahedra in rows into those, but only in first order, since no solver has a pyramid with nodes on its sides. Where rows from different sides meet there are tetrahedra. One hexahedron gives way beside each that comes out nearly
+  flat, so the smallest angle is now 7.0 degrees on the vessel parts, 7.3 on the NIST parts, 6.2 on MAMBO and 3.8 on HexMe. In meshes of more than a million tetrahedra this is done once and not six times.
 - Rows keep the width that they have at the surface. Near tiny roundings they need several times the nodes of tetrahedra, up to 6 times on a box with a radius of an eightieth. The planner takes tetrahedra there, and a job that asks for
   `hex8 tet4` gets rows at any cost.
 - A body whose end carries the print of another body isn't swept, and gets tetrahedra.
@@ -231,6 +231,6 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 
 ## Next three actions
 
-1. Flat tetrahedra between rows of hexahedra: the few that are left should make a neighbour give way.
-2. Cuts along the wall of a pipe that isn't round, for hand holes, and cuts for lugs and brackets, which are the vessel parts that can't be hexahedra yet.
+1. Cuts along the wall of a pipe that isn't round, for hand holes, and vertices across from others, for brackets. Both work on a branch.
+2. Balls, capsules and rounded corners as hexahedra: solids whose vertices all have three edges can be cut from their middle.
 3. More real vessel files that weren't made by our own scripts.
