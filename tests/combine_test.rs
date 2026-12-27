@@ -9,7 +9,7 @@ use assembly::{share, tolerance_of};
 use checked::{Checked, Trouble, mesh_checked};
 use combine::combine;
 use fault::{NOT_SUPPORTED, TOO_MANY};
-use geom_api::vector::distance;
+use geom_api::vector::{cross, distance, dot, length, sub};
 use geom_api::{Body, BodyKind, Geometry};
 use geom_model::Model;
 use geom_shape::Place;
@@ -54,6 +54,22 @@ fn mostly(size: f64) -> Request {
 
 fn solid(checked: &Checked) -> &Solid {
     checked.accepted.solid.as_ref().expect("it is solid")
+}
+
+/// The smallest angle between two faces of a tetrahedron, in degrees
+fn smallest_of_tets(mesh: &Mesh) -> f64 {
+    let mut least = f64::INFINITY;
+    for block in mesh.blocks().iter().filter(|block| block.shape() == Shape::Tet4) {
+        for element in 0..block.len() {
+            let corners: Vec<[f64; 3]> = block.nodes(element).iter().map(|&node| mesh.nodes()[node as usize]).map(|at| [at.x() as f64, at.y() as f64, at.z() as f64]).collect();
+            for [a, b, c, d] in [[0, 1, 2, 3], [0, 2, 3, 1], [0, 3, 1, 2], [1, 2, 0, 3], [1, 3, 2, 0], [2, 3, 0, 1]] {
+                let [along, one, other] = [b, c, d].map(|k| sub(corners[k], corners[a]));
+                let [one, other] = [cross(along, one), cross(along, other)];
+                least = least.min((dot(one, other) / (length(one) * length(other))).clamp(-1.0, 1.0).acos().to_degrees());
+            }
+        }
+    }
+    least
 }
 
 /// Which part of the volume tetrahedra, pyramids, wedges and hexahedra have
@@ -129,6 +145,7 @@ struct Tally {
     hexahedra: usize,
     pyramids: usize,
     angle: f64,
+    of_tets: f64,
     jacobian: f64,
 }
 
@@ -137,6 +154,7 @@ impl Tally {
         sides(what, &checked.made.mesh);
         let quality = &solid(checked).quality;
         self.angle = self.angle.min(quality.smallest_angle.value);
+        self.of_tets = self.of_tets.min(smallest_of_tets(&checked.made.mesh));
         self.jacobian = self.jacobian.min(quality.scaled_jacobian.value);
         self.meshes += 1;
         self.hexahedra += count(&checked.made.mesh, None, Shape::Hex8);
@@ -255,16 +273,18 @@ fn refusals() {
 }
 
 fn main() {
-    let mut tally = Tally { angle: 90.0, jacobian: 1.0, ..Tally::default() };
+    let mut tally = Tally { angle: 90.0, of_tets: 90.0, jacobian: 1.0, ..Tally::default() };
     alone_or_moved(&mut tally);
     beside(&mut tally);
     mixed(&mut tally);
     one_after_another();
     refusals();
+    // Without elements that give way beside flat tetrahedra, those of the hollow block go down to 7.1.
+    assert!(tally.of_tets > 9.0, "tetrahedra with angles from {}", tally.of_tets);
     // Pyramids are the worst of them.
     assert!(tally.angle > 5.0 && tally.jacobian > 0.025, "angles from {} and scaled Jacobians from {}", tally.angle, tally.jacobian);
     println!(
-        "combine: ok, {} meshes with {} hexahedra and {} pyramids, angles from {:.1}, scaled Jacobians from {:.3}",
-        tally.meshes, tally.hexahedra, tally.pyramids, tally.angle, tally.jacobian
+        "combine: ok, {} meshes with {} hexahedra and {} pyramids, angles from {:.1} and in tetrahedra from {:.1}, scaled Jacobians from {:.3}",
+        tally.meshes, tally.hexahedra, tally.pyramids, tally.angle, tally.of_tets, tally.jacobian
     );
 }

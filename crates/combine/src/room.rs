@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use exact::Point;
 use mesh_tet::{Cell, GONE, NONE, Tets, Volume};
 use optimise::Goals;
 use skin::Quad;
@@ -33,8 +34,8 @@ struct Side {
 }
 
 /// The volume without the elements that were chosen. Their tetrahedra are only marked, so each of them can come back.
-struct Room<'a> {
-    volume: &'a mut Volume,
+pub(crate) struct Room {
+    volume: Volume,
     /// Triangles of the geometry's faces
     skin: BTreeSet<[u32; 3]>,
     /// Diagonals of quadrilaterals that have something behind them already. They may get their pyramids later.
@@ -66,8 +67,8 @@ fn turned([a, b, c, d]: [u32; 4], diagonal: [u32; 2]) -> [u32; 4] {
     if diagonal.contains(&a) { [a, b, c, d] } else { [b, c, d, a] }
 }
 
-impl<'a> Room<'a> {
-    fn new(volume: &'a mut Volume, quads: &Quads, chosen: Vec<Found>, flat: &BTreeSet<u32>) -> Room<'a> {
+impl Room {
+    fn new(volume: Volume, quads: &Quads, chosen: Vec<Found>, flat: &BTreeSet<u32>) -> Room {
         let skin: BTreeSet<[u32; 3]> = volume.skin.triangles.iter().map(|triangle| sorted(triangle.nodes)).collect();
         let tets = &volume.tets;
         let mut sides: Vec<Side> = Vec::new();
@@ -266,7 +267,7 @@ impl<'a> Room<'a> {
     /// Improves the tetrahedra between the elements.
     fn ease(&mut self) {
         self.volume.held = (0..self.volume.tets.nodes().len() as u32).map(|node| self.is_held(node)).collect();
-        optimise::optimise(self.volume, Goals { angle: EASE, rounds: [3, 0] });
+        optimise::optimise(&mut self.volume, Goals { angle: EASE, rounds: [3, 0] });
     }
 
     /// Puts a pyramid on each side that has tetrahedra behind it. Elements without room for theirs give way.
@@ -295,8 +296,11 @@ impl<'a> Room<'a> {
             }
         }
         // One after another, which ends sooner. What is beside an element that gives way has its turn later.
-        waiting = (0..self.sides.len()).collect();
-        let mut fresh: Vec<u32> = self.volume.tets.all().collect();
+        self.one_by_one((0..self.sides.len()).collect(), self.volume.tets.all().collect());
+    }
+
+    /// Puts pyramids on these sides, and lets elements that hold flat ones of these tetrahedra give way, until there is room for all.
+    fn one_by_one(&mut self, mut waiting: VecDeque<usize>, mut fresh: Vec<u32>) {
         while !waiting.is_empty() || !fresh.is_empty() {
             while let Some(place) = waiting.pop_front() {
                 if !self.open(place) {
@@ -308,47 +312,93 @@ impl<'a> Room<'a> {
     }
 }
 
-/// Takes elements out of the volume, and gives the numbers of hexahedra, wedges and pyramids.
-pub(crate) fn take(volume: &mut Volume, quads: &Quads, chosen: Vec<Found>, flat: &BTreeSet<u32>, rounds: usize) -> [usize; 3] {
+/// The elements among the tetrahedra of a volume, with pyramids where they need them. Those without room have given way.
+pub(crate) fn make(volume: Volume, quads: &Quads, chosen: Vec<Found>, flat: &BTreeSet<u32>, rounds: usize) -> Room {
     let mut room = Room::new(volume, quads, chosen, flat);
     room.take_out();
     room.settle(rounds);
-    let mut halves_on_skin: BTreeMap<[u32; 3], [u32; 4]> = BTreeMap::new();
-    for side in room.sides.iter().filter(|side| room.stays[side.owner]) {
-        // Between two bodies the triangles are here, and not behind a flat tetrahedron.
-        let own = halves(side.nodes, side.diagonal).into_iter().zip(side.is_skin).filter(|own| own.1).map(|own| own.0);
-        let (diagonal, _) = room.behind(side);
-        let other = halves(side.nodes, diagonal).into_iter().filter(|half| diagonal != side.diagonal && room.skin.contains(half));
-        halves_on_skin.extend(own.chain(other).map(|half| (half, side.nodes)));
-    }
-    let Room { chosen, stays, bodies, sides, .. } = room;
-    let mut cells: Vec<Cell> = Vec::new();
-    for ((one, stays), tag) in chosen.into_iter().zip(stays).zip(bodies) {
-        if stays {
-            cells.push(Cell { tag, nodes: one.nodes });
-        }
-    }
-    let count = |nodes: usize| cells.iter().filter(|cell| cell.nodes.len() == nodes).count();
-    let [hexahedra, wedges] = [count(8), count(6)];
-    cells.extend(sides.into_iter().filter_map(|side| side.pyramid).map(|own| own.0));
-    let counts = [hexahedra, wedges, cells.len() - hexahedra - wedges];
+    room
+}
 
-    let mut made: BTreeSet<[u32; 4]> = BTreeSet::new();
-    let mut on_skin: Vec<Quad> = Vec::new();
-    volume.skin.triangles.retain(|triangle| {
-        let Some(&nodes) = halves_on_skin.get(&sorted(triangle.nodes)) else { return true };
-        if made.insert(sorted(nodes)) {
-            // It turns like the triangle that is half of it.
-            let k = nodes.iter().position(|&node| node == triangle.nodes[0]).expect("a corner of its own");
-            let next = triangle.nodes[1];
-            let is_along = nodes[(k + 1) % 4] == next || (nodes[(k + 2) % 4] == next && nodes[(k + 3) % 4] == triangle.nodes[2]);
-            let [a, b, c, d] = nodes;
-            on_skin.push(Quad { nodes: if is_along { nodes } else { [d, c, b, a] }, face: triangle.face });
+impl Room {
+    /// Lets elements give way beside places where tetrahedra are flat in the end, of which each has the corners. Says whether there were any.
+    pub fn relieve(&mut self, flat: &[[Point; 4]]) -> bool {
+        let key = |point: Point| [point.x(), point.y(), point.z()];
+        let mut wanted: BTreeMap<[i64; 3], u32> = flat.iter().flatten().map(|&point| (key(point), NONE)).collect();
+        for (node, &point) in self.volume.tets.nodes().iter().enumerate() {
+            if let Some(number) = wanted.get_mut(&key(point)) {
+                *number = node as u32;
+            }
         }
-        false
-    });
-    volume.skin.quads.extend(on_skin);
-    volume.skin.pairs.retain(|&pair| !made.contains(&sorted(pair)));
-    volume.take_out(cells);
-    counts
+        // The elements at each corner, also by the tops of their pyramids
+        let mut by_top: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+        for side in self.sides.iter().filter(|side| self.stays[side.owner]) {
+            if let Some((cell, _)) = &side.pyramid {
+                by_top.entry(cell.nodes[4]).or_default().push(side.owner);
+            }
+        }
+        let mut failed: BTreeMap<usize, usize> = BTreeMap::new();
+        for corners in flat {
+            let mut counts: BTreeMap<usize, usize> = BTreeMap::new();
+            for node in corners.iter().map(|&point| wanted[&key(point)]).filter(|&node| node != NONE) {
+                let at = self.at.get(node as usize).into_iter().flatten().map(|&one| one as usize).filter(|&one| self.stays[one]);
+                let mut own: Vec<usize> = at.chain(by_top.get(&node).into_iter().flatten().copied()).collect();
+                own.sort_unstable();
+                own.dedup();
+                own.into_iter().for_each(|one| *counts.entry(one).or_default() += 1);
+            }
+            // One that has two of the corners has an edge.
+            if let Some((&one, _)) = counts.iter().filter(|own| *own.1 >= 2).max_by_key(|&(&one, &count)| (count, std::cmp::Reverse(one))) {
+                *failed.entry(one).or_default() += 1;
+            }
+        }
+        if failed.is_empty() {
+            return false;
+        }
+        let mut waiting = VecDeque::new();
+        let mut fresh = Vec::new();
+        for one in self.first_to_go(failed) {
+            fresh.extend(self.give_way(one, &mut waiting));
+        }
+        self.one_by_one(waiting, fresh);
+        true
+    }
+
+    /// The volume with the elements in the place of their tetrahedra, and the numbers of hexahedra, wedges and pyramids
+    pub fn result(&self) -> (Volume, [usize; 3]) {
+        let mut volume = self.volume.clone();
+        let mut halves_on_skin: BTreeMap<[u32; 3], [u32; 4]> = BTreeMap::new();
+        for side in self.sides.iter().filter(|side| self.stays[side.owner]) {
+            // Between two bodies the triangles are here, and not behind a flat tetrahedron.
+            let own = halves(side.nodes, side.diagonal).into_iter().zip(side.is_skin).filter(|own| own.1).map(|own| own.0);
+            let (diagonal, _) = self.behind(side);
+            let other = halves(side.nodes, diagonal).into_iter().filter(|half| diagonal != side.diagonal && self.skin.contains(half));
+            halves_on_skin.extend(own.chain(other).map(|half| (half, side.nodes)));
+        }
+        let all = self.chosen.iter().zip(&self.stays).zip(&self.bodies).filter(|((_, stays), _)| **stays);
+        let mut cells: Vec<Cell> = all.map(|((one, _), &tag)| Cell { tag, nodes: one.nodes.clone() }).collect();
+        let count = |nodes: usize| cells.iter().filter(|cell| cell.nodes.len() == nodes).count();
+        let [hexahedra, wedges] = [count(8), count(6)];
+        cells.extend(self.sides.iter().filter_map(|side| side.pyramid.as_ref()).map(|own| own.0.clone()));
+        let counts = [hexahedra, wedges, cells.len() - hexahedra - wedges];
+
+        let mut made: BTreeSet<[u32; 4]> = BTreeSet::new();
+        let mut on_skin: Vec<Quad> = Vec::new();
+        volume.skin.triangles.retain(|triangle| {
+            let Some(&nodes) = halves_on_skin.get(&sorted(triangle.nodes)) else { return true };
+            if made.insert(sorted(nodes)) {
+                // It turns like the triangle that is half of it.
+                let k = nodes.iter().position(|&node| node == triangle.nodes[0]).expect("a corner of its own");
+                let next = triangle.nodes[1];
+                let is_along = nodes[(k + 1) % 4] == next || (nodes[(k + 2) % 4] == next && nodes[(k + 3) % 4] == triangle.nodes[2]);
+                let [a, b, c, d] = nodes;
+                on_skin.push(Quad { nodes: if is_along { nodes } else { [d, c, b, a] }, face: triangle.face });
+            }
+            false
+        });
+        volume.skin.quads.extend(on_skin);
+        volume.skin.pairs.retain(|&pair| !made.contains(&sorted(pair)));
+        volume.take_out(cells);
+        (volume, counts)
+    }
 }

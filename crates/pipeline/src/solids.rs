@@ -66,20 +66,23 @@ pub(crate) fn fill(view: &View, sizes: &dyn Sizes, frame: Frame, request: &Reque
     if is_mostly {
         crew::begin("rows of hexahedra");
         volume.skin.pairs.truncate(given);
-        combine::combine(&mut volume, &cells, &taken.triangles(), sizes, combine::Options::up_to(request.limit.min(request.on_the_way)))?;
+        let rows = combine::Rows::new(volume, &cells, &taken.triangles(), sizes, combine::Options::up_to(request.limit.min(request.on_the_way)))?;
         clock.done("rows of hexahedra");
-        crew::begin("tetrahedra");
+        crew::begin("tetrahedra between hexahedra");
+        volume = rows.finish(sizes, request.limit)?.0;
+        clock.done("volumes and quality");
+    } else {
+        mesh_tet::refine(&mut volume, sizes, Options { limit: request.limit })?;
+        clock.done("volumes");
+        crew::begin("the quality of the tetrahedra");
+        optimise::optimise(&mut volume, Goals::default());
+        clock.done("quality");
     }
-    mesh_tet::refine(&mut volume, sizes, Options { limit: request.limit })?;
-    clock.done("volumes");
-    crew::begin("the quality of the tetrahedra");
-    optimise::optimise(&mut volume, Goals::default());
     if let Some([a, b, c]) = taken.lost(&volume.skin) {
         let at = scale(add(add(volume.skin.position(a), volume.skin.position(b)), volume.skin.position(c)), 1.0 / 3.0);
         let detail = String::from("tetrahedra would have to divide a face that they share with hexahedra: smaller elements may help, or a tie");
         return Err(Fault::new(FACE_NOT_KEPT, Subject::Request, detail).at(at));
     }
-    clock.done("quality");
     Ok((volume, taken))
 }
 
