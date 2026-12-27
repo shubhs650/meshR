@@ -466,6 +466,9 @@ def pierced_walls():
     plate = prism([[(0, 0), (60, 0), (60, 60), (0, 60)]], 10.0)
     solid("plate_slanted_hole", "a hole at 60 degrees to the plate's normal", hole(plate, Tool((14, 30, 0), (math.sin(math.radians(60)), 0, math.cos(math.radians(60)))), 5,
           (4, through_plane((0, 0, 0), (0, 0, 1))), (5, through_plane((0, 0, 10), (0, 0, 1))), 48), hex="swept")
+    turn = math.radians(5)
+    solid("needle_hole", "a hole of 0.4 through 50 that leans by 5 degrees, with six segments around it", hole(prism([[(0, 0), (60, 0), (60, 60), (0, 60)]], 50.0),
+          Tool((14, 30, 0), (math.sin(turn), 0, math.cos(turn))), 0.2, (4, through_plane((0, 0, 0), (0, 0, 1))), (5, through_plane((0, 0, 50), (0, 0, 1))), 48), runs=tets(("1/10",), "smallest 1/400"))
     r = 10.0
     shape = Shape(is_curved=True)
     ends = [shape.vertex((0, 0, -r)), shape.vertex((0, 0, r))]

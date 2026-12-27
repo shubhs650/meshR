@@ -45,6 +45,12 @@ face is laid flat in other ways, one after another, and the first that works is 
   So a triangle keeps nearly its shape, also on a ring that is far narrower at its inside than at its outside. This is the known map of a surface of
   revolution that keeps angles (Cardy 2026), summed up at 4096 steps, on average over 8 directions.
 
+**Narrow holes that lean.** Where a thin hole isn't square to its plate, the nodes around its rim lie on a flat wave in u and v, nearly in a row. Delaunay's rule joins
+three of them wherever the wave bulges outwards, and such a triangle looks along the hole and not along its surface. Splitting its longest side puts the next node as near to the
+rim, and that never ends. If no map above has worked, the face starts again in its parameters, and a triangle lower than a quarter of its longest side gets a node behind that
+side, half as far from it as it is long. That node is inside the large circle around the three, so they part. Of 54 holes with 5 to 9 segments around, drawn at 0 to 60 degrees,
+23 at 1 to 20 degrees were refused before, and none is now.
+
 **Large triangles** are flipped by what their corners know, so the surface has to be near their sides too. If it is further from the middle of a side
 than an arc that turns by 12 degrees at both ends, the side is split. Without that, a triangle in a long tube that leans can cut across the hollow with
 three corners that all look right.

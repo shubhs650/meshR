@@ -216,6 +216,18 @@ impl Flat {
         }
     }
 
+    /// How high a cell is over its longest side against how long that side is, and the place half as far behind the side as it is long
+    pub fn behind(&self, cell: u32) -> Option<(f64, Place)> {
+        let here = &self.cells[cell as usize];
+        let way = |from: usize, to: usize| [0, 1].map(|k| (here.places[to][k] - here.places[from][k]) as f64);
+        let square = |side: usize| way(after(side), before(side)).map(|way| way * way).iter().sum::<f64>();
+        let side = (0..3).max_by(|&j, &k| square(j).total_cmp(&square(k))).filter(|&side| !here.fixed[side])?;
+        let (long, off) = (way(after(side), before(side)), way(after(side), side));
+        // Cells turn counterclockwise, so what is to the right of a side is behind it.
+        let place = [long[0] + long[1], long[1] - long[0]].map(|way| (way / 2.0).round() as i64);
+        Some(((long[0] * off[1] - long[1] * off[0]) / square(side), [0, 1].map(|k| here.places[after(side)][k] + place[k])))
+    }
+
     fn add_cell(&mut self) -> u32 {
         self.cells.push(Cell { nodes: [0; 3], places: [[0; 2]; 3], across: [NONE; 3], fixed: [false; 3] });
         self.cells.len() as u32 - 1
