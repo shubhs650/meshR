@@ -1,6 +1,6 @@
 # Files
 
-## The native mesh file, version 5
+## The native mesh file, version 6
 
 Text in ASCII, except that names may be any UTF-8. It is what `meshcheck` reads, so it holds all that a check needs:
 the mesh, its tags, its surface, and what the geometry says of volumes and areas.
@@ -11,7 +11,7 @@ a writer has no choice in how it writes a number: integers have no leading zero 
 shortest text that reads back as the same `f64`, with an exponent, as in `1.5e0`.
 
 ```
-meshr-mesh 5
+meshr-mesh 6
 frame OX OY OZ STEP             node (i, j, k) is at (OX, OY, OZ) + STEP * (i, j, k); STEP is a power of two
 nodes COUNT
 I J K                           integers from -2^40 to 2^40
@@ -36,6 +36,8 @@ EDGE COUNT (FACE +|-)...        the faces that meet there, and whether their ele
                                 the edge is there twice
 ties COUNT
 TOLERANCE COUNT FACE... COUNT FACE...      nodes on the first faces follow the second ones, from which they are no further than the tolerance
+overlaps COUNT
+BODY BODY                       solids that may be in the same place and have no nodes in common, the lesser number first
 links COUNT
 rigid|distributing NODE nodes|faces COUNT ID...     the node holds these, or all nodes on these faces. If it is in no element, it is a point for loads
 springs COUNT
@@ -75,8 +77,8 @@ are how far the middle of the section lies from the nodes, along these axes. Siz
 All elements are of one order. `pyramid5` goes with the first one only. Shells and beams have no nodes, faces or bodies in common with solids; links join
 them. [joined-check.md](algorithms/joined-check.md) has the rules.
 
-Version 1 had no DIFFERENCE, version 2 no segments and points, version 3 no materials, joints and sizes of beams, and version 4 no ties, links, springs, masses and
-parts. Nothing reads them any more.
+Version 1 had no DIFFERENCE, version 2 no segments and points, version 3 no materials, joints and sizes of beams, version 4 no ties, links, springs, masses and
+parts, and version 5 no overlaps. Nothing reads them any more.
 
 ## The job file, version 1
 
@@ -157,6 +159,10 @@ counts. A body in a selection means its faces or edges.
 | `cut corners partly [SELECTION]` | the same as far as it goes: some pieces may be left that can't be swept, and the report names their number and part of the volume. For `hex8 tet4`, which fills those with hexahedra in rows and other elements |
 | `idealise shells [taper T] [SELECTION]` | make sheets of thin solids, with thickness and offset. Walls may be thinner at one end by a part T of their thickness, or 0.1. Without a selection it means all solids |
 | `idealise beams [SELECTION]` | make wires of straight members, with profile, direction and offset, that share a point where they meet. All members of a frame have to come in one such step |
+| `overlap cut [within T] [SELECTION] [by SELECTION]` | of each two solids that are in the same place somewhere, the larger one loses what both have, and they share the faces between them. With `by`, the first ones lose what the others have. Lines and corners up to T apart are one, or as `share` takes them |
+| `overlap unite [within T] [SELECTION]` | the same, and both become one solid |
+| `overlap keep [within T] [SELECTION]` | solids that are in the same place are meshed by themselves, and nothing joins them there. The report and the native file name each pair, and the report says about how much both have and where. Contact between them is up to the solver |
+| `overlap keep touching [within T] [SELECTION]` | the same, also for solids that only touch, or for which nobody can say how they meet. So nothing joins any two of them |
 | `share [within T] [SELECTION]` | solids that touch get common faces where they do, so that their elements share nodes there. Faces count as touching if they are up to T apart, or as far as the file is exact. Without a selection it means all solids |
 | `unite [within T] [SELECTION]` | solids that touch or share faces become one solid, as if they were welded all over their common faces. It has the names of all, and one material. `merge-faces` afterwards takes away the lines between them, which `idealise shells` needs where walls meet |
 | `tie [within T] SELECTION to SELECTION` | solids that touch, or some of their faces, keep nodes of their own, and the outputs say that those of one side follow the other. Beside a tie, stresses are wrong by up to a half, and `share` is better where they matter |

@@ -3,6 +3,9 @@
 Code: `crates/mesh_surface`. Input: a skin with nodes on all edges. Output: triangles on each face that use exactly those
 segments. Each face is on its own, so faces can't disagree about a shared edge, and the order of faces doesn't matter.
 
+The nodes on edges come from `crates/mesh_line`. A closed edge gets three segments at least. Of several edges between the same two vertices, only the shortest
+may be a single segment, and each other one gets two: a crescent whose two arcs are one segment each would be a line, with nothing in it.
+
 ## 1. A triangulation in parameters
 
 The face's u and v become integers of up to 2^36, scaled so that a step has about the same length in both. `exact` decides

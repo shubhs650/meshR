@@ -44,7 +44,7 @@ pub fn native(mesh: &Mesh) -> String {
 
 fn write(mesh: &Mesh, out: &mut String) -> std::fmt::Result {
     let [x, y, z] = mesh.frame.origin();
-    writeln!(out, "meshr-mesh 5\nframe {:e} {:e} {:e} {:e}", x, y, z, mesh.frame.step())?;
+    writeln!(out, "meshr-mesh 6\nframe {:e} {:e} {:e} {:e}", x, y, z, mesh.frame.step())?;
 
     writeln!(out, "nodes {}", mesh.nodes().len())?;
     for node in mesh.nodes() {
@@ -135,6 +135,10 @@ fn write(mesh: &Mesh, out: &mut String) -> std::fmt::Result {
         list(out, &tie.first);
         list(out, &tie.second);
         end_line(out);
+    }
+    writeln!(out, "overlaps {}", mesh.overlaps.len())?;
+    for [one, other] in mesh.overlaps.iter() {
+        writeln!(out, "{} {}", one, other)?;
     }
     writeln!(out, "links {}", mesh.links.len())?;
     for link in mesh.links.iter() {

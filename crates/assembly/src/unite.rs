@@ -8,7 +8,7 @@ use geom_api::vector::distance;
 use geom_model::{Draft, DraftBody};
 use prep::Work;
 
-use crate::contact::{contacts, side_of};
+use crate::contact::{contacts, sampled};
 use crate::steps::{common_parts, join_tips, nothing, sets};
 
 type Side = (usize, bool);
@@ -16,8 +16,8 @@ type Side = (usize, bool);
 /// So many names of solids go into that of the new one.
 const NAMES: usize = 3;
 
-/// The sides that hang together by edges, the outer ones first
-fn shells(draft: &Draft, sides: Vec<Side>) -> Vec<Vec<Side>> {
+/// Sides of faces by which of them hang together by edges, those that go the furthest first
+pub fn shells(draft: &Draft, sides: Vec<Side>) -> Vec<Vec<Side>> {
     let mut first: Vec<usize> = (0..sides.len()).collect();
     let mut at_edge: BTreeMap<usize, usize> = BTreeMap::new();
     for (own, side) in sides.iter().enumerate() {
@@ -30,7 +30,7 @@ fn shells(draft: &Draft, sides: Vec<Side>) -> Vec<Vec<Side>> {
     sides.iter().zip(&first).for_each(|(&side, &set)| found.entry(set).or_default().push(side));
     // What is around all others goes furthest.
     let extent = |shell: &Vec<Side>| {
-        let bounds = shell.iter().map(|&side| side_of(draft, 0, side).bounds);
+        let bounds = shell.iter().map(|&side| sampled(draft, 0, side).bounds);
         let [low, high] = bounds.fold([[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]], |[low, high], own| {
             [[0, 1, 2].map(|k| low[k].min(own[0][k])), [0, 1, 2].map(|k| high[k].max(own[1][k]))]
         });

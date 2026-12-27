@@ -18,7 +18,7 @@ divided, and where two lie on each other within the tolerance, one stands for bo
 Two faces of different bodies do if all places of one that are within reach of the other's surface are on it, up to the tolerance, and if a trial of the steps below leaves them a part in
 common. Faces that only touch along a line or at a point have none. Nor do two faces in one plane side by side.
 
-The material has to be on different sides. If it is on the same side, the bodies are in the same place there, and that is `bodies-overlap`.
+The material has to be on different sides. If it is on the same side, the bodies are in the same place there, and that is `bodies-overlap`, unless the job says what is to become of them ([overlap.md](overlap.md)).
 
 ## One line for both
 
@@ -93,7 +93,7 @@ only chooses between two refusals, so rounding may decide it.
 
 ## What can go wrong
 
-- **Bodies that overlap without a common face** aren't seen before there are skins. `share` accepts them.
+- **Bodies that overlap without a common face** aren't seen before there are skins. `share` accepts them. The refusal comes then, and names the ways out: `overlap cut`, `overlap unite` and `overlap keep`.
 - **A line or a point as the only contact**, like a tube that lies on a plate: nothing to share. If skins cross there, it is `too-close`. If only a node meets a facet, the checker refuses the mesh.
 - **A small overlap below the elements' chords** may be hidden: both skins are inside their own round surfaces. The mesh is then valid, and two bodies that overlap by less than its own error are apart.
 - **Free-form surfaces that agree only in part of their overlap** count as different.

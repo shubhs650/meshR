@@ -6,6 +6,7 @@ mod decompose;
 mod follow;
 mod layers;
 mod lines;
+mod overlap;
 mod pieces;
 mod steps;
 
@@ -14,6 +15,7 @@ use geom_shape::Surface;
 
 pub use decompose::{Judge, NO_CUTS, WORK, cut_corners, decompose};
 pub use layers::cut_layers;
+pub use overlap::{NOTHING_OVERLAPS, OVERLAP_UNCLEAR, keep_overlaps, part_overlaps};
 pub use pieces::cut;
 pub use steps::{cut_along, cut_through};
 

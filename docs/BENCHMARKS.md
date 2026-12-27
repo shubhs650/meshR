@@ -148,6 +148,9 @@ A later gate needs new ones.
 | Files with bodies that share faces, ties, links, springs and pyramids, and 208 ways to break them | the checker | `tools/rt test joined_test` |
 | Patch tests of pyramids; bars of two shapes; tied blocks and pipes; beams and shells that go on from a solid; posts and plates on a block | each kind of joint in CalculiX | `tests/outside/solve_joined.py`, by `tools/rt outside` |
 | Blocks, rings, pads, balls and tubes that touch in whole, in part, at an edge, nearly and not at all | `share`, `tie`, `unite` | `tools/rt test assembly_test` |
+| Boxes at random places, pieces of pipes, and bulges, each meshed by itself | that every overlap is found and named, and that the checker excuses nothing else | `tools/rt test overlap_test` |
+| 156 sets of boxes with known shares, 400 pairs whose sides nearly coincide, and solids with a side missing | that one solid loses just the common part, or the step refuses | `tools/rt test overlap_cut_test` |
+| 11 assemblies of the corpus with overlaps: press fit, sleeve, crossed bars, a bar through a ball | `overlap cut`, `unite` and `keep`, against volumes and areas worked out by hand | `tests/corpus/run.py --only overlaps/ assemblies/` |
 | Every one of those with hexahedra in some bodies and tetrahedra in the others | pyramids, and faces with common nodes | `tools/rt test mixed_test` |
 | Sheets and wires that end on blocks, plates and each other | `link` | `tools/rt test links_test` |
 | Bodies just above and below each limit of the planner | `auto` | `tools/rt test planner_test` |
@@ -190,7 +193,7 @@ Nobody chose these files, so there is no list of what has to come out. A mesh is
 
 ## 10. The synthetic corpus
 
-`tests/corpus` holds 459 STEP files of our own with 1,304 jobs: shapes whose volume, area and connections are known by calculation, features to
+`tests/corpus` holds 467 STEP files of our own with 1,372 jobs: shapes whose volume, area and connections are known by calculation, features to
 remove, ways to write a file, and broken files. Unlike the sets above it is committed. `python3 tests/corpus/run.py` judges each result by what is known of
 the shape, and each file also turned, moved and with its entities in another order. `tests/corpus/README.md` has the families and what a mesh is judged by.
 

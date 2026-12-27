@@ -9,7 +9,7 @@ use geom_model::{Draft, Model};
 use prep::{Tied, Touched, Work};
 use virtual_topo::{Deviation, Region};
 
-use crate::contact::touching;
+use crate::contact::{on_each_other, touching};
 use crate::overlay::{middle, overlay, same_place};
 use crate::{BODIES_OVERLAP, Contact, NOTHING_TOUCHES, STILL_JOINED, TOUCH_UNCLEAR, TOUCHING_BODIES, contacts};
 
@@ -89,9 +89,30 @@ pub(crate) fn common_parts(draft: &mut Draft, contacts: &[Contact], tolerance: f
     Ok((all, deviation))
 }
 
+/// Makes one face of every part that faces of two solids have in common, also where both solids are on the same side of it.
+pub fn merge_common(draft: &mut Draft, bodies: [usize; 2], tolerance: f64) -> Result<Deviation, Fault> {
+    let found = on_each_other(draft, bodies, tolerance)?;
+    if found.is_empty() {
+        return Ok(Default::default());
+    }
+    draft.tolerance = draft.tolerance.max(tolerance);
+    let (common, deviation) = common_parts(draft, &found, tolerance)?;
+    for (_, [kept, gone]) in common {
+        let (is_opposite, _) = same_place(draft, [kept, gone], tolerance).expect("they are in the same place");
+        join_tips(draft, kept, gone);
+        // Other solids may have it as well.
+        for side in draft.bodies.iter_mut().flat_map(|body| &mut body.shells).flatten().filter(|side| side.0 == gone) {
+            *side = (kept, side.1 != is_opposite);
+        }
+        let from = std::mem::take(&mut draft.faces[gone].from);
+        draft.faces[kept].from.extend(from);
+    }
+    Ok(deviation)
+}
+
 /// Lets solids of a list share a face wherever two of them touch.
 pub fn share(work: &mut Work, bodies: &[usize], tolerance: f64) -> Result<(), Fault> {
-    let found = contacts(&work.model().draft(), tolerance, &|both, faces| both.iter().all(|body| bodies.contains(body)) && !work.is_tied(faces))?;
+    let found = contacts(&work.model().draft(), tolerance, &|both, faces| both.iter().all(|body| bodies.contains(body)) && !work.is_tied(faces) && !work.may_overlap(both))?;
     if found.is_empty() {
         return Err(nothing("these bodies", tolerance));
     }
@@ -335,7 +356,7 @@ pub fn note_touching(work: &mut Work, bodies: &[usize]) {
         return;
     }
     let draft = model.draft();
-    let mut all: Vec<Touched> = touching(&draft, tolerance_of(model), &|both| both.iter().any(|body| bodies.contains(body)))
+    let mut all: Vec<Touched> = touching(&draft, tolerance_of(model), &|both| both.iter().any(|body| bodies.contains(body)) && !work.may_overlap(both))
         .into_iter().map(|(bodies, at)| Touched { bodies, at }).collect();
     for face in 0..draft.faces.len() {
         let sides = draft.sides(face);
@@ -353,7 +374,7 @@ pub fn check_joined(work: &Work) -> Result<(), Fault> {
     if draft.bodies.len() < 2 {
         return Ok(());
     }
-    let found = contacts(&draft, tolerance_of(model), &|_, faces| !work.is_tied(faces))?;
+    let found = contacts(&draft, tolerance_of(model), &|both, faces| !work.is_tied(faces) && !work.may_overlap(both))?;
     let Some(first) = found.first() else { return Ok(()) };
     let names = first.bodies.map(|body| draft.bodies[body].name.clone());
     let more = if found.len() > 1 { format!(", and there are {} more such places", found.len() - 1) } else { String::new() };

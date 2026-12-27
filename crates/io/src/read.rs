@@ -141,8 +141,8 @@ impl<'a> Reader<'a> {
     }
 
     fn mesh(&mut self) -> Result<Mesh, Fault> {
-        if self.line()? != "meshr-mesh 5" {
-            return Err(self.fault("a native mesh of version 5 begins with `meshr-mesh 5`"));
+        if self.line()? != "meshr-mesh 6" {
+            return Err(self.fault("a native mesh of version 6 begins with `meshr-mesh 6`"));
         }
         self.open()?;
         if self.word()? != "frame" {
@@ -199,6 +199,10 @@ impl<'a> Reader<'a> {
             self.open()?;
             let tolerance = self.parsed()?;
             mesh.ties.push(Tie { tolerance, first: self.list()?, second: self.list()? });
+        }
+        for _ in 0..self.part("overlaps")? {
+            self.open()?;
+            mesh.overlaps.push([self.parsed()?, self.parsed()?]);
         }
         for _ in 0..self.part("links")? {
             self.open()?;

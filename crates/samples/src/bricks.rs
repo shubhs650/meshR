@@ -261,7 +261,7 @@ impl BrickDraft {
     }
 
     pub fn text(&self) -> String {
-        let mut out = format!("meshr-mesh 5\nframe {}\n", self.frame);
+        let mut out = format!("meshr-mesh 6\nframe {}\n", self.frame);
         let list = |nodes: &[u32]| nodes.iter().map(|node| format!(" {}", node)).collect::<String>();
         part(&mut out, "nodes", self.nodes.iter().map(|[x, y, z]| format!("{} {} {}", x, y, z)).collect());
         part(&mut out, "materials", vec!["STEEL".to_string()]);

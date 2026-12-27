@@ -188,3 +188,9 @@ Newest last. Each says what was chosen, why, and what would make us think again.
      average. Harm is what can be counted: pieces that don't fit, more than twice the elements, a piece that ends with tetrahedra, an angle below 3 degrees, or more volume lost than the size of the elements explains.
 110. **A regular grid fills the inside of a body, and rows only the layers near its faces.** With rows alone, a ball had 33% of its volume in hexahedra, and 51% with the grid.
 111. **Two faces that a cut made of one don't touch, however close their edges run**, if both have the material on the same side. Without that, two cuts a little further apart than the tolerance were `touch-unclear`.
+112. **Overlapping bodies stay a refusal until the job says what to do.** Shubham asked whether they can be resolved automatically, and agreed on 2026-12-27 that it has to be asked for: a small overlap is mostly a drawing error, but a larger
+     one can be a press fit, and nobody but the user knows which body should lose it. `overlap cut`, `unite` and `keep` are the three ways, and the refusal names them.
+113. **Of two overlapping solids the larger one loses the common part.** The smaller one is mostly the bolt, the pin or the weld, whose shape would suffer more. `by` turns it round.
+114. **`overlap keep` names each pair in the native file.** The checker then accepts just those, and refuses every other overlap as before. A switch that turns the test for overlaps off would have been less work, and would have hidden the
+     faults that the checker is there for.
+115. **Solids with a named pair may not share a node.** They would hold on to each other in one point and go through each other beside it, which no solver can make sense of.

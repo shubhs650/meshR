@@ -52,7 +52,7 @@ impl ThinDraft {
     }
 
     pub fn text(&self) -> String {
-        let mut out = format!("meshr-mesh 5\nframe {}\n", self.frame);
+        let mut out = format!("meshr-mesh 6\nframe {}\n", self.frame);
         part(&mut out, "nodes", self.nodes.iter().map(|[x, y, z]| format!("{} {} {}", x, y, z)).collect());
         part(&mut out, "materials", self.materials.clone());
         part(&mut out, "sections", self.sections.clone());

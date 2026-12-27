@@ -56,6 +56,12 @@ impl Refusals {
         self.count += more.count;
     }
 
+    /// The same with more to say about each
+    pub(crate) fn told(mut self, more: impl Fn() -> String) -> Refusals {
+        self.first.iter_mut().for_each(|refusal| refusal.detail += &more());
+        self
+    }
+
     /// Fails if there are any.
     pub(crate) fn finish(self) -> Result<(), Refusals> {
         if self.count == 0 { Ok(()) } else { Err(self) }

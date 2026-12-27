@@ -12,6 +12,7 @@ use crate::crossing::{Triangle, meet};
 use crate::curved::EDGES;
 use crate::faces::{self, find};
 use crate::file::{File, Link, NONE, Section};
+use crate::overlaps;
 use crate::refusal::Refusals;
 use crate::thin::pierces;
 use crate::tree::{Bounds, Tree};
@@ -86,15 +87,19 @@ pub(crate) fn check_nodes(file: &File, held: &Held) -> Result<(), Refusals> {
     let mut order: Vec<u32> = (0..file.nodes.len() as u32).collect();
     order.sort_unstable_by_key(|&node| (at(node), node));
     let mut of_ties: Option<Vec<[Nodes; 2]>> = None;
+    let owners = overlaps::owners(file);
     for group in order.chunk_by(|&a, &b| at(a) == at(b)).filter(|group| group.len() > 1) {
         let ties = of_ties.get_or_insert_with(|| file.ties.iter().map(|tie| [on_faces(file, &tie.first), on_faces(file, &tie.second)]).collect());
+        // The bodies of each one, where some may be in the same place
+        let bodies: Vec<Nodes> = group.iter().map(|&node| overlaps::bodies_at(&owners, node)).collect();
         // Together with the first one, as far as something leads there
         let mut leader: Vec<u32> = (0..group.len() as u32).collect();
         for j in 1..group.len() {
             for i in 0..j {
                 let (a, b) = (group[i], group[j]);
                 let is_tied = ties.iter().any(|[first, second]| (first.contains(&a) && second.contains(&b)) || (first.contains(&b) && second.contains(&a)));
-                if is_tied || held.is_direct(file, a, b) {
+                let is_apart = overlaps::may_coincide(file, [&bodies[i], &bodies[j]]);
+                if is_tied || is_apart || held.is_direct(file, a, b) {
                     let (one, other) = (find(&mut leader, i as u32), find(&mut leader, j as u32));
                     leader[one.max(other) as usize] = one.min(other);
                 }

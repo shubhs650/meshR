@@ -136,17 +136,70 @@ def assemblies():
     later("touch_edge", "two boxes that touch along an edge", [a, box((20, 20, 20), (20, 20, 0))])
     later("touch_corner", "two boxes that touch in a point", [a, box((20, 20, 20), (20, 20, 20))])
     later("touch_ball", "a ball that touches a box in a point", [box((20, 20, 20)), moved(turned([half(10)]), by=(10, 10, 30))])
-    crossing = "bodies-overlap skin-crosses faces-cross boundary-crosses overlapping-elements surface-crosses coincident-nodes facets-not-shown-apart"
-    for name, about, shapes in (
-        ("overlap", "two boxes that run into each other", [a, box((20, 20, 20), (10, 5, 5))]),
-        ("overlap_balls", "two balls that run into each other", [turned([half(10)]), moved(turned([half(10)]), by=(12, 1, 0))]),
-        ("overlap_little", "two boxes that overlap by a thousandth", [a, box((20, 20, 20), (19.98, 5, 5))]),
-        ("inside", "a box within a solid one", [a, box((5, 5, 5), (8, 8, 8))]),
-        ("twice", "the same box twice", [a, box((20, 20, 20))]),
-    ):
-        add(Case(name, about, written(shapes, name), known(shapes), [
-            refused(crossing + (" not-within facet-inside sides-disagree" if name == "inside" else " duplicate-face duplicate-facet duplicate-element" if name == "twice" else ""),
-                    "size 1/10", f"elements {kind}", why="two bodies can't be in one place") for kind in ("tet4", "tet10")]))
+    ball = [turned([half(10)]), moved(turned([half(10)]), by=(12, 1, 0))]
+    apart = math.sqrt(145)
+    cap = 2 * math.pi * 10 * (10 - apart / 2)
+    small = box((5, 5, 5), (8, 8, 8))
+    # What both have, and what is left once one of them has lost it, and once both are one
+    lapped("overlap", "two boxes that run into each other", [a, box((20, 20, 20), (10, 5, 5))], 2250.0, {}, {"area": 4800 - 2 * 525.0}, hexes=("hex8", "hex20"))
+    lapped("overlap_balls", "two balls that run into each other", ball, math.pi * (40 + apart) * (20 - apart) ** 2 / 12, {}, {"area": 2 * (2 * math.pi * 200 - cap)})
+    lapped("overlap_little", "two boxes that overlap by a thousandth", [a, box((20, 20, 20), (19.98, 5, 5))], 4.5, {}, {"area": 4800 - 2 * (225 + 2 * 0.3)})
+    lapped("inside", "a box within a solid one", [a, small], 125.0, {"area": 2400 + 2 * 150.0, "pieces": 3, "euler": 6}, {"area": 2400.0})
+    lapped("twice", "the same box twice", [a, box((20, 20, 20))], 8000.0, {"area": 2400.0, "bodies": 1, "pieces": 1, "euler": 2}, {"area": 2400.0})
+
+
+CROSSING = "bodies-overlap skin-crosses faces-cross boundary-crosses overlapping-elements surface-crosses coincident-nodes facets-not-shown-apart"
+
+
+def lapped(name, about, shapes, common, cut, united, *more, hexes=(), size="1/10"):
+    """Bodies that are in the same place somewhere. Nothing can be done without a word, and there are three: each has its own mesh, one loses what both have, or they become one.
+    `common` is the volume that they have twice, and `cut` and `united` say what else is another one afterwards."""
+    truth = known(shapes)
+    less = {"volume": truth["volume"] - common, "common": None}
+    add(Case(name, about, written(shapes, name), truth, [
+        *(refused(CROSSING, f"size {size}", f"elements {kind}", why="two bodies can't be in one place") for kind in ("tet4", "tet10")),
+        *(meshed(f"size {size}", "overlap keep", f"elements {kind}", common=common) for kind in ("tet4", "tet10", *hexes)),
+        meshed(f"size {size}", "overlap cut", "elements tet10", **less, **cut),
+        meshed(f"size {size}", "overlap unite", "elements tet10", **less, **{"bodies": 1, "pieces": 1, "euler": 2, **united}), *more]))
+
+
+def overlaps():
+    family("overlaps")
+    tau = 2 * math.pi
+    a = box((20, 20, 20))
+    lapped("flush", "two boxes that run into each other with four sides in the same planes", [a, box((20, 20, 20), (10, 0, 0))], 4000.0, {"area": 2400 + 1600.0}, {"area": 3200.0}, hexes=("hex8", "hex20"))
+    lapped("three_in_a_row", "three boxes, each of which runs into the next one", [box((20, 20, 20), (15 * k, 3 * k, 3 * k)) for k in range(3)], 2 * 5 * 17 * 17.0, {}, {"area": 7200 - 4 * (17 * 17 + 2 * 5 * 17.0)},
+           hexes=("hex8",))
+
+    # A bolt that is thicker than its hole. The plate is larger, so it loses, unless the job says who does.
+    plate, bolt = prism([BLOCK, circle((30, 20), 5)], 10.0), moved(prism([circle((30, 20), 5.2)], 30.0), by=(0, 0, -10))
+    wide, thin = math.pi * 5.2 ** 2, math.pi * 25
+    of_plate, of_bolt = 2 * (2400 - wide) + 2000 + tau * 5.2 * 10, 2 * wide + tau * 5.2 * 30
+    lapped("press_fit", "a bolt that is thicker than its hole", [plate, bolt], 10 * (wide - thin), {"area": of_plate + of_bolt}, {"area": of_plate + of_bolt - 2 * tau * 5.2 * 10},
+           meshed("size 1/10", "overlap cut bodies 1 by bodies 0", "elements tet10", volume=plate.volume + 20 * wide + 10 * thin, area=plate.area + 2 * wide + tau * (5.2 * 20 + 5 * 10) + 2 * (wide - thin)))
+
+    # Two round bars across each other. The integrals run once around, where equal steps are as good as anything.
+    r, big, steps = 6.0, 10.0, 720
+    turn = [tau * (k + 0.5) / steps for k in range(steps)]
+    part = tau / steps
+    common = part / 2 * sum((2 * r * math.cos(t)) ** 2 * math.sqrt(big ** 2 - (r * math.sin(t)) ** 2) for t in turn)
+    of_thin = part * sum(r * 2 * math.sqrt(big ** 2 - (r * math.sin(t)) ** 2) for t in turn)
+    of_thick = part * sum(2 * (r * math.cos(t)) ** 2 * big / math.sqrt(big ** 2 - (r * math.sin(t)) ** 2) for t in turn)
+    bars = [moved(prism([circle((0, 0), big)], 50.0), by=(0, 0, -25)), moved(prism([circle((0, 0), r)], 50.0), rotation((0, 1, 0), math.pi / 2), by=(-25, 0, 0))]
+    both = sum(shape.area for shape in bars)
+    lapped("crossed_bars", "two round bars across each other", bars, common, {"area": both - of_thick + of_thin, "euler": 2}, {"area": both - of_thick - of_thin})
+
+    half = math.sqrt(big ** 2 - 16)
+    ball, bar = turned([[(0, -10), ("arc", (0, 0), 1), (0, 10)]]), moved(prism([circle((0, 0), 4)], 40.0), by=(0, 0, -20))
+    caps, side = 2 * tau * big * (big - half), tau * 4 * 2 * half
+    lapped("ball_on_bar", "a bar through a solid ball", [ball, bar], 4 / 3 * math.pi * (big ** 3 - half ** 3), {"area": ball.area + bar.area - caps + side, "euler": 2}, {"area": ball.area + bar.area - caps - side})
+
+    tube = lambda inner, outer, low, high: turned([[(inner, low), (outer, low), (outer, high), (inner, high)]])
+    first, second = tube(10, 12, 0, 40), tube(11.8, 14, 5, 45)
+    ring = lambda inner, outer: math.pi * (outer ** 2 - inner ** 2)
+    left = tau * 14 * 40 + tau * 12 * 35 + tau * 11.8 * 5 + ring(12, 14) + ring(11.8, 14) + ring(11.8, 12)
+    lapped("sleeve", "a tube that is pressed into another one", [first, second], 35 * ring(11.8, 12), {"area": first.area + left, "euler": 0},
+           {"area": first.area + left - 2 * (tau * 12 * 35 + ring(11.8, 12)), "euler": 0})
 
 
 def rewritten(shape, how):
@@ -423,6 +476,7 @@ def broken():
 def all_special():
     features()
     assemblies()
+    overlaps()
     dialects()
     scales()
     settings()

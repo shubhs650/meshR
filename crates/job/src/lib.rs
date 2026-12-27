@@ -13,7 +13,7 @@ pub use auto::another;
 pub use hints::{hints, offers};
 pub use joints::joints;
 pub use list::{describe, sections, summary, words};
-pub use parse::{BAD_JOB, Cutter, Job, Joint, Kinds, Length, Role, Step, read};
+pub use parse::{BAD_JOB, Cutter, Job, Joint, Kinds, Length, Overlapping, Role, Step, read};
 pub use select::{Kind, NOTHING_SELECTED, NOT_CLEAR, Rule, Selection, place_of, select};
 
 use arena::Id;
@@ -211,6 +211,30 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
             assembly::unite(work, &bodies, within.unwrap_or_else(|| assembly::tolerance_of(work.model())))?;
             Vec::new()
         }
+        Step::Overlap { how, within, selection, kept } => {
+            let mut bodies = solids(work, selection.as_ref())?;
+            let kept = kept.as_ref().map_or(Ok(Vec::new()), |kept| solids(work, Some(kept)))?;
+            bodies.extend(kept.iter().copied().filter(|body| !bodies.contains(body)).collect::<Vec<usize>>());
+            let tolerance = within.unwrap_or_else(|| assembly::tolerance_of(work.model()));
+            if matches!(how, Overlapping::Keep | Overlapping::KeepTouching) {
+                let is_touching = *how == Overlapping::KeepTouching;
+                let count = partition::keep_overlaps(work, &bodies, tolerance, is_touching);
+                let known = match count {
+                    0 => String::from("no two of which surely are in the same place"),
+                    1 => String::from("two of which are in the same place somewhere"),
+                    _ => format!("{} pairs of which are in the same place somewhere", count),
+                };
+                let what = if is_touching { "overlap keep touching" } else { "overlap keep" };
+                return Ok((format!("{}: {} solids are meshed by themselves where they meet, {}", what, bodies.len(), known), Vec::new()));
+            }
+            let parts = partition::part_overlaps(work, &bodies, &kept, tolerance)?;
+            // Where nothing was left of one, there is nothing to unite.
+            let shared = work.model().topology().all_sides().into_iter().any(|sides| sides.iter().all(|body| body.is_some_and(|body| parts.contains(&body.index()))));
+            if *how == Overlapping::Unite && shared {
+                assembly::unite(work, &parts, tolerance)?;
+            }
+            Vec::new()
+        }
         Step::Auto { .. } => return Err(Fault::new(BAD_REQUEST, Subject::Request, String::from("`auto` stands for other steps"))),
         Step::Tie { within, sides } => {
             let side = |selection: &Selection| -> Result<Side, Fault> {
@@ -303,6 +327,7 @@ pub fn request(job: &Job, prepared: &Prepared) -> Result<Request, Fault> {
     check_shapes(job, model, &request)?;
     let numbers = |side: &Vec<usize>| side.iter().map(|&face| face as u32).collect::<Vec<u32>>();
     request.ties = prepared.work.ties().iter().map(|tie| Tied { sides: tie.sides.each_ref().map(numbers), tolerance: tie.tolerance }).collect();
+    request.loose = prepared.work.loose().bodies.iter().map(|&own| body(own as u32)).collect();
     give_sections(job, prepared, &mut request)?;
     joints::give_joints(job, prepared, &mut request)?;
     Ok(request)

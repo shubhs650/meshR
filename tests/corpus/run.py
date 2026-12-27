@@ -125,6 +125,7 @@ class Judge:
         self.is_shell = any(line[0] in ("shell", "idealise") for line in words)
         self.is_cut = truth.get("bodies") == 1 and any(line[0] == "cut" for line in words)
         self.is_shared, self.is_linked = (any(line[0] in names for line in words) for names in (("share", "auto"), ("link",)))
+        self.is_shared |= any(line[:2] == ["overlap", how] for line in words for how in ("cut", "unite"))
         self.is_auto = self.elements[0] == "auto"
         self.is_mostly = {"hex8", "tet4"} <= set(self.elements)
         second = self.elements == ["auto"] or any(self.elements[0] == shape for shape in ("tet10", "hex20", "wedge15", "tri6", "quad8", "line3"))
@@ -223,6 +224,10 @@ class Judge:
         elif named < sides_of_faces:
             # Those of the cuts come on top.
             self.faults.append(f"the surfaces of the faces have {named} sides, and there are {sides_of_faces} outside")
+        if truth.get("common") is not None:
+            # What the program says that bodies have twice. Its lines through the mesh are a twentieth of a side apart or less.
+            found = sum(float(one) for one in re.findall(rf" have about ({NUMBER}) mm\^3 in common around ", self.log))
+            self.compare("the volume in common", found, truth["common"], self.bent * 2 + 0.02)
         for name, known in truth.get("groups", {}).items():
             rows = mesh.surfaces.get(name)
             if rows is None:

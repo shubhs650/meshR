@@ -46,34 +46,40 @@ struct Side {
     bend: f64,
 }
 
+/// Flat pieces between all nodes of a facet and its middle, and how far those may be from the element's own side. A flat facet is one piece.
+fn pieces_of(mesh: &Mesh, corners: &[u32], middles: &BTreeMap<[u32; 2], u32>) -> (Vec<[Vector; 3]>, f64) {
+    let count = corners.len();
+    let at: Vec<Vector> = corners.iter().map(|&node| mesh.position(node)).collect();
+    if count == 3 && middles.is_empty() {
+        return (vec![[at[0], at[1], at[2]]], 0.0);
+    }
+    let sum = |points: &[Vector]| points.iter().fold([0.0; 3], |sum, &at| add(sum, at));
+    let halves: Vec<Vector> = (0..count).map(|k| scale(add(at[k], at[(k + 1) % count]), 0.5)).collect();
+    let own: Vec<Vector> = (0..count).map(|k| {
+        let (a, b) = (corners[k], corners[(k + 1) % count]);
+        middles.get(&[a.min(b), a.max(b)]).map_or(halves[k], |&node| mesh.position(node))
+    }).collect();
+    // The middle of the element's side, by its shape functions
+    let (corner, middle) = if count == 3 { (-1.0 / 9.0, 4.0 / 9.0) } else { (-0.25, 0.5) };
+    let centre = add(scale(sum(&at), corner), scale(sum(&own), middle));
+    let pieces = (0..count).flat_map(|k| [[at[k], own[k], centre], [own[k], at[(k + 1) % count], centre]]).collect();
+    // Between the points above, a parabola leaves the straight way by a quarter of what it does in the middle.
+    let flat = scale(sum(&at), 1.0 / count as f64);
+    let bends = own.iter().zip(&halves).map(|(own, half)| distance(*own, *half)).fold(distance(centre, flat), f64::max);
+    // Within a warped facet it is a quarter of how far its diagonals are apart.
+    let warp = if count == 4 { distance(scale(add(at[0], at[2]), 0.5), scale(add(at[1], at[3]), 0.5)) } else { 0.0 };
+    (pieces, 0.5 * bends + 0.25 * warp)
+}
+
 fn side_of(mesh: &Mesh, faces: &[u32]) -> Side {
     let faces: BTreeSet<u32> = faces.iter().copied().collect();
     let middles = middles(mesh, &faces);
     let mut side = Side { nodes: middles.values().copied().collect(), pieces: Vec::new(), bend: 0.0 };
     for facet in mesh.facets.iter().filter(|facet| faces.contains(&facet.face)) {
-        let corners = facet.corners();
-        side.nodes.extend(corners.iter().copied());
-        let count = corners.len();
-        let at: Vec<Vector> = corners.iter().map(|&node| mesh.position(node)).collect();
-        let sum = |points: &[Vector]| points.iter().fold([0.0; 3], |sum, &at| add(sum, at));
-        let halves: Vec<Vector> = (0..count).map(|k| scale(add(at[k], at[(k + 1) % count]), 0.5)).collect();
-        let own: Vec<Vector> = (0..count).map(|k| {
-            let (a, b) = (corners[k], corners[(k + 1) % count]);
-            middles.get(&[a.min(b), a.max(b)]).map_or(halves[k], |&node| mesh.position(node))
-        }).collect();
-        // The middle of the element's side, by its shape functions
-        let (corner, middle) = if count == 3 { (-1.0 / 9.0, 4.0 / 9.0) } else { (-0.25, 0.5) };
-        let centre = add(scale(sum(&at), corner), scale(sum(&own), middle));
-        for k in 0..count {
-            side.pieces.push([at[k], own[k], centre]);
-            side.pieces.push([own[k], at[(k + 1) % count], centre]);
-        }
-        // Between the points above, a parabola leaves the straight way by a quarter of what it does in the middle.
-        let flat = scale(sum(&at), 1.0 / count as f64);
-        let bends = own.iter().zip(&halves).map(|(own, half)| distance(*own, *half)).fold(distance(centre, flat), f64::max);
-        // Within a warped facet it is a quarter of how far its diagonals are apart.
-        let warp = if count == 4 { distance(scale(add(at[0], at[2]), 0.5), scale(add(at[1], at[3]), 0.5)) } else { 0.0 };
-        side.bend = side.bend.max(0.5 * bends + 0.25 * warp);
+        side.nodes.extend(facet.corners().iter().copied());
+        let (pieces, bend) = pieces_of(mesh, facet.corners(), &middles);
+        side.pieces.extend(pieces);
+        side.bend = side.bend.max(bend);
     }
     side
 }

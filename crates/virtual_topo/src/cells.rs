@@ -20,6 +20,22 @@ struct Step {
     ring: usize,
     /// Whether it only leads over the gap between two edges that don't quite meet. Such steps cross others next to the vertex.
     is_joint: bool,
+    /// How far the line may be away from this straight step, along u and along v
+    bend: [f64; 2],
+}
+
+/// How far a line may be away from the straight step between two places on it, going by how much it turns to the steps before and after
+fn bend(before: Option<[f64; 2]>, [a, b]: [[f64; 2]; 2], after: Option<[f64; 2]>) -> [f64; 2] {
+    let way = [b[0] - a[0], b[1] - a[1]];
+    let by = |other: [f64; 2]| {
+        let next = [other[0] - b[0], other[1] - b[1]];
+        let long = |way: [f64; 2]| way[0].abs().max(way[1].abs());
+        let part = long(way) / long(next).max(f64::MIN_POSITIVE);
+        [0, 1].map(|k| (next[k] * part - way[k]).abs() / 4.0)
+    };
+    let mirrored = before.map(|[u, v]| [a[0] + b[0] - u, a[1] + b[1] - v]);
+    let all: Vec<[f64; 2]> = mirrored.into_iter().chain(after).map(by).filter(|by| by[0].is_finite() && by[1].is_finite()).collect();
+    [0, 1].map(|k| all.iter().map(|by| by[k]).fold(0.0, f64::max))
 }
 
 /// The steps that run towards larger u, by where they are
@@ -69,19 +85,23 @@ fn cells_of(rings: &[Vec<Step>], turns: &[i64], period: Option<f64>) -> Vec<usiz
     let tall = rings.iter().flatten().flat_map(|step| step.ends).fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], [_, v]| [low.min(v), high.max(v)]);
     let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() <= tiny && (a[1] - b[1]).abs() <= 1e-9 * (tall[1] - tall[0]);
     let above = Above::new(rings, [ends[0], ends[1]], tiny);
+    // Next to a vertex that isn't quite on its edges, one line may pass on the wrong side of another by as much as the gap there.
+    let gap = rings.iter().flatten().filter(|step| step.is_joint).fold([0.0_f64; 2], |gap, Step { ends: [a, b], .. }| [0, 1].map(|k| gap[k].max((a[k] - b[k]).abs())));
     for (number, ring) in rings.iter().enumerate() {
         // With the step itself, whose other way is in the ring on its other side and is as high but for rounding
-        let mut starts: Vec<([f64; 2], [[f64; 2]; 2])> = ring.iter().filter(|step| !step.is_joint && step.ends[1][0] < step.ends[0][0] - tiny)
-            .map(|Step { ends: [a, b], .. }| ([0, 1].map(|k| 0.63 * a[k] + 0.37 * b[k]), [*a, *b])).collect();
+        let mut starts: Vec<([f64; 2], [[f64; 2]; 2], [f64; 2])> = ring.iter().filter(|step| !step.is_joint && step.ends[1][0] < step.ends[0][0] - tiny)
+            .map(|Step { ends: [a, b], bend, .. }| ([0, 1].map(|k| 0.63 * a[k] + 0.37 * b[k]), [*a, *b], *bend)).collect();
         if starts.is_empty() && turns[number] == 0 {
             // Both sides of lines along v
             let lowest = ring.iter().map(|step| step.ends[0]).min_by(|a, b| a[1].total_cmp(&b[1]));
-            starts.extend(lowest.map(|[u, v]| ([u + 3.0 * tiny, v], [[f64::NAN; 2]; 2])));
+            starts.extend(lowest.map(|[u, v]| ([u + 3.0 * tiny, v], [[f64::NAN; 2]; 2], [0.0; 2])));
         }
         // What is below each of them, and whether that is clear. Where one line leaves another without a corner, both are as high for a while, and
         // nobody can say which one is below.
         let mut links: Vec<(usize, bool)> = Vec::new();
-        for ([u, v], own) in starts {
+        for ([u, v], own, bend) in starts {
+            let steepness = |[a, b]: [[f64; 2]; 2]| if a[0] == b[0] { 0.0 } else { ((b[1] - a[1]) / (b[0] - a[0])).abs() };
+            let own_gap = if own[0][0].is_nan() { 0.0 } else { gap[1] + bend[1] + (gap[0] + bend[0]) * steepness(own) };
             let mut best: Option<(f64, usize)> = None;
             let mut is_clear = true;
             let shifts = if period.is_some() { -3..=3 } else { 0..=0 };
@@ -96,7 +116,7 @@ fn cells_of(rings: &[Vec<Step>], turns: &[i64], period: Option<f64>) -> Vec<usiz
                     }
                     let height = a[1] + (at - a[0]) / (b[0] - a[0]) * (b[1] - a[1]);
                     let room = 1e-9 * (v.abs() + height.abs());
-                    is_clear &= (height - v).abs() > room;
+                    is_clear &= (height - v).abs() > room + 2.0 * own_gap + step.bend[1] + (2.0 * gap[0] + step.bend[0]) * steepness([a, b]);
                     if height < v - room && best.is_none_or(|best| height > best.0) {
                         best = Some((height, step.ring));
                     }
@@ -205,15 +225,24 @@ pub fn cells(draft: &Draft, surface: &Surface, lines: &[usize], reason: Reason, 
     let trace = traced(draft, &surface, &rings).0;
     let mut steps: Vec<Vec<Step>> = trace.loops.iter().enumerate().map(|(ring, stretches)| {
         let is_joint = |stretch: &Stretch| stretch.edge.is_none() && !stretch.samples.iter().all(|sample| is_tip_or_pole(&surface, sample.1[1]));
-        let pairs = stretches.iter().flat_map(|stretch| stretch.samples.windows(2).map(|pair| ([pair[0].1, pair[1].1], is_joint(stretch))));
-        pairs.map(|(ends, is_joint)| Step { ends, ring, is_joint }).collect()
+        stretches.iter().flat_map(|stretch| {
+            let (places, is_joint) = (&stretch.samples, is_joint(stretch));
+            let at = |k: usize| places.get(k).map(|sample| sample.1);
+            (1..places.len()).map(move |k| {
+                let ends = [places[k - 1].1, places[k].1];
+                Step { ends, ring, is_joint, bend: bend(if k > 1 { at(k - 2) } else { None }, ends, at(k + 1)) }
+            })
+        }).collect()
     }).collect();
     let no = |detail: &str| Fault::new(reason, Subject::Request, format!("{} {}", what, detail)).at(points.first().copied().unwrap_or([0.0; 3]));
     let mut turns = trace.turns(ranges).ok_or_else(|| no("don't close"))?;
     if ranges.iter().all(|range| range.period.is_some()) && turns.iter().any(|turns| turns[1] != 0) && turns.iter().all(|turns| turns[0] == 0) {
         // Rings around the tube of a torus. A quarter turn of the plane of u and v makes them run along the first parameter, with the same side on
         // their left.
-        steps.iter_mut().flatten().flat_map(|step| &mut step.ends).for_each(|uv| *uv = [uv[1], -uv[0]]);
+        steps.iter_mut().flatten().for_each(|step| {
+            step.ends = step.ends.map(|[u, v]| [v, -u]);
+            step.bend = [step.bend[1], step.bend[0]];
+        });
         turns.iter_mut().for_each(|turns| *turns = [turns[1], 0]);
         ranges = [ranges[1], Range { low: -ranges[0].high, high: -ranges[0].low, period: ranges[0].period }];
     }

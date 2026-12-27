@@ -150,6 +150,8 @@ pub struct Mesh {
     /// One for each CAD edge that has segments, if the mesh has shells
     pub joints: Vec<Joint>,
     pub ties: Vec<Tie>,
+    /// Pairs of bodies that may be in the same place, the lesser number first. Nothing joins them there.
+    pub overlaps: Vec<[u32; 2]>,
     pub links: Vec<Link>,
     pub springs: Vec<Spring>,
     pub masses: Vec<PointMass>,
@@ -181,6 +183,7 @@ impl Mesh {
             corners: Vec::new(),
             joints: Vec::new(),
             ties: Vec::new(),
+            overlaps: Vec::new(),
             links: Vec::new(),
             springs: Vec::new(),
             masses: Vec::new(),
@@ -333,6 +336,10 @@ impl Mesh {
             edge: number(Entity::Edge(joint.edge)), sides: joint.sides.iter().map(|&(face, is_along)| (number(Entity::Face(face)), is_along)).collect(),
         }));
         self.ties.extend(other.ties.iter().map(|tie| Tie { first: faces(&tie.first), second: faces(&tie.second), tolerance: tie.tolerance }));
+        self.overlaps.extend(other.overlaps.iter().map(|pair| {
+            let [a, b] = pair.map(|body| number(Entity::Body(body)));
+            [a.min(b), a.max(b)]
+        }));
         self.links.extend(other.links.iter().map(|link| Link {
             hold: link.hold, node: node_of(link.node),
             reach: match &link.reach {

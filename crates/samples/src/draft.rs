@@ -14,7 +14,7 @@ pub(crate) fn part(out: &mut String, name: &str, lines: Vec<String>) {
 }
 
 /// What a file says if nothing is joined that shares no nodes
-pub(crate) const UNJOINED: &str = "ties 0\nlinks 0\nsprings 0\nmasses 0\nparts -\n";
+pub(crate) const UNJOINED: &str = "ties 0\noverlaps 0\nlinks 0\nsprings 0\nmasses 0\nparts -\n";
 
 /// xorshift64*, from Vigna's paper
 pub struct Random(pub u64);
@@ -105,7 +105,7 @@ impl Draft {
     }
 
     pub fn text(&self) -> String {
-        let mut out = format!("meshr-mesh 5\nframe {}\nnodes {}\n", self.frame, self.nodes.len());
+        let mut out = format!("meshr-mesh 6\nframe {}\nnodes {}\n", self.frame, self.nodes.len());
         for [x, y, z] in &self.nodes {
             out += &format!("{} {} {}\n", x, y, z);
         }

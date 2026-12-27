@@ -97,8 +97,9 @@ def truth(file):
     return solids + prisms or None
 
 
-def ask_gmsh(file, longest=None):
-    script = "\n".join(['SetFactory("OpenCASCADE");', 'Geometry.OCCTargetUnit="MM";', f'v[]=ShapeFromFile("{file}");', "all[]=Volume{:};", "m=0;",
+def ask_gmsh(file, longest=None, is_united=False):
+    """The volume that its kernel finds: the sum over all solids, or that of all solids united"""
+    script = "\n".join(['SetFactory("OpenCASCADE");', 'Geometry.OCCTargetUnit="MM";', f'v[]=ShapeFromFile("{file}");', "all[]=Volume{:};", *["v[]=BooleanFragments{ Volume{all[]}; Delete; }{};", "all[]=Volume{:};"] * is_united, "m=0;",
                         "For k In {0:#all[]-1}", "m+=Mass Volume{all[k]};", "EndFor", 'Printf("volume %.15g", m);', "Exit;"])
     name = file.with_suffix(".geo").name.replace(" ", "_")
     with tempfile.TemporaryDirectory() as folder:

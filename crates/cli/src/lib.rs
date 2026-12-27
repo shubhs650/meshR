@@ -216,6 +216,18 @@ fn tell(path: &str, job: &Job, prepared: &Prepared, (checked, filled, changed): 
         let furthest = curved.given.iter().map(|given| given.distance).fold(0.0, f64::max);
         println!("{} middle nodes are up to {:.3e} {} off the surface, so that no element folds", curved.given.len(), furthest, prepared.unit);
     }
+    let name = |body: u32| &prepared.model().topology().bodies.items()[body as usize].name;
+    for overlap in &made.overlaps {
+        let [one, other] = overlap.bodies.map(name);
+        // Flat elements on both sides of one round face go into each other a little.
+        let is_known = prepared.work.loose().pairs.contains(&overlap.bodies.map(|body| body as usize));
+        let much = match overlap.volume {
+            volume if volume > 0.0 && is_known => format!("have about {:.3e} {}^3 in common", volume, prepared.unit),
+            volume if volume > 0.0 => format!("touch or cross, with up to about {:.3e} {}^3 in common by the mesh,", volume, prepared.unit),
+            _ => String::from("touch or cross"),
+        };
+        println!("{} and {} {} around ({:.6?}), and nothing joins them there", one, other, much, overlap.at);
+    }
     print!("{}", checked.accepted);
     // All files are made before the first one is written.
     let mut files = Vec::new();

@@ -6,6 +6,7 @@ rattle_library(
     deps = [
         "//crates/arena",
         "//crates/assembly",
+        "//crates/crew",
         "//crates/fault",
         "//crates/geom_api",
         "//crates/geom_model",

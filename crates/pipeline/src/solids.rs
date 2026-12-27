@@ -5,7 +5,7 @@ use geom_api::vector::{add, distance, scale};
 use geom_api::{Geometry, View};
 use mesh_core::{Frame, Mesh};
 use mesh_mixed::Taken;
-use mesh_tet::{COINCIDENT, Options, SKIN_CROSSES, Volume};
+use mesh_tet::{COINCIDENT, Options, SIDES_DISAGREE, SKIN_CROSSES, Volume};
 use optimise::Goals;
 use size_field::Sizes;
 use skin::{Quad, Skin, Triangle};
@@ -59,6 +59,7 @@ pub(crate) fn fill(view: &View, sizes: &dyn Sizes, frame: Frame, request: &Reque
     let kept = if view.topology().bodies.len() > 1 { Some(skin.clone()) } else { None };
     let explained = |fault: Fault| match &kept {
         Some(skin) if [SKIN_CROSSES, COINCIDENT].contains(&fault.reason) => clash::explain(view, skin, fault),
+        Some(skin) if fault.reason == SIDES_DISAGREE => clash::nested(view, skin, fault),
         _ => fault,
     };
     let mut volume = mesh_tet::fill_skin(view, skin).map_err(explained)?;

@@ -1,5 +1,7 @@
 //! Brings edges together that lie on each other up to a tolerance
 
+use std::collections::BTreeSet;
+
 use fault::{Fault, Subject};
 use geom_api::{BodyKind, Geometry};
 use geom_api::vector::{Vector, distance};
@@ -98,10 +100,12 @@ pub fn zip(draft: &mut Draft, mut edges: Vec<usize>, tolerance: f64, is_for_all:
         let mut at = draft.edges.iter().filter(|edge| edge.ends.contains(&vertex));
         matches!((at.next(), at.next()), (Some(edge), None) if edge.path.range().period.is_some())
     };
+    // Looking through all edges takes long, so only for those that close.
+    let closed: BTreeSet<usize> = edges.iter().map(|&edge| draft.edges[edge].ends).filter(|ends| ends[0] == ends[1]).map(|ends| ends[0]).collect();
     let mut kept: Vec<usize> = Vec::new();
     for vertex in vertices {
         // Where a circle starts means nothing.
-        if is_free_ring(draft, vertex) {
+        if closed.contains(&vertex) && is_free_ring(draft, vertex) {
             continue;
         }
         let point = draft.vertices[vertex].point;
@@ -143,7 +147,8 @@ pub fn zip(draft: &mut Draft, mut edges: Vec<usize>, tolerance: f64, is_for_all:
                 return None;
             }
             let on = draft.edges[edge].path.project(point);
-            let is_ring = is_free_ring(draft, draft.edges[edge].ends[0]);
+            let ends = draft.edges[edge].ends;
+            let is_ring = ends[0] == ends[1] && is_free_ring(draft, ends[0]);
             let is_inside = is_ring || draft.edges[edge].ends.iter().all(|&end| distance(draft.vertices[end].point, on.point) > tolerance);
             (on.distance <= tolerance && is_inside).then_some((vertex, on.t, is_ring))
         });
@@ -165,10 +170,10 @@ pub fn zip(draft: &mut Draft, mut edges: Vec<usize>, tolerance: f64, is_for_all:
         let mut best: Option<(f64, usize, Deviation)> = None;
         for (place, &other) in left.iter().enumerate() {
             let [mut a, mut b] = [draft.edges[edge].ends, draft.edges[other].ends];
-            let are_rings = is_free_ring(draft, a[0]) && is_free_ring(draft, b[0]);
             a.sort();
             b.sort();
-            if a != b && !are_rings {
+            let are_rings = || a[0] == a[1] && b[0] == b[1] && is_free_ring(draft, a[0]) && is_free_ring(draft, b[0]);
+            if a != b && !are_rings() {
                 continue;
             }
             let paths = [&draft.edges[edge].path, &draft.edges[other].path];

@@ -41,7 +41,8 @@ pub fn check_lengths(geometry: &dyn Geometry, sizes: &dyn Sizes) -> Result<(), F
 }
 
 /// Adds a node for each vertex and nodes along each edge, evenly in terms of the wanted size. An edge has at least one
-/// segment, and a closed one three, so that no two segments have the same ends. Vertices and edges that the skin has already stay as they are.
+/// segment, a closed one three, and all but one of those between the same two vertices two, so that no two segments have the same ends. Vertices and edges that the
+/// skin has already stay as they are.
 pub fn mesh_edges(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin) -> Result<(), Fault> {
     mesh_edges_alike(geometry, sizes, skin, &[])
 }
@@ -96,6 +97,25 @@ pub fn mesh_edges_alike(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut S
     cut_edges(geometry, skin, &courses, &counts)
 }
 
+/// Edges between the same two vertices that would get one segment each, in groups of two at least. Those that the skin has already come first, and then the shortest
+fn twins(geometry: &dyn Geometry, counts: &[usize], is_done: &[bool]) -> Vec<Vec<usize>> {
+    let mut found = std::collections::BTreeMap::new();
+    let edges = &geometry.topology().edges;
+    for id in edges.ids() {
+        if let (Some([a, b]), 1) = (edges[id].ends, counts[id.index()]) {
+            found.entry([a.index().min(b.index()), a.index().max(b.index())]).or_insert_with(Vec::new).push(id);
+        }
+    }
+    let mut groups: Vec<Vec<Id<Edge>>> = found.into_values().filter(|group| group.len() > 1).collect();
+    for group in &mut groups {
+        group.sort_by(|&one, &other| {
+            let long = |edge: Id<Edge>| geometry.length(edge).value;
+            is_done[other.index()].cmp(&is_done[one.index()]).then(long(one).total_cmp(&long(other)))
+        });
+    }
+    groups.into_iter().map(|group| group.into_iter().map(|edge| edge.index()).collect()).collect()
+}
+
 fn cut_edges(geometry: &dyn Geometry, skin: &mut Skin, courses: &[Course], counts: &[usize]) -> Result<(), Fault> {
     let topology = geometry.topology();
     let mut known = vec![None; topology.vertices.len()];
@@ -105,7 +125,16 @@ fn cut_edges(geometry: &dyn Geometry, skin: &mut Skin, courses: &[Course], count
         }
     }
     let mut is_done = vec![false; topology.edges.len()];
-    skin.segments.iter().for_each(|segment| is_done[segment.edge.index()] = true);
+    let mut counts = counts.to_vec();
+    for segment in &skin.segments {
+        let edge = segment.edge.index();
+        counts[edge] = if is_done[edge] { counts[edge] + 1 } else { 1 };
+        is_done[edge] = true;
+    }
+    // Two edges with one segment each would be the same line, with nothing between them.
+    for group in twins(geometry, &counts, &is_done) {
+        group[1..].iter().for_each(|&edge| counts[edge] = 2);
+    }
     let mut vertices = Vec::new();
     for id in topology.vertices.ids() {
         vertices.push(match known[id.index()] {

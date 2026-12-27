@@ -6,8 +6,10 @@ use geom_shape::{Crossing, Curve, Path, SplineCurve, Surface};
 /// A line may turn this much in a step, in radians: 6 degrees.
 const TURN: f64 = 0.105;
 
-/// The most steps along a line
-const STEPS: usize = 20_000;
+/// The most steps along a line that has to be found
+pub const STEPS: usize = 20_000;
+/// The most steps along a line that may be missing
+pub const FEW_STEPS: usize = 1_000;
 
 /// The sine of the angle at which two surfaces have to meet at least
 pub const FLAT: f64 = 1e-3;
@@ -17,6 +19,7 @@ pub struct Follow<'a> {
     pub surfaces: [&'a Surface; 2],
     pub near: f64,
     pub size: f64,
+    pub steps: usize,
 }
 
 /// A place on both surfaces, and the direction in which they meet there
@@ -75,7 +78,7 @@ impl Follow<'_> {
         let mut walked = 0.0;
         // Steps get no smaller than this, and what is that near is reached.
         let tiny = 20.0 * self.near;
-        for _ in 0..STEPS {
+        for _ in 0..self.steps {
             // The place where it starts counts again once it is ahead.
             let is_ahead = |goal: &&(usize, Vector)| dot(sub(goal.1, now.at), now.way) > 0.0 && (walked > 0.0 || distance(goal.1, now.at) > tiny);
             let nearest = goals.iter().filter(is_ahead).map(|goal| (distance(goal.1, now.at), goal)).min_by(|a, b| a.0.total_cmp(&b.0));

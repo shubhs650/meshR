@@ -6,8 +6,10 @@ usage: abc_files.py [--kind tet|hex|mostly|auto] [--order 1|2|both] [--held-out 
 
 Nobody chose these files, so there is no list of what has to come out. Each gets the same job as in mesh_files.py: a size of 1/20 of the model's diagonal, not below 1/400 of it. Bodies that touch need a word
 on how they are joined, so a model that is refused for that gets another job with `share`. If vertices or edges are off their curves and surfaces by less than 1/1000 of the diagonal, another job with
-`sew` says that this is fine, as a user would who has read the reason. Both are counted apart. What comes out is one of:
-  meshed        accepted by meshR's checker and by the judge of compare_files.py, which shares nothing with meshR, with the volume that Gmsh's CAD kernel finds, to a part in 1,000
+`sew` says that this is fine, as a user would who has read the reason. If bodies are in the same place, another job has `overlap cut`, and if that can't be done, `overlap keep` meshes each of them by
+itself. If it isn't clear how bodies touch, or they do so in a point or a line, `overlap keep touching` leaves all of them apart. All of these are counted apart. What comes out is one of:
+  meshed        accepted by meshR's checker and by the judge of compare_files.py, which shares nothing with meshR, with the volume that Gmsh's CAD kernel finds, to a part in 1,000. After `overlap cut` it
+                is that of all bodies united, if the kernel can do that
   refused       with a reason
   other volume  meshed, but the two volumes differ. Each one has to be looked at: files with gaps or crossing faces have no volume that is beyond doubt
   wrong         the judge found fault with the mesh, and meshR didn't
@@ -38,11 +40,20 @@ import run as corpus  # noqa: E402
 HERE, FOLDER = mesh_files.HERE, mesh_files.DATA / "abc"
 
 
-def ask(file):
+def ask(file, is_united=False):
     try:
-        return mesh_files.ask_gmsh(file, 120)
+        return mesh_files.ask_gmsh(file, 120, is_united)
     except subprocess.TimeoutExpired:
         return 0.0
+
+
+def united(file):
+    """The volume of all bodies united by Gmsh's CAD kernel, asked once, or None if it can't do that"""
+    kept = FOLDER / "united" / f"{file.stem}.txt"
+    if not kept.exists():
+        kept.parent.mkdir(exist_ok=True)
+        kept.write_text(repr(ask(file, True)))
+    return float(kept.read_text()) or None
 
 
 def volumes(files, pool):
@@ -76,9 +87,9 @@ KINDS = {
 
 def run(file, kind, order, true, longest, memory):
     """As the job is, and again with what the refusal asks for, as often as that is something new"""
-    share, sewn = "", 0.0
+    share, overlap, sewn, cut = "", "", 0.0, None
     while True:
-        steps = ([f"sew {sewn:.3g}"] if sewn else []) + ([share] if share else [])
+        steps = ([f"sew {sewn:.3g}"] if sewn else []) + ([overlap] if overlap else []) + ([share] if share else [])
         try:
             row = attempt(file, kind, order, true, longest, memory, steps)
         except Exception:
@@ -86,13 +97,27 @@ def run(file, kind, order, true, longest, memory):
             row = {"id": file.stem, "order": order, "outcome": "crash", "said": "here: " + traceback.format_exc()[-600:]}
         if steps:
             row["step"] = ", ".join(steps)
-        gap = re.search(r" is (\S+) away from ", row["said"]) if reason(row) in ("edge-off-curve", "edge-off-surface") else None
-        if reason(row) == "touching-bodies" and not share:
+        if cut:
+            row["cut"] = cut
+        why = reason(row)
+        gap = re.search(r" is (\S+) away from ", row["said"]) if why in ("edge-off-curve", "edge-off-surface") else None
+        if why == "touching-bodies" and not share:
             share = "share"
         elif gap and sewn < 1.5 * float(gap[1]) <= 1e-3 * diagonal(file):
             sewn = 1.5 * float(gap[1])
+        elif why == "bodies-overlap" and not overlap:
+            overlap = "overlap cut"
+        elif overlap == "overlap cut" and row["outcome"] in ("refused", "timeout"):
+            overlap, share, cut = "overlap keep", "", row["said"]
+        elif why in MEETING and overlap != APART:
+            overlap, share = APART, ""
         else:
             return row
+
+
+# What can't be wrong between bodies that nothing joins
+MEETING = ("touch-unclear", "too-close", "bodies-overlap", "still-joined")
+APART = "overlap keep touching"
 
 
 def known_of(folder, file, steps):
@@ -110,7 +135,9 @@ def look(folder, file, kind, order, job, inside, log):
     if kind == "tet":
         return compare_files.judged(folder / "mesh.inp", order, inside)
     truth, mesh = known_of(folder, file, job), corpus.sf.Input((folder / "mesh.inp").read_text())
-    if "share" in job or kind == "auto":
+    if "overlap cut" in job:
+        truth["volume"] = inside
+    if "share" in job or "overlap cut" in job or kind == "auto":
         # Whether bodies hang together afterwards depends on where they touch, and the checker sees that.
         del truth["bodies"], truth["area"]
     # Pieces of a body share nodes, and only those. So they hang together in as many parts as there were bodies.
@@ -152,6 +179,8 @@ def attempt(file, kind, order, true, longest, memory, steps):
         row |= {"elements": own["elements"], "angle": own.get("angle"), "volume": inside, "true": true, "said": "; ".join(own["wrong"]), "moved": moved and moved[0], "shapes": own.get("shapes")}
         if own["wrong"] or not own["elements"]:
             return row | {"outcome": "wrong"}
+        if "overlap cut" in steps:
+            row["true"] = true = united(file)
         # Shells and beams have the volume of their solids only about.
         if true is not None and not abs(inside - true) <= (1e-3 if kind != "auto" else 0.1) * true:
             return row | {"outcome": "other volume", "said": f"{inside!r} and Gmsh {true!r}"}

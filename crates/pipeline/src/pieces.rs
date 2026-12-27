@@ -117,7 +117,7 @@ pub(crate) fn sized<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result
     let request = &request;
     let kinds: Vec<usize> = families.iter().map(|family| *family as usize).collect();
     let mut groups = Vec::new();
-    for (kind, bodies) in mesh_mixed::groups(geometry, &kinds, &request.ties) {
+    for (kind, bodies) in mesh_mixed::groups(geometry, &kinds, &request.ties, &request.loose) {
         let mut group = Group { family: FAMILIES[kind], view: View::new(geometry, &bodies), sweeps: Vec::new() };
         if group.family == Family::Hexes {
             group.sweeps = mesh_hex::sweeps(&group.view, request.wishes.size).map_err(|fault| group.view.told(fault))?;
@@ -238,7 +238,7 @@ pub(crate) fn mesh(geometry: &dyn Geometry, request: &Request) -> Result<Made, F
         }
     }
     clock.last = Instant::now();
-    let mut made = Made { mesh: whole, estimate: sized.estimate, thinnest: sized.thinnest, curved: None, furthest: None, steps: Vec::new(), pieces: Pieces(pieces) };
+    let mut made = Made { mesh: whole, estimate: sized.estimate, thinnest: sized.thinnest, curved: None, furthest: None, overlaps: Vec::new(), steps: Vec::new(), pieces: Pieces(pieces) };
     made.finish(geometry, request)?;
     clock.done("elements");
     made.steps = clock.steps;
@@ -311,7 +311,11 @@ impl Made {
         }
         let given: Vec<(u32, f64)> = self.curved.iter().flat_map(|outcome| &outcome.given).map(|given| (given.node, given.distance)).collect();
         self.furthest = fit::check(geometry, &self.mesh, closeness(geometry, &self.mesh), &given)?;
-        request.give_to(geometry, &mut self.mesh)
+        request.give_to(geometry, &mut self.mesh)?;
+        let loose: Vec<u32> = request.loose.iter().map(|body| body.number()).collect();
+        self.overlaps = mesh_mixed::overlaps(&self.mesh, &loose);
+        self.mesh.overlaps = self.overlaps.iter().map(|own| own.bodies).collect();
+        Ok(())
     }
 
     /// Makes the elements again, with the middle nodes of some sides closer to the straight ones. `asked` has each side as often as it

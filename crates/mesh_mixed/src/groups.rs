@@ -9,8 +9,9 @@ use crate::Tied;
 use crate::parts::Sets;
 
 /// Puts bodies together that are of one kind. Those that share faces, edges or vertices stay together, and those that are tied don't, since
-/// nodes of both would be in one place. `kinds` has a number for each body, and lists with a lesser one come first.
-pub fn groups(geometry: &dyn Geometry, kinds: &[usize], ties: &[Tied]) -> Vec<(usize, Vec<Id<Body>>)> {
+/// nodes of both would be in one place. The same holds for `loose` ones, which may be where others of them are. `kinds` has a number for each body, and lists with a lesser
+/// one come first.
+pub fn groups(geometry: &dyn Geometry, kinds: &[usize], ties: &[Tied], loose: &[Id<Body>]) -> Vec<(usize, Vec<Id<Body>>)> {
     let all = geometry.topology();
     let mut sets = Sets::new(kinds.len());
     // What has been seen of each kind, with its first body
@@ -46,13 +47,14 @@ pub fn groups(geometry: &dyn Geometry, kinds: &[usize], ties: &[Tied]) -> Vec<(u
             foes.extend(other.iter().flat_map(|&b| [[a, b], [b, a]]));
         }
     }
-    // Each set goes to the first list of its kind that has none that it is tied to.
+    let alone: BTreeSet<usize> = loose.iter().map(|body| sets.first(body.index())).collect();
+    // Each set goes to the first list of its kind that has none that it is tied to, and no other loose one.
     let mut lists: Vec<(usize, Vec<usize>)> = Vec::new();
     let mut place = vec![0; kinds.len()];
     for body in 0..kinds.len() {
         let first = sets.first(body);
         if first == body {
-            let fits = |list: &(usize, Vec<usize>)| list.0 == kinds[body] && !list.1.iter().any(|&other| foes.contains(&[body, other]));
+            let fits = |list: &(usize, Vec<usize>)| list.0 == kinds[body] && !list.1.iter().any(|&other| foes.contains(&[body, other]) || alone.contains(&body) && alone.contains(&other));
             place[body] = lists.iter().position(fits).unwrap_or_else(|| {
                 lists.push((kinds[body], Vec::new()));
                 lists.len() - 1
