@@ -194,3 +194,5 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 114. **`overlap keep` names each pair in the native file.** The checker then accepts just those, and refuses every other overlap as before. A switch that turns the test for overlaps off would have been less work, and would have hidden the
      faults that the checker is there for.
 115. **Solids with a named pair may not share a node.** They would hold on to each other in one point and go through each other beside it, which no solver can make sense of.
+116. **A hexahedron gives way for a flat tetrahedron beside it, and everything after the rows is made again.** To mend it in place would need moves of nodes that belong to hexahedra, with a bound for each of these. Doing the last steps again costs
+     little beside the rows themselves, and the loss is one element for each flat one.

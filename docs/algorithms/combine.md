@@ -29,6 +29,10 @@ hexahedra isn't promised, and the checker reports it. A body that can be swept i
    always ends.
 6. **The rest** is refined and improved like any mesh of tetrahedra. Nodes of hexahedra and wedges stay, and tops of pyramids move. A top stays too if its pyramids part the tetrahedra around it into groups that share no face,
    since the walk around a node finds only one of these.
+7. **Flat tetrahedra in the end.** One with an angle whose sine is below 0.2 (11.5 degrees) makes one element beside it give way: of those that have two of its corners or more, counting the tops of their pyramids, the one with the most. Of
+   neighbours only one goes, wedges first. Then step 6 starts again from the mesh of step 5 without these elements, up to 6 times. The try counts whose flat tetrahedra are the least bad together, by the sum of 0.2 / sine - 1. A sharp edge of
+   the geometry adds the same to each try, so it doesn't hide what the others gain. A later try that needs too many elements ends the search and doesn't refuse the mesh.
+   Each try costs as much as step 6. The second one always comes, and more only as long as all after the first have fewer than a million tetrahedra together.
 
 **A flat tetrahedron on a side.** Nodes in rows lie on common spheres, so four corners of a side are often a tetrahedron without volume. It goes with the element, and then the other diagonal is what the volume has there. One that
 would be left between elements, where nothing can move, makes one of them give way.
@@ -38,8 +42,8 @@ would be left between elements, where nothing can move, makes one of them give w
 - **Second order.** No solver has a pyramid with nodes on its sides, so that is `not-supported`. Bodies get tetrahedra there, or hexahedra by a sweep.
 - **Where rows of different directions meet, there are tetrahedra.** In blocks with flat faces that is a seam, and in a ball nearly a half of the volume. About a quarter of the hexahedra that were chosen give way because no pyramid fits.
 - **Pyramids are the worst elements.** Their dihedral angles go down to 7 degrees and their scaled determinants to 0.03 where a sweep would have none.
-- **A few tetrahedra are nearly flat.** They have three or four corners at hexahedra and mostly one at the top of a pyramid, so nothing can move enough. A nozzle with a pad has 1 below 10 degrees among 9,504 tetrahedra, a manifold 10 among 25,507.
-  With tetrahedra alone the smallest angle of the nozzle is 17 degrees. The report names the element with the smallest angle.
+- **Tetrahedra between elements stay narrower than others.** They have three or four corners at hexahedra and mostly one at the top of a pyramid, so little can move. Step 7 takes a nozzle with a pad from 1.6 to 9.0 degrees and a manifold from
+  3.4 to 8.5, for one hexahedron of 1,137 and one of 1,794. With tetrahedra alone the smallest angle of the nozzle is 17 degrees. The report names the element with the smallest angle.
 - Where the quadrilaterals on a face don't run along its features, the rows behind them don't either.
 
 ## Results
@@ -48,16 +52,16 @@ What part of the volume each kind has in shapes of the corpus that can't be swep
 
 | Shape | `size` | Hexahedra | Wedges | Pyramids | Tetrahedra | Smallest dihedral angle |
 |---|---|---|---|---|---|---|
-| Ball | 1/15 | 24% | 12% | 14% | 50% | 9.5 |
+| Ball | 1/15 | 23% | 11% | 13% | 52% | 12.2 |
 | Ball | 1/40 | 70% | 4% | 7% | 19% | 10.1 |
-| Bracket with a fillet | 1/15 | 44% | 10% | 11% | 35% | 9.5 |
+| Bracket with a fillet | 1/15 | 44% | 10% | 11% | 35% | 12.4 |
 | Bracket with a fillet | 1/40 | 85% | 4% | 4% | 7% | 13.3 |
-| Lug on a pad | 1/40 | 75% | 6% | 5% | 14% | 11.4 |
-| Block with three bores | 1/40 | 64% | 5% | 9% | 23% | 6.3 |
-| Nozzle with a pad | 1/40 | 57% | 7% | 9% | 27% | 1.6 |
-| Tee of two pipes | 1/40 | 49% | 9% | 10% | 32% | 2.2 |
-| Manifold | 1/40 | 41% | 11% | 12% | 37% | 3.4 |
-| Torus | 1/40 | 24% | 11% | 13% | 51% | 2.5 |
+| Lug on a pad | 1/40 | 75% | 6% | 5% | 14% | 7.6 |
+| Block with three bores | 1/40 | 64% | 5% | 9% | 23% | 9.9 |
+| Nozzle with a pad | 1/40 | 57% | 7% | 9% | 27% | 9.0 |
+| Tee of two pipes | 1/40 | 49% | 9% | 10% | 32% | 9.6 |
+| Manifold | 1/40 | 41% | 11% | 12% | 37% | 8.5 |
+| Torus | 1/40 | 24% | 11% | 13% | 52% | 10.3 |
 
 All 279 small cases of the corpus have a valid mesh or the refusal that they should have (`tests/corpus/run.py --mostly`).
 
