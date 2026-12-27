@@ -47,6 +47,8 @@ pub struct Wishes {
     pub layered: (Vec<Id<Face>>, Vec<Id<Edge>>),
     /// Solids that are swept. Their layers have a number of their own, so walls don't make elements smaller, and the estimate leaves them out.
     pub swept: Vec<Id<Body>>,
+    /// Solids that get hexahedra in rows, which are fewer than tetrahedra, and other elements between them
+    pub in_rows: Vec<Id<Body>>,
     /// No more elements than this are of any use. More are refused as soon as that is certain.
     pub limit: f64,
 }
@@ -55,7 +57,7 @@ impl Wishes {
     pub fn new(size: f64) -> Wishes {
         Wishes {
             size, smallest: 0.0, growth: 0.3, turn: 30.0, through: 1.0, across: 1.0,
-            faces: Vec::new(), edges: Vec::new(), vertices: Vec::new(), places: Vec::new(), layered: (Vec::new(), Vec::new()), swept: Vec::new(), limit: f64::INFINITY,
+            faces: Vec::new(), edges: Vec::new(), vertices: Vec::new(), places: Vec::new(), layered: (Vec::new(), Vec::new()), swept: Vec::new(), in_rows: Vec::new(), limit: f64::INFINITY,
         }
     }
 
@@ -116,6 +118,8 @@ struct Rules<'a> {
     floors: Vec<f64>,
     /// A size that is small for each face, below which bends are looked at more closely
     small: Vec<f64>,
+    /// Whether a face gets quadrilaterals for hexahedra in rows
+    in_rows: Vec<bool>,
 }
 
 /// The most that a curve or a surface may turn along an edge, in radians: 60 degrees
@@ -135,7 +139,7 @@ impl Rules<'_> {
 
     fn on_face(&self, face: Id<Face>, at: &SurfacePoint) -> f64 {
         let by_bend = || {
-            let size = self.on_bend(bend_of_surface(at)).max(self.floors[face.index()]);
+            let size = self.on_bend(bend_of_surface(at, self.in_rows[face.index()])).max(self.floors[face.index()]);
             let small = self.small[face.index()].min(self.size);
             if size < small { self.steady(face, at, size, small) } else { size }
         };
@@ -192,8 +196,10 @@ fn bend_of_curve(at: &CurvePoint) -> f64 {
     if bend.is_finite() { bend } else { 0.0 }
 }
 
-fn bend_of_surface(at: &SurfacePoint) -> f64 {
-    at.bends().map_or(0.0, |[a, b]| a.abs().max(b.abs()))
+/// The larger bend of a surface. With squares it is that along their diagonals, which are longer than their sides: where both bends are the same, the middle of a square is
+/// twice as deep below the surface as the middle of a side.
+fn bend_of_surface(at: &SurfacePoint, is_in_rows: bool) -> f64 {
+    at.bends().map_or(0.0, |[a, b]| if is_in_rows { a.hypot(b) } else { a.abs().max(b.abs()) })
 }
 
 /// The longest edge over something that bends by `bend`, beside something else at a distance of `room`
@@ -220,7 +226,11 @@ pub fn survey<'a>(geometry: &'a dyn Geometry, wishes: &Wishes) -> Result<Survey<
         edges: vec![None; topology.edges.len()],
         floors: vec![0.0; topology.faces.len()],
         small: topology.faces.ids().map(|face| SMALL * geometry.area(face).value.sqrt()).collect(),
+        in_rows: vec![false; topology.faces.len()],
     };
+    for &shell in wishes.in_rows.iter().flat_map(|&body| &topology.bodies[body].shells) {
+        topology.shells[shell].faces.iter().for_each(|side| rules.in_rows[side.face.index()] = true);
+    }
     for &(face, size) in &wishes.faces {
         rules.faces[face.index()] = Some(size);
     }
@@ -244,6 +254,7 @@ pub fn survey<'a>(geometry: &'a dyn Geometry, wishes: &Wishes) -> Result<Survey<
     let rough_rules = Rules {
         size: rough_size, faces: vec![None; topology.faces.len()], edges: vec![None; topology.edges.len()], ..rules.clone()
     };
+    check_bends(geometry, wishes, &rough_rules)?;
     let field = |sources: Vec<Source>, size: f64| Field::new(sources, wishes.growth, 0.0, size);
     let mut gaps = gaps::find(geometry, wishes, &rough_rules)?;
     check_gaps(geometry, wishes, &gaps)?;
@@ -314,6 +325,68 @@ fn check_gaps(geometry: &dyn Geometry, wishes: &Wishes, gaps: &[gaps::Narrow]) -
          such faces out, and `smallest` stops sizes from following them", least, gap.source.size
     );
     Err(Fault::new(TOO_MANY, Subject::Edge(gap.edge.number()), detail).at(gap.source.point))
+}
+
+/// A face is looked at in so many places along each of its parameters. The few that ask for the most don't count, since the surface may have no proper bend there.
+const PLACES: usize = 24;
+const DOUBTFUL: usize = 4;
+const PIECES: usize = 16;
+/// A face has to need this many times what the caller could use. It is a rough count.
+const FAR: f64 = 5.0;
+
+/// Refuses a model with a face that bends so wildly that following it takes far too many triangles, as one of a damaged file does. Even the rough skin would take minutes there. Surfaces with a
+/// period bend evenly, or aren't looked at.
+fn check_bends(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules) -> Result<(), Fault> {
+    for face in geometry.topology().faces.ids() {
+        let ranges = geometry.face_range(face);
+        if ranges.iter().any(|range| range.period.is_some()) {
+            continue;
+        }
+        let step = ranges.map(|range| (range.high - range.low) / PLACES as f64);
+        let place = |i: usize, j: usize| [ranges[0].low + step[0] * (i as f64 + 0.5), ranges[1].low + step[1] * (j as f64 + 0.5)];
+        // Triangles with equal sides, by the largest size that the bend here allows, or by the one that the rough skin would have
+        let needed = |uv: [f64; 2], is_exact: bool| {
+            let at = geometry.on_face(face, uv);
+            let size = if is_exact { rules.on_face(face, &at) } else { rules.on_bend(bend_of_surface(&at, false)).min(rules.size) };
+            4.0 / 3f64.sqrt() * length(cross(at.du, at.dv)) * step[0] * step[1] / (size * size)
+        };
+        let all = || (0..PLACES * PLACES).map(|k| place(k / PLACES, k % PLACES));
+        let most = FAR * wishes.limit;
+        if !(all().map(|uv| needed(uv, false)).sum::<f64>() > most) {
+            continue;
+        }
+        let ring = outline(geometry, face);
+        // The edges are only taken for polylines, so places near them may be beside the face.
+        let is_inside = |uv: [f64; 2]| [[0.0, 0.0], [0.5, 0.0], [-0.5, 0.0], [0.0, 0.5], [0.0, -0.5]].iter().all(|by| is_within(&ring, [uv[0] + by[0] * step[0], uv[1] + by[1] * step[1]]));
+        let mut counts: Vec<(f64, [f64; 2])> = all().filter(|&uv| is_inside(uv)).map(|uv| (needed(uv, true), uv)).collect();
+        counts.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let sure = &counts[DOUBTFUL.min(counts.len())..];
+        let count: f64 = sure.iter().map(|own| own.0).sum();
+        if count > most {
+            let at = geometry.on_face(face, sure[0].1);
+            let detail = format!("about {:.0e} triangles would be needed to follow the bends of this surface, which asks for a size of {:.2e} here. No part bends like that, so the file may be damaged", count, rules.on_face(face, &at));
+            return Err(Fault::new(TOO_MANY, Subject::Face(face.number()), detail).at(at.point));
+        }
+    }
+    Ok(())
+}
+
+/// The edges of a face as short straight pieces in its parameters
+fn outline(geometry: &dyn Geometry, face: Id<Face>) -> Vec<[[f64; 2]; 2]> {
+    let mut pieces = Vec::new();
+    for step in geometry.topology().faces[face].loops.iter().flat_map(|ring| &ring.edges) {
+        let range = geometry.edge_range(step.edge);
+        let at = |k: usize| geometry.project_to_face(face, geometry.on_edge(step.edge, range.low + (range.high - range.low) * k as f64 / PIECES as f64).point).uv;
+        let points: Vec<[f64; 2]> = (0..=PIECES).map(at).collect();
+        pieces.extend(points.windows(2).map(|ends| [ends[0], ends[1]]));
+    }
+    pieces
+}
+
+/// Whether a ray from a place leaves an outline more often than it comes in. Without an outline, the face is all of its surface.
+fn is_within(outline: &[[[f64; 2]; 2]], at: [f64; 2]) -> bool {
+    let crossings = outline.iter().filter(|[a, b]| (a[1] > at[1]) != (b[1] > at[1]) && at[0] < a[0] + (at[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])).count();
+    outline.is_empty() || crossings % 2 == 1
 }
 
 /// A fifth of the largest size that curvature asks for on a face. Of the parts tried, this gives curved elements the most room.

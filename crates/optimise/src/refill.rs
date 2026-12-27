@@ -100,8 +100,10 @@ impl Search<'_, '_> {
 impl Work<'_> {
     /// Fills the space around one of the element's inner nodes anew and without the node, if this makes the worst there better.
     pub(crate) fn refill_without_node(&mut self, tet: u32) -> bool {
-        let first_inside = self.first_inside;
-        for node in self.tets.corners(tet).into_iter().filter(|&node| node >= first_inside) {
+        for node in self.tets.corners(tet) {
+            if !self.is_free(node) {
+                continue;
+            }
             self.look_around(node);
             let mut space = self.star.clone();
             if self.refill_space(&space) {

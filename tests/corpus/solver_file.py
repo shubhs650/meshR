@@ -28,9 +28,16 @@ EDGES = {
 }
 
 
-def numbers(text):
+def numbers(text, kind=float):
     """Of a block with commas and line ends between them, where a line that goes on ends with a comma. Text of a million elements has no room as a list."""
-    return np.fromstring(text.replace(",\n", ",").replace("\n", ",").rstrip(", "), sep=",")
+    return np.fromstring(text.replace(",\n", ",").replace("\n", ",").rstrip(", "), dtype=kind, sep=",")
+
+
+def blocks(text):
+    """The parts that start with a line of one star each, without that star. One at a time, since a large file has no room twice."""
+    starts = [found.start() for found in re.finditer(r"(?m)^\*(?!\*)", text)]
+    for start, end in zip(starts, starts[1:] + [len(text) + 1]):
+        yield text[start + 1:end - 1]
 
 
 class Input:
@@ -40,11 +47,12 @@ class Input:
         self.points, self.elements, self.sections, self.surfaces, self.sets, self.materials = np.zeros((0, 3)), [], [], {}, {}, set()
         # Pairs of surfaces, and nodes with the set of those that they hold
         self.ties, self.links, self.node_sets = [], [], {}
-        for block in re.split(r"\n\*(?!\*)", "\n" + text)[1:]:
+        for block in blocks(text):
             head, _, body = block.partition("\n")
             words = [word.strip() for word in head.split(",")]
             kind, values = words[0].upper(), dict(word.split("=", 1) for word in words[1:] if "=" in word)
-            body = "\n".join(line for line in body.split("\n") if not line.startswith("**"))
+            if "**" in body:
+                body = "\n".join(line for line in body.split("\n") if not line.startswith("**"))
             if kind == "NODE":
                 rows = numbers(body).reshape(-1, 4)
                 assert (rows[:, 0] == np.arange(1, len(rows) + 1)).all(), "nodes aren't numbered one after the other"
@@ -52,7 +60,7 @@ class Input:
             elif kind == "ELEMENT":
                 shape = values["TYPE"]
                 width = 1 + (SOLIDS[shape][1] if shape in SOLIDS else FLAT.get(shape) or LINES[shape])
-                rows = numbers(body).astype(np.int64).reshape(-1, width)
+                rows = numbers(body, np.int64).reshape(-1, width)
                 self.elements.append((shape, values.get("ELSET", ""), rows[:, 0], rows[:, 1:] - 1))
             elif kind.endswith(" SECTION"):
                 self.materials.add(values["MATERIAL"])
@@ -60,7 +68,7 @@ class Input:
             elif kind == "ELSET":
                 self.sets[values["ELSET"]] = [word for word in re.split(r"[,\s]+", body) if word]
             elif kind == "NSET":
-                self.node_sets[values["NSET"]] = numbers(body).astype(np.int64) - 1
+                self.node_sets[values["NSET"]] = numbers(body, np.int64) - 1
             elif kind == "TIE":
                 self.ties.append([word.strip() for word in body.strip().split(",")])
             elif kind == "COUPLING":
@@ -156,6 +164,11 @@ def rule(kind):
     return np.array(places), np.array(sizes)
 
 
+def determinant(a, b, c):
+    """Of matrices with these rows, whose three numbers come first"""
+    return a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])
+
+
 def volumes(points, kind, nodes):
     """Of each solid element, and the least determinant at the places of the rule and at its corners, over its mean"""
     count = nodes.shape[1]
@@ -173,12 +186,15 @@ def volumes(points, kind, nodes):
         size = np.linalg.det(p[:, 1:] - p[:, :1]) / 6
         return size, np.sign(size)
     slopes = basis(kind, count, np.concatenate([places, np.array(corners, float)]))
+    total, ways = len(slopes), slopes.transpose(2, 0, 1).reshape(-1, count)
     found, least = [], []
-    for part in np.array_split(nodes, max(1, len(nodes) // 20000)):
-        own = np.linalg.det(np.einsum("pnw,enx->epwx", slopes, points[part]))
-        size = own[:, :len(weights)] @ weights
+    for part in np.array_split(nodes, max(1, len(nodes) // 2000)):
+        # One product of two matrices has the derivatives in all three ways, at all places, of all three coordinates of all elements.
+        rows = (ways @ points[part].transpose(1, 2, 0).reshape(count, -1)).reshape(3, total, 3, len(part))
+        own = determinant(*(row.transpose(1, 0, 2) for row in rows))
+        size = weights @ own[:len(weights)]
         found.append(size)
-        least.append(own.min(1) * weights.sum() / np.abs(size))
+        least.append(own.min(0) * weights.sum() / np.abs(size))
     return np.concatenate(found), np.concatenate(least)
 
 
@@ -217,8 +233,11 @@ def areas(points, nodes):
             own = [[a * (1 + b * s) * (2 * a * r + b * s) / 4, b * (1 + a * r) * (a * r + 2 * b * s) / 4] for a, b in corners]
             own += [[-r * (1 - s), -(1 - r * r) / 2], [(1 - s * s) / 2, -s * (1 + r)], [-r * (1 + s), (1 - r * r) / 2], [-(1 - s * s) / 2, -s * (1 - r)]]
             slopes.append(own)
-    ways = np.einsum("pnw,enx->epwx", np.array(slopes, float), points[nodes])
-    return np.linalg.norm(np.cross(ways[:, :, 0], ways[:, :, 1]), axis=2) @ np.array([w for _, w in places])
+    slopes, sizes, found = np.array(slopes, float), np.array([w for _, w in places]), []
+    for part in np.array_split(nodes, max(1, len(nodes) // 2000)):
+        ways = np.einsum("pnw,enx->epwx", slopes, points[part])
+        found.append(np.linalg.norm(np.cross(ways[:, :, 0], ways[:, :, 1]), axis=2) @ sizes)
+    return np.concatenate(found)
 
 
 def lengths(points, nodes):
@@ -256,6 +275,18 @@ def with_middles(kind, count, side):
     return [*side, *(middle[frozenset((side[k], side[(k + 1) % len(side)]))] for k in range(len(side)))]
 
 
+def alike(sides):
+    """Where each side comes first among those with the same corners, and how many of them there are"""
+    rows = np.sort(sides, 1).astype(np.int64)
+    count = int(rows.max()) + 1
+    # Two numbers for each side, in which no two sets of corners agree
+    low, high = rows[:, 0] * count + rows[:, 1], rows[:, 2] * count + rows[:, -1]
+    order = np.lexsort((high, low))
+    low, high = low[order], high[order]
+    starts = np.flatnonzero(np.concatenate([[True], (low[1:] != low[:-1]) | (high[1:] != high[:-1])]))
+    return order[starts], np.diff(np.append(starts, len(order)))
+
+
 def outer(cells):
     """The outer sides of solid elements with their middle nodes, one array for each shape and order"""
     found = []
@@ -263,9 +294,14 @@ def outer(cells):
         parts = [nodes[:, with_middles(kind, nodes.shape[1], side)] for kind, nodes in cells for side in SIDES[kind] if len(side) == size]
         if parts:
             sides = np.concatenate(parts)
-            _, first, counts = np.unique(np.sort(sides[:, :size], 1), axis=0, return_index=True, return_counts=True)
+            first, counts = alike(sides[:, :size])
             found.append(sides[first[counts == 1]])
     return found
+
+
+def corners_of(kind, nodes):
+    """The nodes of elements without those between corners"""
+    return nodes[:, :len({n for side in SIDES[kind] for n in side})]
 
 
 def surface(cells):
@@ -276,7 +312,7 @@ def surface(cells):
         if not sides:
             continue
         sides = np.concatenate(sides)
-        _, first, counts = np.unique(np.sort(sides, 1), axis=0, return_index=True, return_counts=True)
+        first, counts = alike(sides)
         faults += int((counts > 2).sum())
         found.append(sides[first[counts == 1]])
     return found, faults

@@ -132,6 +132,17 @@ pub fn touching(draft: &Draft, tolerance: f64, is_wanted: &dyn Fn([usize; 2]) ->
     found.into_iter().collect()
 }
 
+/// Whether two faces are parts of one, which a cut through a solid made. If both have the material on the same side, they lie beside each other then, however close their edges run.
+fn are_of_one(draft: &Draft, bodies: [usize; 2], faces: [usize; 2]) -> bool {
+    let [one, other] = faces.map(|face| &draft.faces[face]);
+    let [first, second] = bodies.map(|body| draft.bodies[body].name.as_str());
+    // Pieces are called by the solid's name with numbers after it, and the same part in the same place twice has the same name.
+    let same = first.split('/').zip(second.split('/')).take_while(|both| both.0 == both.1).count();
+    let is_numbered = |name: &str| name.split('/').count() > same && name.split('/').skip(same).all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
+    let first_name = |name: &str| -> String { name.split('+').next().unwrap_or_default().to_string() };
+    first_name(&one.name) == first_name(&other.name) && same > 0 && is_numbered(first) && is_numbered(second) && format!("{:?}", one.surface) == format!("{:?}", other.surface)
+}
+
 /// Shows every pair of faces that may lie on each other to `see`, with what they have in common, until that refuses.
 fn each_pair(
     draft: &Draft, tolerance: f64, is_wanted: &dyn Fn([usize; 2], [usize; 2]) -> bool, see: &mut dyn FnMut([usize; 2], Result<Option<Contact>, Fault>) -> Result<(), Fault>,
@@ -164,6 +175,9 @@ fn each_pair(
         let (bodies, faces) = ([one.body, other.body], [one.face, other.face]);
         let surfaces = faces.map(|face| &draft.faces[face].surface);
         if !is_wanted(bodies, faces) || !(lies_on(other, surfaces[0], tolerance) || lies_on(one, surfaces[1], tolerance)) {
+            continue;
+        }
+        if one.is_outward == other.is_outward && are_of_one(draft, bodies, faces) {
             continue;
         }
         let names = || format!("{} of {} and {} of {}", draft.faces[faces[0]].name, draft.bodies[bodies[0]].name, draft.faces[faces[1]].name, draft.bodies[bodies[1]].name);

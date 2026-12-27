@@ -210,6 +210,13 @@ fn taken() {
             gone.sort_unstable();
             assert_eq!(taken.lost(&other), Some(gone), "{:?}: triangle {}", filling, place);
         }
+        // A pyramid needs tetrahedra behind it, and not the hexahedron on whose side it would stand.
+        if let Some(quad) = mesh.facets.iter().find_map(|facet| <[u32; 4]>::try_from(facet.corners()).ok()) {
+            let fault = mesh_mixed::pyramids(&mesh, &[quad]).err().expect("there is a hexahedron");
+            assert!(fault.reason == mesh_mixed::NO_PYRAMID && fault.detail.contains("more than tetrahedra"), "{}", fault);
+        } else {
+            assert_eq!(filling, Filling::Tets);
+        }
     }
 }
 

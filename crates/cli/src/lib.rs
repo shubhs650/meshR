@@ -17,13 +17,14 @@
 use std::process::ExitCode;
 use std::time::Instant;
 
-use checked::{Kept, Trouble};
+use checked::{Checked, Kept, Trouble};
 use crew::Over;
 use fault::{Fault, OUT_OF_TIME, Subject, TOO_MUCH_MEMORY};
 use geom_api::{BodyKind, Geometry};
 use geom_api::vector::distance;
 use job::{Job, Kind, Kinds, Prepared};
 use pipeline::{Cells, Filling, Makeup};
+use planner::Filled;
 use prep::{Limits, diagnose};
 
 const USAGE: &str = "usage: meshr inspect FILE [bodies] [faces] [edges] [vertices]
@@ -144,6 +145,7 @@ fn plan(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
     for body in prepared.model().topology().bodies.ids().filter(|&body| prepared.model().topology().bodies[body].kind == BodyKind::Solid) {
         let name = match request.filling_of(body) {
             Filling::Tets => "tetrahedra",
+            Filling::Mostly => "hexahedra, and other elements where they don't fit",
             Filling::Hexes => "hexahedra",
             Filling::HexesAndWedges => "hexahedra, and wedges where they don't fit",
         };
@@ -185,8 +187,23 @@ fn offering(job: &Job, geometry: &[u8], what: impl FnOnce() -> Result<(), Stop>)
     done
 }
 
-fn mesh(path: &str, job: &Job, prepared: &Prepared) -> Result<(), Stop> {
-    let (checked, filled, changed) = job::mesh_and_tell(job, prepared).map_err(Stop::Trouble)?;
+/// Meshes, and writes the files. If a choice of the planner didn't work out, it tries again without that.
+fn mesh(path: &str, mut job: Job, geometry: &[u8]) -> Result<(), Stop> {
+    loop {
+        let prepared = prepare(&job, geometry)?;
+        introduce(&job, &prepared)?;
+        let meshed = job::mesh_and_tell(&job, &prepared);
+        if let Some((next, what)) = job::another(&job, &prepared, &meshed) {
+            println!("{}", what);
+            job = next;
+            continue;
+        }
+        return tell(path, &job, &prepared, &meshed.map_err(Stop::Trouble)?);
+    }
+}
+
+/// Says what the mesh is like, and writes the files
+fn tell(path: &str, job: &Job, prepared: &Prepared, (checked, filled, changed): &(Checked, Vec<Filled>, Vec<Filled>)) -> Result<(), Stop> {
     filled.iter().for_each(|own| println!("{}", own));
     changed.iter().for_each(|own| println!("another choice for {}", own));
     let made = &checked.made;
@@ -248,11 +265,7 @@ fn run(words: &[String]) -> Result<(), Stop> {
         }
         ("mesh", [path]) => {
             let (job, geometry) = read_job(path)?;
-            offering(&job, &geometry, || {
-                let prepared = prepare(&job, &geometry)?;
-                introduce(&job, &prepared)?;
-                mesh(path, &job, &prepared)
-            })?;
+            offering(&job, &geometry, || mesh(path, job.clone(), &geometry))?;
         }
         ("check", [path, input @ ..]) if input.len() < 2 => {
             let text = read(path)?;

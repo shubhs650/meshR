@@ -48,6 +48,8 @@ pub enum Cells {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Filling {
     Tets,
+    /// Hexahedra in rows from the surface inwards, with wedges, pyramids and tetrahedra where those don't fit
+    Mostly,
     /// Hexahedra alone
     Hexes,
     /// Hexahedra, and wedges where the end of a sweep isn't covered by quadrilaterals alone
@@ -74,6 +76,8 @@ pub struct Request {
     pub springs: Vec<Sprung>,
     /// The most elements that the mesh may have
     pub limit: usize,
+    /// The most tetrahedra of which hexahedra in rows may be made on the way, if that is less
+    pub on_the_way: usize,
     /// How far the middle node of a side may leave the true surface where a curved element would fold, as a part of the side's length
     pub give: f64,
     /// The names of materials, to which the numbers below point
@@ -99,7 +103,7 @@ impl Request {
     pub fn with(wishes: Wishes) -> Request {
         Request {
             wishes, order: Order::First, cells: Cells::MostlyQuads, filling: Filling::Tets, fillings: Vec::new(), groups: Vec::new(), ties: Vec::new(),
-            links: Vec::new(), points: Vec::new(), springs: Vec::new(), limit: Options::default().limit, give: GIVE, materials: vec![String::from(MATERIAL)], bodies: Vec::new(), faces: Vec::new(), edges: Vec::new(),
+            links: Vec::new(), points: Vec::new(), springs: Vec::new(), limit: Options::default().limit, on_the_way: usize::MAX, give: GIVE, materials: vec![String::from(MATERIAL)], bodies: Vec::new(), faces: Vec::new(), edges: Vec::new(),
         }
     }
 
@@ -199,13 +203,15 @@ pub struct Plan {
     pub makeup: Makeup,
     /// About how many elements there would be
     pub estimate: f64,
+    /// About how many tetrahedra hexahedra in rows would be made of
+    pub on_the_way: f64,
     pub thinnest: Option<Thinnest>,
 }
 
 /// Finds out what `mesh` would do, as far as that is known without doing it.
 pub fn plan(geometry: &dyn Geometry, request: &Request) -> Result<Plan, Fault> {
     let sized = pieces::sized(geometry, request).map_err(|fault| located(geometry, fault))?;
-    Ok(Plan { makeup: makeup(geometry), estimate: sized.estimate, thinnest: sized.thinnest })
+    Ok(Plan { makeup: makeup(geometry), estimate: sized.estimate, on_the_way: sized.on_the_way, thinnest: sized.thinnest })
 }
 
 /// Meshes solids with tetrahedra or hexahedra, and sheets and wires with shells and beams. The same model and request give the same mesh.

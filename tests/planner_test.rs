@@ -50,7 +50,7 @@ fn all(work: &Work) -> Vec<usize> {
 
 fn planned(models: &[Model]) -> Result<Planned, fault::Fault> {
     let work = Work::new(together(models), Vec::new());
-    plan_bodies(&work, &all(&work), None)
+    plan_bodies(&work, &all(&work), None, &[])
 }
 
 /// What is chosen for models whose shape says it, with the steps
@@ -165,7 +165,7 @@ fn shared_before() {
     let mut work = Work::new(together(&[cup, round("tube", 0.0, 20.1, 1.0, 0.05, false)]), Vec::new());
     let tolerance = assembly::tolerance_of(work.model());
     assembly::share(&mut work, &[0, 1], tolerance).unwrap();
-    let plan = plan_bodies(&work, &[0, 1], None).unwrap_or_else(|fault| panic!("{}", fault));
+    let plan = plan_bodies(&work, &[0, 1], None, &[]).unwrap_or_else(|fault| panic!("{}", fault));
     assert_eq!(plan.actions, [Action::Unite(vec![0, 1]), Action::Shells(vec![0])], "{:?}", plan.choices);
     assert!(plan.choices[1].why.contains("goes on into a wall of cup"), "{}", plan.choices[1]);
     // The post stands on the foot and beside a block that is tied to it. So it hangs together with both.
@@ -173,17 +173,17 @@ fn shared_before() {
     let mut work = Work::new(together(&models), Vec::new());
     let of = |body: usize| assembly::Side { bodies: vec![body], faces: Vec::new() };
     assembly::tie(&mut work, [&of(0), &of(1)], tolerance).unwrap_or_else(|fault| panic!("{}", fault));
-    let plan = plan_bodies(&work, &[2], None).unwrap_or_else(|fault| panic!("{}", fault));
+    let plan = plan_bodies(&work, &[2], None, &[]).unwrap_or_else(|fault| panic!("{}", fault));
     assert!(plan.choices[0].method == Beam && plan.has_ends, "{}", plan.choices[0]);
     // The sheet comes last now. A tube that goes on from what is a shell already can't be one with it any more, and as solid elements it holds the shell's edge.
     let mut work = Work::new(together(&[round("can", 0.0, 4.0, 1.0, 0.05, false), round("tube", 4.0, 4.0, 1.0, 0.05, false)]), Vec::new());
     idealise::shells(&mut work, &[0], &idealise::Limits::default()).unwrap_or_else(|fault| panic!("{}", fault));
-    let plan = plan_bodies(&work, &[0], None).unwrap_or_else(|fault| panic!("{}", fault));
+    let plan = plan_bodies(&work, &[0], None, &[]).unwrap_or_else(|fault| panic!("{}", fault));
     assert!(plan.choices[0].method == Solid && plan.has_ends && plan.choices[0].why.contains("goes on along another body"), "{}", plan.choices[0]);
     // Nothing is left to do for blocks.
     let mut work = Work::new(together(&[block("one", [0.0; 3], [1.0; 3]), block("two", [1.0, 0.0, 0.0], [1.0; 3])]), Vec::new());
     assembly::share(&mut work, &[0, 1], tolerance).unwrap();
-    assert!(plan_bodies(&work, &[0, 1], None).unwrap_or_else(|fault| panic!("{}", fault)).actions.is_empty());
+    assert!(plan_bodies(&work, &[0, 1], None, &[]).unwrap_or_else(|fault| panic!("{}", fault)).actions.is_empty());
 }
 
 /// Every model of bodies that touch has a plan, also elsewhere and in another order, and that has one line for each body.
@@ -194,7 +194,7 @@ fn samples() -> usize {
             let model = if seed == 0 { sample.model.clone() } else { changed(&sample.model, &Place::along([31.0, -7.0, 12.0], [0.3, 0.5, 0.8], [1.0, 0.2, 0.0]).unwrap(), 25.0, 7) };
             let work = Work::new(model, Vec::new());
             let bodies = all(&work);
-            let plan = plan_bodies(&work, &bodies, None).unwrap_or_else(|fault| panic!("{}: {}", sample.name, fault));
+            let plan = plan_bodies(&work, &bodies, None, &[]).unwrap_or_else(|fault| panic!("{}: {}", sample.name, fault));
             assert_eq!(plan.choices.iter().map(|choice: &Choice| choice.body).collect::<Vec<usize>>(), bodies, "{}", sample.name);
             count += 1;
         }
@@ -206,48 +206,75 @@ fn request(order: Order) -> Request {
     Request { order, ..Request::new(0.5) }
 }
 
-/// Hexahedra where a body can be swept, and in second order only where its neighbours can be too
+/// A sweep where a body has one. Otherwise rows of hexahedra in first order, and tetrahedra in second, also in those that share a face with them
 fn fillings() {
+    use Filling::{HexesAndWedges, Mostly, Tets};
     // The hole goes through the plate alone, so the plate can be swept and the block under it can't, once its top has the ring as a part.
     let models = [holed("plate", [2.0, 2.0, 0.5], [1.0, 1.0], 0.4), block("beside", [2.0, 0.5, 0.0], [1.0, 1.0, 0.5]), block("far", [5.0; 3], [1.0; 3])];
     let mut work = Work::new(together(&models), Vec::new());
     let tolerance = assembly::tolerance_of(work.model());
     assembly::share(&mut work, &[0, 1], tolerance).unwrap();
-    let hexes = |filled: &[Filled]| filled.iter().map(|own| own.filling != Filling::Tets).collect::<Vec<bool>>();
-    for order in [Order::First, Order::Second] {
+    let what = |filled: &[Filled]| filled.iter().map(|own| own.filling).collect::<Vec<Filling>>();
+    let follows = |request: &Request, filled: &[Filled]| filled.iter().all(|own| request.filling_of(own.body) == own.filling);
+    let start = |order: Order| {
         let mut request = request(order);
-        let mut filled = fill(work.model(), &mut request).unwrap_or_else(|fault| panic!("{}", fault));
-        assert_eq!(hexes(&filled), [true; 3], "{:?}: {:?}", order, filled);
-        assert!(filled.iter().all(|own| request.filling_of(own.body) == own.filling && own.why.contains("is swept from")));
-        // The first block is in the way, and in second order the one beside it has to follow.
-        assert!(fill_otherwise(work.model(), &mut request, &mut filled, Some(&Subject::Body(0)), "a trial"));
-        assert_eq!(hexes(&filled), [false, order == Order::First, true], "{:?}: {:?}", order, filled);
-        assert!(filled[0].why == "hexahedra wouldn't do: a trial" && filled[2].why.contains("is swept from"), "{:?}", filled);
-        assert!(order == Order::First || filled[1].why.contains("shares a face with plate"), "{:?}", filled);
-        assert!(filled.iter().all(|own| request.filling_of(own.body) == own.filling));
-        // What is about no body with hexahedra is about all.
-        assert!(fill_otherwise(work.model(), &mut request, &mut filled, Some(&Subject::Body(0)), "another trial"));
-        assert_eq!(hexes(&filled), [false; 3]);
-        assert!(filled[0].why == "hexahedra wouldn't do: a trial" && filled[2].why == "hexahedra wouldn't do: another trial", "{:?}", filled);
-        assert!(!fill_otherwise(work.model(), &mut request, &mut filled, None, "a third one"), "nothing is left to change");
-    }
+        let filled = fill(work.model(), &mut request, true).unwrap_or_else(|fault| panic!("{}", fault));
+        assert_eq!(what(&filled), [HexesAndWedges; 3], "{:?}: {:?}", order, filled);
+        assert!(follows(&request, &filled) && filled.iter().all(|own| own.why.contains("is swept from")), "{:?}", filled);
+        (request, filled)
+    };
+    let mut lower = |request: &mut Request, filled: &mut Vec<Filled>, subject: Option<&Subject>, why: &str, expected: [Filling; 3]| {
+        assert!(fill_otherwise(work.model(), request, filled, subject, why), "{}", why);
+        assert_eq!(what(filled), expected, "{}: {:?}", why, filled);
+        assert!(follows(request, filled), "{}", why);
+    };
+    let first = Some(&Subject::Body(0));
+    // The first block is in the way, and in second order the one beside it has to follow.
+    let (mut request, mut filled) = start(Order::Second);
+    lower(&mut request, &mut filled, first, "a trial", [Tets, Tets, HexesAndWedges]);
+    assert!(filled[0].why == "hexahedra wouldn't do: a trial" && filled[2].why.contains("is swept from"), "{:?}", filled);
+    assert!(filled[1].why.contains("shares a face with plate"), "{:?}", filled);
+    // What is about no body with hexahedra is about all.
+    lower(&mut request, &mut filled, first, "another trial", [Tets; 3]);
+    assert!(filled[0].why == "hexahedra wouldn't do: a trial" && filled[2].why == "hexahedra wouldn't do: another trial", "{:?}", filled);
+    assert!(!fill_otherwise(work.model(), &mut request, &mut filled, None, "a third one"), "nothing is left to change");
+    // In first order there is something between the two, and pyramids join all of them.
+    let (mut request, mut filled) = start(Order::First);
+    lower(&mut request, &mut filled, first, "a trial", [Mostly, HexesAndWedges, HexesAndWedges]);
+    lower(&mut request, &mut filled, first, "another trial", [Tets, HexesAndWedges, HexesAndWedges]);
+    assert!(filled[0].why == "hexahedra wouldn't do: another trial" && filled[1].why.contains("is swept from"), "{:?}", filled);
+    lower(&mut request, &mut filled, first, "a third one", [Tets, Mostly, Mostly]);
+    lower(&mut request, &mut filled, None, "a fourth one", [Tets; 3]);
+    assert!(!fill_otherwise(work.model(), &mut request, &mut filled, None, "a fifth one"), "nothing is left to change");
     // What the request says itself stays, and the neighbours follow it.
     let first = work.model().topology().bodies.ids().next().unwrap();
-    let mut own = Request { fillings: vec![(first, Filling::Tets)], ..request(Order::Second) };
-    let filled = fill(work.model(), &mut own).unwrap();
-    assert_eq!((filled.len(), hexes(&filled)), (2, vec![false, true]), "{:?}", filled);
-    assert_eq!(own.filling_of(first), Filling::Tets);
+    let wish = |filling: Filling, own: Filling, order: Order| Request { filling, fillings: vec![(first, own)], ..self::request(order) };
+    let mut own = wish(Tets, Tets, Order::Second);
+    let filled = fill(work.model(), &mut own, true).unwrap();
+    assert_eq!(what(&filled), [Tets, HexesAndWedges], "{:?}", filled);
+    assert_eq!(own.filling_of(first), Tets);
+    // Where rows were asked for, bodies are swept if that goes, never have tetrahedra alone, and nobody chooses for the others.
+    let mut own = wish(Tets, Mostly, Order::First);
+    let mut filled = fill(work.model(), &mut own, false).unwrap();
+    assert!(what(&filled) == [HexesAndWedges] && filled[0].body == first, "{:?}", filled);
+    assert!(fill_otherwise(work.model(), &mut own, &mut filled, None, "a trial"));
+    assert_eq!([what(&filled)[0], own.filling_of(first)], [Mostly; 2]);
+    assert!(!fill_otherwise(work.model(), &mut own, &mut filled, None, "another trial"), "tetrahedra were not asked for");
+    let mut own = wish(Mostly, Tets, Order::First);
+    assert_eq!(what(&fill(work.model(), &mut own, false).unwrap()), [HexesAndWedges; 2]);
     // A ball isn't a stack of layers.
     let ball = Work::new(model_samples::whole_ball("ball", [0.0; 3], 1.0), Vec::new());
-    let filled = fill(ball.model(), &mut request(Order::Second)).unwrap();
-    assert!(!hexes(&filled)[0] && filled[0].why.contains("can't be swept: not-sweepable"), "{:?}", filled);
+    for (order, expected) in [(Order::First, Mostly), (Order::Second, Tets)] {
+        let filled = fill(ball.model(), &mut self::request(order), true).unwrap();
+        assert!(what(&filled) == [expected] && filled[0].why.contains("can't be swept: not-sweepable"), "{:?}", filled);
+    }
     // A ring whose outside has its edges higher than its inside can be swept, but its elements would lean by atan(1.2 / 0.2), and 50 degrees are the limit.
     let ring = alone("ring", &|maker: &mut Maker| maker.hoop("ring", &[[1.0, 0.0], [1.2, 0.0], [1.2, 1.6], [1.2, 2.0], [1.0, 2.0], [1.0, 0.4]]));
-    let filled = fill(&ring, &mut request(Order::Second)).unwrap();
-    assert!(!hexes(&filled)[0] && filled[0].why.contains("would lean too much, 1.6 times"), "{:?}", filled);
+    let filled = fill(&ring, &mut self::request(Order::Second), true).unwrap();
+    assert!(what(&filled) == [Tets] && filled[0].why.contains("would lean too much, 1.6 times"), "{:?}", filled);
     // Nor is it the planner's choice if there are too many.
-    let mut small = Request { limit: 10, ..request(Order::Second) };
-    assert_eq!(fill(work.model(), &mut small).unwrap_err().reason.0, "too-many-elements");
+    let mut small = Request { limit: 10, ..self::request(Order::Second) };
+    assert_eq!(fill(work.model(), &mut small, true).unwrap_err().reason.0, "too-many-elements");
 }
 
 /// A block with a corner cut off that leaves edges of some length, and a narrow face between them. Too short ones are refused before meshing, with the edge

@@ -8,11 +8,11 @@ mod swap;
 
 pub use shape::{parts, quality, uphill};
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use exact::Point;
 use geom_api::vector::Vector;
-use mesh_tet::{Ring, Tets, Volume};
+use mesh_tet::{GONE, Ring, Tets, Volume};
 
 /// What to aim for
 #[derive(Clone, Copy, Debug)]
@@ -43,8 +43,10 @@ pub struct Outcome {
 
 struct Work<'a> {
     tets: &'a mut Tets,
-    /// Nodes below this one are on the skin, and stay where they are.
-    first_inside: u32,
+    /// Whether each of the first nodes is on the skin or at a hexahedron, where it stays, but for the tops of pyramids
+    held: Vec<bool>,
+    /// The triangles of three neighbours on the bases of pyramids, by their top. The top has to stay in front of each of them.
+    tops: BTreeMap<u32, Vec<[u32; 3]>>,
     goal: f64,
     /// A step of a node has to raise the worst sine by this.
     gain: f64,
@@ -82,14 +84,48 @@ const FLAT: f64 = 1e-5;
 /// Where an element is worse than this, nothing around it may reach the usual gains.
 const THIN: f64 = 2e-3;
 
+/// The tops of pyramids that no other element holds, with the triangles that they have to stay in front of. Several pyramids with one top can part the tetrahedra around it
+/// into groups without a common face. `around_node` finds only one of these, and the others would turn over unseen, so such a top stays.
+fn tops_of(volume: &mut Volume) -> BTreeMap<u32, Vec<[u32; 3]>> {
+    let mut is_fixed = vec![false; volume.tets.nodes().len()];
+    is_fixed[..volume.skin.nodes.len()].iter_mut().for_each(|is_fixed| *is_fixed = true);
+    for cell in &volume.cells {
+        let own = if cell.nodes.len() == 5 { &cell.nodes[..4] } else { &cell.nodes[..] };
+        own.iter().for_each(|&node| is_fixed[node as usize] = true);
+    }
+    let mut tops: BTreeMap<u32, Vec<[u32; 3]>> = BTreeMap::new();
+    for cell in &volume.cells {
+        if let [a, b, c, d, top] = cell.nodes[..] {
+            if !is_fixed[top as usize] {
+                tops.entry(top).or_default().extend([[d, a, b], [a, b, c], [b, c, d], [c, d, a]]);
+            }
+        }
+    }
+    let mut counts = vec![0; volume.tets.nodes().len()];
+    for tet in volume.tets.all() {
+        volume.tets.corners(tet).into_iter().for_each(|node| counts[node as usize] += 1);
+    }
+    let mut star = Vec::new();
+    let all: Vec<u32> = tops.keys().copied().collect();
+    for top in all {
+        volume.tets.around_node(top, &mut star);
+        if star.len() != counts[top as usize] {
+            tops.remove(&top);
+        }
+    }
+    tops
+}
+
 /// Improves the elements until they are as good as the goal, or nothing here makes them better. The worst never gets worse,
 /// and nodes and triangles of the skin stay as they are.
 pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
-    let first_inside = volume.skin.nodes.len() as u32;
+    let held = volume.held.clone();
     let count = volume.tets.count() as u64;
+    let tops = tops_of(volume);
     let mut work = Work {
         tets: &mut volume.tets,
-        first_inside,
+        held,
+        tops,
         goal: goals.angle.to_radians().sin(),
         gain: 0.01,
         takes_little: false,
@@ -108,7 +144,9 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
     work.changed = vec![1; work.tets.nodes().len()];
     let mut outcome = Outcome::default();
     outcome.worst[0] = work.worst();
-    for node in first_inside..work.tets.nodes().len() as u32 {
+    let tops: Vec<u32> = work.tops.keys().copied().collect();
+    let free: Vec<u32> = (0..work.tets.nodes().len() as u32).filter(|&node| work.is_free(node)).collect();
+    for node in tops.iter().copied().chain(free) {
         outcome.moves += work.centre(node) as usize;
     }
     // When the round before this one began
@@ -155,6 +193,10 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
                 tried[bad.tet as usize] = work.clock;
             }
         }
+        // A pyramid isn't in that list. Its top moves for its own sake too.
+        for &top in &tops {
+            outcome.moves += work.smooth(top) as usize;
+        }
         outcome.rounds += 1;
         before = start;
         if (outcome.swaps, outcome.moves, outcome.nodes) == done {
@@ -169,6 +211,12 @@ pub fn optimise(volume: &mut Volume, goals: Goals) -> Outcome {
 }
 
 impl Work<'_> {
+    /// Whether the node may move and go
+    #[inline]
+    fn is_free(&self, node: u32) -> bool {
+        !self.held.get(node as usize).copied().unwrap_or(false)
+    }
+
     #[inline]
     fn place(&self, node: u32) -> Vector {
         let point = self.tets.node(node);
@@ -199,7 +247,7 @@ impl Work<'_> {
         }
         let mut has_changed = false;
         for node in bad.corners {
-            if node >= self.first_inside && self.smooth(node) {
+            if (self.is_free(node) || self.tops.contains_key(&node)) && self.smooth(node) {
                 outcome.moves += 1;
                 has_changed = true;
                 if self.quality_of(bad.corners) >= self.goal {
@@ -239,7 +287,7 @@ impl Work<'_> {
     }
 
     fn worst(&self) -> f64 {
-        self.tets.all().fold(f64::INFINITY, |worst, tet| worst.min(self.quality_of(self.tets.corners(tet))))
+        self.tets.all().filter(|&tet| self.tets.tag(tet) != GONE).fold(f64::INFINITY, |worst, tet| worst.min(self.quality_of(self.tets.corners(tet))))
     }
 
     /// All elements below the goal, the worst first
@@ -247,6 +295,7 @@ impl Work<'_> {
         let mut all: Vec<Bad> = self
             .tets
             .all()
+            .filter(|&tet| self.tets.tag(tet) != GONE)
             .map(|tet| {
                 let corners = self.tets.corners(tet);
                 Bad { quality: self.quality_of(corners), tet, corners }

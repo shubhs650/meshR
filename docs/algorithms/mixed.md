@@ -17,7 +17,7 @@ bodies of different groups count. All groups have one grid.
 ## Order
 
 1. **Hexahedra and wedges**, since a sweep has the least choice.
-2. **Tetrahedra.** Their skin starts with the nodes, segments and facets that hexahedra have on common vertices, edges and faces. A quadrilateral becomes two triangles, along its shorter diagonal.
+2. **Hexahedra in rows, and then tetrahedra.** Their skin starts with the nodes, segments and facets that hexahedra have on common vertices, edges and faces. A quadrilateral becomes two triangles, along its shorter diagonal.
    What the skin has is left as it is, but the recovery of the boundary may take the other diagonal of such a pair once, because the pyramid takes either. That happens often: the corners of
    regular hexahedra lie on common spheres, so chance picks the diagonal that the tetrahedra have. If recovery has to divide a triangle that hexahedra have too, that is `face-not-kept`.
 3. **Shells and beams.**
@@ -33,7 +33,7 @@ A tetrahedron can't have a quadrilateral. So between a quadrilateral `p q r s` a
 
 **It can always be done.** All faces of the ring but the two triangles belong to tetrahedra that have the diagonal, so each point inside the diagonal is strictly in front of all of them. Being in
 front is an open condition. So `m` can be lifted by some way, and the grid decides if that is far enough to be seen. If not, that is `no-pyramid`. The ring has tetrahedra alone, even when other
-quadrilaterals had their turn before, since a pyramid has no edge that is a diagonal of another one.
+quadrilaterals had their turn before, since a pyramid has no edge that is a diagonal of another one. A body with rows of hexahedra ([combine.md](combine.md)) has pyramids of its own already, and they keep off these diagonals.
 
 The original goes on to transform tetrahedra until the pyramids are good. Here `m` starts at the best of some heights and then moves to where the worst of the elements at it is best.
 Afterwards the same is done for all nodes inside that are at a bad element. A tetrahedron counts by its volume over the cube of its root mean square edge, and a pyramid by the worst of the

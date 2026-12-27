@@ -42,6 +42,8 @@ const PARTS: [[[i64; 3]; 3]; 4] = [
 
 /// How often a triangle is cut in four at most. The numbers grow by a factor of 4 each time, or of 8 if it is of degree 3, and still fit.
 const DEEPEST: u32 = 6;
+/// Parts that a facet was cut into to compare them with each other are cut again there, so the numbers can grow further than that. What gets too large to be cut counts as not shown.
+const LARGEST: i64 = i64::MAX / 16;
 /// How many pairs of parts to look at before giving up
 const BUDGET: usize = 4000;
 /// Steps towards a direction
@@ -58,6 +60,11 @@ struct Part<const T: usize, const N: usize> {
 }
 
 impl<const T: usize, const N: usize> Bezier<T, N> {
+    /// Whether the numbers of its parts would still fit, and the differences between them
+    fn can_be_cut(&self) -> bool {
+        self.points.iter().flatten().flatten().all(|at| (-LARGEST..=LARGEST).contains(at))
+    }
+
     /// The last set
     pub fn last(&self) -> &[Steps; N] {
         &self.points[T - 1]
@@ -368,7 +375,7 @@ impl<const T: usize, const N: usize> Search<T, N> {
             if turns(&[(&shape, [0, 1, 2])]) {
                 continue;
             }
-            if depth == DEEPEST {
+            if depth == DEEPEST || !shape.can_be_cut() {
                 return false;
             }
             // The corners of the parts, with names for the corners and the middles of the sides
@@ -398,7 +405,7 @@ impl<const T: usize, const N: usize> Search<T, N> {
             if self.has_direction() {
                 continue;
             }
-            if depth == DEEPEST || looked > BUDGET {
+            if depth == DEEPEST || looked > BUDGET || !shape.can_be_cut() || point.iter().any(|at| !(-LARGEST..=LARGEST).contains(at)) {
                 return false;
             }
             let point = point.map(|at| growth * at);
@@ -423,7 +430,7 @@ impl<const T: usize, const N: usize> Search<T, N> {
                 if self.is_shown_apart(&one, &other) {
                     continue;
                 }
-                if looked + next.len() > BUDGET || size == deepest {
+                if looked + next.len() > BUDGET || size == deepest || !one.shape.can_be_cut() || !other.shape.can_be_cut() {
                     return false;
                 }
                 let others = other.cut(&self.cuts);

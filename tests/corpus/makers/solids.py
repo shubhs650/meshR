@@ -485,6 +485,7 @@ def pierced_walls():
 def rounded_boxes():
     family("rounded")
     solid("rounded_box", "all edges and corners round", rounded_box((40, 30, 20), 4), sizes=("1/6", "1/12"), hex="blocks")
+    solid("rounded_box_tight", "the same with a radius of a fortieth, where rows of hexahedra would take many more elements than tetrahedra", rounded_box((40, 30, 20), 1), sizes=("1/8",), hex="blocks")
     solid("rounded_box_fine", "the same with a radius of a four hundredth", rounded_box((40, 30, 20), 0.1), sizes=("1/8",), hex="blocks")
     solid("rounded_box_full", "so round that the flat faces are strips of 0.02", rounded_box((20.02, 20.02, 40), 10), sizes=("1/10",), hex="blocks")
     solid("block_fine_and_coarse", "a tiny rounding beside a large one", prism([rounded([(0, 0), (40, 0), (40, 30), (0, 30)], [10.0, 0.05, 5.0, 0.5])], 20.0), sizes=("1/8",), hex="swept")

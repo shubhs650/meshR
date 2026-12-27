@@ -19,6 +19,8 @@ Code: `crates/survey`, which gives a `Sizes` for all generators, and `crates/siz
 - **Curvature k:** `turn / k`, on edges and on faces, where k is the larger principal curvature. This is asked anew for each
   point, so it needs no samples. `smallest` stops it, but never above a turn of 60 degrees: triangles of a fillet that turn more
   than that don't look along the surface.
+- **Quadrilaterals for hexahedra in rows** span more of a bent face than triangles with the same sides, since the diagonal is longer. Where both principal curvatures are alike, the middle of a square lies twice as deep below the surface
+  as the middle of its sides. So on faces of such solids k is the root of the sum of both squares. A cylinder keeps its size, and a ball gets 0.71 of it. Without this, 27 small balls lost 15% of their volume, and 9% with it. Tetrahedra lose 8%.
 - **Bends that end soon.** Patches of B-splines may bend without end towards a corner, over ever shorter ways, and hardly turn. So
   where curvature asks for less than a hundredth of a face's own size (the root of its area), steps in eight directions show over which
   distance the surface really turns by `turn`, and that counts.
@@ -68,11 +70,17 @@ area, goes to the middle of the wall, and is weighted by how the wall narrows wi
 weights is scaled to the exact volume. It is an estimate, for a plan and for a warning before a mesh takes hours. It ends early where it is
 twice above what the caller could use, and before it begins if the volume at the largest size gives that many already: the rays take steps of
 that size, and with a billionth of a millimetre they would never end.
+For hexahedra in rows ([combine.md](combine.md)) the constants are others, and the estimate is rougher, since nobody knows beforehand how many fit. On 270 shapes of the corpus, half of the meshes had 0.99 to 1.38 times the
+estimate, nine of ten had 0.57 to 2.06 times, and the extremes were 0.2 and 5.2, both in meshes of less than 500 elements.
 
 Elements that follow a narrow face are the usual reason for a number out of reach. Sizes grow by 0.3 from it, so each step along a gap has about 50
 tetrahedra around it. If 20 for each step, or 2 triangles on a sheet, are above the limit already, the model is refused with `too-many-elements`
 at the narrowest gap before anything is counted. If the edges there are closer than a ten-billionth of the model's diagonal, they touch, and the reason is `loops-cross`. An edge shorter than two millionths of the size at its middle is refused with
 `short-edge`, because every element on it would be flat.
+
+A surface that bends wildly all over is the other reason, and only a damaged file has one. Then even the rough skin would take minutes. So each face is looked at in 24 by 24 places first, and the triangles are counted
+that its bends ask for there: `4 / sqrt(3)` for each square of the size. Places that aren't surely between the edges don't count, and neither do the four that ask for the most. A face that needs more than five times what
+the caller could use is refused with `too-many-elements`. Faces with a period aren't looked at.
 
 ## What it can't do
 

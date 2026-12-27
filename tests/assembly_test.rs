@@ -11,6 +11,7 @@ use geom_api::vector::Vector;
 use geom_model::Model;
 use geom_shape::{Curve, Free, Path, Place, SplineCurve, SplineSurface, Surface};
 use model_samples::{Maker, X, Y, Z, alone, bar, boxed, changed, counts, cylinder, fits, holed, is_close, plane, plugged, reversed, state, together, touching, volume, whole_ball};
+use partition::cut_through;
 use prep::Work;
 
 fn all_bodies(work: &Work) -> Vec<usize> {
@@ -433,6 +434,13 @@ fn refusals() -> usize {
             assert!(state(&work) == before, "{}: something changed", what);
         }
     }
+    // Two pieces with a sliver between them, whose top faces were one. Their edges there run beside each other, a little further apart than the tolerance.
+    let mut work = Work::new(cube([0.0; 3], [2.0, 1.0, 1.0]), Vec::new());
+    for (body, x) in [(0, 1.0), (1, 1.0 + 3e-6 * 1.7)] {
+        cut_through(&mut work, &[body], &plane([x, 0.0, 0.0], X), "a plane").unwrap_or_else(|fault| panic!("a cut at {}: {}", x, fault));
+    }
+    assert!(work.model().topology().bodies.len() == 3);
+    check_joined(&work).unwrap_or_else(|fault| panic!("pieces of one block: {}", fault));
     // Two bodies in one place, of which only the contact with a third one is asked for
     let doubled = together(&[cube([0.0; 3], [2.0, 1.0, 1.0]), cube([0.0, 0.0, 1.0], [1.0; 3]), cube([0.0, 0.0, 1.0], [1.0; 3])]);
     let mut work = Work::new(doubled, Vec::new());

@@ -86,6 +86,21 @@ fn curvature() {
     let found = survey(&model, &Wishes { through: 0.0, ..Wishes::new(2.0) }).unwrap();
     let least = on_face(&model, &found, "c.side")[0];
     assert!(least > 0.1 && least < 0.2, "{}", least);
+    // With hexahedra in rows no diagonal turns further than a side may, which makes a difference where the surface bends both ways, and only on faces of that body.
+    let mut model = Model::new();
+    let ball = model.ball("s", Place::HOME, 0.5).unwrap();
+    model.add_body("ball", ball);
+    let bar = model.cylinder("c", Place { origin: [3.0, 0.0, 0.0], ..Place::HOME }, 0.5, 4.0).unwrap();
+    model.add_body("bar", bar);
+    let bodies: Vec<_> = model.topology().bodies.ids().collect();
+    let side = 0.5 * 30f64.to_radians();
+    for (in_rows, on_ball) in [(vec![], side), (vec![bodies[1]], side), (vec![bodies[0]], side / 2f64.sqrt()), (bodies.clone(), side / 2f64.sqrt())] {
+        let found = survey(&model, &Wishes { through: 0.0, in_rows: in_rows.clone(), ..Wishes::new(2.0) }).unwrap();
+        for (name, wanted) in [("s.sphere", on_ball), ("c.side", side)] {
+            let [least, most] = on_face(&model, &found, name);
+            assert!(close(least, wanted, 0.01) && close(most, wanted, 0.01), "{} with {:?} in rows: {} to {}", name, in_rows, least, most);
+        }
+    }
 }
 
 fn gaps() {

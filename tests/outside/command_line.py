@@ -78,7 +78,7 @@ def commands(folder):
         meshr(1, "check", mesh, damaged)
 
     refused = folder / "refused.job"
-    for line, code, reason in [("size 3\nlimit 10", 1, "too-many-elements"), ("", 1, "bad-request"), ("size 3\nelements hex8 tet4", 1, "bad-job"), ("size 3\nelements pyramid5", 1, "not-supported"),
+    for line, code, reason in [("size 3\nlimit 10", 1, "too-many-elements"), ("", 1, "bad-request"), ("size 3\nelements hex20 tet10", 1, "not-supported"), ("size 3\nelements hex8 tet10", 1, "bad-job"), ("size 3\nelements pyramid5", 1, "not-supported"),
                                ("size 3\nsize 4", 1, "bad-job"), ("size 3\nremove-feature faces 0", 1, "not-removable")]:
         refused.write_text(f"meshr-job 1\ngeometry plate.stp\n{line}\noutput refused.inp\n")
         assert f"refused: {reason}: " in meshr(code, "mesh", refused), line

@@ -12,7 +12,7 @@ mod steps;
 use fault::Reason;
 use geom_shape::Surface;
 
-pub use decompose::{Judge, NO_CUTS, decompose};
+pub use decompose::{Judge, NO_CUTS, WORK, cut_corners, decompose};
 pub use layers::cut_layers;
 pub use pieces::cut;
 pub use steps::{cut_along, cut_through};

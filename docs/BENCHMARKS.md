@@ -139,6 +139,7 @@ A later gate needs new ones.
 | The 36 vessel parts, cut and filled | the way from a file to a checked mesh | `tests/outside/mesh_files.py --hex --held-out` |
 | A closed vessel and a tapered shell as hexahedra under pressure | forces against membrane theory | `tests/outside/solve_files.py` |
 | 148 solids of the corpus | shapes of all kinds | `tests/corpus/run.py --hex` |
+| Shapes made by code, and all solids of the corpus, with hexahedra in rows | that they fit with the wedges, pyramids and tetrahedra between them | `tools/rt test combine_test`, `tests/corpus/run.py --mostly` |
 
 **Mixed models and assemblies**, added in phase 5:
 
@@ -189,7 +190,7 @@ Nobody chose these files, so there is no list of what has to come out. A mesh is
 
 ## 10. The synthetic corpus
 
-`tests/corpus` holds 458 STEP files of our own with 1,302 jobs: shapes whose volume, area and connections are known by calculation, features to
+`tests/corpus` holds 459 STEP files of our own with 1,304 jobs: shapes whose volume, area and connections are known by calculation, features to
 remove, ways to write a file, and broken files. Unlike the sets above it is committed. `python3 tests/corpus/run.py` judges each result by what is known of
 the shape, and each file also turned, moved and with its entities in another order. `tests/corpus/README.md` has the families and what a mesh is judged by.
 

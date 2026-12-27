@@ -180,3 +180,11 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 103. **Before a search for cuts, two curved edges count as one if they turn by up to 5 degrees where they meet.** With 1 degree, as elsewhere, a bracket of ABC had a hole with a vertex on one rim only, and no sweep. Corners between straight edges
      stay from 1 degree on, since a user who draws one means it.
 104. **The checker describes 20 findings and names all facets.** What can't be shown apart is made again, and with 20 at a time that never ended where two rounded surfaces touch along an edge. The report stays short.
+105. **Hexahedra and tetrahedra share a body only in first order.** The solvers have no pyramid with nodes on its sides, and a tie inside a part would cut through where nobody expects it. `hex20 tet10` says so instead of giving something else.
+106. **A hexahedron is found by its six sides and not by a list of patterns.** If tetrahedra fill the space between the sides exactly, it doesn't matter how. A list would be long and could miss some.
+107. **Where no pyramid fits, the hexahedron goes.** The other way round, a bad pyramid that stays, would be the worst element of the mesh, right beside its best ones.
+108. **A sweep comes before rows of hexahedra, also when the job asks for `hex8 tet4`.** It has no pyramids and no seams. The output says which of the two a body got.
+109. **The planner cuts solids by itself, and takes the cuts back if they do harm.** People who mesh by hand cut first and fill the rest. On 28 parts, mostly of ABC, this raises the share of hexahedra and wedges from 59% to 70% of the volume on
+     average. Harm is what can be counted: pieces that don't fit, more than twice the elements, a piece that ends with tetrahedra, an angle below 3 degrees, or more volume lost than the size of the elements explains.
+110. **A regular grid fills the inside of a body, and rows only the layers near its faces.** With rows alone, a ball had 33% of its volume in hexahedra, and 51% with the grid.
+111. **Two faces that a cut made of one don't touch, however close their edges run**, if both have the material on the same side. Without that, two cuts a little further apart than the tolerance were `touch-unclear`.

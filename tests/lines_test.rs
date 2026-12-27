@@ -6,7 +6,7 @@ use arena::Id;
 use geom_api::{CurvePoint, Edge, Geometry};
 use geom_api::vector::{Vector, distance};
 use mesh_core::Frame;
-use mesh_line::{cut, mesh_edges, mesh_edges_alike};
+use mesh_line::{cut, mesh_edges, mesh_edges_alike, mesh_edges_in_rows, rows};
 use samples::Random;
 use size_field::{Field, Sizes, Source, Uniform};
 use skin::Skin;
@@ -144,10 +144,34 @@ fn pairs() {
     }
 }
 
+/// Rows of elements through walls, and along the edges beside them, follow one rule that has no round number between two answers.
+fn in_rows(random: &mut Random) {
+    for (long, count) in [(0.01, 1), (1.0, 1), (1.4, 1), (1.42, 2), (2.0, 2), (2.44, 2), (2.5, 3), (3.4, 3), (3.5, 4), (9.4, 9), (9.5, 10)] {
+        assert_eq!(rows(long), count, "{} sizes long", long);
+    }
+    for _ in 0..1000 {
+        let long = 1.5 + random.around(1000) as f64 / 1001.0 + random.around(20).abs() as f64;
+        let count = rows(long) as f64;
+        // One row more would be off by a larger factor, and so would one row less.
+        let off = |count: f64| (long / count).max(count / long);
+        assert!(off(count) <= off(count + 1.0) && (count == 1.0 || off(count) <= off(count - 1.0)), "{} rows for {}", count, long);
+    }
+    let mut model = Model::new();
+    let block = model.block("block", Place::HOME, [2.46, 1.0, 0.3]).unwrap();
+    model.add_body("block", block);
+    let mut skin = Skin::new(Frame::around([-1.0; 3], [3.0; 3]).unwrap());
+    mesh_edges_in_rows(&model, &Uniform(1.0), &mut skin).unwrap();
+    for edge in model.topology().edges.ids() {
+        let count = skin.segments.iter().filter(|segment| segment.edge == edge).count();
+        assert_eq!(count, rows(model.length(edge).value), "an edge that is {} long", model.length(edge).value);
+    }
+}
+
 fn main() {
     let mut random = Random(0x6c69_6e65);
     fields(&mut random);
     edges();
     pairs();
+    in_rows(&mut random);
     println!("size_field, mesh_line: ok");
 }

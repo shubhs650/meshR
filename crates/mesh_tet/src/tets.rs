@@ -182,6 +182,10 @@ impl Tets {
         self.corners[tet as usize]
     }
 
+    pub fn set_tag(&mut self, tet: u32, tag: u32) {
+        self.tags[tet as usize] = tag;
+    }
+
     #[inline]
     pub fn tag(&self, tet: u32) -> u32 {
         self.tags[tet as usize]

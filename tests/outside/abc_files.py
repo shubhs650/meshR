@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Meshes the 1,000 models of ABC that `fetch_abc.py` draws, and says what came of each.
 
-usage: abc_files.py [--kind tet|hex|auto] [--order 1|2|both] [--held-out | --all] [--only ID...] [--failed REPORT] [--report FILE] [--processes N] [--time SECONDS] [--memory MB]. Without --held-out or --all it takes the
+usage: abc_files.py [--kind tet|hex|mostly|auto] [--order 1|2|both] [--held-out | --all] [--only ID...] [--failed REPORT] [--report FILE] [--processes N] [--time SECONDS] [--memory MB]. Without --held-out or --all it takes the
 800 that may be looked at. --failed takes only those that weren't meshed or were wrong in an earlier report. MESHR_DATA/abc is where the models are.
 
 Nobody chose these files, so there is no list of what has to come out. Each gets the same job as in mesh_files.py: a size of 1/20 of the model's diagonal, not below 1/400 of it. Bodies that touch need a word
@@ -12,8 +12,9 @@ on how they are joined, so a model that is refused for that gets another job wit
   other volume  meshed, but the two volumes differ. Each one has to be looked at: files with gaps or crossing faces have no volume that is beyond doubt
   wrong         the judge found fault with the mesh, and meshR didn't
   crash, timeout
-With --kind hex, solids are cut at their corners and swept, with a size of 1/30 of the diagonal and 2 minutes for each. Most of these models can't be, and the reasons say why. With --kind auto, the planner
-chooses: shells and beams for what is thin, hexahedra where a body can be swept, and tetrahedra for the rest, all joined where they touch. The judge of tests/corpus looks at both kinds.
+With --kind hex, solids are cut at their corners and swept, with a size of 1/30 of the diagonal and 2 minutes for each. Most of these models can't be, and the reasons say why. With --kind mostly, which is of
+first order only, solids are swept if that goes without cuts, and get hexahedra in rows with other elements between them if not. With --kind auto, the planner
+chooses: shells and beams for what is thin, hexahedra where a body can be swept, and tetrahedra for the rest, all joined where they touch. The judge of tests/corpus looks at these kinds.
 The last three are faults of meshR until someone has shown otherwise. The reasons are counted at the end, and the exit code is 1 if there is a wrong mesh, a crash or a timeout."""
 
 import argparse
@@ -68,6 +69,7 @@ def diagonal(file):
 KINDS = {
     "tet": (["size 1/20", "smallest 1/400", "turn 30"], ["elements tet4 quad4", "elements tet10 quad8"], []),
     "hex": (["size 1/30", "turn 30"], ["elements hex8", "elements hex20"], ["cut corners"]),
+    "mostly": (["size 1/20", "smallest 1/400", "turn 30"], ["elements hex8 tet4"], []),
     "auto": (["size 1/20", "smallest 1/400", "turn 30"], ["elements auto first-order", "elements auto"], ["auto"]),
 }
 
@@ -118,7 +120,7 @@ def look(folder, file, kind, order, job, inside, log):
     judge.all()
     if parts is not None:
         judge.same("the number of parts that hang together", corpus.sf.pieces(len(mesh.points), *(nodes for *_, nodes in mesh.elements))[0], parts)
-    return {"wrong": judge.faults, "elements": sum(len(nodes) for *_, nodes in mesh.elements), "shapes": collections.Counter({shape: len(nodes) for shape, _, _, nodes in mesh.elements})}
+    return {"wrong": judge.faults, "elements": sum(len(nodes) for *_, nodes in mesh.elements), "shapes": collections.Counter(shape for shape, _, _, nodes in mesh.elements for _ in nodes)}
 
 
 def attempt(file, kind, order, true, longest, memory, steps):
@@ -144,6 +146,9 @@ def attempt(file, kind, order, true, longest, memory, steps):
         inside = float(re.search(r"^volume of the geometry (\S+) mm", done.stdout, re.M)[1])
         own = look(folder, file, kind, order, job, inside, done.stdout)
         moved = re.search(r"^(\d+) middle nodes are up to (\S+) mm off the surface", done.stdout, re.M)
+        # What part of the volume hexahedra and wedges have, if there is anything beside them
+        by = dict(re.findall(r"(\w+) \d+ \((\S+)%\)", (re.search(r"^by volume: (.*)", done.stdout, re.M) or [""] * 2)[1]))
+        row["rows"] = float(by.get("hexahedra", 0)) + float(by.get("wedges", 0)) if by else None
         row |= {"elements": own["elements"], "angle": own.get("angle"), "volume": inside, "true": true, "said": "; ".join(own["wrong"]), "moved": moved and moved[0], "shapes": own.get("shapes")}
         if own["wrong"] or not own["elements"]:
             return row | {"outcome": "wrong"}
@@ -180,7 +185,7 @@ def main():
     files = [FOLDER / "models" / f"{one}.step" for one in ids if not options.only or one in options.only]
     files.sort(key=lambda file: -file.stat().st_size)
     subprocess.run([HERE / "tools/rt", "build", "meshr"], check=True, cwd=HERE)
-    orders = [1, 2] if options.order == "both" else [int(options.order)]
+    orders = [int(options.order)] if options.order != "both" else [1, 2][:len(KINDS[options.kind][1])]
     rows, start = [], time.time()
     # The judge takes as long as meshR for large meshes, and one interpreter runs only one of them at a time.
     with concurrent.futures.ProcessPoolExecutor(options.processes) as pool:
@@ -200,6 +205,9 @@ def main():
         counts = collections.Counter(row["outcome"] for row in some)
         helped = collections.Counter(re.sub(r" [\d.e-]+", "", row["step"]) for row in some if row["outcome"] == "meshed" and "step" in row)
         print(f"order {order}, {len(some)} models: " + ", ".join(f"{count} {name}" for name, count in counts.most_common()) + ". Of those meshed, " + (", ".join(f"{count} with `{step}`" for step, count in helped.items()) or "none") + " needed another job")
+        if options.kind == "mostly":
+            parts = [row["rows"] if row["rows"] is not None else 100.0 for row in some if row["outcome"] == "meshed" and (row["shapes"].get("C3D8") or row["rows"])]
+            print("  hexahedra and wedges have " + ", ".join(f"{least}% of the volume or more in {sum(part >= least for part in parts)}" for least in (90, 75, 50, 25)) + f", of {len(parts)}")
         groups = collections.defaultdict(list)
         for row in some:
             if row["outcome"] != "meshed":

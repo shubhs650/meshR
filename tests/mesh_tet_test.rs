@@ -1,17 +1,19 @@
-//! crates: fault geom_api geom_analytic size_field mesh_core skin mesh_tet optimise samples io meshcheck
+//! crates: exact fault geom_api geom_analytic size_field mesh_core skin mesh_tet optimise samples io meshcheck
 //! build: release
 //! The skins of sample meshes, filled with tetrahedra of several sizes and improved. Each step passes the checker, wherever
 //! the model is and however its skin is numbered. What can't be filled is refused with its reason.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
+use exact::Point;
 use fault::{Reason, Subject};
 use geom_api::Geometry;
 use geom_api::vector::{Vector, distance, scale};
 use mesh_core::Mesh;
-use mesh_tet::{Options, Volume, fill, fill_skin};
+use mesh_tet::{Cell, GONE, Options, TOO_COARSE, Tets, Volume, fill, fill_skin};
 use optimise::{Goals, optimise};
 use samples::{Flat, Random, Turned, any_place, mesh_at, shuffled, skin_of};
 use size_field::{Sizes, Uniform};
@@ -198,11 +200,15 @@ fn box_at(low: Vector, high: Vector) -> (Vec<Vector>, Vec<Vec<usize>>) {
     (points, faces.iter().map(|face| face.to_vec()).collect())
 }
 
-/// Two boxes, as one skin of 24 triangles, with a body for each list of faces and whether their fronts are outside
-fn two_boxes(one: [Vector; 2], other: [Vector; 2], bodies: Vec<Vec<(usize, bool)>>) -> (Flat, Skin) {
-    let ((mut points, mut faces), (more, sides)) = (box_at(one[0], one[1]), box_at(other[0], other[1]));
-    points.extend(more);
-    faces.extend(sides.into_iter().map(|face| face.into_iter().map(|k| k + 8).collect::<Vec<usize>>()));
+/// Boxes as one skin, with a body for each list of faces and whether their fronts are outside
+fn boxes(all: &[[Vector; 2]], bodies: Vec<Vec<(usize, bool)>>) -> (Flat, Skin) {
+    let (mut points, mut faces) = (Vec::new(), Vec::new());
+    for &[low, high] in all {
+        let first = points.len();
+        let (more, sides) = box_at(low, high);
+        points.extend(more);
+        faces.extend(sides.into_iter().map(|face| face.into_iter().map(|k| k + first).collect::<Vec<usize>>()));
+    }
     let model = Flat::new(points.clone(), faces.clone(), bodies);
     let [low, high] = model.bounds();
     let mut skin = Skin::new(mesh_core::Frame::around(low, high).unwrap());
@@ -217,6 +223,43 @@ fn two_boxes(one: [Vector; 2], other: [Vector; 2], bodies: Vec<Vec<(usize, bool)
         skin.segments.push(skin::Segment { nodes: ends, edge });
     }
     (model, skin)
+}
+
+/// Two boxes, as one skin of 24 triangles
+fn two_boxes(one: [Vector; 2], other: [Vector; 2], bodies: Vec<Vec<(usize, bool)>>) -> (Flat, Skin) {
+    boxes(&[one, other], bodies)
+}
+
+/// A flat box with pyramids on some of its narrow sides that have one top in the middle. On all four they part the tetrahedra above the top from those below, and it has to stay.
+/// With three it moves.
+fn one_top() {
+    for count in [3, 4] {
+        let (model, skin) = boxes(&[[[-1.0, -1.0, -0.2], [1.0, 1.0, 0.2]]], vec![(0..6).map(|face| (face, true)).collect()]);
+        let mut volume = fill_skin(&model, skin).unwrap();
+        let (tets, start) = (&mut volume.tets, Point::new(0, 0, 1 << 35).unwrap());
+        let old: Vec<u32> = tets.all().collect();
+        let top = tets.add_node(start);
+        let with_top = |tets: &Tets, [a, b, c]: [u32; 3]| if tets.sign(a, b, c, top) > 0 { [a, b, c, top] } else { [a, c, b, top] };
+        let new: Vec<[u32; 4]> = volume.skin.triangles.iter().map(|triangle| with_top(tets, triangle.nodes)).collect();
+        assert!(tets.replace(&old, &new));
+        let filled = tets.filled().to_vec();
+        let mut cells = Vec::new();
+        // Each face has two triangles, one after the other: a b c and a c d.
+        for side in 0..count {
+            filled[2 * side..][..2].iter().for_each(|&tet| tets.set_tag(tet, GONE));
+            let [[a, b, c], [_, _, d]] = [0, 1].map(|k| volume.skin.triangles[2 * side + k].nodes);
+            let is_forth = tets.sign(a, b, c, top) > 0;
+            cells.push(Cell { nodes: if is_forth { vec![a, b, c, d, top] } else { vec![a, d, c, b, top] }, tag: 0 });
+        }
+        volume.take_out(cells);
+        optimise(&mut volume, Goals::default());
+        let tets = &volume.tets;
+        for corners in tets.all().map(|tet| tets.corners(tet)) {
+            let [a, b, c, d] = corners;
+            assert!(tets.sign(a, b, c, d) > 0, "{} pyramids: {:?} is turned over", count, corners);
+        }
+        assert_eq!(tets.node(8) == start, count == 4, "{} pyramids", count);
+    }
 }
 
 fn reason(geometry: &dyn Geometry, skin: Skin, sizes: &dyn Sizes, options: Options) -> Result<usize, Reason> {
@@ -284,6 +327,93 @@ fn refused() -> usize {
     count
 }
 
+/// The triangles beside each side
+fn beside(skin: &Skin) -> HashMap<[u32; 2], Vec<usize>> {
+    let mut sides: HashMap<[u32; 2], Vec<usize>> = HashMap::new();
+    for (number, triangle) in skin.triangles.iter().enumerate() {
+        for k in 0..3 {
+            let (a, b) = (triangle.nodes[k], triangle.nodes[(k + 1) % 3]);
+            sides.entry([a.min(b), a.max(b)]).or_default().push(number);
+        }
+    }
+    sides
+}
+
+/// The quadrilateral a, b, c, d of two triangles whose common side is the one from a to c, if they can take the other diagonal
+fn quad(skin: &Skin, one: usize, k: usize, sides: &HashMap<[u32; 2], Vec<usize>>) -> Option<(usize, [u32; 4])> {
+    let nodes = skin.triangles[one].nodes;
+    let (a, c, d) = (nodes[k], nodes[(k + 1) % 3], nodes[(k + 2) % 3]);
+    let users = &sides[&[a.min(c), a.max(c)]];
+    let other = users.iter().copied().find(|&other| other != one)?;
+    if users.len() != 2 || skin.triangles[other].face != skin.triangles[one].face {
+        return None;
+    }
+    let b = skin.triangles[other].nodes.into_iter().find(|&node| node != a && node != c)?;
+    let is_there = sides.contains_key(&[b.min(d), b.max(d)]);
+    let corners = [a, b, c, d];
+    skin::turn(corners.map(|node| skin.position(node)))?;
+    if is_there { None } else { Some((other, corners)) }
+}
+
+/// The skin with many of its diagonals turned at random, and most of its triangles in pairs that may turn once more
+fn mixed_up(skin: &Skin, random: &mut Random) -> Skin {
+    let mut skin = skin.clone();
+    let count = skin.triangles.len();
+    for round in 0..4 {
+        let mut sides = beside(&skin);
+        let mut is_used = vec![false; count];
+        for one in 0..count {
+            let k = random.below(3);
+            let found = if is_used[one] || round < 3 && random.below(2) == 0 { None } else { quad(&skin, one, k, &sides) };
+            let Some((other, [a, b, c, d])) = found.filter(|found| !is_used[found.0]) else { continue };
+            is_used[one] = true;
+            is_used[other] = true;
+            if round < 3 {
+                skin.triangles[one].nodes = [b, c, d];
+                skin.triangles[other].nodes = [b, d, a];
+                // No other quadrilateral may take the same diagonal now.
+                sides.insert([b.min(d), b.max(d)], vec![one, other]);
+            } else {
+                skin.pairs.push([a, b, c, d]);
+            }
+        }
+    }
+    skin
+}
+
+/// Skins of quadrilaterals, whose diagonals may be either one, and hardly any are those that tetrahedra would have. Bringing them back breaks up some of the pairs.
+/// The faces are flat, since on others a diagonal changes the area.
+fn pairs() -> usize {
+    let shapes: [(&str, fn() -> (Mesh, Box<dyn Geometry>)); 4] = [
+        ("flat pairs", || { let (mesh, model) = samples::block_model(6, [1.0, 1.0, 0.03]); (mesh, Box::new(model)) }),
+        ("pairs on a cube", || { let (mesh, model) = samples::block_model(6, [1.0; 3]); (mesh, Box::new(model)) }),
+        ("pairs on a block", || { let (mesh, model) = samples::block_model(8, [1.0, 2.0, 3.0]); (mesh, Box::new(model)) }),
+        ("pairs on a hollow block", || { let (mesh, model) = samples::hollow_block_model(3); (mesh, Box::new(model)) }),
+    ];
+    let mut count = 0;
+    for (name, make) in shapes {
+        let mut random = Random(317);
+        for round in 0..60 {
+            let place = any_place(&mut random);
+            let (mesh, model) = make();
+            let model = Turned::new(model, place);
+            let skin = shuffled(&skin_of(&mesh_at(&mesh, &model, &place), &model), &mut random);
+            let skin = mixed_up(&skin, &mut random);
+            assert!(5 * skin.pairs.len() > skin.triangles.len(), "{}: only {} pairs", name, skin.pairs.len());
+            match fill_skin(&model, skin) {
+                Ok(volume) => {
+                    checked_before(name, &volume, &model);
+                    count += 1;
+                }
+                // Some of these skins are too bad to be mended by new nodes.
+                Err(fault) => assert_eq!(fault.reason, TOO_COARSE, "{} {}: {}", name, round, fault),
+            }
+        }
+    }
+    assert!(count > 230, "only {} of 240 skins of pairs are filled", count);
+    count
+}
+
 /// In a wedge of 1 degree the skin allows elements of 1 degree, but a node inside takes half of that. So this tells whether
 /// `optimise` finds the way without one, whatever the numbers and the place. Returns the smallest angles.
 fn thin_wedges() -> Vec<f64> {
@@ -301,8 +431,10 @@ fn thin_wedges() -> Vec<f64> {
 }
 
 fn main() {
+    one_top();
     let refusals = refused();
     let wedges = thread::spawn(thin_wedges);
+    let pairs = thread::spawn(pairs);
     let cases = Arc::new(cases());
     let next = Arc::new(AtomicUsize::new(0));
     let threads: Vec<_> = (0..4)
@@ -336,5 +468,8 @@ fn main() {
     assert!(angles.iter().all(|&angle| angle > 0.7));
     // A split changes the skin, and with it what others have made of it. Skins as good as these hardly need any.
     assert!(1000 * splits < nodes, "{} splits for {} nodes", splits, nodes);
-    println!("mesh_tet and optimise: ok, {} meshes with {} elements, {} splits for {} nodes, {} refusals", 8 * done.len(), elements, splits, nodes, refusals);
+    let Ok(pairs) = pairs.join() else { unreachable!() };
+    println!(
+        "mesh_tet and optimise: ok, {} meshes with {} elements, {} splits for {} nodes, {} skins of pairs, {} refusals", 8 * done.len(), elements, splits, nodes, pairs, refusals
+    );
 }

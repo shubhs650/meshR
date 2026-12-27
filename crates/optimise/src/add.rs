@@ -145,8 +145,10 @@ impl Work<'_> {
         let corners = self.tets.corners(tet);
         let mut best_gain: f64 = 0.0;
         let mut found = None;
-        let first_inside = self.first_inside;
-        for node in corners.into_iter().filter(|&node| node >= first_inside) {
+        for node in corners {
+            if !self.is_free(node) {
+                continue;
+            }
             let worst = self.look_around(node);
             let least_gain = self.step(worst, 0.01);
             for onto in corners.into_iter().filter(|&onto| onto != node) {

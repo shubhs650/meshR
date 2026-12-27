@@ -1,10 +1,11 @@
-//! crates: section arena fault geom_api geom_model prep idealise partition assembly mesh_hex pipeline io mesh_core survey meshcheck checked job planner step_samples
+//! crates: section arena crew fault geom_api geom_model prep idealise partition assembly mesh_hex pipeline io mesh_core survey meshcheck checked job planner step_samples
 //! build: release
 //! Job files: what they say, what they select, and that the mesh is the one that was asked for. The example in `docs/FORMAT.md` is read as well.
 
 use std::f64::consts::PI;
 
 use checked::Trouble;
+use crew::{Limits, watched};
 use fault::{NOT_SUPPORTED, Subject};
 use geom_api::Geometry;
 use geom_api::vector::{Vector, distance};
@@ -80,7 +81,7 @@ fn good_files() {
         assert!(fault.reason == BAD_JOB && !fault.detail.contains("is no statement"), "{}: {}", word, fault);
         statements += 1;
     }
-    assert_eq!(statements, 51);
+    assert_eq!(statements, 52);
 
     let all = job(
         "# nothing\n\n  \"unit\"   in # inches\nsmallest 1/400\nsize 1/20 # of the diagonal\ngrowth 0.5\nturn 20\nthrough 0\nacross 2.5\nelements tet4\n\
@@ -146,7 +147,7 @@ fn good_files() {
     ]);
     let cuts = job(
         "cut plane 1 2 3 0 0 2\ncut plane 0 0 0 1 0 0 bodies 1-2\ncut cylinder 1 2 3 0 1 0 4\ncut cylinder 0 0 0 0 0 1 5 body 7\ncut along faces 3\n\
-         cut corners\ncut corners bodies 4\ncut layers 0 1 2\ncut layers 1 0 0 bodies 5\n",
+         cut corners\ncut corners bodies 4\ncut corners partly\ncut corners partly bodies 4\ncut layers 0 1 2\ncut layers 1 0 0 bodies 5\n",
     );
     let bodies = |from: u32, to: u32| Some(Selection { kind: Kind::Body, rule: Rule::Numbers(vec![[from, to]]) });
     let plane = |point: Vector, normal: Vector, selection| Step::Cut { by: Cutter::Plane { point, normal }, selection };
@@ -155,7 +156,8 @@ fn good_files() {
     assert_eq!(steps, [
         plane([1.0, 2.0, 3.0], [0.0, 0.0, 2.0], None), plane([0.0; 3], [1.0, 0.0, 0.0], bodies(1, 2)),
         cylinder([1.0, 2.0, 3.0], [0.0, 1.0, 0.0], 4.0, None), cylinder([0.0; 3], [0.0, 0.0, 1.0], 5.0, bodies(7, 7)),
-        Step::CutAlong(faces(Rule::Numbers(vec![[3, 3]]))), Step::CutCorners { selection: None }, Step::CutCorners { selection: bodies(4, 4) },
+        Step::CutAlong(faces(Rule::Numbers(vec![[3, 3]]))), Step::CutCorners { is_partly: false, selection: None }, Step::CutCorners { is_partly: false, selection: bodies(4, 4) },
+        Step::CutCorners { is_partly: true, selection: None }, Step::CutCorners { is_partly: true, selection: bodies(4, 4) },
         Step::CutLayers { way: [0.0, 1.0, 2.0], selection: None }, Step::CutLayers { way: [1.0, 0.0, 0.0], selection: bodies(5, 5) },
     ]);
 }
@@ -216,6 +218,9 @@ fn thin_statements() {
     assert_eq!(filling("hex8"), (Order::First, Filling::Hexes));
     assert_eq!(filling("quad8 hex20"), (Order::Second, Filling::Hexes));
     assert_eq!(filling("wedge15 hex20"), (Order::Second, Filling::HexesAndWedges));
+    for text in ["hex8 tet4", "tet4 hex8", "tet4 quad4 hex8", "hex8 wedge6 tet4", "tet4 hex8 wedge6"] {
+        assert_eq!(filling(text), (Order::First, Filling::Mostly), "{}", text);
+    }
     // For solids, sheets and wires
     for (text, shaped) in [("quad8", [false, true, false]), ("line2 hex8 wedge6", [true, false, true]), ("tet10 tri6 line3", [true; 3])] {
         assert_eq!(job(&format!("elements {}", text)).shaped, shaped, "{}", text);
@@ -240,7 +245,8 @@ fn bad_files() -> usize {
         ("size x", "bad-job"), ("size 1\nsize 2", "bad-job"), ("size 1/20 faces all", "bad-job"), ("size 1 bodies all", "bad-job"),
         ("size 1 faces", "bad-job"), ("size 1 2", "bad-job"), ("growth 0", "bad-job"), ("turn", "bad-job"), ("elements tet5", "bad-job"),
         ("elements pyramid5", "not-supported"), ("elements tri3 pyramid5", "not-supported"), ("elements tri3 wedge6", "bad-job"),
-        ("elements tet10 wedge15", "bad-job"), ("elements hex8 wedge15", "bad-job"), ("elements hex8 tet4", "bad-job"), ("elements hex20 only", "bad-job"),
+        ("elements tet10 wedge15", "bad-job"), ("elements hex8 wedge15", "bad-job"), ("elements hex8 tet10", "bad-job"), ("elements tet4 hex20", "bad-job"),
+        ("elements hex20 tet10", "not-supported"), ("elements tet10 hex20", "not-supported"), ("elements hex8 tet4 tet4", "bad-job"), ("elements hex20 only", "bad-job"),
         ("limit 0", "bad-job"), ("limit 1.5", "bad-job"),
         ("limit 1e10", "bad-job"), ("output a.txt", "not-supported"), ("output a.inp\noutput a.inp", "bad-job"), ("output a.inp b.inp", "bad-job"),
         ("output \"a.inp", "bad-job"), ("group", "bad-job"), ("group A", "bad-job"), ("group A faces", "bad-job"), ("group A tables all", "bad-job"),
@@ -760,8 +766,24 @@ fn cuts() -> usize {
     let tee = offered("combined/tee_equal", "size 1/12\nelements hex20");
     assert!(tee.len() == 2 && tee[0].contains("`cut corners`") && tee[0].contains("3 pieces") && tee[1].contains("`elements tet10`"), "{:?}", tee);
     let half = offered("turned/ball_half", "size 1/10\ncut corners\nelements hex8");
+    assert!(half.len() == 2 && half[0].contains("`elements hex8 tet4`") && half[1].contains("`elements tet4`"), "{:?}", half);
+    // Rows need no cuts, and second order has none.
+    let half = offered("turned/ball_half", "size 1/10\nelements hex8 tet4");
     assert!(half.len() == 1 && half[0].contains("`elements tet4`"), "{:?}", half);
+    let half = offered("turned/ball_half", "size 1/10\ncut corners\nelements hex20");
+    assert!(half.len() == 1 && half[0].contains("`elements tet10`"), "{:?}", half);
     assert!(offered("turned/ball_half", "size 1/10").is_empty(), "nothing is offered for tetrahedra");
+    // What is offered works, and the checker says how much of it is what.
+    for (file, is_swept) in [("turned/ball_half", false), ("combined/tee_equal", false), ("prisms/star", true)] {
+        let text = std::fs::read(&format!("tests/corpus/parts/{}.step", file)).expect("the tests run in the repository");
+        let job = job("size 1/12\nelements hex8 tet4");
+        let checked = prepare(&job, &text).map_err(Trouble::Fault).and_then(|ready| job::mesh(&job, &ready)).unwrap_or_else(|trouble| panic!("{}: {}", file, trouble));
+        let shapes = checked.accepted.solid.as_ref().unwrap().shapes;
+        assert!(shapes[3].0 > 0 && (shapes[0].0 == 0) == is_swept, "{}: {:?}", file, shapes);
+        let said = checked.accepted.to_string();
+        assert!(said.contains(&format!("by volume: hexahedra {} (", shapes[3].0)), "{}", said);
+        elements += checked.made.mesh.element_count();
+    }
     elements
 }
 
@@ -947,7 +969,7 @@ fn choices() -> usize {
         ("can_in_courses", "unite merge-faces idealise-shells", 0), ("post_on_floor", "idealise-shells idealise-beams link", 0), ("can_on_ring", "idealise-shells link", 1),
         ("panel_of_plates", "unite idealise-shells", 0), ("tower", "share", 0), ("flanges", "share", 2), ("round_pad", "share", 0),
     ];
-    let mut elements = 0;
+    let (mut elements, mut mostly) = (0, 0);
     for (file, steps, swept) in cases {
         let text = std::fs::read(&format!("tests/corpus/parts/joined/{}.step", file)).expect("the tests run in the repository");
         let made = |lines: &str| {
@@ -969,15 +991,21 @@ fn choices() -> usize {
                 assert_eq!(filled.iter().filter(|own| own.filling != Filling::Tets).count(), swept, "{}", file);
             }
             let shapes = format!("elements {}", others);
-            let own: Vec<String> = filled.iter().filter(|own| own.filling != Filling::Tets).map(|own| format!("elements {} bodies {}", hexes, own.body.number())).collect();
+            let own: Vec<String> = filled.iter().filter(|own| own.filling != Filling::Tets).map(|own| {
+                format!("elements {} bodies {}", if own.filling == Filling::Mostly { "hex8 tet4" } else { hexes }, own.body.number())
+            }).collect();
+            mostly += filled.iter().filter(|own| own.filling == Filling::Mostly).count();
             lines.push(&shapes);
             lines.extend(own.iter().map(String::as_str));
-            let (_, same, filled) = made(&lines.join("\n"));
-            assert!(filled.is_empty(), "the job says all by itself");
+            let (_, same, again) = made(&lines.join("\n"));
+            // Only bodies with rows of hexahedra are left to look at, since they are swept if that goes.
+            let what = |filled: &[planner::Filled]| filled.iter().filter(|own| own.filling == Filling::Mostly).map(|own| own.body).collect::<Vec<_>>();
+            assert!(what(&again) == what(&filled) && again.len() == what(&filled).len(), "the job says all by itself: {:?}", again);
             assert!(io::native(&mesh) == io::native(&same), "{}: another mesh from\n{}", file, lines.join("\n"));
             elements += mesh.element_count();
         }
     }
+    assert!(mostly > 0, "none of them has rows of hexahedra");
 
     // Shapes for some bodies stand as they are, and the planner chooses around them.
     let text = std::fs::read("tests/corpus/parts/joined/flanges.step").expect("the tests run in the repository");
@@ -999,6 +1027,170 @@ fn choices() -> usize {
     elements
 }
 
+/// If nothing can hold an end of a shell or a beam, the planner tries again with something less for that body. Here the faults are made up.
+fn loose_ends(file: &str) -> Vec<usize> {
+    let text = std::fs::read(&format!("tests/corpus/parts/joined/{}.step", file)).expect("the tests run in the repository");
+    let mut now = job("size 1/12\nauto\nelements auto");
+    let mut thin = Vec::new();
+    loop {
+        let ready = prepare(&now, &text).unwrap_or_else(|fault| panic!("{}", fault));
+        let all = ready.model().topology();
+        thin.push(ready.idealised.len());
+        // The last body that isn't solid, by one of its edges
+        let own = all.bodies.ids().filter(|&body| all.bodies[body].kind != geom_api::BodyKind::Solid).last();
+        let edge = own.and_then(|body| {
+            let of_faces = all.bodies[body].shells.iter().flat_map(|&shell| &all.shells[shell].faces).flat_map(|side| &all.faces[side.face].loops).flat_map(|ring| &ring.edges).map(|step| step.edge);
+            of_faces.chain(all.bodies[body].edges.iter().copied()).next()
+        });
+        let subject = edge.map_or(Subject::Request, |edge| Subject::Edge(edge.number()));
+        let fault = |reason: fault::Reason| Err(Trouble::Fault(fault::Fault::new(reason, subject.clone(), String::from("made up"))));
+        assert!(job::another(&now, &ready, &fault(NOT_SUPPORTED)).is_none(), "another reason has nothing to do with it");
+        let Some((next, what)) = job::another(&now, &ready, &fault(pipeline::LINK_TOO_COARSE)) else { break };
+        assert!(what.contains("made up") && next.failed.len() == now.failed.len() + 1, "{}", what);
+        now = next;
+    }
+    thin
+}
+
+/// Cuts that leave some pieces which can't be swept, by a line of the job and by the planner's choice
+/// One point of a saddle that is ten million times too far out, as in a damaged file. The surface would need hundreds of millions of triangles, and that is said before any is made.
+fn wild_surface() {
+    let good = String::from_utf8(std::fs::read("tests/corpus/parts/freeform/saddle.step").expect("the tests run in the repository")).unwrap();
+    let bad = good.replacen("(5.,9.99999999997729,22.)", "(5.,9999999.999977289,22.)", 1);
+    assert!(bad != good, "the saddle has other points now");
+    let said = |text: String| watched(Limits { seconds: Some(20.0), ..Limits::default() }, move || {
+        let job = job("size 1/10\nelements tet10");
+        let ready = prepare(&job, text.as_bytes()).unwrap();
+        job::mesh_and_tell(&job, &ready).err().map(|trouble| match trouble { Trouble::Fault(fault) => fault, Trouble::Refused(_) => panic!("by the checker") })
+    }).unwrap_or_else(|_| panic!("still busy after 20 s"));
+    assert!(said(good.clone()).is_none());
+    let fault = said(bad).expect("no mesh can follow this surface");
+    let is_right = fault.reason.0 == "creased-surface" && fault.detail.contains("too-many-elements") && fault.detail.contains("triangles would be needed to follow the bends of this surface");
+    assert!(is_right && fault.place.is_some(), "{}", fault);
+}
+
+/// Hexahedra in rows are made of tetrahedra, and near narrow faces of many. Where that is too much and the planner chose them, the solid gets tetrahedra. What a user asked for is refused.
+fn too_much() -> usize {
+    let text = std::fs::read("tests/corpus/parts/rounded/rounded_box_tight.step").expect("the tests run in the repository");
+    let made = |lines: &str| {
+        let job = job(lines);
+        job::mesh_and_tell(&job, &prepare(&job, &text).unwrap())
+    };
+    let (alone, _, _) = made("size 1/8\nelements tet4").unwrap_or_else(|trouble| panic!("{}", trouble));
+    let mut elements = alone.made.mesh.element_count();
+    // About 1.0e5 tetrahedra are expected on the way, and there are more than 1.6e5. The first limit is known to be too small before anything is meshed.
+    for (limit, is_planned) in [(90_000, true), (120_000, false), (5_000_000, false)] {
+        let (checked, first, changed) = made(&format!("size 1/8\nlimit {}\nelements auto first-order", limit)).unwrap_or_else(|trouble| panic!("{}: {}", limit, trouble));
+        let own = if is_planned { &first } else { &changed };
+        assert!(first.len() == 1 && changed.is_empty() == is_planned && own[0].filling == Filling::Tets, "{}: {:?}, then {:?}", limit, first, changed);
+        let why = if is_planned { "hexahedra in rows would be made of about 1.0e5 tetrahedra, and the limit is 90000" } else { "hexahedra in rows would take too much here: too-many-elements" };
+        assert!(own[0].why.contains(why), "{}: {}", limit, own[0].why);
+        assert!(io::native(&checked.made.mesh) == io::native(&alone.made.mesh), "{}: another mesh than with tetrahedra", limit);
+        elements += checked.made.mesh.element_count();
+    }
+    for limit in [90_000, 120_000] {
+        let Err(Trouble::Fault(fault)) = made(&format!("size 1/8\nlimit {}\nelements hex8 tet4", limit)) else { panic!("{}: nobody asked for tetrahedra alone", limit) };
+        assert!(fault.reason == fault::TOO_MANY && fault.detail.contains("hexahedra are made of tetrahedra here"), "{}", fault);
+    }
+    elements
+}
+
+fn own_cuts() -> usize {
+    let text = |file: &str| std::fs::read(&format!("tests/corpus/parts/{}.step", file)).expect("the tests run in the repository");
+    let made = |file: &str, job: &Job| {
+        let ready = prepare(job, &text(file)).unwrap_or_else(|fault| panic!("{}: {}", file, fault));
+        let checked = job::mesh_and_tell(job, &ready).unwrap_or_else(|trouble| panic!("{}: {}", file, trouble));
+        (ready, checked)
+    };
+    // A knob: a block with a round part on it. Half its pieces, with a third of the volume, can't be swept.
+    let knob = "dialects/inches";
+    let by_hand = job("size 1/12\ncut corners partly\nelements hex8 tet4");
+    let (ready, (cut, _, _)) = made(knob, &by_hand);
+    let whole = load(&text(knob), None, 0.0).expect("a knob").work.volume();
+    let left = &ready.done[0].left;
+    assert!(ready.model().topology().bodies.len() == 4 && left.len() == 1 && left[0].reason == partition::NO_CUTS, "{:?}", left);
+    assert!(left[0].detail.starts_with("2 of 4 pieces with 32.8% of the volume can't be swept. The largest: "), "{}", left[0]);
+    is_close(knob, ready.work.volume(), whole);
+    let share = |checked: &checked::Checked| checked.accepted.solid.as_ref().unwrap().shapes[3].1;
+    let (_, (uncut, _, _)) = made(knob, &job("size 1/12\nelements hex8 tet4"));
+    assert!(share(&cut) > share(&uncut) + 0.1, "{} of the volume in hexahedra, and {} without cuts", share(&cut), share(&uncut));
+    // The whole of it can't be cut, so in second order the planner leaves it whole. In first order it does what the line says.
+    let (ready, (same, _, _)) = made(knob, &job("size 1/12\nelements auto first-order"));
+    assert!(ready.cut.len() == 1 && ready.done[0].what.starts_with("`cut corners partly body 0`: ") && ready.done[0].left.len() == 1, "{}", ready.done[0].what);
+    assert!(io::native(&same.made.mesh) == io::native(&cut.made.mesh), "another mesh than with the line");
+    let (ready, (second, _, _)) = made(knob, &job("size 1/12\nelements auto"));
+    assert!(ready.cut.is_empty() && ready.done[0].what.contains("stays whole, since `cut corners body 0` wouldn't do: no-cuts-found"), "{}", ready.done[0].what);
+    assert!(share(&second) == 0.0);
+    // A drilled block falls into pieces that can all be swept, in either order.
+    for order in ["", " first-order"] {
+        let (ready, (all, _, _)) = made("features/counterbore", &job(&format!("size 1/12\nelements auto{}", order)));
+        assert!(ready.cut.len() == 1 && ready.done[0].left.is_empty() && share(&all) > 0.95, "{} of the volume in hexahedra", share(&all));
+    }
+    // A very narrow element in one of its pieces takes the cuts back, and one in a solid that wasn't cut doesn't.
+    let drilled = job("size 1/12\nelements auto");
+    let (ready, (mut all, filled, changed)) = made("features/counterbore", &drilled);
+    let least = &mut all.accepted.solid.as_mut().unwrap().quality.smallest_angle;
+    let kept = std::mem::replace(&mut least.value, 0.5);
+    assert!(kept > 3.0, "{} degrees", kept);
+    let meshed = Ok((all, filled, changed));
+    let (again, what) = job::another(&drilled, &ready, &meshed).expect("an element is too narrow");
+    assert!(again.whole == ready.cut && what.ends_with("has an angle of 0.50 degrees"), "{}", what);
+    let Ok((all, filled, changed)) = meshed else { unreachable!() };
+    let mut elsewhere = filled.clone();
+    elsewhere.iter_mut().for_each(|own| own.name = String::from("another/1"));
+    let renamed = Ok((all, elsewhere, changed));
+    assert!(job::another(&drilled, &ready, &renamed).is_none(), "it has nothing to do with another body");
+    let Ok((mut all, _, changed)) = renamed else { unreachable!() };
+    all.accepted.solid.as_mut().unwrap().quality.smallest_angle.value = kept;
+    assert!(job::another(&drilled, &ready, &Ok((all, filled, changed))).is_none(), "all went well");
+    // A line that names a face by its number would mean another one after a cut, and one that names the solid only a part of it. What lies on a plane still does.
+    for (line, is_cut) in [("size 0.1 faces 0", None), ("size 0.5 faces on plane 0 0 0 0 0 1", Some(true)), ("material STEEL bodies 0", Some(false)), ("elements tet4 bodies all", Some(false))] {
+        let ready = prepare(&job(&format!("size 1/12\nelements auto first-order\n{}", line)), &text(knob)).unwrap_or_else(|fault| panic!("{}: {}", line, fault));
+        assert!(ready.cut.is_empty() != is_cut.unwrap_or(false), "{}: {:?}", line, ready.done.iter().map(|done| done.what.clone()).collect::<Vec<String>>());
+        assert!(ready.done.is_empty() == (is_cut == Some(false)) && (is_cut.is_some() || ready.done[0].what.starts_with("nothing is cut, since ")), "{}", line);
+    }
+    // Two balls that meet: a cut between them meets both at a small angle, and there the elements are small. Where the size is coarser than what the balls themselves need, both ways take
+    // about as many, so the size has to be a fine one.
+    let (ready, _) = made("combined/snowman", &job("size 1/20\nelements auto first-order"));
+    assert!(ready.cut.is_empty() && ready.done[0].what.contains("elements in place of"), "{}", ready.done[0].what);
+    // The search cuts this ball with a hole into halves that are swept around the hole. Few sides fit around it, and they are far too long at the outside of the ball.
+    for order in [Order::First, Order::Second] {
+        let ball = job(&format!("size 1/10\nelements auto{}", if order == Order::First { " first-order" } else { "" }));
+        let (ready, first) = made("pierced/ball_drilled", &ball);
+        let lost = |checked: &checked::Checked| {
+            let [of_mesh, of_geometry] = checked.accepted.measures.iter().filter(|own| own.kind == meshcheck::Kind::Body).fold([0.0; 2], |sum, own| [sum[0] + own.of_mesh, sum[1] + own.of_geometry]);
+            1.0 - of_mesh / of_geometry
+        };
+        let before = lost(&first.0);
+        let (again, what) = job::another(&ball, &ready, &Ok(first)).expect("the pieces lack far more than sides of 30 degrees explain");
+        assert!(ready.cut.len() == 1 && again.whole == ready.cut && what.contains("the pieces of part lack "), "{}", what);
+        let (ready, second) = made("pierced/ball_drilled", &again);
+        let after = lost(&second.0);
+        assert!(after < before / 3.0, "{:?}: {} of the volume without the cuts, and {} with them", order, after, before);
+        assert!(job::another(&again, &ready, &Ok(second)).is_none(), "it wasn't cut");
+    }
+    // Pieces of this one can't be meshed with rows, and so it gets another try without its cuts.
+    let wye = job("size 1/20\nsmallest 1/400\nturn 30\nelements auto first-order");
+    let (ready, (first, _, changed)) = made("combined/wye_equal", &wye);
+    assert!(ready.cut.len() == 1 && changed.iter().any(|own| own.filling == Filling::Tets), "the pieces of the wye have rows now: take another part for this test");
+    let share_before = share(&first);
+    let mut elsewhere = changed.clone();
+    elsewhere.iter_mut().for_each(|own| own.name = String::from("another/1"));
+    let (again, what) = job::another(&wye, &ready, &Ok((first, Vec::new(), changed))).expect("it was cut");
+    assert!(again.whole == ready.cut && what.starts_with("another try without the cuts through "), "{}", what);
+    let (ready_again, (second, _, changed)) = made("combined/wye_equal", &again);
+    assert!(ready_again.cut.is_empty() && changed.is_empty() && share(&second) > share_before);
+    let elements = [&cut, &uncut, &same, &second].iter().map(|checked| checked.made.mesh.element_count()).sum();
+    let second = Ok((second, Vec::new(), changed));
+    assert!(job::another(&again, &ready_again, &second).is_none(), "all went well");
+    let Ok((second, _, _)) = second else { unreachable!() };
+    assert!(job::another(&wye, &ready, &Ok((second, Vec::new(), elsewhere))).is_none(), "it has nothing to do with another body");
+    // Without any mesh nobody knows which cut it was, so all are taken back.
+    let trouble = Err(Trouble::Fault(fault::Fault::new(NOT_SUPPORTED, Subject::Request, String::from("a reason"))));
+    assert!(job::another(&wye, &ready, &trouble).is_some_and(|(all, _)| all.whole == ready.cut) && job::another(&again, &ready_again, &trouble).is_none());
+    elements
+}
+
 fn main() {
     assert_eq!(NOT_SUPPORTED.0, "not-supported");
     good_files();
@@ -1008,6 +1200,9 @@ fn main() {
     open_solids();
     loose_vertices();
     touching_edges();
-    let elements = meshes() + thin_meshes() + cuts() + joints() + links() + choices();
+    wild_surface();
+    // A floor doesn't stay a shell without its post, and neither does one course of a can beside solid ones.
+    assert_eq!([loose_ends("post_on_floor"), loose_ends("can_in_courses")], [vec![2, 0], vec![4, 3, 2, 0]]);
+    let elements = meshes() + thin_meshes() + cuts() + joints() + links() + choices() + own_cuts() + too_much();
     println!("job: ok, {} wrong files refused, {} entities found by their places, {} elements", bad, found, elements);
 }

@@ -635,10 +635,36 @@ fn broken_meshes_are_refused(random: &mut Random) -> usize {
     kinds.len()
 }
 
+/// A cube as large as the checker takes, where the middle node of an edge is pulled across a side, mostly until close to the edge on the other side. The side is still one-to-one, but the
+/// triangles that stand for it aren't. They are cut into parts again and again, whose numbers grow each time and must not get too large. Then the checker says that it can't tell.
+fn large_folds(random: &mut Random) -> [usize; 2] {
+    let half = 1i64 << 38;
+    let mut counts = [0; 2];
+    for round in 0..240 {
+        let corners = HEX[..8].iter().map(|at| at.map(|x| if x > 0.0 { half } else { -half }));
+        let middles = HEX_EDGES.iter().map(|&[a, b]| [0, 1, 2].map(|x| if HEX[a][x] == HEX[b][x] { if HEX[a][x] > 0.0 { half } else { -half } } else { 0 }));
+        let mut nodes: Vec<[i64; 3]> = corners.chain(middles).collect();
+        let edge = round % 12;
+        let [a, b] = HEX_EDGES[edge];
+        let across = (0..3).filter(|&x| HEX[a][x] == HEX[b][x]).nth(random.below(2)).unwrap();
+        // How far it stays away from the other edge, as a part of the side
+        let away = 10f64.powf(-6.0 * random.below(1 << 20) as f64 / (1 << 20) as f64);
+        nodes[8 + edge][across] = (nodes[8 + edge][across] as f64 * (2.0 * away - 1.0)) as i64;
+        let mut draft = BrickDraft::plain(nodes, vec![(0, (0..20).collect())], 1);
+        draft.close_by(&|_, face| face as u32);
+        let reason = reason(&draft.text());
+        assert!(["valid", "facets-not-shown-apart"].contains(&reason.as_str()), "{} with {} left on edge {}", reason, away, edge);
+        counts[usize::from(reason == "valid")] += 1;
+    }
+    counts
+}
+
 fn main() {
     let mut random = Random(0x6d65_7368_5200_0004);
     let good = good_meshes_pass(&mut random);
     let kinds = broken_meshes_are_refused(&mut random);
     random_elements(&mut random);
-    println!("bricks: ok, {} good meshes pass, {} kinds of broken ones are refused for the right reason", good, kinds);
+    let [refused, valid] = large_folds(&mut random);
+    assert!(refused > 150 && valid > 5, "{} and {}", refused, valid);
+    println!("bricks: ok, {} good meshes pass, {} kinds of broken ones are refused for the right reason, and {} of {} large cubes with an edge that is pulled across a side", good, kinds, refused, refused + valid);
 }
