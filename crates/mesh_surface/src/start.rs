@@ -22,6 +22,8 @@ pub const TOO_LONG: Reason = Reason("segments-too-long");
 /// The surface of a face bends without end somewhere, as where it folds back over itself, or has an edge inside.
 pub const CREASED: Reason = Reason("creased-surface");
 
+/// A triangle lower than this over its longest side, whose length is 1, is flat. On a cylinder, three nodes in a row that are 60 degrees apart rise by 0.29.
+const FLAT: f64 = 0.25;
 /// How long the larger side of the parameters is, in steps
 const EXTENT: f64 = (1u64 << 36) as f64;
 
@@ -215,18 +217,20 @@ pub(crate) fn first_triangles(
         let on = (is_around && v.is_finite()).then(|| geometry.on_face(face, [ranges[0].low, v]))?;
         (length(on.du) <= 1e-9 * length(on.dv)).then_some(Polar { v, inwards, low: ranges[0].low })
     });
-    let from = |polar: Polar| laid(geometry, sizes, skin, face, by_edge, View::Polar(polar), is_strict).ok();
-    let first = laid(geometry, sizes, skin, face, by_edge, View::Parameters, is_strict);
+    let from = |polar: Polar| laid(geometry, sizes, skin, face, by_edge, View::Polar(polar), is_strict, false).ok();
+    let first = laid(geometry, sizes, skin, face, by_edge, View::Parameters, is_strict, false);
     if !matches!(&first, Err(fault) if fault.reason == TOO_LONG) {
         return first;
     }
     // Beside a pole, a short segment leads through many values of u, and is far from straight in the parameters.
-    let last = || laid(geometry, sizes, skin, face, by_edge, View::Mercator(Mercator::new(geometry, face)?), is_strict).ok();
-    polars.into_iter().flatten().find_map(from).or_else(last).map_or(first, Ok)
+    let last = || laid(geometry, sizes, skin, face, by_edge, View::Mercator(Mercator::new(geometry, face)?), is_strict, false).ok();
+    // The rim of a narrow hole that leans has all its nodes nearly in a row, and only a node further in keeps triangles from joining three of them.
+    let behind = || laid(geometry, sizes, skin, face, by_edge, View::Parameters, is_strict, true).ok();
+    polars.into_iter().flatten().find_map(from).or_else(last).or_else(behind).map_or(first, Ok)
 }
 
 fn laid(
-    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>], view: View, is_strict: bool,
+    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>], view: View, is_strict: bool, is_behind: bool,
 ) -> Result<Patch, Fault> {
     let subject = Subject::Face(face.number());
     let mut ranges = geometry.face_range(face);
@@ -385,7 +389,7 @@ fn laid(
         return Err(Fault::new(OPEN_FACE, subject, String::from("what is inside of one loop is outside of another")));
     }
 
-    straighten(geometry, sizes, face, &chart, extent, &mut flat, &mut nodes, &subject, is_strict)?;
+    straighten(geometry, sizes, face, &chart, extent, &mut flat, &mut nodes, &subject, is_strict, is_behind)?;
     close(geometry, face, flat, nodes, ends, ranges, far, tips, skin, &subject)
 }
 
@@ -470,9 +474,10 @@ fn along(nodes: &[Node], corners: [u32; 3]) -> f64 {
 #[allow(clippy::too_many_arguments)]
 fn straighten(
     geometry: &dyn Geometry, sizes: &dyn Sizes, face: Id<Face>, chart: &Chart, extent: f64, flat: &mut Flat, nodes: &mut Vec<Node>,
-    subject: &Subject, is_strict: bool,
+    subject: &Subject, is_strict: bool, is_behind: bool,
 ) -> Result<(), Fault> {
-    let limit = 20_000 + 20 * nodes.len();
+    let start = nodes.len();
+    let limit = 20_000 + 20 * start;
     let mut clean = 0;
     let mut cell = 0;
     while clean < flat.cells.len() {
@@ -530,7 +535,15 @@ fn straighten(
             Fault::new(TOO_LONG, subject.clone(), detail).at(nodes[here.nodes[after(side)] as usize].at)
         };
         if nodes.len() > limit {
-            return Err(too_long());
+            let detail = format!("after {} more nodes some triangles still look along the surface, as beside a hole that is far thinner than its depth", nodes.len() - start);
+            return Err(Fault::new(TOO_LONG, subject.clone(), detail).at(nodes[here.nodes[after(side)] as usize].at));
+        }
+        // The middle of such a triangle's long side is as near to the rim, so splitting that never ends.
+        if let Some((height, behind)) = flat.behind(cell as u32).filter(|_| is_behind) {
+            if height < FLAT && flat.insert(behind).is_ok() {
+                nodes.push(node_at(geometry, face, chart.uv(behind)));
+                continue;
+            }
         }
         // Rounding may put it beside the side.
         if side_of(a, b, middle) == 0 {

@@ -406,6 +406,28 @@ fn wavy_rims(random: &mut Random) -> usize {
     count
 }
 
+/// Long, narrow holes through a plate that isn't square to them, with few nodes around: 6 to 9 of them nearly in a row
+fn leaning_holes(random: &mut Random) -> usize {
+    let mut count = 0;
+    for degrees in [0.0, 0.3, 1.0, 3.0, 7.0, 12.0, 20.0, 28.0] {
+        for around in 6..10 {
+            let period = 6.0;
+            let wave = f64::to_radians(degrees).tan() * period / TAU;
+            let mut rim = |level: f64| {
+                let [start, first] = [6.0; 2].map(|most| number(random, 0.0, most));
+                let at = |k: i32| (start + k as f64 / around as f64 * period) % period;
+                (0..around).map(|k| [at(k), level + wave * ((at(k) - first) * TAU / period).sin()]).collect::<Vec<_>>()
+            };
+            let sheet = Sheet::new([Some(period), None], vec![rim(0.0), reversed(rim(27.0))]);
+            let mut skin = sheet.skin();
+            mesh_faces(&sheet, &Uniform(1.2), &mut skin).unwrap_or_else(|fault| panic!("a hole {} degrees off with {} nodes around: {}", degrees, around, fault));
+            check("a hole that leans", &sheet, &skin);
+            count += 1;
+        }
+    }
+    count
+}
+
 fn refusals() -> usize {
     let square = |low: f64, high: f64| vec![[low, low], [high, low], [high, high], [low, high]];
     let plane = |polygons| Sheet::new([None, None], polygons);
@@ -446,9 +468,9 @@ fn main() {
         counts[k] = count;
         triangles += more;
     }
-    let (fillets, pipes, refused) = (fillets(), wavy_rims(&mut Random(0x7069_7065)), refusals());
+    let (fillets, pipes, holes, refused) = (fillets(), wavy_rims(&mut Random(0x7069_7065)), leaning_holes(&mut Random(0x686f_6c65)), refusals());
     println!(
-        "mesh_surface: ok, {} skins of 12 shapes with {} triangles, {} random sheets, {} fillets, {} long pipes, {} refusals",
-        counts[..4].iter().sum::<usize>(), triangles, counts[4] + counts[5], fillets, pipes, refused
+        "mesh_surface: ok, {} skins of 12 shapes with {} triangles, {} random sheets, {} fillets, {} long pipes, {} holes that lean, {} refusals",
+        counts[..4].iter().sum::<usize>(), triangles, counts[4] + counts[5], fillets, pipes, holes, refused
     );
 }

@@ -6,37 +6,38 @@ has what was measured at the gate of each phase.
 ## CAD files that nobody chose
 
 `python3 tests/outside/abc_files.py` meshes 1,000 STEP files that were drawn by chance from the first 30,000 of the [ABC dataset](docs/BENCHMARKS.md): what people drew in a free CAD program, faults and all. The 200 that were
-held back ran once, with the code as it is now. Gmsh's CAD kernel says what their volumes are, and neither judge of the meshes shares anything with meshR.
+held back ran once, and those that failed again with lines for overlaps. Gmsh's CAD kernel says what their volumes are, and neither judge of the meshes shares anything with meshR.
 
-| | The 800 to learn from, at first | The same 800, mended | With a line for overlaps | The 200 held back, without it |
-|---|---|---|---|---|
-| Tetrahedra, C3D4 | 597, 75% | 636, 80% | 762, 95% | 167, 84% |
-| Tetrahedra, C3D10 | not run at first | 631, 79% | not run yet | 167, 84% |
-| Hexahedra alone, C3D8, cut without help | not run at first | about 335, 42% | not run | 88, 44% |
-| Every choice left to the planner, second order | not run at first | 639, 80%, of which 144 have hexahedra | not run yet | 166, 83%, of which 32 have hexahedra |
+| | The 800 to learn from, at first | The same 800, mended | With a line for overlaps | The 200 held back, without it | The same 200 with it |
+|---|---|---|---|---|---|
+| Tetrahedra, C3D4 | 597, 75% | 636, 80% | 762, 95% | 167, 84% | 196, 98% |
+| Tetrahedra, C3D10 | not run at first | 631, 79% | not run yet | 167, 84% | 194, 97% |
+| Hexahedra alone, C3D8, cut without help | not run at first | about 335, 42% | not run | 88, 44% | not run |
+| Every choice left to the planner, second order | not run at first | 639, 80%, of which 144 have hexahedra | not run yet | 166, 83%, of which 32 have hexahedra | not run |
 
 - For the column with overlaps, the 185 models that had failed for any reason ran again, and 147 mesh: 42 with `overlap cut`, 22 with `overlap keep`, 52 with `overlap keep touching` and 31 without such a line. The other 615 ran with the code before
   that. 38 are refused: 9 `segments-too-long`, 8 `loops-cross`, 4 `too-many-elements`, 4 `no-section`, 4 `edge-off-curve`, 3 `skin-crosses` and 6 others. Gmsh's CAD kernel finds no volume in 12 of these.
-
-- Most refusals are of faulty files. Of the 33 of 200, 16 have bodies that run into each other, 8 have outlines that nearly touch, and 4 have parts that come too close to each other without touching.
+- Of the 200 held back, the 40 that had failed or had another volume than Gmsh ran again in the same way. Four are refused in both orders: `00007962` as `segments-too-long`, `00010617` as `skin-crosses`, `00028650` as `step-content` and
+  `00029362` as `edge-off-curve`. In second order `00005698` and `00016016` take more than 300 s. Gmsh meshes 188 of the 200.
+- Most refusals are of faulty files. Of the 33 of 200 at first, 16 have bodies that run into each other, 8 have outlines that nearly touch, and 4 have parts that come too close to each other without touching.
 - No crash and no wrong mesh came of the 200. Four take longer than the two minutes that hexahedra get here.
-- In 31 of the 1,000 meshR and Gmsh find volumes that differ by more than a thousandth. Triangles that Gmsh itself puts on the faces agree with meshR in 25 of them. Of `00019187` Gmsh makes two solids, and it leaves out bodies or faces of
-  `00006038`, `00007713`, `00013558` and `00017485`. `00016712` is open.
+- In 35 of the 1,000 meshR and Gmsh find volumes that differ by more than a thousandth. Triangles that Gmsh itself puts on the faces agree with meshR in 27 of them. Of `00019187` Gmsh makes two solids, and it leaves out bodies or faces of
+  `00006038`, `00007713`, `00013558`, `00017377` and `00017485`. `00016712` and `00008768` are open: of the second, Gmsh can't mesh one face, and the areas agree to 0.05%.
 - With `hex8 tet4`, 200 of the 800 ran, drawn by chance: 183 mesh, and hexahedra and wedges have at least half of the volume in 137 of these, three quarters in 70 and nine tenths in 45. The least is a third. 9 are refused, 7 take over two minutes,
   and `00011632` gets 4.2 times the elements that the planner expected.
 - A person who looks at a part does better than the search for cuts: of 24 that it gave up on, 7 mesh as hexahedra with cuts chosen by eye. 5 of the others are faulty, and 8 have no way that anyone sees.
 
 ## The synthetic corpus
 
-`python3 tests/corpus/run.py` meshes 467 STEP files of our own by 1,372 jobs, and most files again turned, moved and shuffled. Each result is judged by
+`python3 tests/corpus/run.py` meshes 468 STEP files of our own by 1,374 jobs, and most files again turned, moved and shuffled. Each result is judged by
 what is known of the shape, from the Abaqus file and without the engine or meshcheck.
 
 | Run | Result |
 |---|---|
-| `run.py` | 3,849 results on 467 files, all right: 3,469 meshes and 380 refusals. An hour on two processes |
-| `run.py --auto --as drawn`: every choice left to the planner | 1,314 results on 331 files, all right: 1,280 meshes and 34 refusals. 40 minutes, since the largest meshes have to come one at a time |
+| `run.py` | 3,855 results on 468 files, all right: 3,475 meshes and 380 refusals. An hour on two processes |
+| `run.py --auto --as drawn`: every choice left to the planner | 1,318 results on 332 files, all right: 1,284 meshes and 34 refusals. 40 minutes, since the largest meshes have to come one at a time |
 | `run.py --hex --as drawn`: as hexahedra | 453 results: 384 meshes and 6 refusals that are right, and 63 refusals of 21 solids that the engine can't cut yet, 4 of them boxes with round edges. None wrong |
-| `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 331 results: 319 meshes and 9 refusals that are right. The other 3 are boxes with tiny roundings: one gets 7 times the elements that were expected, one would need more than 5 million, and one takes over 300 s |
+| `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 332 results: 320 meshes and 9 refusals that are right. The other 3 are boxes with tiny roundings: one gets 7 times the elements that were expected, one would need more than 5 million, and one takes over 300 s |
 
 It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` is empty. New in this phase are 19 files of bodies that touch, by a face, a part of one, an edge or nearly.
 
