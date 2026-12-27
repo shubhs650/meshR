@@ -176,7 +176,7 @@ ABC isn't here yet: its server, archive.nyu.edu, was down for maintenance on 24 
 
 ## 10. The synthetic corpus
 
-`tests/corpus` holds 457 STEP files of our own with 1,300 jobs: shapes whose volume, area and connections are known by calculation, features to
+`tests/corpus` holds 458 STEP files of our own with 1,302 jobs: shapes whose volume, area and connections are known by calculation, features to
 remove, ways to write a file, and broken files. Unlike the sets above it is committed. `python3 tests/corpus/run.py` judges each result by what is known of
 the shape, and each file also turned, moved and with its entities in another order. `tests/corpus/README.md` has the families and what a mesh is judged by.
 

@@ -1,18 +1,35 @@
 # Status
 
-**Phase 6, scale and assurance: everything in its gate has passed but 1,000 models of ABC**, whose server has been down for maintenance since 2026-12-25. [docs/GATES.md](docs/GATES.md) has what was measured at the gate
-of each phase.
+**All phases are done, 0 to 6.** The last set of the gate of phase 6, 1,000 models of ABC, has run: each ends with a mesh or a named reason, but 6 of the 800 that may be looked at take longer than five minutes. [docs/GATES.md](docs/GATES.md)
+has what was measured at the gate of each phase.
+
+## CAD files that nobody chose
+
+`python3 tests/outside/abc_files.py` meshes 1,000 STEP files that were drawn by chance from the first 30,000 of the [ABC dataset](docs/BENCHMARKS.md): what people drew in a free CAD program, faults and all. The 200 that were
+held back ran once, with the code as it is now. Gmsh's CAD kernel says what their volumes are, and neither judge of the meshes shares anything with meshR.
+
+| | The 800 to learn from, at first | The same 800, mended | The 200 held back |
+|---|---|---|---|
+| Tetrahedra, C3D4 | 597, 75% | 636, 80% | 167, 84% |
+| Tetrahedra, C3D10 | not run at first | 631, 79% | 167, 84% |
+| Hexahedra alone, C3D8, cut without help | not run at first | about 335, 42% | 88, 44% |
+| Every choice left to the planner, second order | not run at first | 639, 80%, of which 144 have hexahedra | 166, 83%, of which 32 have hexahedra |
+
+- Most refusals are of faulty files. Of the 33 of 200, 16 have bodies that run into each other, 8 have outlines that nearly touch, and 4 have parts that come too close to each other without touching.
+- No crash and no wrong mesh came of the 200. Four take longer than the two minutes that hexahedra get here.
+- In 21 of the 1,000 meshR and Gmsh find volumes that differ by more than a thousandth. Triangles that Gmsh itself puts on the faces agree with meshR in 19 of them. Of one, `00019187`, Gmsh makes two solids. `00016712` is open.
+- A person who looks at a part does better than the search for cuts: of 24 that it gave up on, 7 mesh as hexahedra with cuts chosen by eye. 5 of the others are faulty, and 8 have no way that anyone sees.
 
 ## The synthetic corpus
 
-`python3 tests/corpus/run.py` meshes 457 STEP files of our own by 1,300 jobs, and most files again turned, moved and shuffled. Each result is judged by
+`python3 tests/corpus/run.py` meshes 458 STEP files of our own by 1,302 jobs, and most files again turned, moved and shuffled. Each result is judged by
 what is known of the shape, from the Abaqus file and without the engine or meshcheck.
 
 | Run | Result |
 |---|---|
 | `run.py` | 3,633 results on 457 files, all right: 3,289 meshes and 344 refusals. An hour on two processes |
 | `run.py --auto --as drawn`: every choice left to the planner | 1,254 results on 316 files, all right: 1,220 meshes and 34 refusals. An hour, since the largest meshes have to come one at a time |
-| `run.py --hex --as drawn`: as hexahedra | 441 results: 369 meshes and 6 refusals that are right, and 66 refusals of 22 solids that the engine can't cut yet. None wrong |
+| `run.py --hex --as drawn`: as hexahedra | 441 results: 375 meshes and 6 refusals that are right, and 60 refusals of 20 solids that the engine can't cut yet. None wrong |
 
 It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` is empty. New in this phase are 19 files of bodies that touch, by a face, a part of one, an edge or nearly.
 
@@ -96,7 +113,7 @@ changed until it makes as many elements as meshR, to 15%. Its judge belongs to n
 | Volume, usually off by | 0.0004% | 0.0001% | 0.0001% |
 
 One of the 283 holds only triangles, which meshR refuses, and Gmsh wasn't asked about it. meshR never takes more than twice Gmsh's time on a file, which was the goal, and usually 0.25 of it in first order and 0.35 in second. What to keep in mind:
-- meshR was developed on these files, and Gmsh wasn't. Files that neither has seen would be fairer, and ABC is meant for that.
+- meshR was developed on these files, and Gmsh wasn't. The table below has files that neither has seen.
 - Gmsh follows curved faces more closely with as many elements.
 - Gmsh meshes one file that meshR refuses without a step of preparation: `i16o_s9`, with two edges 4e-7 mm long.
 - 6 of Gmsh's refusals are vessels with a whole dished head, "The 1D mesh seems not to be forming a closed loop". Other sizes and algorithms don't help, and version 5.0.0 says the
@@ -158,6 +175,6 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 
 ## Next three actions
 
-1. 1,000 parts of ABC by a fixed list, a fifth of them held back, once `archive.nyu.edu` is up again.
+1. Hexahedra and tetrahedra inside one body: hexahedra in rows along the faces, and other elements where they don't fit. It's being written.
 2. Cuts along the wall of a pipe that isn't round, for hand holes, and cuts for lugs and brackets, which are the vessel parts that can't be hexahedra yet.
 3. More real vessel files that weren't made by our own scripts.

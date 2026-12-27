@@ -35,6 +35,7 @@ each other within the tolerance become one, lines are cut where they cross, and 
 **Slopes.** The faces at the side needn't be along the direction. Around a countersunk hole they are cones, and one end of the layer has a wider hole than the
 other. A line that ends at the wide hole would end short of the narrow one. So its copy leads on straight to the nearest point of the outline there, and both
 parts are one line, because they are one on the other end. In the other direction the copy goes on into the hole, and is cut off at the outline.
+`cut corners` also tries the layers without such longer lines where there were any, and keeps what leaves less to do: between a lug, its pad and a round shell only that can be swept.
 
 **Which direction.** `cut corners` tries the normals of flat faces, those with the most inner corners on their outline first and four at most, and keeps the one that leaves the least that can't be
 swept, by the same measure as for its other cuts. If there are many inner corners, layers come first, since one search through single cuts takes minutes there.
