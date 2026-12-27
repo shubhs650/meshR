@@ -142,8 +142,8 @@ fn grouping() {
     let cube = |name: &str, x: f64| boxed(name, &[[[x, 0.0, 0.0], [x + 1.0, 1.0, 1.0]]]);
     let row = together(&[cube("a", 0.0), cube("b", 1.0), cube("c", 2.0), cube("d", 5.0)]);
     let list = |groups: Vec<(usize, Vec<Id<Body>>)>| groups.into_iter().map(|(kind, bodies)| (kind, bodies.iter().map(|body| body.index()).collect())).collect::<Vec<(usize, Vec<usize>)>>();
-    assert_eq!(list(groups(&row, &[1, 1, 1, 1], &[])), [(1, vec![0, 1, 2, 3])]);
-    assert_eq!(list(groups(&row, &[2, 0, 2, 1], &[])), [(0, vec![1]), (1, vec![3]), (2, vec![0, 2])]);
+    assert_eq!(list(groups(&row, &[1, 1, 1, 1], &[], &[])), [(1, vec![0, 1, 2, 3])]);
+    assert_eq!(list(groups(&row, &[2, 0, 2, 1], &[], &[])), [(0, vec![1]), (1, vec![3]), (2, vec![0, 2])]);
     assert_eq!(Parts::new(&row, 0, &[]).count(), 4);
     assert_eq!(Parts::new(&shared(&row), 0, &[]).count(), 2);
 
@@ -154,8 +154,8 @@ fn grouping() {
     let numbers = |side: &Vec<usize>| side.iter().map(|&face| face as u32).collect::<Vec<u32>>();
     let ties: Vec<Tied> = work.ties().iter().map(|tie| Tied { sides: tie.sides.each_ref().map(numbers), tolerance: tie.tolerance }).collect();
     assert_eq!(ties.len(), 2);
-    assert_eq!(list(groups(work.model(), &[1; 4], &ties)), [(1, vec![0, 2, 3]), (1, vec![1])]);
-    assert_eq!(list(groups(work.model(), &[1, 0, 1, 1], &ties)), [(0, vec![1]), (1, vec![0, 2, 3])]);
+    assert_eq!(list(groups(work.model(), &[1; 4], &ties, &[])), [(1, vec![0, 2, 3]), (1, vec![1])]);
+    assert_eq!(list(groups(work.model(), &[1, 0, 1, 1], &ties, &[])), [(0, vec![1]), (1, vec![0, 2, 3])]);
     let joined: Vec<[Entity; 2]> = ties.iter().map(|tie| tie.sides.each_ref().map(|side| Entity::Face(side[0]))).collect();
     assert_eq!(Parts::new(work.model(), 0, &joined).count(), 2);
     assert_eq!(Parts::new(work.model(), 0, &joined[1..]).count(), 3);
@@ -176,7 +176,7 @@ fn grouping() {
     let has = |view: &View, vertex| view.own_vertex(vertex).is_some();
     assert!(around.topology().vertices.ids().any(|vertex| own.iter().all(|view| has(view, vertex))), "they have a corner in common");
     assert!(!around.topology().edges.ids().any(|edge| own.iter().all(|view| view.own_edge(edge).is_some())), "they have no edge in common");
-    assert_eq!(list(groups(&around, &[2, 0, 0], &[])), [(0, vec![1, 2]), (2, vec![0])]);
+    assert_eq!(list(groups(&around, &[2, 0, 0], &[], &[])), [(0, vec![1, 2]), (2, vec![0])]);
 
     // A sheet of two faces that have nothing in common falls apart, and a solid doesn't: its cavity belongs to it.
     let two = alone("two", &|maker| {
@@ -190,7 +190,7 @@ fn grouping() {
 
     // The last two share a face, so they stay together, and the first one is tied to one of them.
     let (model, ties) = tied(&together(&[cube("a", 0.0), cube("b", 1.0), cube("c", 2.0)])).unwrap();
-    assert_eq!(list(groups(&model, &[0; 3], &ties)), [(0, vec![0]), (0, vec![1, 2])]);
+    assert_eq!(list(groups(&model, &[0; 3], &ties, &[])), [(0, vec![0]), (0, vec![1, 2])]);
 }
 
 /// What a mesh of one body leaves for the next one, and that a loss of it is noticed

@@ -1,7 +1,8 @@
 //! Why the skins of two bodies cross. `docs/algorithms/touching.md` describes it.
 //!
 //! Tetrahedra can't fill between skins that cross, and what crosses is a node and a triangle. That may be the user's fault or ours: the bodies are
-//! drawn into each other, or their triangles are too large beside a gap. This only finds a better name for a refusal, so rounding may decide.
+//! drawn into each other, or their triangles are too large beside a gap. If one body is wholly within another, nothing crosses, and it isn't clear whose
+//! the space is. This only finds a better name for a refusal, so rounding may decide.
 
 use std::collections::BTreeMap;
 
@@ -67,6 +68,37 @@ fn nearest_on([a, b, c]: [Vector; 3], at: Vector) -> Vector {
     best
 }
 
+/// The skin of one body, turned outwards
+fn skin_of<'a>(geometry: &'a dyn Geometry, sides: &[[Option<Id<Body>>; 2]], all: &[([Vector; 3], Id<geom_api::Face>)], body: Id<Body>) -> Side<'a> {
+    let own = all.iter().filter_map(|&([a, b, c], face)| match sides[face.index()] {
+        [Some(behind), _] if behind == body => Some(([a, b, c], face)),
+        [_, Some(front)] if front == body => Some(([a, c, b], face)),
+        _ => None,
+    });
+    Side { geometry, corners: own.collect() }
+}
+
+/// The bodies of which one is wholly within the other, if that is why nobody can say whose the space is. Any other fault stays as it is.
+pub(crate) fn nested(geometry: &dyn Geometry, skin: &Skin, fault: Fault) -> Fault {
+    let topology = geometry.topology();
+    let sides = topology.all_sides();
+    let all: Vec<([Vector; 3], Id<geom_api::Face>)> = skin.triangles.iter().map(|triangle| (triangle.nodes.map(|node| skin.position(node)), triangle.face)).collect();
+    let skins: Vec<(Id<Body>, Side)> = topology.bodies.ids().filter(|&body| topology.bodies[body].kind == BodyKind::Solid).map(|body| (body, skin_of(geometry, &sides, &all, body))).collect();
+    for (body, own) in &skins {
+        // Skins that don't cross are inside of another one with all of their nodes or with none.
+        let Some(at) = own.corners.first().map(|(corners, _)| corners[0]) else { continue };
+        for (other, around) in skins.iter().filter(|other| other.0 != *body && !other.1.corners.is_empty()) {
+            let (far, off) = around.nearest(at);
+            if around.winding(at) > 0.5 && far > 2.0 * off && far > 0.0 {
+                let [body_name, other_name] = [body, other].map(|&body| topology.bodies[body].name.clone());
+                let detail = format!("{} is wholly within {}, so both bodies are there. `overlap cut` lets one of them lose that part, and `overlap keep` meshes each by itself", body_name, other_name);
+                return Fault::new(BODIES_OVERLAP, Subject::Body(body.number()), detail).at(at);
+            }
+        }
+    }
+    fault
+}
+
 /// The bodies whose skins cross beside the place of a fault, and why: they overlap, or are too close. Any other fault stays as it is.
 pub(crate) fn explain(geometry: &dyn Geometry, skin: &Skin, fault: Fault) -> Fault {
     let Some(at) = fault.place else { return fault };
@@ -84,14 +116,7 @@ pub(crate) fn explain(geometry: &dyn Geometry, skin: &Skin, fault: Fault) -> Fau
             near.entry(body).or_default().extend(corners);
         }
     }
-    let side_of = |body: Id<Body>| {
-        let own = all.iter().filter_map(|&([a, b, c], face)| match sides[face.index()] {
-            [Some(behind), _] if behind == body => Some(([a, b, c], face)),
-            [_, Some(front)] if front == body => Some(([a, c, b], face)),
-            _ => None,
-        });
-        Side { geometry, corners: own.collect() }
-    };
+    let side_of = |body: Id<Body>| skin_of(geometry, &sides, &all, body);
     let skins: BTreeMap<Id<Body>, Side> = near.keys().map(|&body| (body, side_of(body))).collect();
     let name = |body: Id<Body>| topology.bodies[body].name.clone();
     // The deepest node of one within another, and the closest one outside
@@ -115,11 +140,11 @@ pub(crate) fn explain(geometry: &dyn Geometry, skin: &Skin, fault: Fault) -> Fau
     }
     let least = 1e-6 * reach;
     if let Some((deep, place, [body, other])) = deepest.filter(|deepest| deepest.0 > least) {
-        let detail = format!("{} is {:.3e} deep within {} here, so both bodies are there", name(body), deep, name(other));
+        let detail = format!("{} is {:.3e} deep within {} here, so both bodies are there. `overlap cut` lets one of them lose that part, and `overlap keep` meshes each by itself", name(body), deep, name(other));
         return Fault::new(BODIES_OVERLAP, Subject::Body(body.number()), detail).at(place);
     }
     if let Some((far, place, [body, other])) = closest {
-        let detail = format!("{} and {} touch here, or nearly, and have no common face there: nodes of one are {:.3e} away from the other, and the elements beside them are {:.3e} long", name(body), name(other), far, reach);
+        let detail = format!("{} and {} touch here, or nearly, and have no common face there: nodes of one are {:.3e} away from the other, and the elements beside them are {:.3e} long. `overlap keep` meshes each by itself", name(body), name(other), far, reach);
         return Fault::new(TOO_CLOSE, Subject::Body(body.number()), detail).at(place);
     }
     fault

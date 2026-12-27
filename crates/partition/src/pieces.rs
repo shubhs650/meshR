@@ -12,7 +12,7 @@ use crate::lines::{Cutter, Line, Meeting, On, middle};
 use crate::{CUT_UNCLEAR, Cut, NOT_PARTED, NOTHING_TO_CUT};
 
 /// Adds vertices and edges for some lines, and cuts the edges at their ends. Gives the edge of each line.
-fn draw(draft: &mut Draft, meeting: &Meeting, lines: &[usize], rings: &BTreeSet<usize>, names: &str) -> Result<BTreeMap<usize, usize>, Fault> {
+pub(crate) fn draw(draft: &mut Draft, meeting: &Meeting, lines: &[usize], rings: &BTreeSet<usize>, names: &str) -> Result<BTreeMap<usize, usize>, Fault> {
     let ends: BTreeSet<usize> = lines.iter().filter_map(|&line| meeting.lines[line].ends).flatten().collect();
     let mut vertices: BTreeMap<usize, usize> = BTreeMap::new();
     let mut on_edges: BTreeMap<usize, Vec<usize>> = BTreeMap::new();

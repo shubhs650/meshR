@@ -22,6 +22,7 @@ mod flatness;
 mod joined;
 mod lines;
 mod measures;
+mod overlaps;
 mod proved;
 mod quality;
 mod refusal;
@@ -55,6 +56,8 @@ pub struct Accepted {
     pub parts: usize,
     /// If there is any of these but nodes
     pub joined: Option<Joined>,
+    /// Pairs of bodies that may be in the same place, since the file says so
+    pub overlaps: usize,
     pub measures: Vec<Compared>,
     /// If it has solid elements
     pub solid: Option<Solid>,
@@ -103,6 +106,9 @@ impl fmt::Display for Accepted {
         if let Some(joined) = &self.joined {
             writeln!(f, "ties {}, with nodes up to {} apart from what they are glued to", joined.ties, joined.widest)?;
             writeln!(f, "links {}, up to {} long; springs {}, masses {}", joined.links, joined.longest, joined.springs, joined.masses)?;
+        }
+        if self.overlaps > 0 {
+            writeln!(f, "overlaps {}: these pairs of bodies may be in the same place, and nothing joins them there", self.overlaps)?;
         }
         for compared in &self.measures {
             let what = match compared.kind {
@@ -169,16 +175,19 @@ fn judge(file: &File) -> Result<Accepted, Refusals> {
     let (solid, thin, measures) = match &parts {
         Some([solid, thin]) => {
             joined::check_hinges(file)?;
-            let ((solid, mut measures), (thin, more)) = (of_solids(solid)?, thin::judge(thin)?);
+            let ((solid, mut measures), (thin, more)) = (of_all_solids(solid)?, thin::judge(thin)?);
             measures.extend(more);
             (Some(solid), Some(thin), measures)
         }
         None if file.is_thin() => {
+            if !file.overlaps.is_empty() {
+                return Err(refusal::one("bad-overlap", String::from("the file has overlaps and no solid elements")));
+            }
             let (thin, measures) = thin::judge(file)?;
             (None, Some(thin), measures)
         }
         None => {
-            let (solid, measures) = of_solids(file)?;
+            let (solid, measures) = of_all_solids(file)?;
             (Some(solid), None, measures)
         }
     };
@@ -196,10 +205,15 @@ fn judge(file: &File) -> Result<Accepted, Refusals> {
         bodies: file.bodies().len(),
         parts: joined::parts(file, &held)?,
         joined: Some(joined).filter(|joined| joined.ties + joined.links + joined.springs + joined.masses > 0),
+        overlaps: file.overlaps.len(),
         measures,
         solid,
         thin,
     })
+}
+
+fn of_all_solids(file: &File) -> Result<(Solid, Vec<Compared>), Refusals> {
+    if file.overlaps.is_empty() { of_solids(file) } else { overlaps::judge(file) }
 }
 
 fn of_solids(file: &File) -> Result<(Solid, Vec<Compared>), Refusals> {

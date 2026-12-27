@@ -177,6 +177,8 @@ def combined():
     shell, hollow = cylinder((0, 0, 0), (0, 0, 200), 100), cylinder((0, 0, 0), (0, 0, 200), 92)
     joined("lifting_lug", "a plate with a hole on a shell", [shell, box((95, -6, 70), (55, 12, 60))], [hollow, cylinder((130, -20, 100), (0, 40, 0), 12)])
     kernel("lug_on_pad", "a plate with a round top and a hole, on a pad on a shell", lug(100, 8, 200, (60, 6, 100), 12, 50, 40, 10)[0], hex="blocks")
+    # Layers square to the shell's axis leave the least here, and lead nowhere. Those along it do.
+    kernel("lug_on_large_shell", "the same on a shell that hardly bends under the pad", lug(500, 14, 700, (160, 12, 260), 25, 120, 110, 22)[0], hex="blocks")
     joined("shell_on_saddle", "a shell on a plate that reaches around it", [cylinder((0, 0, 0), (0, 0, 300), 100), box((-160, -80, 130), (160, 160, 12)), box((-172, -90, 110), (12, 180, 52))],
            [cylinder((0, 0, 0), (0, 0, 300), 92)])
     branches = lambda r: [cylinder((0, 0, 50 + 75 * k), (100, 0, 0), r) for k in range(5)]

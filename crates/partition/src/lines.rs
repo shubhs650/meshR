@@ -9,7 +9,7 @@ use geom_shape::{Path, Surface};
 use virtual_topo::{Region, is_tip_or_pole};
 
 use crate::CUT_UNCLEAR;
-use crate::follow::{Follow, Touch, way};
+use crate::follow::{FEW_STEPS, Follow, STEPS, Touch, way};
 
 /// What of the solid is at a spot
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +55,19 @@ pub struct Cutter<'a> {
     pub near: f64,
     /// About how large the solid is
     pub size: f64,
+    /// If there is something, there is one face only, and places where the surface only touches it are passed over. Lines may be missing there.
+    known: Option<Known<'a>>,
+}
+
+/// What stays the same while one face after the other is drawn on
+#[derive(Clone, Copy)]
+pub struct Known<'a> {
+    /// The face as it was before its edges were cut
+    pub region: &'a Region<'a>,
+    /// How many edges and faces need each vertex. Later ones are at the ends of lines.
+    pub uses: &'a [usize],
+    /// What is this near is the same.
+    pub tolerance: f64,
 }
 
 /// How an edge lies to the surface
@@ -115,14 +128,25 @@ const ALONG: f64 = 5e-3;
 /// Where the grid of a closed surface begins, as a part of its period. No model has a line there on purpose.
 const SEAM: f64 = 0.381_966;
 
+/// So many closed lines on one face that can't be followed are passed over at most, if any are.
+const LOST: usize = 3;
+
 pub fn middle(path: &Path) -> f64 {
     (path.range().low + path.range().high) / 2.0
 }
 
 impl<'a> Cutter<'a> {
     pub fn new(draft: &'a Draft, body: usize, surface: &'a Surface) -> Cutter<'a> {
-        let sides: Vec<(usize, bool)> = draft.bodies[body].shells.iter().flatten().copied().collect();
-        let mut cutter = Cutter { draft, sides, surface, near: 0.0, size: 0.0 };
+        Cutter::with(draft, draft.bodies[body].shells.iter().flatten().copied().collect(), surface, None)
+    }
+
+    /// The same for one face. Whoever asks has to see for themselves whether lines are missing.
+    pub fn of(draft: &'a Draft, side: (usize, bool), surface: &'a Surface, known: Known<'a>) -> Cutter<'a> {
+        Cutter::with(draft, vec![side], surface, Some(known))
+    }
+
+    fn with(draft: &'a Draft, sides: Vec<(usize, bool)>, surface: &'a Surface, known: Option<Known<'a>>) -> Cutter<'a> {
+        let mut cutter = Cutter { draft, sides, surface, near: 0.0, size: 0.0, known };
         let mut points: Vec<Vector> = Vec::new();
         for edge in cutter.edges() {
             points.extend(draft.edges[edge].path.points());
@@ -141,7 +165,7 @@ impl<'a> Cutter<'a> {
             off = off.max(face.known.as_ref().map_or(0.0, |known| known.trace.off));
         }
         cutter.size = distance(around[0], around[1]);
-        cutter.near = (3e-7 * cutter.size).max(4.0 * off);
+        cutter.near = (3e-7 * cutter.size).max(4.0 * off).max(known.map_or(0.0, |known| known.tolerance));
         cutter
     }
 
@@ -151,6 +175,10 @@ impl<'a> Cutter<'a> {
         edges.sort();
         edges.dedup();
         edges
+    }
+
+    fn is_strict(&self) -> bool {
+        self.known.is_none()
     }
 
     pub fn fault(&self, subject: Subject, detail: String, at: Vector) -> Fault {
@@ -167,6 +195,10 @@ impl<'a> Cutter<'a> {
     /// Whether an edge closes and nothing else needs the vertex where it starts
     pub fn is_ring(&self, edge: usize) -> bool {
         let [start, end] = self.draft.edges[edge].ends;
+        if let Some(known) = self.known {
+            // Other faces may need the vertex.
+            return self.draft.edges[edge].path.range().period.is_some() && known.uses.get(start) == Some(&1);
+        }
         let is_other = |other: &usize| *other != edge && self.draft.edges[*other].ends.contains(&start);
         start == end && !self.edges().iter().any(is_other) && !self.sides.iter().any(|side| self.draft.faces[side.0].inner.contains(&start))
     }
@@ -209,7 +241,10 @@ impl<'a> Cutter<'a> {
             while place(ends[side] + sign * by).2.abs() <= 4.0 * self.near {
                 by *= 2.0;
                 if by > 0.1 * (range.high - range.low) {
-                    return Err(touching(self.draft.vertices[vertex].point));
+                    if self.is_strict() {
+                        return Err(touching(self.draft.vertices[vertex].point));
+                    }
+                    break;
                 }
             }
             ends[side] += sign * by;
@@ -242,7 +277,7 @@ impl<'a> Cutter<'a> {
                 continue;
             }
             if !is_through && long <= FINE * whole {
-                if a.2.abs().min(b.2.abs()) <= self.near {
+                if self.is_strict() && a.2.abs().min(b.2.abs()) <= self.near {
                     return Err(touching(a.1));
                 }
                 continue;
@@ -269,8 +304,23 @@ impl<'a> Cutter<'a> {
         region.corners().all(|&at| self.away(at).abs() <= self.near) && region.places(6).iter().all(|&at| self.away(at).abs() <= self.near)
     }
 
+    /// Whether a line that leaves a spot next to an edge runs within the face, as seen from where it is clear of all edges. None if that is nowhere
+    fn runs_within(&self, face: usize, region: &Region, from: Vector, way: Vector) -> Option<bool> {
+        let surface = &self.draft.faces[face].surface;
+        let follow = Follow { surfaces: [self.surface, surface], near: self.near, size: self.size, steps: if self.is_strict() { STEPS } else { FEW_STEPS } };
+        let mut far = 30.0 * self.near;
+        while far < 0.05 * self.size {
+            let at = follow.touch(add(from, scale(way, far)), way)?.at;
+            if region.nearest(at).is_none_or(|near| near.1.distance > 5.0 * self.near) {
+                return Some(region.has(surface.project(at).uv));
+            }
+            far *= 2.0;
+        }
+        None
+    }
+
     /// The directions in which lines leave a spot on a face
-    fn starts(&self, face: usize, spot: &Spot, within: &[usize]) -> Result<Vec<Vector>, Fault> {
+    fn starts(&self, face: usize, region: &Region, spot: &Spot, within: &[usize]) -> Result<Vec<Vector>, Fault> {
         let own = &self.draft.faces[face];
         let subject = Subject::Face(face as u32);
         let unclear = |why: &str| self.fault(subject.clone(), format!("the surface and {} {}", own.name, why), spot.at);
@@ -278,6 +328,7 @@ impl<'a> Cutter<'a> {
         let both = |way: Vector| [way, scale(way, -1.0)];
         let normal = own.surface.at(own.surface.project(spot.at).uv).normal;
         match spot.on {
+            _ if way.is_none() && !self.is_strict() => return Ok(Vec::new()),
             On::Face(_) => return way.map(|way| both(way).to_vec()).ok_or_else(|| unclear("only touch at its pole")),
             On::Vertex(vertex) if own.inner.contains(&vertex) => {
                 return way.map(|way| both(way).to_vec()).ok_or_else(|| unclear("only touch at its tip"));
@@ -289,7 +340,15 @@ impl<'a> Cutter<'a> {
                     let (Some(way), Some((_, inward))) = (way, self.beside(face, step, t)) else { return Err(unclear("only touch there")) };
                     let along = dot(way, inward);
                     if along.abs() < ALONG {
-                        return Err(unclear("meet along an edge there, or almost"));
+                        for way in both(way) {
+                            match self.runs_within(face, region, spot.at, way) {
+                                Some(true) => starts.push(way),
+                                Some(false) => {}
+                                None if self.is_strict() => return Err(unclear("meet along an edge there, or almost")),
+                                None => {}
+                            }
+                        }
+                        continue;
                     }
                     starts.push(if along > 0.0 { way } else { scale(way, -1.0) });
                 }
@@ -331,10 +390,13 @@ impl<'a> Cutter<'a> {
                             if from_edges[0] < ALONG && is_edge(after.0) || from_edges[1] < ALONG && is_edge(before.0) {
                                 continue;
                             }
-                            if from_edges[0].min(from_edges[1]) < ALONG {
-                                return Err(unclear("meet along an edge there, or almost"));
-                            }
-                            if turn < wide {
+                            let is_in = if from_edges[0].min(from_edges[1]) < ALONG {
+                                let is_in = self.runs_within(face, region, spot.at, way);
+                                is_in.or((!self.is_strict()).then_some(false)).ok_or_else(|| unclear("meet along an edge there, or almost"))?
+                            } else {
+                                turn < wide
+                            };
+                            if is_in {
                                 starts.push(way);
                             }
                         }
@@ -375,8 +437,15 @@ impl<'a> Cutter<'a> {
 
     fn lines_on(&self, face: usize, all: &mut Meeting) -> Result<(), Fault> {
         let own = &self.draft.faces[face];
-        let region = Region::new(self.draft, &own.surface, &own.loops);
-        if self.is_within(&region) {
+        let new;
+        let region = match self.known {
+            Some(known) => known.region,
+            None => {
+                new = Region::new(self.draft, &own.surface, &own.loops);
+                &new
+            }
+        };
+        if self.is_within(region) {
             return Ok(());
         }
         // Poles without a vertex, at which lines have to end because all values of one parameter mean one point there
@@ -397,7 +466,7 @@ impl<'a> Cutter<'a> {
             On::Face(other) => other == face,
         };
         let goals: Vec<(usize, Vector)> = all.spots.iter().enumerate().filter(|(_, spot)| is_mine(spot)).map(|(number, spot)| (number, spot.at)).collect();
-        let follow = Follow { surfaces: [self.surface, &own.surface], near: self.near, size: self.size };
+        let follow = Follow { surfaces: [self.surface, &own.surface], near: self.near, size: self.size, steps: if self.is_strict() { STEPS } else { FEW_STEPS } };
         let lost = |at: Vector| {
             self.fault(Subject::Face(face as u32), format!("the line where the surface meets {} can't be followed further than here", own.name), at)
         };
@@ -406,16 +475,20 @@ impl<'a> Cutter<'a> {
         let first = all.lines.len();
         for &(number, _) in &goals {
             let spot = all.spots[number];
-            for start in self.starts(face, &spot, &all.within)? {
+            for start in self.starts(face, region, &spot, &all.within)? {
                 if ended.iter().any(|&(end, back)| end == number && dot(back, start) > 0.99) {
                     continue;
                 }
-                let (points, end) = follow.to_goal(Touch { at: spot.at, way: start }, &goals).map_err(lost)?;
-                let path = follow.path(&points, end == number).ok_or_else(|| lost(spot.at))?;
-                let within = path.point(middle(&path));
-                if !region.has(own.surface.project(within).uv) {
-                    return Err(lost(within));
-                }
+                let followed = follow.to_goal(Touch { at: spot.at, way: start }, &goals).map_err(lost).and_then(|(points, end)| {
+                    let path = follow.path(&points, end == number).ok_or_else(|| lost(spot.at))?;
+                    let within = path.point(middle(&path));
+                    if region.has(own.surface.project(within).uv) { Ok((path, end)) } else { Err(lost(within)) }
+                });
+                let (path, end) = match followed {
+                    Ok(found) => found,
+                    Err(fault) if self.is_strict() => return Err(fault),
+                    Err(_) => continue,
+                };
                 let last = path.at(path.range().high).first;
                 ended.extend(unit(scale(last, -1.0)).map(|back| (end, back)));
                 all.lines.push(Line { face, ends: Some([number, end]), path });
@@ -424,31 +497,44 @@ impl<'a> Cutter<'a> {
         // Lines that close within the face
         let within = own.loops.iter().flatten().filter(|step| all.within.contains(&step.0)).map(|step| &self.draft.edges[step.0].path);
         let mut known: Vec<Trail> = within.chain(all.lines[first..].iter().map(|line| &line.path)).map(Trail::new).collect();
-        let (crossings, touches) = self.crossings(&own.surface, &region);
+        let (crossings, touches) = self.crossings(&own.surface, region);
         // The places of a touch are less certain than those of a crossing, since the surfaces are close all around it.
         let vague = 2.0 * (self.near * self.size).sqrt();
         for at in touches {
             let is_known = known.iter().any(|trail| trail.passes(at, vague)) || goals.iter().any(|goal| distance(goal.1, at) <= vague);
-            if !is_known && region.has(own.surface.project(at).uv) {
+            if self.is_strict() && !is_known && region.has(own.surface.project(at).uv) {
                 return Err(self.fault(Subject::Face(face as u32), format!("the surface touches {} here without going through it", own.name), at));
             }
         }
+        let mut lost_rings = 0;
         for at in crossings {
             if known.iter().any(|trail| trail.passes(at, 100.0 * self.near)) || !region.has(own.surface.project(at).uv) {
                 continue;
             }
-            let Some(way) = way([self.surface, &own.surface], at) else { return Err(lost(at)) };
-            // It has to start right on both surfaces, or its two ends differ by a little.
-            let from = follow.touch(at, way).ok_or_else(|| lost(at))?;
-            let (points, _) = follow.to_goal(Touch { at: from.at, way }, &[(0, from.at)]).map_err(lost)?;
-            let path = follow.path(&points, true).ok_or_else(|| lost(at))?;
-            let is_free = |part: f64| {
-                let range = path.range();
-                region.has(own.surface.project(path.point(range.low + part * (range.high - range.low))).uv)
+            let ring = || -> Result<Path, Fault> {
+                let way = way([self.surface, &own.surface], at).ok_or_else(|| lost(at))?;
+                // It has to start right on both surfaces, or its two ends differ by a little.
+                let from = follow.touch(at, way).ok_or_else(|| lost(at))?;
+                let (points, _) = follow.to_goal(Touch { at: from.at, way }, &[(0, from.at)]).map_err(lost)?;
+                let path = follow.path(&points, true).ok_or_else(|| lost(at))?;
+                let is_free = |part: f64| {
+                    let range = path.range();
+                    region.has(own.surface.project(path.point(range.low + part * (range.high - range.low))).uv)
+                };
+                if [0.21, 0.43, 0.68, 0.9].into_iter().all(is_free) { Ok(path) } else { Err(lost(at)) }
             };
-            if ![0.21, 0.43, 0.68, 0.9].into_iter().all(is_free) {
-                return Err(lost(at));
-            }
+            let path = match ring() {
+                Ok(path) => path,
+                Err(fault) if self.is_strict() => return Err(fault),
+                Err(_) => {
+                    // Surfaces that nearly lie on each other cross in many places, and each one costs as much.
+                    lost_rings += 1;
+                    if lost_rings == LOST {
+                        break;
+                    }
+                    continue;
+                }
+            };
             known.push(Trail::new(&path));
             all.lines.push(Line { face, ends: None, path });
         }

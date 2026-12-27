@@ -22,7 +22,7 @@ use survey::{Survey, Thinnest, Wishes};
 
 pub use bricks::{Way, strain, ways};
 pub use clash::TOO_CLOSE;
-pub use mesh_mixed::{LINK_TOO_COARSE, Linked, Parts, Point, Sprung, Tied};
+pub use mesh_mixed::{LINK_TOO_COARSE, Linked, Overlap, Parts, Point, Sprung, Tied};
 pub use pieces::Pieces;
 pub use sheets::{BEHIND_AXIS, NO_SECTION, OFF_PLANE, WRONG_SECTION};
 pub use solids::FACE_NOT_KEPT;
@@ -69,6 +69,8 @@ pub struct Request {
     pub groups: Vec<Group>,
     /// Faces of solids that are held together without being one
     pub ties: Vec<Tied>,
+    /// Solids that may be where others are. Each is meshed by itself, and those that turn out to be in the same place are named in the mesh.
+    pub loose: Vec<Id<Body>>,
     /// Edges of sheets and ends of wires that hold what they stand on
     pub links: Vec<Linked>,
     /// Nodes in no element, by their names
@@ -102,7 +104,7 @@ impl Request {
 
     pub fn with(wishes: Wishes) -> Request {
         Request {
-            wishes, order: Order::First, cells: Cells::MostlyQuads, filling: Filling::Tets, fillings: Vec::new(), groups: Vec::new(), ties: Vec::new(),
+            wishes, order: Order::First, cells: Cells::MostlyQuads, filling: Filling::Tets, fillings: Vec::new(), groups: Vec::new(), ties: Vec::new(), loose: Vec::new(),
             links: Vec::new(), points: Vec::new(), springs: Vec::new(), limit: Options::default().limit, on_the_way: usize::MAX, give: GIVE, materials: vec![String::from(MATERIAL)], bodies: Vec::new(), faces: Vec::new(), edges: Vec::new(),
         }
     }
@@ -157,6 +159,8 @@ pub struct Made {
     pub curved: Option<high_order::Outcome>,
     /// The surface node that is furthest from its CAD face
     pub furthest: Option<Furthest>,
+    /// Solids that are in the same place, by the mesh
+    pub overlaps: Vec<Overlap>,
     /// Each step's name and time in seconds
     pub steps: Vec<(&'static str, f64)>,
     pub pieces: Pieces,

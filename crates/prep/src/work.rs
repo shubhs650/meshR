@@ -61,6 +61,27 @@ pub struct Touched {
     pub at: Vector,
 }
 
+/// Solids that may be where others are, by their numbers now
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Loose {
+    pub bodies: Vec<usize>,
+    /// Those of which one knows that they are, each pair with the lesser number first
+    pub pairs: Vec<[usize; 2]>,
+    /// Those of the bodies that aren't joined to each other where they only touch either, or where nobody can say which of both it is
+    pub apart: Vec<usize>,
+}
+
+impl Loose {
+    /// With the bodies that came from these. `from` says for each new one where it came from.
+    pub(crate) fn led_on(&self, from: &[Vec<usize>]) -> Loose {
+        let came = |after: usize, before: usize| from[after].contains(&before);
+        let after = |all: &[usize]| -> Vec<usize> { (0..from.len()).filter(|&after| all.iter().any(|&before| came(after, before))).collect() };
+        let is_pair = |a: usize, b: usize| self.pairs.iter().any(|&[p, q]| came(a, p) && came(b, q) || came(a, q) && came(b, p));
+        let pairs = (0..from.len()).flat_map(|a| (a + 1..from.len()).map(move |b| [a, b])).filter(|&[a, b]| !self.pairs.is_empty() && is_pair(a, b)).collect();
+        Loose { bodies: after(&self.bodies), pairs, apart: after(&self.apart) }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct State {
     pub model: Model,
@@ -73,6 +94,7 @@ pub(crate) struct State {
     pub edges: BTreeMap<usize, Section>,
     pub ties: Vec<Tied>,
     pub touched: Vec<Touched>,
+    pub loose: Loose,
     /// For each body, those from which it came since `follow_bodies`
     pub followed: Vec<Vec<usize>>,
 }
@@ -243,7 +265,7 @@ impl Work {
     /// `open` are the faults of solids that aren't closed, as an importer finds them.
     pub fn new(model: Model, open: Vec<Fault>) -> Work {
         let followed = (0..model.topology().bodies.len()).map(|body| vec![body]).collect();
-        let now = State { model, groups: Vec::new(), open, faces: BTreeMap::new(), edges: BTreeMap::new(), ties: Vec::new(), touched: Vec::new(), followed };
+        let now = State { model, groups: Vec::new(), open, faces: BTreeMap::new(), edges: BTreeMap::new(), ties: Vec::new(), touched: Vec::new(), loose: Loose::default(), followed };
         Work { now, before: Vec::new(), changes: Vec::new() }
     }
 
@@ -333,6 +355,30 @@ impl Work {
     /// Remembers solids that touch. Those that are still solids after the next step of `stand_in` are forgotten there, since one can see that they touch.
     pub fn note_touching(&mut self, touching: Vec<Touched>) {
         self.now.touched.extend(touching);
+    }
+
+    /// Some solids may be where others are from now on, each pair of which one knows it with the lesser number first.
+    pub fn let_overlap(&mut self, more: Loose) {
+        let own = &mut self.now.loose;
+        own.bodies.extend(more.bodies);
+        own.pairs.extend(more.pairs);
+        own.bodies.sort_unstable();
+        own.bodies.dedup();
+        own.pairs.sort_unstable();
+        own.pairs.dedup();
+        own.apart.extend(more.apart);
+        own.apart.sort_unstable();
+        own.apart.dedup();
+    }
+
+    pub fn loose(&self) -> &Loose {
+        &self.now.loose
+    }
+
+    /// Whether nothing joins two solids where they meet, because they are in the same place somewhere and may be, or because they are to stay apart
+    pub fn may_overlap(&self, [a, b]: [usize; 2]) -> bool {
+        let own = &self.now.loose;
+        own.pairs.contains(&[a.min(b), a.max(b)]) || own.apart.contains(&a) && own.apart.contains(&b)
     }
 
     /// From now on, `followed` says from which of the present bodies each one came.
@@ -486,7 +532,8 @@ impl Work {
         let change =
             Change { what: String::from(what), volume: [volume, new_volume], area: [area, new_area], deviation, joined, removed, added };
         let followed = finished.origins.bodies.iter().map(|from| self.first_of(from)).collect();
-        Ok((State { model, groups, open: finished.open, faces: BTreeMap::new(), edges: BTreeMap::new(), ties, touched: Vec::new(), followed }, change))
+        let loose = self.now.loose.led_on(&finished.origins.bodies);
+        Ok((State { model, groups, open: finished.open, faces: BTreeMap::new(), edges: BTreeMap::new(), ties, touched: Vec::new(), loose, followed }, change))
     }
 }
 

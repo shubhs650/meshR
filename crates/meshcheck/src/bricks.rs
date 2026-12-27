@@ -77,11 +77,23 @@ pub(crate) fn judge(file: &File) -> Result<Judged, Refusals> {
     } else {
         check_surface(file, &pieces, &piece_of, 2, None, &|outline| square(file, outline))?
     };
-    let mut quality = measure(file)?;
-    quality.evenness = Some(evenness);
+    let (quality, shapes) = figures(file, &volumes, evenness)?;
     let cube = file.step * file.step * file.step;
     let bodies = file.bodies();
     let mut sums = vec![0.0; bodies.len()];
+    for (number, volume) in volumes.iter().enumerate() {
+        sums[bodies.binary_search(&file.body(number)).expect("every region's body is listed")] += volume * cube;
+    }
+    let of_faces = file.outlines.iter().zip(areas).map(|(outline, area)| (file.facets[outline.facet as usize].face, area));
+    let measures = measures::settle(file, measures::with_faces(file, &sums, of_faces))?;
+    Ok(Judged { pieces: pieces.len(), quality, measures, shapes, furthest })
+}
+
+/// What the elements are like, and the numbers and volumes of each shape
+fn figures(file: &File, volumes: &[f64], evenness: Extreme) -> Result<(Quality, [(usize, f64); 4]), Refusals> {
+    let mut quality = measure(file)?;
+    quality.evenness = Some(evenness);
+    let cube = file.step * file.step * file.step;
     let mut shapes = [(0, 0.0); 4];
     for (number, volume) in volumes.iter().enumerate() {
         let kind = number.checked_sub(file.tets.len()).map_or(0, |brick| match file.bricks[brick].corners().len() {
@@ -91,11 +103,14 @@ pub(crate) fn judge(file: &File) -> Result<Judged, Refusals> {
         });
         shapes[kind].0 += 1;
         shapes[kind].1 += volume * cube;
-        sums[bodies.binary_search(&file.body(number)).expect("every region's body is listed")] += volume * cube;
     }
-    let of_faces = file.outlines.iter().zip(areas).map(|(outline, area)| (file.facets[outline.facet as usize].face, area));
-    let measures = measures::settle(file, measures::with_faces(file, &sums, of_faces))?;
-    Ok(Judged { pieces: pieces.len(), quality, measures, shapes, furthest })
+    Ok((quality, shapes))
+}
+
+/// The same with nothing but each element checked
+pub(crate) fn of_elements(file: &File) -> Result<(Quality, [(usize, f64); 4]), Refusals> {
+    let (volumes, evenness) = check_elements(file)?;
+    figures(file, &volumes, evenness)
 }
 
 /// The volumes of the tetrahedra, and the least evenness if they are curved

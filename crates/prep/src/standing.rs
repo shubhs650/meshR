@@ -145,8 +145,10 @@ impl Work {
             let is_it = |new: &Subject| *new == Subject::Body(body as u32);
             pairs.iter().filter(|pair| is_it(&pair.1)).filter_map(|pair| if let Subject::Body(old) = pair.0 { Some(old as usize) } else { None }).collect()
         };
-        let followed = (0..new.topology().bodies.len()).map(|body| self.first_of(&of_body(body))).collect();
-        Ok(self.record(State { model: finished.model, groups, open: Vec::new(), faces, edges, ties, touched, followed }, change))
+        let from: Vec<Vec<usize>> = (0..new.topology().bodies.len()).map(of_body).collect();
+        let followed = from.iter().map(|from| self.first_of(from)).collect();
+        let loose = self.loose().led_on(&from);
+        Ok(self.record(State { model: finished.model, groups, open: Vec::new(), faces, edges, ties, touched, loose, followed }, change))
     }
 
     /// The thickness of what a face of a sheet stands for, if a step found it

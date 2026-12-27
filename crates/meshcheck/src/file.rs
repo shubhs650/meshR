@@ -223,6 +223,8 @@ pub struct File {
     pub points: Vec<(u32, u32)>,
     pub joints: Vec<Joint>,
     pub ties: Vec<Tie>,
+    /// Pairs of bodies that may be in the same place
+    pub overlaps: Vec<[u32; 2]>,
     pub links: Vec<Link>,
     pub springs: Vec<Spring>,
     /// Nodes with their masses
@@ -302,12 +304,61 @@ impl File {
                 facets: if of_solids { self.facets.clone() } else { Vec::new() },
                 outlines: if of_solids { self.outlines.clone() } else { Vec::new() },
                 ties: if of_solids { self.ties.clone() } else { Vec::new() },
+                overlaps: if of_solids { self.overlaps.clone() } else { Vec::new() },
                 flats: if of_solids { Vec::new() } else { self.flats.clone() },
                 lines: if of_solids { Vec::new() } else { self.lines.clone() },
                 joints: if of_solids { Vec::new() } else { self.joints.clone() },
             }
         };
         Some([part(true), part(false)])
+    }
+
+    /// The solid elements of some bodies, with what belongs to them, as if there were no others. All nodes keep their numbers.
+    pub fn with_bodies(&self, bodies: &BTreeSet<u32>) -> File {
+        let is_kept: Vec<bool> = (0..self.region.len()).map(|element| bodies.contains(&self.body(element))).collect();
+        let (of_tets, of_bricks) = is_kept.split_at(self.tets.len());
+        fn kept<T: Clone>(all: &[T], is_kept: &[bool]) -> Vec<T> {
+            all.iter().zip(is_kept).filter(|own| *own.1).map(|own| own.0.clone()).collect()
+        }
+        let side = |body: Option<u32>| body.filter(|body| bodies.contains(body));
+        let of_facets: Vec<bool> = self.facets.iter().map(|facet| side(facet.front).or(side(facet.back)).is_some()).collect();
+        let facets: Vec<Facet> = kept(&self.facets, &of_facets).into_iter().map(|facet| Facet { front: side(facet.front), back: side(facet.back), ..facet }).collect();
+        let mut place = vec![0; self.facets.len()];
+        let mut count = 0;
+        for (number, _) in of_facets.iter().enumerate().filter(|own| *own.1) {
+            place[number] = count;
+            count += 1;
+        }
+        let outlines = self.outlines.iter().filter(|outline| of_facets[outline.facet as usize]).map(|outline| Outline { corners: outline.corners, facet: place[outline.facet as usize] }).collect();
+        let faces: BTreeSet<u32> = facets.iter().map(|facet| facet.face).collect();
+        let outer: BTreeSet<u32> = facets.iter().filter(|facet| facet.is_outside()).map(|facet| facet.face).collect();
+        let mut sides: BTreeSet<[u32; 2]> = BTreeSet::new();
+        let mut is_on = vec![false; self.nodes.len()];
+        for (_, corners) in self.panels().into_iter().filter(|(facet, _)| faces.contains(&facet.face)) {
+            for (k, &a) in corners.iter().enumerate() {
+                let b = corners[(k + 1) % corners.len()];
+                sides.insert([a.min(b), a.max(b)]);
+                is_on[a as usize] = true;
+            }
+        }
+        // A tie holds what is left of its sides, if there is anything on both.
+        let tied = self.ties.iter().map(|tie| {
+            let own = |faces: &[u32]| faces.iter().copied().filter(|face| outer.contains(face)).collect::<Vec<u32>>();
+            Tie { tolerance: tie.tolerance, first: own(&tie.first), second: own(&tie.second) }
+        });
+        let ties: Vec<Tie> = tied.filter(|tie| !tie.first.is_empty() && !tie.second.is_empty()).collect();
+        let bricks = kept(&self.bricks, of_bricks);
+        File {
+            origin: self.origin, step: self.step, nodes: self.nodes.clone(), materials: self.materials.clone(), sections: self.sections.clone(),
+            regions: self.regions.clone(), is_second_order: self.is_second_order, tets: kept(&self.tets, of_tets), middles: kept(&self.middles, of_tets),
+            region: kept(&self.region, &is_kept), flats: Vec::new(), lines: Vec::new(), facets,
+            outlines: if bricks.is_empty() && ties.is_empty() { Vec::new() } else { outlines },
+            segments: self.segments.iter().filter(|(_, [a, b])| sides.contains(&[*a.min(b), *a.max(b)])).copied().collect(),
+            points: self.points.iter().filter(|point| is_on[point.1 as usize]).copied().collect(),
+            joints: Vec::new(), ties, overlaps: Vec::new(), links: Vec::new(), springs: Vec::new(), masses: Vec::new(), parts: None,
+            measures: self.measures.iter().filter(|measure| if measure.kind == Kind::Body { bodies.contains(&measure.entity) } else { faces.contains(&measure.entity) }).cloned().collect(),
+            groups: Vec::new(), is_part: true, bricks,
+        }
     }
 
     /// The facets as the file has them, with their corners
@@ -549,8 +600,8 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
         return Err(one("bad-header", "this is no native mesh file: it doesn't start with `meshr-mesh`".to_string()));
     }
     let version = from.item();
-    if version != b"5" {
-        return Err(from.wrong("bad-header", version, "version 5"));
+    if version != b"6" {
+        return Err(from.wrong("bad-header", version, "version 6"));
     }
 
     from.word("frame")?;
@@ -726,6 +777,12 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
     if bricks.is_empty() && ties.is_empty() {
         outlines = Vec::new();
     }
+    from.word("overlaps")?;
+    let count = from.count()?;
+    let mut overlaps = Vec::with_capacity(count);
+    for _ in 0..count {
+        overlaps.push([from.tag()?, from.tag()?]);
+    }
     from.word("links")?;
     let count = from.count()?;
     let mut links = Vec::with_capacity(count);
@@ -829,6 +886,6 @@ pub fn read(text: &[u8]) -> Result<File, Refusals> {
     let is_second_order = seen.iter().any(|shape| shape.2);
     Ok(File {
         origin: [x, y, z], step, nodes, materials, sections, regions, is_second_order, tets, middles, bricks, region, flats, lines, facets, outlines,
-        segments, points, joints, ties, links, springs, masses, parts, measures, groups, is_part: false,
+        segments, points, joints, ties, overlaps, links, springs, masses, parts, measures, groups, is_part: false,
     })
 }

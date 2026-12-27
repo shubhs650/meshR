@@ -147,7 +147,7 @@ fn broken_meshes_are_refused() -> usize {
     // The file
     add("another kind of file", "bad-header", text.replacen("meshr-mesh", "solid", 1));
     add("an empty file", "bad-header", String::new());
-    add("a later version", "bad-header", text.replacen("meshr-mesh 5", "meshr-mesh 6", 1));
+    add("a later version", "bad-header", text.replacen("meshr-mesh 6", "meshr-mesh 7", 1));
     add("a count beyond the file", "truncated", text.replacen(&line("nodes"), "nodes 4000000000", 1));
     add("a count that is too high", "bad-number", text.replacen(&line("nodes"), "nodes 28", 1));
     add("a count that is too low", "bad-structure", text.replacen(&line("nodes"), "nodes 26", 1));

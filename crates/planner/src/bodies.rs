@@ -174,7 +174,7 @@ fn attempt(work: &Work, choices: &[Choice], touching: &[[usize; 2]], tolerance: 
     };
     let without = |fault: Fault| vec![Failed { fault, bodies: Vec::new() }];
 
-    let found = contacts(&work.model().draft(), tolerance, &|both, faces| both.iter().all(|body| solids.contains(body)) && !work.is_tied(faces)).map_err(without)?;
+    let found = contacts(&work.model().draft(), tolerance, &|both, faces| both.iter().all(|body| solids.contains(body)) && !work.is_tied(faces) && !work.may_overlap(both)).map_err(without)?;
     if !found.is_empty() {
         done(&mut work, Action::Share(solids.clone())).map_err(without)?;
     }
@@ -241,7 +241,7 @@ pub fn plan_bodies(work: &Work, bodies: &[usize], tolerance: Option<f64>, known:
     let model = work.model();
     let tolerance = tolerance.unwrap_or_else(|| tolerance_of(model));
     let is_one = |body: usize| bodies.contains(&body);
-    let mut pairs: Vec<[usize; 2]> = touching(&model.draft(), tolerance, &|both| both.iter().all(|&body| is_one(body))).into_iter().map(|found| found.0).collect();
+    let mut pairs: Vec<[usize; 2]> = touching(&model.draft(), tolerance, &|both| both.iter().all(|&body| is_one(body)) && !work.may_overlap(both)).into_iter().map(|found| found.0).collect();
     let draft = model.draft();
     pairs.extend((0..draft.faces.len()).filter_map(|face| match draft.sides(face)[..] {
         [one, other] if one.0 != other.0 && is_one(one.0) && is_one(other.0) => Some([one.0.min(other.0), one.0.max(other.0)]),

@@ -24,7 +24,7 @@ pub fn middle(draft: &Draft, edge: usize) -> Vector {
 }
 
 /// The smallest and the largest coordinates of an edge, with room for what it bends between its points
-fn bounds(draft: &Draft, edge: usize, room: f64) -> [Vector; 2] {
+pub fn around_edge(draft: &Draft, edge: usize, room: f64) -> [Vector; 2] {
     let points = draft.edges[edge].path.points();
     let bend = 0.1 * points.windows(2).map(|pair| distance(pair[0], pair[1])).fold(0.0, f64::max) + room;
     points.iter().fold([[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]], |[low, high], at| {
@@ -50,15 +50,15 @@ fn cross_all(draft: &mut Draft, pairs: &[([Vec<usize>; 2], Surface)], tolerance:
     let mut places: Vec<(Vector, BTreeSet<usize>)> = Vec::new();
     let mut is_done: BTreeSet<[usize; 2]> = BTreeSet::new();
     for (edges, surface) in pairs {
-        let boxes = edges.each_ref().map(|edges| edges.iter().map(|&edge| bounds(draft, edge, tolerance)).collect::<Vec<[Vector; 2]>>());
+        let boxes = edges.each_ref().map(|edges| edges.iter().map(|&edge| around_edge(draft, edge, tolerance)).collect::<Vec<[Vector; 2]>>());
         for (&a, a_box) in edges[0].iter().zip(&boxes[0]).filter(|(edge, _)| !edges[1].contains(edge)) {
             for (&b, b_box) in edges[1].iter().zip(&boxes[1]).filter(|(edge, _)| !edges[0].contains(edge)) {
                 if is_apart(a_box, b_box) || !is_done.insert([a.min(b), a.max(b)]) {
                     continue;
                 }
-                let found = meetings([&draft.edges[a].path, &draft.edges[b].path], surface, tolerance).map_err(|at| {
+                let found = meetings([&draft.edges[a].path, &draft.edges[b].path], surface, tolerance).map_err(|(at, apart)| {
                     let detail = format!(
-                        "{} and {} run beside each other, a little further apart than the tolerance {:.3e}. A larger one makes one edge of them", draft.edges[a].name, draft.edges[b].name, tolerance
+                        "{} and {} run beside each other, {:.3e} apart, and the tolerance is {:.3e}. A larger one makes one edge of them", draft.edges[a].name, draft.edges[b].name, apart, tolerance
                     );
                     Fault::new(TOUCH_UNCLEAR, Subject::Edge(a as u32), detail).at(at)
                 })?;
@@ -73,9 +73,14 @@ fn cross_all(draft: &mut Draft, pairs: &[([Vec<usize>; 2], Surface)], tolerance:
     }
     let mut pieces: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (at, edges) in places {
-        let vertex = draft.vertices.len();
-        let first = edges.iter().next().expect("two edges meet there");
-        draft.vertices.push(DraftVertex { name: format!("on {}", draft.edges[*first].name), point: at, from: Vec::new() });
+        // One of them may end there.
+        let ends = edges.iter().flat_map(|edge| pieces.get(edge).cloned().unwrap_or(vec![*edge])).filter(|&piece| !is_free_ring(draft, piece)).flat_map(|piece| draft.edges[piece].ends);
+        let near = ends.map(|end| (distance(draft.vertices[end].point, at), end)).filter(|end| end.0 <= 2.0 * tolerance).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let vertex = near.map_or(draft.vertices.len(), |near| near.1);
+        if near.is_none() {
+            let first = edges.iter().next().expect("two edges meet there");
+            draft.vertices.push(DraftVertex { name: format!("on {}", draft.edges[*first].name), point: at, from: Vec::new() });
+        }
         for edge in edges {
             let own = pieces.entry(edge).or_insert_with(|| vec![edge]);
             let near = own.iter().copied().min_by(|&a, &b| {
@@ -83,6 +88,9 @@ fn cross_all(draft: &mut Draft, pairs: &[([Vec<usize>; 2], Surface)], tolerance:
                 far(a).total_cmp(&far(b))
             });
             let piece = near.expect("an edge has a piece");
+            if draft.edges[piece].ends.contains(&vertex) && !is_free_ring(draft, piece) {
+                continue;
+            }
             let t = draft.edges[piece].path.project(at).t;
             if is_free_ring(draft, piece) {
                 split_ring(draft, piece, t, Some(vertex))?;
@@ -156,25 +164,31 @@ pub fn draw_on(draft: &mut Draft, faces: &[usize], lines: &[usize], tolerance: f
     let drawn = edges_of(draft, &[holder]);
     draft.faces.remove(holder);
     for &face in faces {
-        let own = edges_of(draft, &[face]);
-        let mut new: Vec<usize> = {
-            let region = Region::new(draft, &draft.faces[face].surface, &draft.faces[face].loops);
-            drawn.iter().copied().filter(|edge| !own.contains(edge) && is_within(draft, &region, face, *edge, tolerance)).collect()
-        };
-        loop {
-            let mut uses: BTreeMap<usize, usize> = BTreeMap::new();
-            own.iter().chain(&new).flat_map(|&edge| draft.edges[edge].ends).for_each(|end| *uses.entry(end).or_default() += 1);
-            let count = new.len();
-            new.retain(|&edge| draft.edges[edge].ends.iter().all(|end| uses[end] > 1));
-            if new.len() == count {
-                break;
-            }
-        }
-        if !new.is_empty() {
-            divide_face(draft, face, &new, TOUCH_UNCLEAR)?;
-        }
+        divide_by(draft, face, &drawn, tolerance)?;
     }
     Ok(before.or(after))
+}
+
+/// Divides a face along those edges of a list that are within it. They only meet each other and the face's own edges at vertices. Edges that end within the face are left out.
+pub fn divide_by(draft: &mut Draft, face: usize, edges: &[usize], tolerance: f64) -> Result<(), Fault> {
+    let own = edges_of(draft, &[face]);
+    let mut new: Vec<usize> = {
+        let region = Region::new(draft, &draft.faces[face].surface, &draft.faces[face].loops);
+        edges.iter().copied().filter(|edge| !own.contains(edge) && is_within(draft, &region, face, *edge, tolerance)).collect()
+    };
+    loop {
+        let mut uses: BTreeMap<usize, usize> = BTreeMap::new();
+        own.iter().chain(&new).flat_map(|&edge| draft.edges[edge].ends).for_each(|end| *uses.entry(end).or_default() += 1);
+        let count = new.len();
+        new.retain(|&edge| draft.edges[edge].ends.iter().all(|end| uses[end] > 1));
+        if new.len() == count {
+            break;
+        }
+    }
+    if !new.is_empty() {
+        divide_face(draft, face, &new, TOUCH_UNCLEAR)?;
+    }
+    Ok(())
 }
 
 /// If two faces have the same outline and lie on each other: whether their normals are opposite, and a place on both

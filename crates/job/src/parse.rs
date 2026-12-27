@@ -20,6 +20,19 @@ pub enum Length {
     Part(f64),
 }
 
+/// What is done about solids that are in the same place
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Overlapping {
+    /// One of two loses what both have, and they share faces there.
+    Cut,
+    /// They become one solid.
+    Unite,
+    /// Both stay, and each has elements of its own there.
+    Keep,
+    /// The same, also for solids that only touch
+    KeepTouching,
+}
+
 /// Something that is done with the model, in the order of the file
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
@@ -50,6 +63,8 @@ pub enum Step {
     /// One face for two wherever solids touch, up to a tolerance
     Share { within: Option<f64>, selection: Option<Selection> },
     Unite { within: Option<f64>, selection: Option<Selection> },
+    /// Where two solids are in the same place. The larger one loses that part, or the one that isn't in `kept`.
+    Overlap { how: Overlapping, within: Option<f64>, selection: Option<Selection>, kept: Option<Selection> },
     /// Whatever the planner chooses for solids: beams and shells in place of some, and what joins all that touch
     Auto { within: Option<f64>, selection: Option<Selection> },
     /// Holds two sides together that touch, each of them bodies or faces
@@ -311,6 +326,20 @@ impl Line<'_> {
         Ok([first, self.selection()?])
     }
 
+    /// The rest of the line: bodies, and after `by` others, neither of which has to be there
+    fn bodies_by_bodies(&mut self) -> Result<[Option<Selection>; 2], Fault> {
+        if self.at == self.words.len() {
+            return Ok([None, None]);
+        }
+        let first = self.one_of_several()?;
+        let other = if self.has("by") { Some(self.selection()?) } else { None };
+        self.end()?;
+        if first.kind != Kind::Body || other.as_ref().is_some_and(|other| other.kind != Kind::Body) {
+            return Err(self.wrong(String::from("`overlap` needs bodies")));
+        }
+        Ok([Some(first), other])
+    }
+
     /// A name that all solvers take
     fn name(&mut self) -> Result<String, Fault> {
         let name = String::from(self.word("a name")?);
@@ -439,11 +468,11 @@ impl Line<'_> {
         })
     }
 
-    /// Numbers and ranges of them, up to the line's end or `to`
+    /// Numbers and ranges of them, up to the line's end, `to` or `by`
     fn numbers(&mut self) -> Result<Vec<[u32; 2]>, Fault> {
         let mut all = Vec::new();
         let words = &self.words[self.at..];
-        for word in words.iter().take_while(|word| *word != "to") {
+        for word in words.iter().take_while(|word| *word != "to" && *word != "by") {
             let (from, to) = word.split_once('-').unwrap_or((word, word));
             match (from.parse::<u32>(), to.parse::<u32>()) {
                 (Ok(from), Ok(to)) if from <= to => all.push([from, to]),
@@ -618,6 +647,24 @@ pub fn read(text: &str) -> Result<Job, Fault> {
             "share" => step = Some(Step::Share { within: line.within()?, selection: line.bodies("share")? }),
             "auto" => step = Some(Step::Auto { within: line.within()?, selection: line.bodies("auto")? }),
             "unite" => step = Some(Step::Unite { within: line.within()?, selection: line.bodies("unite")? }),
+            "overlap" => {
+                let how = match line.word("`cut`, `unite` or `keep`")? {
+                    "cut" => Overlapping::Cut,
+                    "unite" => Overlapping::Unite,
+                    "keep" => Overlapping::Keep,
+                    other => {
+                        let detail = format!("`{}` is where `cut`, `unite` or `keep` should be", other);
+                        return Err(line.wrong(detail));
+                    }
+                };
+                let how = if how == Overlapping::Keep && line.has("touching") { Overlapping::KeepTouching } else { how };
+                let within = line.within()?;
+                let [selection, kept] = line.bodies_by_bodies()?;
+                if how != Overlapping::Cut && kept.is_some() {
+                    return Err(line.wrong(String::from("`by` belongs to `overlap cut`")));
+                }
+                step = Some(Step::Overlap { how, within, selection, kept });
+            }
             "tie" => {
                 let within = line.within()?;
                 let sides = line.two_sides("tie")?;

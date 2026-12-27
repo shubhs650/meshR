@@ -28,6 +28,8 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Check of hexahedra and wedges | [hex-check.md](algorithms/hex-check.md) | `crates/meshcheck/src/{bricks,whole,apart}.rs` | Johnen, Weill and Remacle 2017 |
 | Check of mixed solids, pyramids, ties, links, springs and masses | [joined-check.md](algorithms/joined-check.md) | `crates/meshcheck/src/{joined,ties,around}.rs` | our own argument |
 | Bodies that touch: common faces, ties, one solid of several | [touching.md](algorithms/touching.md) | `crates/assembly/src/{contact,overlay,steps}.rs`, `crates/pipeline/src/clash.rs` | our own; de Berg et al. 2000; Jacobson, Kavan and Sorkine-Hornung 2013; Van Oosterom and Strackee 1983 |
+| Solids in the same place: one loses the common part, or each has its own mesh | [overlap.md](algorithms/overlap.md) | `crates/partition/src/overlap.rs`, `crates/mesh_mixed/src/overlaps.rs` | Laidlaw, Trumbore and Hughes 1986 |
+| Checking meshes with solids in the same place | [overlap-check.md](algorithms/overlap-check.md) | `crates/meshcheck/src/overlaps.rs` | our own |
 | Hexahedra in rows, and other elements between them | [combine.md](algorithms/combine.md) | `crates/combine` | Carrier Baudouin et al. 2014; Pellerin et al. 2018; Meshkat and Talmor 2000 |
 | Pyramids between hexahedra and tetrahedra | [mixed.md](algorithms/mixed.md) | `crates/mesh_mixed` | Owen, Canann and Saigal 1997 |
 | Links from shells and beams to what they end on | [links.md](algorithms/links.md) | `crates/assembly/src/meet.rs`, `crates/mesh_mixed` | our own |

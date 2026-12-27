@@ -496,32 +496,42 @@ impl Search<'_> {
         (0..now.strain.len()).find(|&body| now.strain[body].is_none_or(|strain| strain > 1.0) && !given_up.contains(&now.draft.bodies[body].name))
     }
 
+    /// A solid cut into layers along each direction in which that helps, with what was done. The one that leaves the least to do comes first.
+    fn layers(&self, now: &Judged, body: usize, tolerance: f64) -> Vec<(Judged, String)> {
+        let mut found: Vec<(Judged, String)> = Vec::new();
+        for way in directions(&now.draft, body).into_iter().take(WAYS) {
+            // Lines that end at a sloped side are led on to it, as beside a countersunk hole. Beside a lug on a round shell that spoils the sides, so both are tried.
+            let mut leads_on = Lead::Always;
+            let mut best: Option<Judged> = None;
+            loop {
+                let mut draft = now.draft.clone();
+                let next = layers(&mut draft, body, way, tolerance, &mut leads_on).ok().and_then(|_| self.judged(draft));
+                if let Some(next) = next.filter(|next| next.rest.is_less(best.as_ref().map_or(&now.rest, |best| &best.rest))) {
+                    best = Some(next);
+                }
+                if leads_on != Lead::Did {
+                    break;
+                }
+                leads_on = Lead::Never;
+            }
+            if let Some(best) = best {
+                let place = found.iter().position(|other| best.rest.is_less(&other.0.rest)).unwrap_or(found.len());
+                found.insert(place, (best, format!("in layers square to {:.6} {:.6} {:.6}", way[0], way[1], way[2])));
+            }
+        }
+        found
+    }
+
     /// Cuts what can't be swept into layers, each solid along the direction that leaves the least to do, as long as that helps.
     fn layered(&self, mut now: Judged, mut done: Vec<String>, tolerance: f64) -> (Judged, Vec<String>) {
         let mut given_up: Vec<String> = Vec::new();
         while done.len() < MOST {
             let is_open = |body: &usize| now.strain[*body].is_none() && !given_up.contains(&now.draft.bodies[*body].name);
             let Some(body) = (0..now.strain.len()).find(is_open) else { break };
-            let mut best: Option<(Judged, Vector)> = None;
-            for way in directions(&now.draft, body).into_iter().take(WAYS) {
-                // Lines that end at a sloped side are led on to it, as beside a countersunk hole. Beside a lug on a round shell that spoils the sides, so both are tried.
-                let mut leads_on = Lead::Always;
-                loop {
-                    let mut draft = now.draft.clone();
-                    let next = layers(&mut draft, body, way, tolerance, &mut leads_on).ok().and_then(|_| self.judged(draft));
-                    if let Some(next) = next.filter(|next| next.rest.is_less(best.as_ref().map_or(&now.rest, |best| &best.0.rest))) {
-                        best = Some((next, way));
-                    }
-                    if leads_on != Lead::Did {
-                        break;
-                    }
-                    leads_on = Lead::Never;
-                }
-            }
-            match best {
-                Some((next, [x, y, z])) => {
+            match self.layers(&now, body, tolerance).into_iter().next() {
+                Some((next, what)) => {
                     now = next;
-                    done.push(format!("in layers square to {:.6} {:.6} {:.6}", x, y, z));
+                    done.push(what);
                 }
                 None => given_up.push(now.draft.bodies[body].name.clone()),
             }
@@ -627,6 +637,22 @@ pub fn cut_corners(work: &mut Work, bodies: &[usize], judge: Judge, most: usize,
             let end = search.go_on(apart, cuts, &search.starts, false);
             if end.0.rest.is_less(&now.rest) {
                 (now, done) = end;
+            }
+        }
+    }
+    if now.rest.stuck > 0.0 {
+        // The layers that leave the least to do aren't always those that can be gone on from.
+        let start = first()?;
+        let stuck = start.strain.iter().position(|strain| strain.is_none());
+        search.left.set(most);
+        for (next, what) in stuck.map_or(Vec::new(), |body| search.layers(&start, body, tolerance)).into_iter().skip(1) {
+            let (next, cuts) = search.layered(next, vec![what], tolerance);
+            let end = search.go_on(next, cuts, &search.starts, false);
+            if end.0.rest.is_less(&now.rest) {
+                (now, done) = end;
+            }
+            if now.rest.stuck == 0.0 {
+                break;
             }
         }
     }

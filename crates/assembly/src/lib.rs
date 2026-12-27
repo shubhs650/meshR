@@ -9,12 +9,12 @@ mod unite;
 
 use fault::Reason;
 
-pub use contact::{Contact, contacts, touching};
+pub use contact::{Contact, Sampled, are_beside, are_on_one_surface, contacts, same_sided, sampled, touching};
 pub use ends::{End, Sections, ends};
 pub use fault::BODIES_OVERLAP;
-pub use overlay::{draw_on, is_free_ring};
-pub use steps::{Side, check_joined, note_touching, share, tie, tolerance_of};
-pub use unite::unite;
+pub use overlay::{around_edge, divide_by, draw_on, is_free_ring};
+pub use steps::{Side, check_joined, merge_common, note_touching, share, tie, tolerance_of};
+pub use unite::{shells, unite};
 
 /// None of the solids touch in a face.
 pub const NOTHING_TOUCHES: Reason = Reason("nothing-touches");

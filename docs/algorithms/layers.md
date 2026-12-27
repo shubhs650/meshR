@@ -40,6 +40,9 @@ parts are one line, because they are one on the other end. In the other directio
 **Which direction.** `cut corners` tries the normals of flat faces, those with the most inner corners on their outline first and four at most, and keeps the one that leaves the least that can't be
 swept, by the same measure as for its other cuts. If there are many inner corners, layers come first, since one search through single cuts takes minutes there.
 
+**A dead end.** The direction that looks best can be a dead end. A lug on a large shell can also be cut into layers along its pin, which leaves less to do by the measure, but no cut helps after it. So if something is still stuck in the end,
+the search starts again from each of the other directions that helped, and keeps the first that leaves nothing. Halving a ring comes after that, as the last resort.
+
 ## What can go wrong
 
 - Outlines that nearly lie on each other, like circles of radius 18 and 18.5 around one axis, leave narrow strips. These get fine elements. If two lines

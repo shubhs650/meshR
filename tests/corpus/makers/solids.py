@@ -263,6 +263,8 @@ def prisms():
         [[(0, 0), ("arc", centres[0], -1), (5.0, reach / 2), ("arc", centres[1], -1), (-5.0, reach / 2), ("arc", centres[2], -1)]], 10.0), sizes=("1/10",))
     solid("lens", "two arcs", prism([[(0.0, -8.0), ("arc", (-6.0, 0.0), 1), (0.0, 8.0), ("arc", (6.0, 0.0), 1)]], 6.0), hex="swept")
     solid("crescent", "two arcs that are bent the same way, with sharp tips", prism([[(0.0, -8.0), ("arc", (0.0, 0.0), 1), (0.0, 8.0), ("arc", (-6.0, 0.0), -1)]], 6.0), hex="swept")
+    # The arc turns by 8 degrees, so with a coarse size both sides of the shaving want one segment each.
+    solid("shaving", "a flat arc and its chord, like what a plane takes off a round bar", prism([[(0.0, -8.0), ("arc", (-115.0, 0.0), 1), (0.0, 8.0)]], 6.0), runs=tets(("1/1",), "smallest 1/1") + tets(), hex="swept")
     def split_ring(gap):
         outer, inner = math.sqrt(400 - gap ** 2), math.sqrt(225 - gap ** 2)
         return [(outer, gap), ("arc", (0, 0), 1), (outer, -gap), (inner, -gap), ("arc", (0, 0), -1), (inner, gap)]

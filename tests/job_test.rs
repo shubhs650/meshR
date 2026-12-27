@@ -9,7 +9,7 @@ use crew::{Limits, watched};
 use fault::{NOT_SUPPORTED, Subject};
 use geom_api::Geometry;
 use geom_api::vector::{Vector, distance};
-use job::{BAD_JOB, Cutter, Job, Joint, Kind, Kinds, Length, NOT_CLEAR, NOTHING_SELECTED, Prepared, Role, Rule, Selection, Step, load, place_of, prepare, read, select, words};
+use job::{BAD_JOB, Cutter, Job, Joint, Kind, Kinds, Length, NOT_CLEAR, NOTHING_SELECTED, Overlapping, Prepared, Role, Rule, Selection, Step, load, place_of, prepare, read, select, words};
 use io::Solver;
 use mesh_core::{Entity, Hold, Link, Mesh, Reach, Region, Shape};
 use pipeline::{Cells, Filling, Order};
@@ -81,7 +81,7 @@ fn good_files() {
         assert!(fault.reason == BAD_JOB && !fault.detail.contains("is no statement"), "{}: {}", word, fault);
         statements += 1;
     }
-    assert_eq!(statements, 52);
+    assert_eq!(statements, 56);
 
     let all = job(
         "# nothing\n\n  \"unit\"   in # inches\nsmallest 1/400\nsize 1/20 # of the diagonal\ngrowth 0.5\nturn 20\nthrough 0\nacross 2.5\nelements tet4\n\
@@ -124,6 +124,15 @@ fn good_files() {
     assert_eq!((joined.order, joined.filling, joined.shaped), (Order::First, Filling::Tets, [true, true, false]));
     let in_group = Selection { kind: Kind::Body, rule: Rule::Group(String::from("A")) };
     assert_eq!(joined.fillings, [(9, Filling::HexesAndWedges, some(Kind::Body, 1, 1)), (11, Filling::Hexes, in_group)]);
+    let overlaps = job("overlap cut\noverlap cut within 0.1 bodies 1-2 by body 3\noverlap unite bodies 1-2\noverlap keep\noverlap keep within 0.2 body 3\noverlap keep touching\noverlap keep touching within 0.2 body 3\n");
+    let steps: Vec<Step> = overlaps.steps.into_iter().map(|step| step.1).collect();
+    let overlap = |how, within, selection, kept| Step::Overlap { how, within, selection, kept };
+    let (two, third) = (some(Kind::Body, 1, 2), some(Kind::Body, 3, 3));
+    assert_eq!(steps, [
+        overlap(Overlapping::Cut, None, None, None), overlap(Overlapping::Cut, Some(0.1), Some(two.clone()), Some(third.clone())), overlap(Overlapping::Unite, None, Some(two), None),
+        overlap(Overlapping::Keep, None, None, None), overlap(Overlapping::Keep, Some(0.2), Some(third.clone()), None),
+        overlap(Overlapping::KeepTouching, None, None, None), overlap(Overlapping::KeepTouching, Some(0.2), Some(third), None),
+    ]);
     let chosen = job("auto\nauto within 0.1 bodies 1-2\nelements auto\nelements hex20 bodies 1\n");
     let steps: Vec<Step> = chosen.steps.into_iter().map(|step| step.1).collect();
     assert_eq!(steps, [Step::Auto { within: None, selection: None }, Step::Auto { within: Some(0.1), selection: Some(some(Kind::Body, 1, 2)) }]);
@@ -258,7 +267,9 @@ fn bad_files() -> usize {
         ("group A faces on cylinder 0 0 0 0 0 1", "bad-job"), ("group A faces on cylinder 0 0 0 0 0 1 0", "bad-job"),
         ("group A faces on sphere 0 0 0 -1", "bad-job"), ("sew", "bad-job"), ("sew 0", "bad-job"), ("merge-edges 61", "bad-job"),
         ("remove-feature edges 1", "bad-job"), ("remove-strips vertices 1", "bad-job"), ("remove-holes 5 faces all", "bad-job"),
-        ("remove-hole 5", "bad-job"), ("Size 5", "bad-job"),
+        ("remove-hole 5", "bad-job"), ("Size 5", "bad-job"), ("overlap", "bad-job"), ("overlap bodies 1", "bad-job"), ("overlap cut faces 1", "bad-job"),
+        ("overlap cut bodies 1 by faces 1", "bad-job"), ("overlap cut bodies 1 by", "bad-job"), ("overlap unite bodies 1 by body 2", "bad-job"),
+        ("overlap keep bodies 1 by body 2", "bad-job"), ("overlap keep within", "bad-job"), ("merge-faces 1 by 2", "bad-job"), ("group A faces 1 by 2", "bad-job"),
         ("elements", "bad-job"), ("elements tri3 quad4", "bad-job"), ("elements tet10 tri3", "bad-job"), ("elements tri3 only", "bad-job"),
         ("elements quad4 only line2", "bad-job"), ("elements quad4\nelements tri3", "bad-job"),
         ("idealise", "bad-job"), ("idealise pipes", "bad-job"), ("idealise shells faces all", "bad-job"), ("idealise shells taper", "bad-job"),
@@ -847,6 +858,69 @@ fn joints() -> usize {
     elements
 }
 
+/// Bodies in the same place, from the file to the mesh. All volumes are by hand.
+fn overlaps() -> usize {
+    let text = |file: &str| std::fs::read(&format!("tests/corpus/parts/assemblies/{}.step", file)).expect("the tests run in the repository");
+    let meshed = |file: &str, lines: &str| {
+        let job = job(&format!("size 1/12\n{}", lines));
+        prepare(&job, &text(file)).map_err(Trouble::Fault).and_then(|ready| job::mesh(&job, &ready))
+    };
+    let accepted = |file: &str, lines: &str| meshed(file, lines).unwrap_or_else(|trouble| panic!("{}, {}: {}", file, lines, trouble));
+    let mut elements = 0;
+    // Two balls of radius 10 whose centres are the root of 145 apart
+    let apart = 145f64.sqrt();
+    let lens = PI * (40.0 + apart) * (20.0 - apart) * (20.0 - apart) / 12.0;
+    let ball = 4000.0 / 3.0 * PI;
+    for (file, whole, common, close) in [("overlap", 16000.0, 2250.0, 0.01), ("overlap_little", 16000.0, 4.5, 0.01), ("inside", 8125.0, 125.0, 0.01), ("twice", 16000.0, 8000.0, 0.01), ("overlap_balls", 2.0 * ball, lens, 0.04)] {
+        for shape in ["tet4", "tet10"] {
+            let fault = match meshed(file, &format!("elements {}", shape)) {
+                Err(Trouble::Fault(fault)) => fault,
+                Err(trouble) => panic!("{}: {}", file, trouble),
+                Ok(_) => panic!("{} was meshed without a word", file),
+            };
+            assert!(fault.reason == assembly::BODIES_OVERLAP && fault.detail.contains("`overlap keep`"), "{}: {}", file, fault);
+            let kept = accepted(file, &format!("overlap keep\nelements {}", shape));
+            assert!(kept.accepted.overlaps == 1 && kept.accepted.parts == 2 && kept.made.overlaps.len() == 1, "{}: {:?}", file, kept.made.overlaps);
+            let sum: f64 = kept.accepted.measures.iter().filter(|measure| measure.kind == meshcheck::Kind::Body).map(|measure| measure.of_geometry).sum();
+            is_close(file, sum, whole);
+            let much = kept.made.overlaps[0].volume;
+            assert!((much / common - 1.0).abs() < if shape == "tet4" { 3.0 * close } else { close }, "{}: {} and not {}", file, much, common);
+            // Written and read again, the pair is still there.
+            assert!(io::native(&kept.made.mesh).contains("\noverlaps 1\n0 1\n"), "{}", file);
+            elements += kept.made.mesh.element_count();
+        }
+        // One of them loses the common part. Of two that are alike nothing is left of the later one, and a box within another leaves a hollow that is filled.
+        for (how, parts) in [("cut", 1), ("unite", 1)] {
+            if file == "overlap_little" {
+                continue;
+            }
+            let cut = accepted(file, &format!("overlap {}\nelements tet10", how));
+            let sum: f64 = cut.accepted.measures.iter().filter(|measure| measure.kind == meshcheck::Kind::Body).map(|measure| measure.of_geometry).sum();
+            is_close(how, sum, whole - common);
+            assert!(cut.accepted.overlaps == 0 && cut.accepted.parts == parts, "{} of {}: {} parts", how, file, cut.accepted.parts);
+            elements += cut.made.mesh.element_count();
+        }
+    }
+    // Bodies that touch need a word on that as ever, also beside others that overlap.
+    let fault = meshed("touch_whole_face", "overlap keep\nelements tet4").err().expect("they touch");
+    assert!(fault.to_string().contains("touching-bodies"), "{}", fault);
+    let both = accepted("touch_whole_face", "overlap keep\nshare\nelements tet4");
+    assert!(both.accepted.overlaps == 0 && both.accepted.parts == 1);
+    for file in ["touch_whole_face", "touch_part_of_face", "touch_edge", "touch_corner", "touch_ball", "pin_in_hole", "touch_shifted"] {
+        let apart = accepted(file, "overlap keep touching\nelements tet10");
+        assert!(apart.accepted.overlaps == 1 && apart.accepted.parts == 2 && apart.made.overlaps[0].volume < 20.0, "{}: {:?}", file, apart.made.overlaps);
+        elements += apart.made.mesh.element_count();
+    }
+    // Later steps know the pairs, also by the pieces of a body that is cut afterwards.
+    let parted = accepted("../overlaps/flush", "overlap keep\ncut plane 15 0 0  1 0 0 body 1\nelements tet4");
+    let pairs: Vec<[u32; 2]> = parted.made.overlaps.iter().map(|own| own.bodies).collect();
+    assert!(pairs == [[0, 1], [0, 2]] && parted.accepted.parts == 2, "{:?} {}", pairs, parted.accepted.parts);
+    elements += parted.made.mesh.element_count();
+    let fault = meshed("two_boxes", "overlap cut\nelements tet4").err().expect("they are apart");
+    assert!(fault.to_string().contains("nothing-overlaps"), "{}", fault);
+    elements
+}
+
 /// A hole that touches the edge of its plate: smaller elements don't help, so the reason has to be another one than their number.
 fn touching_edges() {
     let text = std::fs::read("tests/corpus/parts/broken/hole_touches_edge.step").expect("the tests run in the repository");
@@ -1203,6 +1277,6 @@ fn main() {
     wild_surface();
     // A floor doesn't stay a shell without its post, and neither does one course of a can beside solid ones.
     assert_eq!([loose_ends("post_on_floor"), loose_ends("can_in_courses")], [vec![2, 0], vec![4, 3, 2, 0]]);
-    let elements = meshes() + thin_meshes() + cuts() + joints() + links() + choices() + own_cuts() + too_much();
+    let elements = meshes() + thin_meshes() + cuts() + joints() + overlaps() + links() + choices() + own_cuts() + too_much();
     println!("job: ok, {} wrong files refused, {} entities found by their places, {} elements", bad, found, elements);
 }

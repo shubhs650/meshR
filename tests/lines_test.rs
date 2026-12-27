@@ -1,4 +1,4 @@
-//! crates: arena fault geom_api geom_analytic size_field mesh_core skin mesh_line samples
+//! crates: arena fault geom_api geom_shape geom_analytic geom_model step_file geom_source size_field mesh_core skin mesh_line samples
 //! Sizes grow as promised, and edges are cut to them.
 
 use geom_analytic::{Model, Nozzle, Place};
@@ -167,8 +167,46 @@ fn in_rows(random: &mut Random) {
     }
 }
 
+/// Of the edges between the same two vertices only the straightest may be a single segment, however coarse the size is.
+fn twins() {
+    let cases: [(&str, usize); 3] = [("prisms/crescent", 8), ("prisms/lens", 8), ("combined/lens_of_balls", 5)];
+    for (file, wanted) in cases {
+        let text = std::fs::read(&format!("tests/corpus/parts/{}.step", file)).expect("the tests run in the repository");
+        let model = geom_source::read(&text).unwrap_or_else(|fault| panic!("{}: {}", file, fault)).model;
+        let edges = &model.topology().edges;
+        let [low, high] = model.bounds();
+        for is_in_rows in [false, true] {
+            let mut skin = Skin::new(Frame::around(low, high).unwrap());
+            let coarse = Uniform(1e3 * distance(low, high));
+            if is_in_rows { mesh_edges_in_rows(&model, &coarse, &mut skin).unwrap() } else { mesh_edges(&model, &coarse, &mut skin).unwrap() }
+            let mut ends: Vec<[u32; 2]> = skin.segments.iter().map(|segment| [segment.nodes[0].min(segment.nodes[1]), segment.nodes[0].max(segment.nodes[1])]).collect();
+            assert_eq!(ends.len(), wanted, "{}", file);
+            ends.sort();
+            ends.dedup();
+            assert_eq!(ends.len(), wanted, "{}: two segments have the same ends", file);
+            for edge in edges.ids() {
+                let count = |edge: Id<Edge>| skin.segments.iter().filter(|segment| segment.edge == edge).count();
+                let long = |edge: Id<Edge>| model.length(edge).value;
+                let is_beside = |other: Id<Edge>| other != edge && edges[other].ends.is_some_and(|ends| edges[edge].ends.is_some_and(|own| ends.iter().all(|end| own.contains(end))));
+                let is_bent = edges.ids().any(|other| is_beside(other) && long(other) <= long(edge) && count(other) == 1);
+                assert!(count(edge) == 1 || is_bent, "{}: a bent edge stands for a straight one", file);
+            }
+            // Those that are there already stay as they are, and the others keep away from them.
+            let bent = edges.ids().find(|&edge| skin.segments.iter().filter(|segment| segment.edge == edge).count() == 2).unwrap();
+            let mut again = Skin::new(Frame::around(low, high).unwrap());
+            let ends = edges[bent].ends.unwrap();
+            let nodes = ends.map(|vertex| again.add_node(model.topology().vertices[vertex].point, skin::Spot::Vertex(vertex)).unwrap());
+            again.segments.push(skin::Segment { nodes, edge: bent });
+            mesh_edges(&model, &coarse, &mut again).unwrap();
+            assert_eq!(again.segments.len(), wanted, "{}", file);
+            assert_eq!(again.segments.iter().filter(|segment| segment.edge == bent).count(), 1, "{}", file);
+        }
+    }
+}
+
 fn main() {
     let mut random = Random(0x6c69_6e65);
+    twins();
     fields(&mut random);
     edges();
     pairs();
