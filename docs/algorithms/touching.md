@@ -87,7 +87,7 @@ only chooses between two refusals, so rounding may decide it.
 | `nothing-touches` | none of the chosen bodies touch in a face. The nearest gap is given if it is small |
 | `bodies-overlap` | two bodies have material in the same place beside a common face, or their skins cross and a node of one is within the other |
 | `too-close` | the skins of two bodies meet, but none is within the other: they touch in a point or a line, or nearly, or in a face that nothing says is shared |
-| `touch-unclear` | edges run beside each other up to 10 tolerances apart, or lines on a face don't divide it |
+| `touch-unclear` | edges run beside each other up to 10 tolerances apart, an edge jumps, or lines on a face don't divide it |
 | `still-joined` | a tie between bodies that also hang together through others, or a common face that would join both sides of a tie |
 | `touching-bodies` | bodies touch and nothing says whether they are joined |
 

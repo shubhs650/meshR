@@ -81,8 +81,8 @@ impl Pair<'_> {
 }
 
 /// The places at which two edges cross or touch, away from ends that lie on the other one. Both are on a surface. If they run beside each
-/// other with next to nothing between them, that is refused with a place and how far apart they are around it.
-pub fn meetings(edges: [&Path; 2], surface: &Surface, near: f64) -> Result<Vec<Vector>, (Vector, f64)> {
+/// other with next to nothing between them, that is refused with a place and how far apart they are around it, and with a place alone if an edge jumps there.
+pub fn meetings(edges: [&Path; 2], surface: &Surface, near: f64) -> Result<Vec<Vector>, (Vector, Option<f64>)> {
     let long = edges.map(|path| path.points().windows(2).map(|pair| distance(pair[0], pair[1])).sum::<f64>());
     // The shorter one is followed, or it might slip through between two places of the longer one.
     let (path, other, whole) = if long[0] <= long[1] { (edges[0], edges[1], long[0]) } else { (edges[1], edges[0], long[1]) };
@@ -111,7 +111,7 @@ pub fn meetings(edges: [&Path; 2], surface: &Surface, near: f64) -> Result<Vec<V
                         // They are one for a while, and part then.
                         let to = if side == 0 { range.high } else { range.low };
                         let Some(parting) = pair.parting(*end, to, near).filter(|_| is_open()) else {
-                            return Err((pair.path.point(*end), pair.place(*end + sign * by).away.abs()));
+                            return Err((pair.path.point(*end), Some(pair.place(*end + sign * by).away.abs())));
                         };
                         partings.push(parting.at);
                         by = (parting.t - *end).abs();
@@ -163,6 +163,10 @@ pub fn meetings(edges: [&Path; 2], surface: &Surface, near: f64) -> Result<Vec<V
         }
         let half = [0.5, 0.47, 0.54, 0.43].map(|part| pair.place(a.t + part * (b.t - a.t))).into_iter().find(is_clear);
         let half = half.unwrap_or_else(|| pair.place((a.t + b.t) / 2.0));
+        // No place is between them, and they are still apart.
+        if !(half.t > a.t && half.t < b.t) {
+            return Err((a.at, None));
+        }
         todo.push([half, b]);
         todo.push([a, half]);
     }
@@ -182,7 +186,7 @@ pub fn meetings(edges: [&Path; 2], surface: &Surface, near: f64) -> Result<Vec<V
             // The same between two places at which they part
             let partings = [low, high].map(|to| pair.parting(nearest.t, to, near));
             let ([Some(one), Some(other)], true) = (partings, nearest.away.abs() <= PARTS_AT * near) else {
-                return Err((nearest.at, [low, high].map(|t| pair.place(t).away.abs()).into_iter().fold(nearest.away.abs(), f64::max)));
+                return Err((nearest.at, Some([low, high].map(|t| pair.place(t).away.abs()).into_iter().fold(nearest.away.abs(), f64::max))));
             };
             found.extend([one.at, other.at]);
             continue;

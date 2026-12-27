@@ -40,6 +40,8 @@ pub struct Finished {
     pub origins: Origins,
     /// The number in the model of each face of the draft, if something needs it
     pub faces: Vec<Option<usize>>,
+    /// The number in the draft of each edge of the model
+    pub edges: Vec<usize>,
     /// Solids that aren't closed. Nobody may mesh the model if there are any.
     pub open: Vec<Fault>,
 }
@@ -203,7 +205,8 @@ impl Draft {
             return Err(fault);
         }
         let faces = faces.into_iter().map(|face| face.map(|face| face.index())).collect();
-        Ok(Finished { model, origins, faces, open })
+        let edges = (0..needed.edges.len()).filter(|&number| needed.edges[number]).collect();
+        Ok(Finished { model, origins, faces, edges, open })
     }
 }
 

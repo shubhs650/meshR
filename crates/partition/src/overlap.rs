@@ -326,6 +326,8 @@ struct Loss {
     draft: Draft,
     /// The numbers of what is left of it. The first one is its own, and others come last.
     left: Vec<usize>,
+    /// The sides of what both had
+    common: Vec<Side>,
     deviation: Deviation,
 }
 
@@ -416,6 +418,7 @@ fn lose_all(before: &Draft, body: usize, by: usize, tolerance: f64) -> Result<Op
     if lost.is_empty() && new.is_empty() && !sides[0].iter().any(is_same) {
         return Ok(None);
     }
+    let common: Vec<Side> = lost.iter().chain(&new).chain(sides[0].iter().filter(|side| is_same(side))).copied().collect();
     kept.extend(sides[0].iter().filter(|side| sides[1].contains(&(side.0, !side.1))));
     kept.extend(new.into_iter().map(|(face, is_out)| (face, !is_out)));
     if let Some(at) = gap(&draft, &kept) {
@@ -439,7 +442,30 @@ fn lose_all(before: &Draft, body: usize, by: usize, tolerance: f64) -> Result<Op
     if left.is_empty() {
         draft.bodies.remove(body);
     }
-    Ok(Some(Loss { draft, left, deviation }))
+    Ok(Some(Loss { draft, left, common, deviation }))
+}
+
+/// Parts a solid into what another one has as well and what it hasn't, and gives the numbers of all pieces. The other one, which is the last solid, is gone afterwards.
+/// None if either has nothing.
+pub(crate) fn part_common(before: &Draft, body: usize, by: usize, tolerance: f64) -> Result<Option<(Draft, Vec<usize>)>, Fault> {
+    let Some(Loss { mut draft, left, common, .. }) = lose(before, body, by, tolerance)? else { return Ok(None) };
+    if left.is_empty() || common.is_empty() {
+        return Ok(None);
+    }
+    let own = &before.bodies[body];
+    if let Some(at) = gap(&draft, &common) {
+        return Err(Fault::new(OVERLAP_UNCLEAR, Subject::Body(body as u32), format!("a piece cut out of {} isn't closed here", own.name)).at(at));
+    }
+    let mut pieces = left;
+    for (k, shells) in solids(&mut draft, common, &own.name)?.into_iter().enumerate() {
+        let piece = DraftBody { shells, ..own.clone() };
+        pieces.push(if k == 0 { by } else { draft.bodies.len() });
+        if k == 0 { draft.bodies[by] = piece } else { draft.bodies.push(piece) }
+    }
+    for (k, &piece) in pieces.iter().enumerate() {
+        draft.bodies[piece].name = format!("{}/{}", own.name, k + 1);
+    }
+    Ok(Some((draft, pieces)))
 }
 
 /// Of each two solids of a list that are in the same place somewhere, the larger one loses that part, or the one that isn't in `kept`. Both share the faces between them

@@ -1,6 +1,7 @@
 //! Cuts solids along surfaces, so that each piece can be swept. The pieces share the new faces. `docs/algorithms/cut.md` and
 //! `docs/algorithms/layers.md` have the method.
 
+mod around;
 mod between;
 mod decompose;
 mod follow;
@@ -13,11 +14,11 @@ mod steps;
 use fault::Reason;
 use geom_shape::Surface;
 
-pub use decompose::{Judge, NO_CUTS, WORK, cut_corners, decompose};
+pub use decompose::{Judge, Lacking, NO_CUTS, WORK, cut_corners, decompose};
 pub use layers::cut_layers;
 pub use overlap::{NOTHING_OVERLAPS, OVERLAP_UNCLEAR, keep_overlaps, part_overlaps};
 pub use pieces::cut;
-pub use steps::{cut_along, cut_through};
+pub use steps::{cut_along, cut_around, cut_through};
 
 /// The surface doesn't go through the solid.
 pub const NOTHING_TO_CUT: Reason = Reason("nothing-to-cut");

@@ -13,8 +13,8 @@ mod view;
 
 pub use counts::{COUNTS_DISAGREE, VERTICES_DISAGREE};
 pub use layers::ENDS_DISAGREE;
-pub use sweep::{Band, NOT_SWEPT, Pair, Rim, Sweep, sweep};
-pub use turn::Turn;
+pub use sweep::{Band, NOT_SWEPT, Pair, Rim, Sweep, missing, sweep};
+pub use turn::{Missing, Turn};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

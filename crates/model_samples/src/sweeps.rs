@@ -224,6 +224,11 @@ pub fn sweeps() -> Vec<SweepSample> {
         maker.turned(&[(0.3, 0.0), (0.3, 2.0)]);
         maker.body("bar", BodyKind::Solid, &[]);
     });
+    // The tip of a cone is a vertex on no edge.
+    add_one("bar with a cup", 1, &[[1, 1]], false, &|maker| {
+        let inwards = maker.lathe("bar", &[([0.0, 0.0], Bend::Straight), ([0.5, 0.0], Bend::Straight), ([0.5, 1.5], Bend::Straight), ([0.0, 1.2], Bend::Straight)], false);
+        maker.body("bar", BodyKind::Solid, &inwards);
+    });
     add_one("prism", 1, &[[3, 1]], false, &|maker| {
         maker.prism(&[Side::Straight([0.0; 3]), Side::Straight([1.0, 0.0, 0.0]), Side::Straight([0.3, 0.8, 0.0])], 0.6);
         maker.body("prism", BodyKind::Solid, &[]);

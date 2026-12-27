@@ -57,9 +57,11 @@ fn cross_all(draft: &mut Draft, pairs: &[([Vec<usize>; 2], Surface)], tolerance:
                     continue;
                 }
                 let found = meetings([&draft.edges[a].path, &draft.edges[b].path], surface, tolerance).map_err(|(at, apart)| {
-                    let detail = format!(
-                        "{} and {} run beside each other, {:.3e} apart, and the tolerance is {:.3e}. A larger one makes one edge of them", draft.edges[a].name, draft.edges[b].name, apart, tolerance
-                    );
+                    let names = [a, b].map(|edge| &draft.edges[edge].name);
+                    let detail = match apart {
+                        Some(apart) => format!("{} and {} run beside each other, {:.3e} apart, and the tolerance is {:.3e}. A larger one makes one edge of them", names[0], names[1], apart, tolerance),
+                        None => format!("{} or {} jumps from here to another place", names[0], names[1]),
+                    };
                     Fault::new(TOUCH_UNCLEAR, Subject::Edge(a as u32), detail).at(at)
                 })?;
                 for at in found {

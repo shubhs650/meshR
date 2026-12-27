@@ -284,6 +284,10 @@ impl<'a> Cutter<'a> {
             }
             let half = [0.5, 0.47, 0.54, 0.43].map(|part| place(a.0 + part * (b.0 - a.0))).into_iter().find(is_clear);
             let half = half.unwrap_or_else(|| place((a.0 + b.0) / 2.0));
+            // No place is between them, and they are still apart.
+            if !(half.0 > a.0 && half.0 < b.0) {
+                return Err(self.fault(Subject::Edge(edge as u32), format!("{} jumps from here to another place", entity.name), a.1));
+            }
             todo.push([half, b]);
             todo.push([a, half]);
         }

@@ -113,7 +113,7 @@ fn across(geometry: &dyn Geometry, face: Id<Face>) -> Option<Vec<Pair>> {
             };
             Some(pairs(&a, &c).into_iter().chain(pairs(&b, &d)).collect())
         }
-        Outline::Rings([one, other]) => if are_alike(&one, &other) { turned(geometry, face, &one, &other, &|edge| Rc::new(Strand::new(geometry, edge))) } else { None },
+        Outline::Rings([one, other]) => if are_alike(&one, &other) { turned(geometry, face, &one, &other, &|edge| Rc::new(Strand::new(geometry, edge))).ok() } else { None },
     }
 }
 
@@ -408,6 +408,7 @@ impl Faces {
         } else {
             // Every second node
             let mut coarse = Skin::new(self.skin.frame.clone());
+            coarse.snapped = self.skin.snapped;
             let mut numbers: Vec<u32> = Vec::new();
             let mut known: BTreeMap<u32, u32> = BTreeMap::new();
             let mut middles: HashMap<[u32; 2], u32> = HashMap::new();
@@ -428,6 +429,13 @@ impl Faces {
                     segments[edge.index()].push(nodes);
                     coarse.segments.push(Segment { nodes, edge });
                 }
+            }
+            // The tip of a cone within the face is a vertex on no edge.
+            for &vertex in &geometry.topology().faces[face].points {
+                let node = self.skin.spots.iter().position(|spot| *spot == Spot::Vertex(vertex)).expect("all vertices have nodes");
+                coarse.nodes.push(self.skin.nodes[node]);
+                coarse.spots.push(self.skin.spots[node]);
+                numbers.push(node as u32);
             }
             mesh_surface::mesh_with_quads(geometry, &Twice(sizes), &mut coarse, face, &segments)?;
             for node in numbers.len()..coarse.nodes.len() {

@@ -58,7 +58,7 @@ Each face is meshed once, whatever the bodies on its sides use it for.
 
 1. Bands get a net of rows and columns between their sides, as in [quad-mesh.md](quad-mesh.md).
 2. A source with four corners or two rings gets a net as well, if its cells are good. Any other is meshed with quadrilaterals of twice the size,
-   which are then cut in four, or in three where a triangle is left. If wedges are allowed, triangles stay.
+   which are then cut in four, or in three where a triangle is left. If wedges are allowed, triangles stay. The tip of a cone has a node in both, though no edge leads to it.
    One loop without corners, which bends one way everywhere up to a small dent, is a disc: a square in the middle and four nets around it. If that
    would take more than five times the cells that the size asks for, the face is meshed freely, as a thin head with a fine rim.
 3. The target gets the same cells. A node goes to the nearest point of the target's surface, or, if that fits the boundary less well, first

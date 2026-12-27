@@ -4,13 +4,13 @@
 
 use std::collections::BTreeSet;
 
-use assembly::{BODIES_OVERLAP, NOTHING_TOUCHES, STILL_JOINED, Side, TOUCHING_BODIES, TOUCH_UNCLEAR, check_joined, contacts, share, tie, tolerance_of, unite};
+use assembly::{BODIES_OVERLAP, NOTHING_TOUCHES, STILL_JOINED, Side, TOUCHING_BODIES, TOUCH_UNCLEAR, check_joined, contacts, draw_on, share, tie, tolerance_of, unite};
 use fault::{Fault, Subject};
 use geom_api::{BodyKind, Geometry};
 use geom_api::vector::Vector;
-use geom_model::Model;
+use geom_model::{DraftEdge, DraftVertex, Model};
 use geom_shape::{Curve, Free, Path, Place, SplineCurve, SplineSurface, Surface};
-use model_samples::{Maker, X, Y, Z, alone, bar, boxed, changed, counts, cylinder, fits, holed, is_close, plane, plugged, reversed, state, together, touching, volume, whole_ball};
+use model_samples::{Maker, X, Y, Z, alone, bar, boxed, changed, counts, cylinder, fits, holed, is_close, jumping, plane, plugged, reversed, state, together, touching, volume, whole_ball};
 use partition::cut_through;
 use prep::Work;
 
@@ -464,7 +464,24 @@ fn refusals() -> usize {
     tie(&mut work, [&side(&[1, 2]), &side(&[0])], tolerance).expect("they touch the slab");
     assert!(work.ties().len() == 1 && work.ties()[0].sides.iter().all(|side| side.len() == 2), "{:?}", work.ties());
     check_joined(&work).expect("all are joined");
-    count + 2
+    // A line that jumps over another one, which is longer, so that the search follows the one that jumps
+    let mut draft = cube([0.0, -2.0, -1.0], [2.2, 3.0, 1.0]).draft();
+    let top = draft.faces.iter().position(|face| face.surface.project([1.0, 0.0, 0.0]).distance < 1e-9).expect("a face at the top");
+    let mut line = |path: Path| {
+        let ends = [path.range().low, path.range().high].map(|t| {
+            draft.vertices.push(DraftVertex { name: String::from("end"), point: path.point(t), from: Vec::new() });
+            draft.vertices.len() - 1
+        });
+        draft.edges.push(DraftEdge { name: String::from("line"), ends, path, off: 0.0, from: Vec::new(), length: None });
+        draft.edges.len() - 1
+    };
+    let lines = [Path::new(Curve::Line { start: [1.02, -2.0, 0.0], direction: [0.0, 3.0, 0.0] }, [0.0, 1.0], false), jumping(true)].map(&mut line);
+    let count_before = draft.faces.len();
+    draw_on(&mut draft, &[top], &lines[..1], 1e-6).expect("a line across it");
+    assert_eq!(draft.faces.len(), count_before + 1);
+    let fault = draw_on(&mut draft, &[top, count_before], &lines[1..], 1e-6).expect_err("it jumps");
+    assert!(fault.reason == TOUCH_UNCLEAR && fault.detail.contains("jumps") && fault.place.is_some_and(|at| at[0] > 0.99 && at[0] < 1.05), "{}", fault);
+    count + 3
 }
 
 /// The pieces of a cut are apart after a tie, and one again once they share.

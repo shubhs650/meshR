@@ -191,6 +191,12 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
             partition::cut_along(work, &faces)?;
             Vec::new()
         }
+        Step::CutAround(selection) => {
+            let faces: Vec<usize> = select(work.model(), work.groups(), selection)?.into_iter().map(|face| face as usize).collect();
+            let tolerance = assembly::tolerance_of(work.model());
+            partition::cut_around(work, &faces, tolerance)?;
+            Vec::new()
+        }
         Step::CutLayers { way, selection } => {
             let bodies = solids(work, selection.as_ref())?;
             partition::cut_layers(work, &bodies, *way)?;
@@ -254,7 +260,7 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
 fn cut_corners(work: &mut Work, bodies: &[usize], size: f64, most: usize, is_partly: bool) -> Result<Option<Fault>, Fault> {
     let judge = |model: &Model, body: Id<Body>| pipeline::strain(model, body, size);
     let names: Vec<String> = bodies.iter().map(|&body| work.model().topology().bodies[Id::new(body)].name.clone()).collect();
-    partition::cut_corners(work, bodies, &judge, most, is_partly)?;
+    partition::cut_corners(work, bodies, &judge, &|model, body| pipeline::lacking(model, body), most, is_partly)?;
     let model = work.model();
     let all = model.topology();
     let is_piece = |name: &str| names.iter().any(|own| name.strip_prefix(own.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));

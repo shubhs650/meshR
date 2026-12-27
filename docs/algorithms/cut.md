@@ -32,7 +32,7 @@ than it is long is looked at once.
 |---|---|
 | `nothing-to-cut` | the surface doesn't go through the solid, or only touches it |
 | `not-parted` | the new face has the same piece on both sides, like one cut through a ring |
-| `cut-unclear` | the surface touches an edge or a face without crossing it, lines leave a corner in the same direction, or a line can't be followed to its end |
+| `cut-unclear` | the surface touches an edge or a face without crossing it, an edge jumps over it, lines leave a corner in the same direction, or a line can't be followed to its end |
 
 ## Cutting at inner corners
 
@@ -49,6 +49,8 @@ still a place to cut from, because the inside of the wall needs an edge across f
 
 First, vertices at which edges go straight on are taken out, since nothing is across from them. Two edges may turn by 1 degree there, and by 5 if neither is a
 straight line: the arcs of one hole in a file are often curves that are only near its circle.
+
+The sides of a pipe, a boss or a pocket that isn't round are one more thing to try, all of them in one cut ([cut-around.md](cut-around.md)). Where no cut helps, a piece may only lack a vertex across from one that it has, and gets it ([across.md](across.md)).
 
 `partition::decompose` judges a solid by its strain ([sweep.md](sweep.md)): none if it can't be swept, and up to 1 if it is good enough. It takes the first
 solid that isn't, tries all surfaces, and keeps the cut that leaves the least: first the volume of what can't be swept or only badly, then the number of
