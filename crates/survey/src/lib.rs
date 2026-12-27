@@ -282,11 +282,13 @@ pub fn survey<'a>(geometry: &'a dyn Geometry, wishes: &Wishes) -> Result<Survey<
     let samples = walls::samples(geometry, wishes, &rules, &skin);
     let thinnest = walls::add_sources(geometry, wishes, &rules, &samples, &mut sources);
     let mut survey = Survey { field: field(sources, wishes.size), rules, estimate: 0.0, in_solids: 0.0, on_sheets: 0.0, on_faces: Vec::new(), thinnest };
-    let [triangles, beams] = thin::estimate(geometry, &samples, &skin, &survey);
-    survey.in_solids = walls::estimate(geometry, wishes, &samples, &survey);
+    let on_faces = thin::on_faces(geometry, &samples, &skin, &survey);
+    let [triangles, beams] = thin::estimate(geometry, &skin, &survey, &on_faces[1]);
+    survey.in_solids = walls::estimate(geometry, wishes, &samples, &survey) + thin::beside_short_edges(geometry, wishes, &samples, &survey, &on_faces);
     survey.estimate = survey.in_solids + triangles + beams;
     survey.on_sheets = triangles;
-    survey.on_faces = thin::on_faces(geometry, &samples, &survey);
+    let [_, with_edges] = on_faces;
+    survey.on_faces = with_edges;
     Ok(survey)
 }
 

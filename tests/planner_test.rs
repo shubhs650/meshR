@@ -277,6 +277,26 @@ fn fillings() {
     assert_eq!(fill(work.model(), &mut small, true).unwrap_err().reason.0, "too-many-elements");
 }
 
+/// Teeth along one side of a plate that are finer than the elements may be. Each of their edges is a segment all the same, and the forecast knows what those lead to. It returns the mesh in parts of
+/// the forecast.
+fn teeth() -> [f64; 2] {
+    [Filling::Tets, Filling::Mostly].map(|filling| {
+        let teeth = 100;
+        let mut outline = vec![[0.0, 0.0], [1.0, 0.0]];
+        outline.extend((0..teeth).flat_map(|k| [[1.0 - k as f64 / teeth as f64, 1.0], [1.0 - (k as f64 + 0.5) / teeth as f64, 1.02]]));
+        outline.push([0.0, 1.0]);
+        let model = alone("comb", &|maker| {
+            maker.prism(&outline.iter().map(|&[x, y]| Side::Straight([x, y, 0.0])).collect::<Vec<Side>>(), 0.5);
+            maker.body("comb", BodyKind::Solid, &[]);
+        });
+        let made = pipeline::mesh(&model, &Request { filling, ..Request::with(Wishes { smallest: 0.1, ..Wishes::new(0.2) }) }).expect("a comb can be meshed");
+        let accepted = meshcheck::check(io::native(&made.mesh).as_bytes()).expect("the mesh is right");
+        let ratio = accepted.elements as f64 / made.estimate;
+        assert!(0.5 < ratio && ratio < 2.0, "{:?}: {} elements, {} of the forecast", filling, accepted.elements, ratio);
+        ratio
+    })
+}
+
 /// A block with a corner cut off that leaves edges of some length, and a narrow face between them. Too short ones are refused before meshing, with the edge
 /// and its place, and all others make a mesh that the checker accepts. Without a smallest size, elements would follow the narrow face, and too
 /// many of them are refused at once, too.
@@ -314,10 +334,11 @@ fn short_edges() {
 fn main() {
     let shapes = shapes();
     short_edges();
+    let forecast = teeth();
     reasons();
     shared_before();
     courses();
     let samples = samples();
     fillings();
-    println!("planner: ok, {} shapes, {} models of bodies that touch", shapes, samples);
+    println!("planner: ok, {} shapes, {} models of bodies that touch, a comb with {:.2} and {:.2} of the forecast", shapes, samples, forecast[0], forecast[1]);
 }

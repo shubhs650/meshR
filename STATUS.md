@@ -11,12 +11,13 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
 | | The 800 to learn from, at first | The same 800, mended | With a line for overlaps | The 200 held back, without it | The same 200 with it |
 |---|---|---|---|---|---|
 | Tetrahedra, C3D4 | 597, 75% | 636, 80% | 762, 95% | 167, 84% | 196, 98% |
-| Tetrahedra, C3D10 | not run at first | 631, 79% | not run yet | 167, 84% | 194, 97% |
+| Tetrahedra, C3D10 | not run at first | 631, 79% | 754, 94% | 167, 84% | 194, 97% |
 | Hexahedra alone, C3D8, cut without help | not run at first | about 335, 42% | not run | 88, 44% | not run |
 | Every choice left to the planner, second order | not run at first | 639, 80%, of which 144 have hexahedra | not run yet | 166, 83%, of which 32 have hexahedra | not run |
 
 - For the column with overlaps, the 185 models that had failed for any reason ran again, and 147 mesh: 42 with `overlap cut`, 22 with `overlap keep`, 52 with `overlap keep touching` and 31 without such a line. The other 615 ran with the code before
   that. 38 are refused: 9 `segments-too-long`, 8 `loops-cross`, 4 `too-many-elements`, 4 `no-section`, 4 `edge-off-curve`, 3 `skin-crosses` and 6 others. Gmsh's CAD kernel finds no volume in 12 of these.
+  In second order 139 of the 185 mesh, 41 are refused, and 5 take more than 300 s: `00003495`, `00006038`, `00017485`, `00025680` and `00029851`.
 - Of the 200 held back, the 40 that had failed or had another volume than Gmsh ran again in the same way. Four are refused in both orders: `00007962` as `segments-too-long`, `00010617` as `skin-crosses`, `00028650` as `step-content` and
   `00029362` as `edge-off-curve`. In second order `00005698` and `00016016` take more than 300 s. Gmsh meshes 188 of the 200.
 - Most refusals are of faulty files. Of the 33 of 200 at first, 16 have bodies that run into each other, 8 have outlines that nearly touch, and 4 have parts that come too close to each other without touching.
@@ -24,7 +25,7 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
 - In 35 of the 1,000 meshR and Gmsh find volumes that differ by more than a thousandth. Triangles that Gmsh itself puts on the faces agree with meshR in 27 of them. Of `00019187` Gmsh makes two solids, and it leaves out bodies or faces of
   `00006038`, `00007713`, `00013558`, `00017377` and `00017485`. `00016712` and `00008768` are open: of the second, Gmsh can't mesh one face, and the areas agree to 0.05%.
 - With `hex8 tet4`, 200 of the 800 ran, drawn by chance: 183 mesh, and hexahedra and wedges have at least half of the volume in 137 of these, three quarters in 70 and nine tenths in 45. The least is a third. 9 are refused, 7 take over two minutes,
-  and `00011632` gets 4.2 times the elements that the planner expected.
+  and `00011632` got 4.2 times the elements that the planner expected, and now gets 1.5 times.
 - A person who looks at a part does better than the search for cuts: of 24 that it gave up on, 7 mesh as hexahedra with cuts chosen by eye. 5 of the others are faulty, and 8 have no way that anyone sees.
 
 ## The synthetic corpus
@@ -79,7 +80,7 @@ a native file whose coordinates are too large for its cuts, and one STEP file ke
 | Groups that survive every step and reach the solver | done |
 | Job file and `meshr inspect`, `prepare`, `plan`, `mesh`, `check`, `convert` | done |
 | Several threads with the same bytes ([threads.md](docs/algorithms/threads.md)), and limits for time, memory and the number of elements | done |
-| Sizes from curvature, walls, gaps and wishes for single entities, with growth, and an estimate of the elements | done; 0.40 to 1.64 of the real count, over 48 meshes |
+| Sizes from curvature, walls, gaps and wishes for single entities, with growth, and an estimate of the elements | done; shapes of the tests get 0.46 to 1.64 times the estimated elements, and 92 ABC models drawn by chance 0.82 to 1.84 times |
 | Graded edges, triangles on trimmed faces, tetrahedra, optimisation | done |
 | C3D10 with middle nodes on the true surface | done. In 37 of 210 files some stay beside it, and the report says how many and how far |
 | Checker | tetrahedra, hexahedra, wedges, pyramids, shells, 2D elements and beams, alone and in one file, ties, links, springs and masses, joints, bodies that share faces, CAD edges and vertices, and whether an Abaqus file holds the same mesh |
