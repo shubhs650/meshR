@@ -65,11 +65,16 @@ The nearest other edge on a face is found among boxes around the edges, nearest 
 ## Estimate
 
 A volume V of elements with size h has about `9.5 V / h^3` tetrahedra, and a single layer in a wall of thickness t, which there
-is if t < 1.5 h, about `6.9 V / (t h^2)`. Both constants are measured on our own meshes. The rays carry this integral: each stands for its triangle's
+is if t < 1.2 h, about `6.9 V / (t h^2)`. All three constants are measured on our own meshes: plates of 1.15 h have 1.16 times as many as this says, and with a limit of 1.5 h those of 1.3 h had 1.5 times as many. The rays carry this integral: each stands for its triangle's
 area, goes to the middle of the wall, and is weighted by how the wall narrows with depth, `(1 - s k1) (1 - s k2)`. The sum of
 weights is scaled to the exact volume. It is an estimate, for a plan and for a warning before a mesh takes hours. It ends early where it is
 twice above what the caller could use, and before it begins if the volume at the largest size gives that many already: the rays take steps of
 that size, and with a billionth of a millimetre they would never end.
+**Short edges.** This leaves out one thing: where edges are shorter than the size, each is a segment all the same, and `smallest` can hold the size above them. So each face has at least the triangles of a polygon with the segments of
+its edges as sides, `B - 2` for B segments, and 2 more for each hole. Those above what its area asks for lead to more tetrahedra beside them, for which there has to be room: in a needle there are 0.5 for each, and three models of ABC with
+many small faces have 8 to 12. The estimate goes from 0.5 to 8 with the room, which is the thickness in sizes, up to 1, on average over the solid's surface. A comb with fine teeth has half of the room, and 5 for each.
+Two ABC models had 3.3 and 2.7 times the tetrahedra of an estimate without this, and have 1.4 times those of the one with it.
+
 For hexahedra in rows ([combine.md](combine.md)) the constants are others, and the estimate is rougher, since nobody knows beforehand how many fit. On 270 shapes of the corpus, half of the meshes had 0.99 to 1.38 times the
 estimate, nine of ten had 0.57 to 2.06 times, and the extremes were 0.2 and 5.2, both in meshes of less than 500 elements.
 

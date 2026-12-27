@@ -303,7 +303,7 @@ const BESIDE_ROWS: [f64; 2] = [12.0, 9.0];
 const ROWS: f64 = 12.0;
 
 /// A wall of up to so many sizes has one layer.
-const LAYER: f64 = 1.5;
+const LAYER: f64 = 1.2;
 
 /// Triangles are counted in parts where the sizes on them differ by more than `UNEVEN`. Parts are cut again up to so many times.
 const FINER: u32 = 5;
@@ -371,6 +371,13 @@ pub fn estimate(geometry: &dyn Geometry, wishes: &Wishes, samples: &[Sample], si
 
 fn middle([a, b, c]: [Vector; 3]) -> Vector {
     scale(add(add(a, b), c), 1.0 / 3.0)
+}
+
+impl Sample {
+    /// How far an element of this size reaches into the material before it comes to the other side, as a part of its size
+    pub fn room(&self, size: f64) -> f64 {
+        self.behind.map_or(1.0, |behind| (behind.far / size).min(1.0))
+    }
 }
 
 /// How many elements there are behind a part of the surface, half of the way to the other side, and their volume. The other half belongs to

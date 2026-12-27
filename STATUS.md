@@ -24,7 +24,7 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
 - In 35 of the 1,000 meshR and Gmsh find volumes that differ by more than a thousandth. Triangles that Gmsh itself puts on the faces agree with meshR in 27 of them. Of `00019187` Gmsh makes two solids, and it leaves out bodies or faces of
   `00006038`, `00007713`, `00013558`, `00017377` and `00017485`. `00016712` and `00008768` are open: of the second, Gmsh can't mesh one face, and the areas agree to 0.05%.
 - With `hex8 tet4`, 200 of the 800 ran, drawn by chance: 183 mesh, and hexahedra and wedges have at least half of the volume in 137 of these, three quarters in 70 and nine tenths in 45. The least is a third. 9 are refused, 7 take over two minutes,
-  and `00011632` gets 4.2 times the elements that the planner expected.
+  and `00011632` got 4.2 times the elements that the planner expected, and now gets 1.5 times.
 - A person who looks at a part does better than the search for cuts: of 24 that it gave up on, 7 mesh as hexahedra with cuts chosen by eye. 5 of the others are faulty, and 8 have no way that anyone sees.
 
 ## The synthetic corpus
@@ -79,7 +79,7 @@ a native file whose coordinates are too large for its cuts, and one STEP file ke
 | Groups that survive every step and reach the solver | done |
 | Job file and `meshr inspect`, `prepare`, `plan`, `mesh`, `check`, `convert` | done |
 | Several threads with the same bytes ([threads.md](docs/algorithms/threads.md)), and limits for time, memory and the number of elements | done |
-| Sizes from curvature, walls, gaps and wishes for single entities, with growth, and an estimate of the elements | done; 0.40 to 1.64 of the real count, over 48 meshes |
+| Sizes from curvature, walls, gaps and wishes for single entities, with growth, and an estimate of the elements | done; our own shapes get 0.59 to 1.64 times the estimated elements, and 92 ABC models drawn by chance 0.82 to 1.84 times |
 | Graded edges, triangles on trimmed faces, tetrahedra, optimisation | done |
 | C3D10 with middle nodes on the true surface | done. In 37 of 210 files some stay beside it, and the report says how many and how far |
 | Checker | tetrahedra, hexahedra, wedges, pyramids, shells, 2D elements and beams, alone and in one file, ties, links, springs and masses, joints, bodies that share faces, CAD edges and vertices, and whether an Abaqus file holds the same mesh |
