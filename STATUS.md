@@ -38,7 +38,7 @@ what is known of the shape, from the Abaqus file and without the engine or meshc
 | Run | Result |
 |---|---|
 | `run.py` | 3,879 results on 472 files, all right: 3,499 meshes and 380 refusals. The last 4 files ran by themselves. An hour on two processes |
-| `run.py --auto --as drawn`: every choice left to the planner | 1,318 results on 332 files, all right: 1,284 meshes and 34 refusals. 40 minutes, since the largest meshes have to come one at a time |
+| `run.py --auto --as drawn`: every choice left to the planner | 1,334 results on 336 files, all right: 1,300 meshes and 34 refusals. 20 minutes, with the families rounded, pierced and vessels on two processes after the others |
 | `run.py --hex --as drawn`: as hexahedra | 465 results: 393 meshes and 6 refusals that are right, and 66 refusals of 22 solids that the engine can't cut yet, 4 of them boxes with round edges. None wrong |
 | `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 332 results: 320 meshes and 9 refusals that are right. The other 3 are boxes with tiny roundings: one gets 7 times the elements that were expected, one would need more than 5 million, and one takes over 300 s |
 
