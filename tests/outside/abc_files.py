@@ -104,8 +104,13 @@ def look(folder, file, kind, order, job, inside, log):
     if "share" in job or kind == "auto":
         # Whether bodies hang together afterwards depends on where they touch, and the checker sees that.
         del truth["bodies"], truth["area"]
+    # Pieces of a body share nodes, and only those. So they hang together in as many parts as there were bodies.
+    parts = truth.pop("bodies") if kind == "hex" and truth.get("bodies", 1) > 1 else None
     judge = corpus.Judge(truth, job, log, mesh)
+    judge.is_cut |= parts is not None
     judge.all()
+    if parts is not None:
+        judge.same("the number of parts that hang together", corpus.sf.pieces(len(mesh.points), *(nodes for *_, nodes in mesh.elements))[0], parts)
     return {"wrong": judge.faults, "elements": sum(len(nodes) for *_, nodes in mesh.elements), "shapes": collections.Counter({shape: len(nodes) for shape, _, _, nodes in mesh.elements})}
 
 
