@@ -49,13 +49,19 @@ Mesh.MeshSizeFactor={factor!r};
 BETTER = {1: "Mesh.Algorithm3D=10;", 2: "Mesh.HighOrderOptimize=1;"}
 
 
-# Runs a command from a small process, since a large one would pass its own memory on as that of its child
+# Runs a command from a small process, since a large one would pass its own memory on as that of its child. The limit is the processor's time, so that it doesn't matter
+# what else the machine does. A program that only waits is stopped as well.
 LAUNCHER = """
-import resource, subprocess, sys
+import resource, signal, subprocess, sys
 resource.setrlimit(resource.RLIMIT_AS, (6 << 30, 6 << 30))
+longest = int(sys.argv[1])
+def limit():
+    resource.setrlimit(resource.RLIMIT_CPU, (longest, longest + 5))
 with open("log", "w") as log:
     try:
-        code = subprocess.run(sys.argv[2:], stdout=log, stderr=subprocess.STDOUT, timeout=float(sys.argv[1])).returncode
+        code = subprocess.run(sys.argv[2:], stdout=log, stderr=subprocess.STDOUT, timeout=5 * longest, preexec_fn=limit).returncode
+        if code in (-signal.SIGXCPU, -signal.SIGKILL):
+            code = None
     except subprocess.TimeoutExpired:
         code = None
 used = resource.getrusage(resource.RUSAGE_CHILDREN)

@@ -29,7 +29,7 @@ what is known of the shape, from the Abaqus file and without the engine or meshc
 |---|---|
 | `run.py` | 3,633 results on 457 files, all right: 3,289 meshes and 344 refusals. An hour on two processes |
 | `run.py --auto --as drawn`: every choice left to the planner | 1,254 results on 316 files, all right: 1,220 meshes and 34 refusals. An hour, since the largest meshes have to come one at a time |
-| `run.py --hex --as drawn`: as hexahedra | 441 results: 375 meshes and 6 refusals that are right, and 60 refusals of 20 solids that the engine can't cut yet. None wrong |
+| `run.py --hex --as drawn`: as hexahedra | 444 results: 378 meshes and 6 refusals that are right, and 60 refusals of 20 solids that the engine can't cut yet. None wrong |
 
 It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` is empty. New in this phase are 19 files of bodies that touch, by a face, a part of one, an edge or nearly.
 
@@ -170,6 +170,10 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 - Thin skins that others made can leave flat tetrahedra, down to 1.4 degrees in `mesh_tet_test`. Our own surface meshes don't: 15 degrees above.
 - CalculiX runs out of 16 GB with the 273,000 nodes that the exchanger gets by itself, and its iterative solver doesn't converge with links. With `turn 45` there are 189,000, and it takes 5 minutes.
 - A crossing of faces or a fold that is smaller than the grid with which `inspect` looks isn't found. The mesher then refuses with another reason.
+- Bodies that run into each other are refused as `bodies-overlap`, which is what stops most ABC models that don't mesh. The work on that has begun.
+- Of the ABC models, `00021911` and `00023437` as hexahedra are refused only by the checker, as `inverted-element`, and `00002116`, `00011052` and `00014183` as `facets-not-shown-apart`. For `00008958` the planner expects five times
+  the elements that it gets. It refuses `00021820` as `link-too-coarse`, although tetrahedra alone mesh.
+- The 200 held-back models ran with the commit `008abce`. After it came one change of the engine: layers also where lines can't be led on to a sloped side.
 - One large body is filled and optimised on one thread. Its faces, its sizes and its check are shared out.
 - Nothing has been read by Abaqus or Ansys, since neither is here. The file follows Abaqus's manual, and CalculiX reads it.
 
