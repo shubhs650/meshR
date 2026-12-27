@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 import compare_files
 import mesh_files
@@ -76,7 +77,11 @@ def run(file, kind, order, true, longest, memory):
     share, sewn = "", 0.0
     while True:
         steps = ([f"sew {sewn:.3g}"] if sewn else []) + ([share] if share else [])
-        row = attempt(file, kind, order, true, longest, memory, steps)
+        try:
+            row = attempt(file, kind, order, true, longest, memory, steps)
+        except Exception:
+            # One that this script can't judge mustn't end the run for all others.
+            row = {"id": file.stem, "order": order, "outcome": "crash", "said": "here: " + traceback.format_exc()[-600:]}
         if steps:
             row["step"] = ", ".join(steps)
         gap = re.search(r" is (\S+) away from ", row["said"]) if reason(row) in ("edge-off-curve", "edge-off-surface") else None
@@ -88,9 +93,11 @@ def run(file, kind, order, true, longest, memory):
             return row
 
 
-def known_of(folder, file):
+def known_of(folder, file, steps):
     """What meshR reads in the file, for the judge: bodies, volume and area in mm. Its reading is compared with that of Gmsh apart from this."""
-    (folder / "read.job").write_text(f'meshr-job 1\ngeometry "{file}"\nunit mm\n')
+    # Without `sew` it doesn't read some at all.
+    sewn = [step for step in steps if step.startswith("sew ")]
+    (folder / "read.job").write_text("\n".join(["meshr-job 1", f'geometry "{file}"', "unit mm", *sewn]) + "\n")
     said = subprocess.run([HERE / "build/meshr", "--threads", "1", "prepare", "read.job"], capture_output=True, text=True, errors="replace", timeout=120, cwd=folder).stdout
     bodies, volume, area = (re.search(pattern, said, re.M)[1] for pattern in (r"^model: (\d+) bodies", r"^volume (\S+) mm", r"^area (\S+) mm"))
     return {"bodies": int(bodies), "volume": float(volume), "area": float(area), "curved": True, "close": 1e-3}
@@ -100,7 +107,7 @@ def look(folder, file, kind, order, job, inside, log):
     """What a judge has to say who shares nothing with meshR"""
     if kind == "tet":
         return compare_files.judged(folder / "mesh.inp", order, inside)
-    truth, mesh = known_of(folder, file), corpus.sf.Input((folder / "mesh.inp").read_text())
+    truth, mesh = known_of(folder, file, job), corpus.sf.Input((folder / "mesh.inp").read_text())
     if "share" in job or kind == "auto":
         # Whether bodies hang together afterwards depends on where they touch, and the checker sees that.
         del truth["bodies"], truth["area"]
