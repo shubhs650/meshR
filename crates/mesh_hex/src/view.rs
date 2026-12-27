@@ -10,7 +10,7 @@ use geom_api::{Body, Edge, EdgeUse, Face, Geometry};
 use mesh_surface::Side;
 
 use crate::sweep::Pair;
-use crate::turn::{Strand, matched, turned};
+use crate::turn::{Missing, Strand, matched, turned};
 
 /// At how many places of an edge its angle is looked at
 const PLACES: usize = 9;
@@ -49,7 +49,7 @@ pub struct View<'a> {
     strands: RefCell<BTreeMap<Id<Edge>, Rc<Strand<'a>>>>,
     /// Pairs of loops that were looked for, since many ways to sweep ask for the same ones. By a face with two loops and the first edge of the lower
     /// one,
-    turned: RefCell<BTreeMap<(Id<Face>, Id<Edge>), Option<Vec<Pair>>>>,
+    turned: RefCell<BTreeMap<(Id<Face>, Id<Edge>), Result<Vec<Pair>, Vec<Missing>>>>,
     /// and by a loop at each end, with how far they are from each other
     matched: RefCell<BTreeMap<[Ring; 2], Option<(f64, Vec<Pair>)>>>,
 }
@@ -105,8 +105,8 @@ impl<'a> View<'a> {
         strand
     }
 
-    /// The pairs between the two loops of a face
-    pub fn turned(&self, face: Id<Face>, low: &Side, high: &Side) -> Option<Vec<Pair>> {
+    /// The pairs between the two loops of a face, or the vertices that these lack
+    pub fn turned(&self, face: Id<Face>, low: &Side, high: &Side) -> Result<Vec<Pair>, Vec<Missing>> {
         let key = (face, low[0].0);
         if let Some(known) = self.turned.borrow().get(&key) {
             return known.clone();

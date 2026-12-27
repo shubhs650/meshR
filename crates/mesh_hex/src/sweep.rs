@@ -9,7 +9,7 @@ use geom_api::{Body, Edge, EdgeUse, Face, Geometry, place_of};
 use mesh_surface::Outline;
 
 use crate::strain::strain;
-use crate::turn::Turn;
+use crate::turn::{Missing, Turn, beside};
 use crate::view::{Angles, Ring, View};
 
 /// A body isn't a stack of equal layers in any direction.
@@ -65,11 +65,16 @@ pub struct Sweep {
     pub strain: f64,
 }
 
+/// Source and target
+type Ends = [Rc<Vec<Id<Face>>>; 2];
+
 /// How far one attempt came, and why it ended there
 struct Stuck {
     /// How many faces had found their place
     done: usize,
     fault: Fault,
+    /// The vertices without which it could have gone on
+    missing: Vec<Missing>,
 }
 
 /// How good a way is: first whether its elements will be shaped well enough and its source can be mapped, then how even the numbers of steps around it
@@ -113,38 +118,7 @@ pub fn sweep(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<Sweep
     if let Some(fault) = blocked(&view) {
         return Err(fault);
     }
-    // Source and target, both of the same kind of group
-    let mut ends: Vec<[Rc<Vec<Id<Face>>>; 2]> = Vec::new();
-    let mut known: BTreeSet<[Rc<Vec<Id<Face>>>; 2]> = BTreeSet::new();
-    // Those whose corners rule them out are tried once, to say so.
-    let mut is_tried: BTreeSet<Rc<Vec<Id<Face>>>> = BTreeSet::new();
-    let mut add = |groups: Vec<Vec<Id<Face>>>| {
-        let groups: Vec<(bool, Rc<Vec<Id<Face>>>)> = groups.into_iter().map(|group| (may_end(&view, &group), Rc::new(group))).collect();
-        for (k, (may_start, one)) in groups.iter().enumerate() {
-            for (j, (may_stop, other)) in groups.iter().enumerate() {
-                if k == j || one.len() != other.len() {
-                    continue;
-                }
-                let may_do = match (may_start, may_stop) {
-                    (true, true) => true,
-                    (true, false) => is_tried.insert(other.clone()),
-                    (false, _) => is_tried.insert(one.clone()),
-                };
-                if may_do && known.insert([one.clone(), other.clone()]) {
-                    ends.push([one.clone(), other.clone()]);
-                }
-            }
-        }
-    };
-    for turn in SMOOTH {
-        add(view.smooth_groups(turn));
-    }
-    if view.shells.len() == 2 {
-        add(view.shells.iter().cloned().map(|mut shell| {
-            shell.sort_unstable();
-            shell
-        }).collect());
-    }
+    let ends = ends(&view);
     let mut best: Option<(Worth, Sweep)> = None;
     let mut furthest: Option<Stuck> = None;
     for [source, target] in &ends {
@@ -155,7 +129,7 @@ pub fn sweep(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<Sweep
                     Ok(strain) => sweep.strain = strain,
                     Err((edge, by)) => {
                         let detail = format!("the way from here to the edge across leaves the body: it is {:.0} degrees off the way straight in", by);
-                        furthest = Some(Stuck { done: usize::MAX, fault: Fault::new(NOT_SWEPT, Subject::Edge(edge.number()), detail) });
+                        furthest = Some(Stuck { done: usize::MAX, fault: Fault::new(NOT_SWEPT, Subject::Edge(edge.number()), detail), missing: Vec::new() });
                         continue;
                     }
                 }
@@ -184,6 +158,60 @@ pub fn sweep(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<Sweep
     Err(refusal(&view, furthest))
 }
 
+/// The groups of faces that may be source and target
+fn ends(view: &View) -> Vec<Ends> {
+    // Source and target, both of the same kind of group
+    let mut ends: Vec<Ends> = Vec::new();
+    let mut known: BTreeSet<Ends> = BTreeSet::new();
+    // Those whose corners rule them out are tried once, to say so.
+    let mut is_tried: BTreeSet<Rc<Vec<Id<Face>>>> = BTreeSet::new();
+    let mut add = |groups: Vec<Vec<Id<Face>>>| {
+        let groups: Vec<(bool, Rc<Vec<Id<Face>>>)> = groups.into_iter().map(|group| (may_end(view, &group), Rc::new(group))).collect();
+        for (k, (may_start, one)) in groups.iter().enumerate() {
+            for (j, (may_stop, other)) in groups.iter().enumerate() {
+                if k == j || one.len() != other.len() {
+                    continue;
+                }
+                let may_do = match (may_start, may_stop) {
+                    (true, true) => true,
+                    (true, false) => is_tried.insert(other.clone()),
+                    (false, _) => is_tried.insert(one.clone()),
+                };
+                if may_do && known.insert([one.clone(), other.clone()]) {
+                    ends.push([one.clone(), other.clone()]);
+                }
+            }
+        }
+    };
+    for turn in SMOOTH {
+        add(view.smooth_groups(turn));
+    }
+    if view.shells.len() == 2 {
+        add(view.shells.iter().cloned().map(|mut shell| {
+            shell.sort_unstable();
+            shell
+        }).collect());
+    }
+    ends
+}
+
+/// The vertices that a body lacks, if that is all that keeps it from being swept as far as anyone can see: one list for each way to sweep it, and the way that came furthest
+/// first. A body may lack more of them once it has these.
+pub fn missing(geometry: &dyn Geometry, body: Id<Body>) -> Vec<Vec<Missing>> {
+    let Some(view) = View::new(geometry, body).filter(|view| blocked(view).is_none()) else { return Vec::new() };
+    let tries = ends(&view).into_iter().filter_map(|[source, target]| Attempt::new(&view, &source, &target).run().err());
+    let mut found: Vec<(usize, Vec<Missing>)> = tries.filter(|stuck| !stuck.missing.is_empty()).map(|stuck| (stuck.done, stuck.missing)).collect();
+    // Each two groups come in both orders, and the first one stays.
+    found.sort_by_key(|(done, missing)| (std::cmp::Reverse(*done), missing.len()));
+    let mut lists: Vec<Vec<Missing>> = Vec::new();
+    for (_, list) in found {
+        if !lists.contains(&list) {
+            lists.push(list);
+        }
+    }
+    lists
+}
+
 /// An inner corner that goes all around can't run up along a sweep, and a sharp one can't lie across it either. Only an end that is a whole shell may
 /// hold one. This is quick to see, and most bodies that need cuts have such an edge.
 fn blocked(view: &View) -> Option<Fault> {
@@ -195,7 +223,7 @@ fn blocked(view: &View) -> Option<Fault> {
     let is_blocked = |edge: &Id<Edge>| topology.edges[*edge].ends.is_none() && view.beside(*edge).is_some_and(|beside| beside.angles.most > sharp);
     let edge = topology.edges.ids().find(is_blocked)?;
     let detail = String::from("a sharp inner corner that goes all around can't be within a stack of layers");
-    Some(refusal(view, Some(Stuck { done: 0, fault: Fault::new(NOT_SWEPT, Subject::Edge(edge.number()), detail) })))
+    Some(refusal(view, Some(Stuck { done: 0, fault: Fault::new(NOT_SWEPT, Subject::Edge(edge.number()), detail), missing: Vec::new() })))
 }
 
 /// Whether the angles around some faces let them be an end of a sweep, whatever is at the other one
@@ -279,7 +307,7 @@ impl<'v, 'g> Attempt<'v, 'g> {
     }
 
     fn stuck(&self, subject: Subject, detail: String) -> Stuck {
-        Stuck { done: self.roles.len() - self.target.len() + self.partners.len(), fault: Fault::new(NOT_SWEPT, subject, detail) }
+        Stuck { done: self.roles.len() - self.target.len() + self.partners.len(), fault: Fault::new(NOT_SWEPT, subject, detail), missing: Vec::new() }
     }
 
     fn run(mut self) -> Result<Sweep, Stuck> {
@@ -361,8 +389,18 @@ impl<'v, 'g> Attempt<'v, 'g> {
                 self.roles.insert(face, Role::Band(level));
             }
             let mut bands = Vec::new();
+            // Vertices that are missing all around come together, unless something else is in the way.
+            let mut lacking: Option<Stuck> = None;
             for &face in &faces {
-                bands.push(self.band(face, level)?);
+                match (self.band(face, level), &mut lacking) {
+                    (Ok(band), _) => bands.push(band),
+                    (Err(stuck), _) if stuck.missing.is_empty() => return Err(stuck),
+                    (Err(stuck), Some(first)) => first.missing.extend(stuck.missing),
+                    (Err(stuck), None) => lacking = Some(stuck),
+                }
+            }
+            if let Some(stuck) = lacking {
+                return Err(stuck);
             }
             self.bands.push(bands);
             front = self.border(&faces, |face| self.roles.get(&face).is_none_or(|&role| role == Role::Target));
@@ -425,7 +463,8 @@ impl<'v, 'g> Attempt<'v, 'g> {
                 for (one, other, what) in [(low, high, "below and above"), (right, left, "on its left and right")] {
                     if one.len() != other.len() {
                         let detail = format!("a face at the side has {} and {} edges {}, which can't be paired", one.len(), other.len(), what);
-                        return Err(self.stuck(Subject::Face(face.number()), detail));
+                        let missing = beside(self.view, [one, other]).unwrap_or_default();
+                        return Err(Stuck { missing, ..self.stuck(Subject::Face(face.number()), detail) });
                     }
                 }
                 let across = |one: &Vec<(Id<Edge>, bool)>, other: &Vec<(Id<Edge>, bool)>| -> Vec<Pair> {
@@ -435,10 +474,10 @@ impl<'v, 'g> Attempt<'v, 'g> {
                 across(low, high)
             }
             Outline::Rings([low, high]) => {
-                let Some(pairs) = self.view.turned(face, low, high) else {
-                    return wrong(self, "the two loops of a face at the side have vertices that aren't across from each other");
-                };
-                pairs
+                self.view.turned(face, low, high).map_err(|missing| {
+                    let detail = String::from("the two loops of a face at the side have vertices that aren't across from each other");
+                    Stuck { missing, ..self.stuck(Subject::Face(face.number()), detail) }
+                })?
             }
         };
         for pair in &pairs {
@@ -543,7 +582,9 @@ impl<'v, 'g> Attempt<'v, 'g> {
         };
         let count = one.len();
         if two.len() != count {
-            return differ(self, format!("it has a loop with {} edge(s), and the one across from it on face {} has {}", count, other.number(), two.len()));
+            let detail = format!("it has a loop with {} edge(s), and the one across from it on face {} has {}", count, other.number(), two.len());
+            let missing = self.lacking([&one, &two], [from, to]).unwrap_or_default();
+            return Err(Stuck { missing, ..self.stuck(subject, detail) });
         }
         for k in 0..count {
             let (a, b) = (one[(from + k) % count], two[(to + count - k) % count]);
@@ -571,6 +612,36 @@ impl<'v, 'g> Attempt<'v, 'g> {
             }
         }
         Ok(())
+    }
+
+    /// The vertices that two loops lack at opposite ends, both as seen from outside, whose edges at `at` are a pair. Edges with bands between them are pairs as well, and
+    /// what is between two pairs has to have as many edges on both sides.
+    fn lacking(&self, loops: [&[EdgeUse]; 2], at: [usize; 2]) -> Option<Vec<Missing>> {
+        let counts = loops.map(<[EdgeUse]>::len);
+        // The second loop runs the other way.
+        let mut pairs = vec![[0, 0]];
+        for k in 1..counts[0] {
+            let Some(pair) = self.top(loops[0][(at[0] + k) % counts[0]].edge) else { continue };
+            let there = loops[1].iter().position(|step| step.edge == pair.edges[1])?;
+            pairs.push([k, (at[1] + counts[1] - there) % counts[1]]);
+        }
+        pairs.push(counts);
+        let mut found = Vec::new();
+        for pair in pairs.windows(2) {
+            let ([a, b], [c, d]) = (pair[0], pair[1]);
+            if d <= b {
+                return None;
+            }
+            let one: Vec<(Id<Edge>, bool)> = (a + 1..c).map(|k| loops[0][(at[0] + k) % counts[0]]).map(|step| (step.edge, step.is_forward)).collect();
+            let two: Vec<(Id<Edge>, bool)> = (b + 1..d).rev().map(|k| loops[1][(at[1] + counts[1] - k) % counts[1]]).map(|step| (step.edge, step.is_forward)).collect();
+            if one.len() != two.len() {
+                if one.is_empty() || two.is_empty() {
+                    return None;
+                }
+                found.extend(beside(self.view, [&one, &two])?);
+            }
+        }
+        Some(found)
     }
 
     /// Bands that touch belong to one rim.

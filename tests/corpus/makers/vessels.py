@@ -181,6 +181,13 @@ def combined():
     kernel("lug_on_large_shell", "the same on a shell that hardly bends under the pad", lug(500, 14, 700, (160, 12, 260), 25, 120, 110, 22)[0], hex="blocks")
     joined("shell_on_saddle", "a shell on a plate that reaches around it", [cylinder((0, 0, 0), (0, 0, 300), 100), box((-160, -80, 130), (160, 160, 12)), box((-172, -90, 110), (12, 180, 52))],
            [cylinder((0, 0, 0), (0, 0, 300), 92)])
+    long = lambda start, end, r: [box((start, -r, 80), (end - start, 2 * r, 40)), *(cylinder((start, 0, z), (end - start, 0, 0), r) for z in (80, 120))]
+    joined("hand_hole", "a shell with a neck that has two round and two straight sides", [shell, *long(60, 130, 14)], [hollow, *long(50, 140, 10)], hex="blocks")
+    joined("duct_on_pipe", "a square duct on a shell", [shell, box((60, -30, 70), (75, 60, 60))], [hollow, box((50, -24, 76), (90, 48, 48))], hex="blocks")
+    # Each cut between its plates and the shell ends in the middle of an edge of another piece, which has nothing across from there.
+    joined("bracket_on_shell", "a plate with two ribs and a hole on a shell", [shell, box((95, -35, 80), (45, 70, 8)), *(box((95, y, 88), (38, 6, 60)) for y in (-24, 18))],
+           [hollow, cylinder((125, 0, 70), (0, 0, 30), 5)], hex="blocks")
+    joined("slot_in_rod", "a rod with a long pocket that ends in it", [cylinder((0, 0, 0), (0, 0, 200), 40)], long(20, 45, 12), hex="blocks")
     branches = lambda r: [cylinder((0, 0, 50 + 75 * k), (100, 0, 0), r) for k in range(5)]
     joined("manifold", "a header with five branches", [cylinder((0, 0, 0), (0, 0, 400), 40), *branches(20)], [cylinder((0, 0, 0), (0, 0, 400), 34), *branches(16)])
     joined("three_bores", "three equal bores that cross in the middle of a cube", [box((-20, -20, -20), (40, 40, 40))],

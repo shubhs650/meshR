@@ -2,7 +2,8 @@
 
 use arena::Id;
 use fault::{Fault, Subject};
-use geom_api::{Body, BodyKind, Geometry, View, located};
+use geom_api::vector::Vector;
+use geom_api::{Body, BodyKind, Edge, Geometry, View, located};
 use high_order::{Given, Outcome};
 use mesh_core::{Frame, Mesh};
 use mesh_hex::{Options, Sweep, Swept};
@@ -41,6 +42,11 @@ pub fn ways(geometry: &dyn Geometry, request: &Request) -> Vec<Way> {
 /// Why a solid can't be swept, or how badly its elements would be shaped, if they have about some size: up to 1 is good enough
 pub fn strain(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<f64, Fault> {
     mesh_hex::sweep(geometry, body, size).map(|sweep| sweep.strain).map_err(|fault| located(geometry, fault))
+}
+
+/// The vertices without which a solid can't be swept, as places on its edges: one list for each way to sweep it that lacks nothing else as far as it is known, the most hopeful one first
+pub fn lacking(geometry: &dyn Geometry, body: Id<Body>) -> Vec<Vec<(Id<Edge>, Vector)>> {
+    mesh_hex::missing(geometry, body).into_iter().map(|list| list.into_iter().map(|missing| (missing.edge, missing.at)).collect()).collect()
 }
 
 pub(crate) fn options(request: &Request, has_wedges: bool) -> Options {

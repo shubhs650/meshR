@@ -154,6 +154,7 @@ counts. A body in a selection means its faces or edges.
 | `cut plane X Y Z  NX NY NZ [SELECTION]` | divide solids along the plane through a point with a normal, so that the pieces share the new faces. Without a selection it means all solids that the plane goes through |
 | `cut cylinder X Y Z  AX AY AZ  R [SELECTION]` | the same along a cylinder around an axis |
 | `cut along SELECTION` | the same along the surfaces of these faces, which go on into their solids from the faces' own edges |
+| `cut around SELECTION` | the same along all sides of a pipe, a boss or a pocket that isn't round, such as a long neck or a square duct. The selection names one of its sides, or two if these close around it in more than one direction |
 | `cut layers NX NY NZ [SELECTION]` | divide solids at each flat face that is square to a direction, and draw the outline of every pocket, hole and boss on all layers, so that each layer can be swept. For plates, covers and machined blocks |
 | `cut corners [SELECTION]` | find cuts at inner corners, or layers, for each solid until all pieces can be swept with elements of the job's `size`, or refuse |
 | `cut corners partly [SELECTION]` | the same as far as it goes: some pieces may be left that can't be swept, and the report names their number and part of the volume. For `hex8 tet4`, which fills those with hexahedra in rows and other elements |

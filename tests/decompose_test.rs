@@ -179,7 +179,8 @@ fn main() {
     add("collar", solid("collar", &|maker| {
         maker.hoop("tube", &[[0.9, 0.0], [1.0, 0.0], [1.0, 1.0], [1.2, 1.0], [1.2, 1.2], [1.0, 1.2], [1.0, 2.0], [0.9, 2.0]]);
     }), 0.1, 2, 1800, 0.99);
-    add("lug", solid("lug", &|maker| maker.boxes("plate", &[[[0.0; 3], [2.0, 1.0, 0.1]], [[0.8, 0.4, 0.0], [1.2, 0.6, 0.4]]])), 0.1, 7, 224, 0.99);
+    // One cut around the lug's four walls does it, where planes along them would leave seven pieces.
+    add("lug", solid("lug", &|maker| maker.boxes("plate", &[[[0.0; 3], [2.0, 1.0, 0.1]], [[0.8, 0.4, 0.0], [1.2, 0.6, 0.4]]])), 0.1, 2, 224, 0.99);
     add("groove", solid("groove", &|maker| {
         maker.hoop("tube", &[[0.8, 0.0], [1.0, 0.0], [1.0, 1.0], [0.9, 1.0], [0.9, 1.2], [1.0, 1.2], [1.0, 2.0], [0.8, 2.0]]);
     }), 0.1, 3, 2394, 0.99);

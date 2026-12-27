@@ -4,7 +4,7 @@ use std::f64::consts::PI;
 use std::rc::Rc;
 
 use arena::Id;
-use geom_api::vector::{Vector, add, distance, dot, scale};
+use geom_api::vector::{Vector, add, distance, dot, scale, unit};
 use geom_api::{Edge, Face, Geometry};
 use mesh_surface::{PIECES, Side, Way};
 
@@ -46,6 +46,12 @@ impl Turn {
 /// How far two vertices may be from being across from each other, as a part of the way between them
 const ASKEW: f64 = 0.35;
 
+/// A side that turns by more than this at a vertex has a corner there, in degrees, and no vertex on a straight side is like it.
+const CORNER: f64 = 30.0;
+
+/// Places nearer than this to the end of a side, as a part of its length, are taken for its end.
+const END: f64 = 0.01;
+
 /// How many places of a loop are compared
 const PLACES: usize = 16;
 /// How many ways to turn it are tried before the best one is refined
@@ -54,6 +60,13 @@ const TURNS: usize = 48;
 /// How much what keeps the rings between two loops from looking like the first one counts beside the length of the ways, both squared. A loop with ridges
 /// fits another one in several turns, and only one of them leads along the ridges.
 const SHAPE: f64 = 100.0;
+
+/// A place on an edge where a vertex is missing, since there is one across from it
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Missing {
+    pub edge: Id<Edge>,
+    pub at: Vector,
+}
 
 /// Into how many equal parts an edge is cut to find its points quickly
 const CUTS: usize = 128;
@@ -139,6 +152,28 @@ impl<'a> Chain<'a> {
     fn has_vertex(&self) -> bool {
         !self.strands[0].0.arc.is_ring
     }
+
+    /// The vertices at the starts of its edges
+    fn knots(&self) -> Vec<Knot> {
+        let count = if self.has_vertex() { self.strands.len() } else { 0 };
+        let along = |(strand, is_forward): &(Rc<Strand>, bool), is_end: bool| {
+            let way = strand.arc.along(if *is_forward == is_end { 1.0 } else { 0.0 });
+            unit(if *is_forward { way } else { scale(way, -1.0) }).unwrap_or([0.0; 3])
+        };
+        (0..count).map(|k| {
+            let (before, after) = (&self.strands[(k + self.strands.len() - 1) % self.strands.len()], &self.strands[k]);
+            let turn = dot(along(before, true), along(after, false)).clamp(-1.0, 1.0).acos().to_degrees();
+            Knot { part: self.starts[k], at: after.0.arc.point(if after.1 { 0.0 } else { 1.0 }), turn }
+        }).collect()
+    }
+}
+
+/// A vertex of a chain, at a part of its length
+struct Knot {
+    part: f64,
+    at: Vector,
+    /// By how much the chain turns there, in degrees
+    turn: f64,
 }
 
 /// The least of a function that repeats after 1. Between loops that are close together it has a narrow valley, and `guesses` are places in it. How wide
@@ -176,26 +211,30 @@ fn least(value: &dyn Fn(f64) -> f64, guesses: &[f64], reach: &dyn Fn(f64) -> f64
     if (shift - round).abs() < 1e-5 { round.rem_euclid(1.0) } else { shift.rem_euclid(1.0) }
 }
 
-/// Pairs the edges of two loops, both given with the face between them on their left, or both as seen from outside on opposite sides of a
-/// body. For a turn, `ways` gives the mean square of the ways between places of both loops, and what comes on top of it in the choice. `guesses` are
-/// turns that may be right. None if vertices aren't across from each other.
-fn paired(one: &Chain, other: &Chain, ways: &dyn Fn(f64) -> (f64, f64), guesses: &[f64]) -> Option<(f64, Vec<Pair>)> {
-    let count = one.strands.len();
-    if other.strands.len() != count {
-        return None;
-    }
+/// The turn between two loops, both given with the face between them on their left, or both as seen from outside on opposite sides of a body: the part of
+/// the second one across from the start of the first one, with the length of the way between places of both. For a turn, `ways` gives the mean square of
+/// these ways, and what comes on top of it in the choice. `guesses` are turns that may be right.
+fn shift(other: &Chain, ways: &dyn Fn(f64) -> (f64, f64), guesses: &[f64]) -> (f64, f64) {
     let sum = |shift: f64| {
         let (way, more) = ways(shift);
         way + more
     };
     let shift = least(&sum, guesses, &|value| value.sqrt() / other.length());
-    let way = ways(shift).0.sqrt();
+    (shift, ways(shift).0.sqrt())
+}
+
+/// Pairs the edges of two loops that are turned like this against each other. None if vertices aren't across from each other.
+fn paired(one: &Chain, other: &Chain, (shift, way): (f64, f64)) -> Option<Vec<Pair>> {
+    let count = one.strands.len();
+    if other.strands.len() != count {
+        return None;
+    }
     if count == 1 && !(one.has_vertex() && other.has_vertex()) {
         // The places by the loops' own ways, which may be against those of the edges
         let ways = [one.strands[0].1, other.strands[0].1];
         let shift = if ways[1] { shift } else { 1.0 - shift };
         let turn = Turn { is_back: ways[0] == ways[1], shift: if ways[0] { shift } else { shift + if ways[1] { -1.0 } else { 1.0 } } };
-        return Some((way, vec![Pair { edges: [one.strands[0].0.arc.edge, other.strands[0].0.arc.edge], turn: Turn { shift: turn.shift.rem_euclid(1.0), ..turn } }]));
+        return Some(vec![Pair { edges: [one.strands[0].0.arc.edge, other.strands[0].0.arc.edge], turn: Turn { shift: turn.shift.rem_euclid(1.0), ..turn } }]);
     }
     // The vertex across from the first one
     let off = |k: usize| {
@@ -214,13 +253,14 @@ fn paired(one: &Chain, other: &Chain, ways: &dyn Fn(f64) -> (f64, f64), guesses:
         let ((a, a_way), (b, b_way)) = (&one.strands[k], &other.strands[(first + 2 * count - k - 1) % count]);
         Pair { edges: [a.arc.edge, b.arc.edge], turn: Turn::plain(a_way != b_way) }
     });
-    Some((way, pairs.collect()))
+    Some(pairs.collect())
 }
 
-/// Pairs the two loops of a face by the shortest ways on it between which the rings keep their shape.
+/// Pairs the two loops of a face by the shortest ways on it between which the rings keep their shape. If vertices aren't across from each other, it gives those
+/// that are missing instead, or none if vertices alone don't help.
 pub fn turned<'a>(
     geometry: &'a dyn Geometry, face: Id<Face>, low: &Side, high: &Side, strand: &dyn Fn(Id<Edge>) -> Rc<Strand<'a>>,
-) -> Option<Vec<Pair>> {
+) -> Result<Vec<Pair>, Vec<Missing>> {
     let (one, other, way) = (Chain::new(low, strand), Chain::new(high, strand), Way::new(geometry, face));
     let parts: Vec<f64> = (0..PLACES).map(|k| k as f64 / PLACES as f64).collect();
     let from: Vec<_> = parts.iter().map(|&part| way.start(one.point(part), one.along(part))).collect();
@@ -238,7 +278,57 @@ pub fn turned<'a>(
         (long / PLACES as f64, SHAPE * off / PLACES as f64)
     };
     let guesses: Vec<f64> = parts.iter().map(|&part| part + other.nearest(geometry, one.point(part))).collect();
-    paired(&one, &other, &ways, &guesses).map(|found| found.1)
+    let turn = shift(&other, &ways, &guesses);
+    paired(&one, &other, turn).ok_or_else(|| {
+        let knots = [one.knots(), other.knots()];
+        let across = knots.each_ref().map(|own| own.iter().map(|knot| (turn.0 - knot.part).rem_euclid(1.0)).collect::<Vec<f64>>());
+        lacking([&one, &other], &knots, &across, turn.1).unwrap_or_default()
+    })
+}
+
+/// The vertices that two sides of a face lack, which lead from one of its other sides to the other in opposite directions. None if vertices alone don't help.
+pub fn beside(view: &View, sides: [&Side; 2]) -> Option<Vec<Missing>> {
+    let chains = sides.map(|side| Chain::new(side, &|edge| view.strand(edge)));
+    let knots = chains.each_ref().map(|chain| chain.knots().into_iter().filter(|knot| knot.part > 0.0).collect::<Vec<Knot>>());
+    let across = [0, 1].map(|k| {
+        let own = knots[k].iter().map(|knot| {
+            let part = chains[1 - k].nearest(view.geometry, knot.at);
+            if part > END && part < 1.0 - END { part } else { 1.0 - knot.part }
+        });
+        own.collect::<Vec<f64>>()
+    });
+    let ways = [0, 1].map(|k| knots[k].iter().zip(&across[k]).map(|(knot, &part)| distance(knot.at, chains[1 - k].point(part))).collect::<Vec<f64>>());
+    let way = ways.iter().flatten().copied().fold(f64::INFINITY, f64::min);
+    lacking([&chains[0], &chains[1]], &knots, &across, way)
+}
+
+/// What each of two chains lacks. `across` has the part of the other chain that is across from each vertex, and `way` is how far it is to there. None if there is a corner
+/// at a vertex with nothing across from it, or if there is no room for a new one.
+fn lacking(chains: [&Chain; 2], knots: &[Vec<Knot>; 2], across: &[Vec<f64>; 2], way: f64) -> Option<Vec<Missing>> {
+    let off = |a: f64, b: f64| (a - b - (a - b).round()).abs();
+    // The nearest vertex of the other chain
+    let nearest = |k: usize, own: usize| {
+        let all = knots[1 - k].iter().enumerate().map(|(other, knot)| (off(across[k][own], knot.part), other));
+        all.min_by(|a, b| a.0.total_cmp(&b.0))
+    };
+    let mut found = Vec::new();
+    for k in [0, 1] {
+        let other = chains[1 - k];
+        for (own, knot) in knots[k].iter().enumerate() {
+            let is_paired = nearest(k, own).is_some_and(|(far, there)| far * other.length() <= ASKEW * way && nearest(1 - k, there).is_some_and(|back| back.1 == own));
+            if is_paired {
+                continue;
+            }
+            let (strand, part) = other.place(across[k][own]);
+            let has_room = other.strands[strand].0.arc.is_ring || part > 1e-6 && part < 1.0 - 1e-6;
+            if knot.turn > CORNER || !has_room {
+                return None;
+            }
+            let arc = &other.strands[strand].0.arc;
+            found.push(Missing { edge: arc.edge, at: arc.point(part) });
+        }
+    }
+    Some(found)
 }
 
 /// Pairs two loops of faces on opposite sides of a body by their distance, which comes first.
@@ -247,7 +337,8 @@ pub fn matched(view: &View, one: (Id<Face>, usize), other: (Id<Face>, usize)) ->
     let [a, b] = sides.each_ref().map(|side| Chain::new(side, &|edge| view.strand(edge)));
     let from: Vec<Vector> = (0..PLACES).map(|k| a.point(k as f64 / PLACES as f64)).collect();
     let far = |shift: f64| from.iter().enumerate().map(|(k, &from)| distance(from, b.point(shift - k as f64 / PLACES as f64)).powi(2)).sum::<f64>();
-    let (way, pairs) = paired(&a, &b, &|shift| (far(shift) / PLACES as f64, 0.0), &[])?;
+    let turn = shift(&b, &|shift| (far(shift) / PLACES as f64, 0.0), &[]);
+    let (way, pairs) = (turn.1, paired(&a, &b, turn)?);
     // Faces on different sides of the loops don't belong together, however near they are.
     let inward = |chain: &Chain, face: Id<Face>, edge: Id<Edge>, part: f64| {
         let (strand, is_forward) = chain.strands.iter().find(|own| own.0.arc.edge == edge)?;

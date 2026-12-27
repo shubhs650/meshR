@@ -196,3 +196,6 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 115. **Solids with a named pair may not share a node.** They would hold on to each other in one point and go through each other beside it, which no solver can make sense of.
 116. **A hexahedron gives way for a flat tetrahedron beside it, and everything after the rows is made again.** To mend it in place would need moves of nodes that belong to hexahedra, with a bound for each of these. Doing the last steps again costs
      little beside the rows themselves, and the loss is one element for each flat one.
+117. **Walls that aren't round are cut around as a prism.** The steps for overlaps know what two solids have in common, so one that goes on along the walls does all of the work. Cutting along each wall in turn would need lines that end at the next one, which
+     the cutter doesn't have.
+118. **A solid gets a vertex before it gets another cut.** Vertices across from others cost nothing and change no shape. They come only where a side goes straight on, since a corner without a partner is a step, and rows of elements would fold there.

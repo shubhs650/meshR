@@ -7,8 +7,9 @@ use geom_shape::Surface;
 use prep::Work;
 use virtual_topo::Deviation;
 
+use crate::around;
 use crate::decompose::{INNER, angle_at};
-use crate::{Cut, NOTHING_TO_CUT, cut};
+use crate::{CUT_UNCLEAR, Cut, NOTHING_TO_CUT, cut};
 
 pub(crate) fn sides(draft: &Draft, body: usize) -> Vec<(usize, bool)> {
     draft.bodies[body].shells.iter().flatten().copied().collect()
@@ -67,6 +68,43 @@ pub fn cut_along(work: &mut Work, faces: &[usize]) -> Result<(), Fault> {
         }
         let detail = format!("{}: no edge of it has an inner corner from which its surface could go on into the material", names.join(", "));
         Err(Fault::new(NOTHING_TO_CUT, Subject::Face(faces.first().copied().unwrap_or(0) as u32), detail))
+    })?;
+    Ok(())
+}
+
+/// Cuts solids along rings of faces that all run in one direction, such as the sides of a pipe that isn't round, as they go on into the material. In each solid the faces
+/// have to be of one ring.
+pub fn cut_around(work: &mut Work, faces: &[usize], tolerance: f64) -> Result<(), Fault> {
+    let names: Vec<String> = {
+        let all = &work.model().topology().faces;
+        faces.iter().map(|&face| all[arena::Id::new(face)].name.clone()).collect()
+    };
+    let subject = Subject::Face(faces.first().copied().unwrap_or(0) as u32);
+    work.apply(&format!("cut around {}", names.join(", ")), &mut |draft| {
+        let mut is_cut = false;
+        for body in 0..draft.bodies.len() {
+            let own = sides(draft, body);
+            let chosen: Vec<usize> = faces.iter().copied().filter(|&face| own.iter().any(|side| side.0 == face)).collect();
+            if chosen.is_empty() {
+                continue;
+            }
+            let mut rings = around::rings(draft, &own, tolerance);
+            rings.retain(|ring| chosen.iter().all(|&face| ring.has(draft, face)));
+            match &rings[..] {
+                [] => continue,
+                [ring] => around::cut_around(draft, body, ring, tolerance)?,
+                _ => {
+                    let detail = format!("{} close around {} in more than one direction, and one more face tells which is meant", names.join(", "), draft.bodies[body].name);
+                    return Err(Fault::new(CUT_UNCLEAR, subject.clone(), detail));
+                }
+            };
+            is_cut = true;
+        }
+        if is_cut {
+            return Ok(Deviation::default());
+        }
+        let detail = format!("{}: no ring of faces that run in one direction has all of them, or it is round. `cut along` takes round ones", names.join(", "));
+        Err(Fault::new(NOTHING_TO_CUT, subject.clone(), detail))
     })?;
     Ok(())
 }
