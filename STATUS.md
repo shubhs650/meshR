@@ -27,7 +27,7 @@ what is known of the shape, from the Abaqus file and without the engine or meshc
 
 | Run | Result |
 |---|---|
-| `run.py` | 3,633 results on 457 files, all right: 3,289 meshes and 344 refusals. An hour on two processes |
+| `run.py` | 3,639 results on 458 files, all right: 3,295 meshes and 344 refusals. An hour on two processes |
 | `run.py --auto --as drawn`: every choice left to the planner | 1,254 results on 316 files, all right: 1,220 meshes and 34 refusals. An hour, since the largest meshes have to come one at a time |
 | `run.py --hex --as drawn`: as hexahedra | 444 results: 378 meshes and 6 refusals that are right, and 60 refusals of 20 solids that the engine can't cut yet. None wrong |
 
