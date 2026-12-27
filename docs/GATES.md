@@ -38,11 +38,14 @@ What that showed, all with tests that notice the bug when it is planted again:
 | Thin vessels and frames in CalculiX, against calculations by hand | `solve_files.py --held-out` | 9 solved, 0 failed |
 | 8,000 files damaged at random | `damage_files.py --seed 77 --count 2000` | no crash and no wrong mesh. 4 took longer than its 60 s and end with a named reason after 135 to 225 s |
 | The same bytes on one thread and on four | `thread_files.py --threads 1 4` | 486 jobs, 0 failed |
-| 1,000 models of ABC | | **not done**: `archive.nyu.edu`, which has the set, answers 503, down for maintenance |
+| 200 models of ABC, held back and run once | `abc_files.py --held-out` | 167 mesh in both orders, 33 are refused with a name and a place, and no crash and no run over five minutes |
+| The same with every choice left to the planner, second order | `abc_files.py --held-out --kind auto --order 2` | 166 mesh, 32 of them with hexahedra, 34 are refused |
+| The same as hexahedra alone | `abc_files.py --held-out --kind hex --order 1` | 88 mesh, 108 are refused, 100 of them with `no-cuts-found`, and 4 take longer than 2 minutes |
+| 800 more models of ABC, on which the engine was mended | `abc_files.py` | 597 mesh with C3D4 at first, and 636 in the end. Each other one has a named reason |
 
 `tools/rt gate 91` ends with `gate passed`: the proofs of all crates, all 48 test programs, 400,000 random signs against big integers with 0 wrong, and every solver file in CalculiX and VTK.
 
-**So the gate is passed but for ABC.** Refusals of Thingi10K are mostly of triangles or elements that are flatter than the checker allows, and of the 1,022 it was the checker that stopped 23. No vessel, part or frame has shown one of these.
+**So the gate is passed.** ABC came two days after the rest, since the server that has it was down: its files were run on 26 and 27 December 2026 with the code of commit 008abce. Refusals of Thingi10K are mostly of triangles or elements that are flatter than the checker allows, and of the 1,022 it was the checker that stopped 23. No vessel, part or frame has shown one of these.
 
 ## Gate of phase 5
 
