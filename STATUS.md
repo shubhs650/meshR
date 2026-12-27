@@ -113,12 +113,45 @@ changed until it makes as many elements as meshR, to 15%. Its judge belongs to n
 | Volume, usually off by | 0.0004% | 0.0001% | 0.0001% |
 
 One of the 283 holds only triangles, which meshR refuses, and Gmsh wasn't asked about it. meshR never takes more than twice Gmsh's time on a file, which was the goal, and usually 0.25 of it in first order and 0.35 in second. What to keep in mind:
-- meshR was developed on these files, and Gmsh wasn't. The table below has files that neither has seen.
+- meshR was developed on these files, and Gmsh wasn't. The tables below have files that neither has seen.
 - Gmsh follows curved faces more closely with as many elements.
 - Gmsh meshes one file that meshR refuses without a step of preparation: `i16o_s9`, with two edges 4e-7 mm long.
 - 6 of Gmsh's refusals are vessels with a whole dished head, "The 1D mesh seems not to be forming a closed loop". Other sizes and algorithms don't help, and version 5.0.0 says the
   same on the 4 of them that were tried.
 - Nothing here says anything about several threads, or about what only Gmsh does: boundary layers, orders above two, a window, and bindings to other languages.
+
+**On the 200 ABC models that were held back**, by `compare_files.py --abc held`, in the same way. meshR shares the faces of bodies that touch. Gmsh got no such step, so it meshes each body by itself.
+A run may take 300 s of processor time. Runs of Gmsh that crashed or ran out of time were repeated once.
+
+| Order 1 | meshR | Gmsh | Gmsh, better |
+|---|---|---|---|
+| Meshed | 161 | 186 | 184 |
+| Meshed, and the volume is more than 10% from the reference | 2 | 2 | 2 |
+| Refused, or no mesh | 37 | 4 | 4 |
+| Crashed / over 300 s | 0 / 0 | 0 / 2 | 2 / 2 |
+| Not asked | 0 | 6 | 6 |
+| Time for the 151 files with as many elements, 21 million | 302 s | 1,241 s | 867 s |
+| Smallest angle, usually, and in the worst file | 22.1, 2.8 | 8.2, 0.0 | 10.8, 0.0 |
+| Elements below 20 degrees | 0.12% | 2.50% | 1.76% |
+| Volume, usually off by | 0.107% | 0.063% | 0.063% |
+
+| Order 2 | meshR | Gmsh | Gmsh, better |
+|---|---|---|---|
+| Meshed | 160 | 133 | 161 |
+| Meshed with a warning of folded elements | 0 | 52 | 19 |
+| Meshed, and the volume is more than 2% from the reference | 3 | 1 | 1 |
+| Refused, or no mesh | 37 | 3 | 3 |
+| Over 300 s | 0 | 5 | 10 |
+| Not asked | 0 | 6 | 6 |
+| Time for the 157 files with as many elements, 18 million | 437 s | 1,911 s | 2,146 s |
+| Smallest angle, usually, and in the worst file | 20.2, 2.0 | 7.8, 0.0 | 7.5, 0.0 |
+| Volume, usually off by | 0.0003% | 0.0001% | 0.0001% |
+
+- Gmsh meshes more of these files. meshR is faster, and has better angles, on those that both mesh: it usually takes 0.27 of Gmsh's time in first order and 0.34 in second, and never more than 1.75.
+- 28 of meshR's 37 refusals are bodies that run into each other or nearly touch (`bodies-overlap`, `touch-unclear`, `too-close`). In first order Gmsh meshes 24 of these 28, each body by itself.
+- Gmsh wasn't asked about 6 files, because meshR refused them while reading and the script takes the size of the elements from meshR. Four of them mesh with `sew`, which this comparison doesn't give.
+- The reference for a volume is the CAD kernel that Gmsh uses, and it isn't always right. For `00015000`, whose solid is inside out, and `00027188` Gmsh's own mesh has the volume of meshR's. For `00023442`, a finger ring, the kernel
+  reads the band as a flat bar, as a picture of both shows, and Gmsh makes no mesh of it. In `00007559` Gmsh's mesh is 15% off, and meshR refuses the file.
 
 On the four shapes of `compare_gmsh.py`, where only meshing is timed, a thin cylinder of 1.3 million elements takes meshR 17 s and Gmsh 163 s.
 
