@@ -44,9 +44,7 @@ fn idealised(job: &Job, prepared: &Prepared, is_shells: bool) -> Option<f64> {
     let bodies = solids(&work, None).ok()?;
     let step = if is_shells { idealise::shells } else { idealise::beams };
     step(&mut work, &bodies, &Limits::default()).ok()?;
-    let then = Prepared {
-        work, unit: prepared.unit.clone(), metres: prepared.metres, uncertainty: prepared.uncertainty, notes: Vec::new(), done: Vec::new(), joints: Vec::new(),
-    };
+    let then = prepared.with(work);
     // What names entities of the solids says nothing about their sheets.
     let job = Job {
         steps: Vec::new(), sizes: Vec::new(), sections: Vec::new(), materials: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads,
@@ -55,7 +53,7 @@ fn idealised(job: &Job, prepared: &Prepared, is_shells: bool) -> Option<f64> {
     Some(plan(then.model(), &request(&job, &then).ok()?).ok()?.estimate)
 }
 
-/// What would work instead, if hexahedra were refused: cuts that let the pieces be swept, and tetrahedra. Each was planned before it is named.
+/// What would work instead, if hexahedra were refused: cuts that let the pieces be swept, hexahedra in rows, and tetrahedra. Each was planned before it is named.
 pub fn offers(job: &Job, geometry: &[u8]) -> Vec<String> {
     if job.filling == Filling::Tets && job.fillings.iter().all(|own| own.1 == Filling::Tets) {
         return Vec::new();
@@ -67,16 +65,21 @@ pub fn offers(job: &Job, geometry: &[u8]) -> Vec<String> {
     };
     let mut offers = Vec::new();
     let is_cut = |step: &(u32, Step)| matches!(step.1, Step::CutCorners { .. });
-    if !job.steps.iter().any(is_cut) {
+    let is_mostly = job.filling == Filling::Mostly || job.fillings.iter().any(|own| own.1 == Filling::Mostly);
+    if !is_mostly && !job.steps.iter().any(is_cut) {
         let last = job.steps.last().map_or(1, |step| step.0) + 1;
-        let steps = job.steps.iter().cloned().chain([(last, Step::CutCorners { selection: None })]).collect();
+        let steps = job.steps.iter().cloned().chain([(last, Step::CutCorners { is_partly: false, selection: None })]).collect();
         if let Some((pieces, estimate)) = planned(&Job { steps, ..job.clone() }) {
             offers.push(format!("with `cut corners` as the last step there would be {} pieces that can be swept, with about {:.0} elements", pieces, estimate));
         }
     }
-    // Uncut, since tetrahedra don't need it
-    let steps = job.steps.iter().filter(|step| !is_cut(step)).cloned().collect();
-    if let Some((_, estimate)) = planned(&Job { steps, filling: Filling::Tets, is_auto: false, fillings: Vec::new(), ..job.clone() }) {
+    // Uncut, since these don't need it
+    let steps: Vec<(u32, Step)> = job.steps.iter().filter(|step| !is_cut(step)).cloned().collect();
+    let filled = |filling: Filling| planned(&Job { steps: steps.clone(), filling, is_auto: false, fillings: Vec::new(), ..job.clone() });
+    if let Some((_, estimate)) = filled(Filling::Mostly).filter(|_| !is_mostly && job.order == Order::First) {
+        offers.push(format!("`elements hex8 tet4` would put hexahedra in rows and other elements where they don't fit, about {:.0} in all", estimate));
+    }
+    if let Some((_, estimate)) = filled(Filling::Tets) {
         let shape = if job.order == Order::First { "tet4" } else { "tet10" };
         offers.push(format!("`elements {}` would fill it with about {:.0} tetrahedra", shape, estimate));
     }

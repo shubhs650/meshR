@@ -49,6 +49,7 @@ build() {
     [ -n "$file" ] || { echo "no programs/$program.rs or tests/$program.rs" >&2; exit 2; }
     deps="$(sed -n '1s,^//! crates:,,p' "$file")"
     output="${2:-build/$program}"
+    [[ "$output" == */* ]] || { echo "one PROGRAM at a time. OUTPUT needs its folder, such as build/$output" >&2; exit 2; }
     mkdir -p "$(dirname "$output")"
     local level=()
     if [ "${RELEASE:-}" = 1 ] || grep -q '^//! build: release$' "$file"; then level=(-O3 --whole-program); fi

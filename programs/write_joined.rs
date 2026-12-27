@@ -8,8 +8,8 @@ use geom_api::{BodyKind, Geometry};
 use geom_model::Model;
 use io::Solver;
 use mesh_core::{Entity, Hold, Mesh, Profile, Section, Shape, Tie};
-use model_samples::{bar as rod, boxed, flat as sheet, line, together, wall};
-use pipeline::{Linked, Order, Request};
+use model_samples::{bar as rod, boxed, flat as sheet, line, together, wall, whole_ball};
+use pipeline::{Filling, Linked, Order, Request};
 use prep::Work;
 use samples::joined::{Continued, block, both, faces_where, loaded, near, stack};
 use samples::{Fill, Mixture, pipe};
@@ -102,6 +102,9 @@ fn main() {
     };
     write("patch_pyramids".to_string(), &mixture([2, 2, 2], &|_| Fill::Pyramids));
     write("patch_mixed".to_string(), &mixture([3, 2, 2], &|[i, _, _]| if i == 0 { Fill::Hex } else { Fill::Between }));
+    // Rows of hexahedra from the skin inwards, and what is between them
+    let rows = Request { filling: Filling::Mostly, ..Request::new(0.25) };
+    write("patch_rows".to_string(), &pipeline::mesh(&whole_ball("ball", [0.1, 0.2, 0.3], 1.0), &rows).expect("it can be meshed").mesh);
 
     for finer in [1, 2] {
         for (kind, fills) in [("hex", [Fill::Hex; 2]), ("mixed", [Fill::Hex, Fill::Between]), ("tet", [Fill::Tets; 2])] {

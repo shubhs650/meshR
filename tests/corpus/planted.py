@@ -145,6 +145,8 @@ PLANTED = [
     ("stack", "share; size 1/10; elements tet4", [*SOLID, ("the bodies share no nodes", parted)]),
     ("stack", "share; size 1/10; elements tet4; elements hex8 bodies named top", [("there are no pyramids", pyramids_missing), ("the last body is missing", body_missing)]),
     ("stack", "tie bodies named base to bodies named top; size 1/10; elements tet10", [("the tie is missing", untied), ("an element is left out", missing)]),
+    ("plate_and_pad", "unite; size 1/10; elements auto", [*SOLID, ("two pieces of the body share no nodes", parted), ("a piece is missing", body_missing)]),
+    ("drilled", "size 1/12; elements auto first-order", [("two pieces of the body share no nodes", parted), ("a piece is missing", body_missing)]),
     ("two_posts", "size 1/12; idealise beams bodies named thin; link; elements tet10 line3", [
         ("a link is missing", unlinked), ("a link holds something far away", held_far_away), ("an element is left out", missing), ("a body is missing", body_missing)]),
     ("can_on_ring", "size 1/12; idealise shells bodies named thin; link; elements tet10 quad8", [("a wall has another thickness", thicker), ("there are no links", lambda mesh: mesh.links.clear())]),
@@ -160,6 +162,8 @@ def main():
     missed = count = 0
     for name, wanted, ways in PLANTED:
         case = cases[name]
+        if "elements auto" in wanted:
+            case = run.left_to_the_planner(case)
         one = next(one for one in case["runs"] if "; ".join(one["job"]) == wanted)
         truth = {**case["truth"], **one.get("truth", {})}
         with tempfile.TemporaryDirectory() as folder:

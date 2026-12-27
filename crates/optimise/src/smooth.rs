@@ -24,6 +24,11 @@ impl Work<'_> {
             self.places.push([a, b, c]);
         }
         self.star = star;
+        for &corners in self.tops.get(&node).into_iter().flatten() {
+            let [a, b, c] = corners.map(|node| self.place(node));
+            worst = worst.min(quality([a, b, c, place]));
+            self.places.push([a, b, c]);
+        }
         worst
     }
 

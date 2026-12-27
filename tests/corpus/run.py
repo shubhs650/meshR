@@ -34,9 +34,12 @@ import sys
 import tempfile
 import time
 
-import numpy as np
+# One thread for each process. More of them only wait for each other where several cases run at once.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
-import solver_file as sf
+import numpy as np  # noqa: E402
+
+import solver_file as sf  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
 MESHR = pathlib.Path(os.environ.get("MESHR", HERE.parents[1] / "build" / "meshr"))
@@ -123,12 +126,13 @@ class Judge:
         self.is_cut = truth.get("bodies") == 1 and any(line[0] == "cut" for line in words)
         self.is_shared, self.is_linked = (any(line[0] in names for line in words) for names in (("share", "auto"), ("link",)))
         self.is_auto = self.elements[0] == "auto"
+        self.is_mostly = {"hex8", "tet4"} <= set(self.elements)
         second = self.elements == ["auto"] or any(self.elements[0] == shape for shape in ("tet10", "hex20", "wedge15", "tri6", "quad8", "line3"))
         # Chords that turn by t lose t^2 / 6 of what is inside an arc, and parabolas t^4 / 480. A ball loses that in two ways, and some sides turn by
         # more than was asked for, since three of them make a triangle.
         rad = math.radians(turn)
         self.bent = rad ** 4 / 60 if second else rad ** 2 / 3
-        if self.is_auto and any(sf.SOLIDS.get(shape, "")[:1] == ("hex",) for shape, *_ in mesh.elements):
+        if (self.is_auto or self.is_mostly) and any(sf.SOLIDS.get(shape, "")[:1] == ("hex",) for shape, *_ in mesh.elements):
             # A quadrilateral whose sides turn by t each way is t^2 / 12 below a ball in both, which is t^2 / 2 of the volume.
             self.bent *= 1.5
 
@@ -165,14 +169,26 @@ class Judge:
             self.faults.append(f"{flat} elements are so flat that no solver could use them")
         self.compare("the volume", volume, truth["volume"], max(self.allowed(truth["curved"]), truth.get("close", 0)))
         # Each body on its own, as bodies may share nodes where they touch
-        bodies = [set(names) for name, names in mesh.sets.items() if name.startswith("E_BODY_")]
+        pieces = {name: set(names) for name, names in mesh.sets.items() if name.startswith("E_BODY_")}
+        bodies = list(pieces.values())
+        by_planner = self.elements[0] == "auto" and re.search(r"(?m)^line \d+: `cut corners( partly)? body \d+`", self.log)
+        if by_planner:
+            # So do the pieces into which the planner cut a body. They have its name and a number behind it.
+            names = {f"E_BODY_{number}": re.sub(r"(/\d+)+$", "", name) for number, name in re.findall(r"(?m)^body (\d+) (.+?): ", self.log)}
+            whole = {}
+            for name, own in pieces.items():
+                whole.setdefault(names.get(name, name), set()).update(own)
+            bodies = list(whole.values())
         if self.is_cut:
             # The pieces of the only body share nodes, and together they are that body.
             bodies = [set().union(*bodies)]
         connected = closed_pieces = euler = 0
         area, sides_of_faces, outside = 0.0, 0, []
+        if by_planner:
+            # The sides where two pieces meet are inside of the body, and those of the cut's faces
+            outside = [side for names in pieces.values() for side in sf.surface([(kind, sf.corners_of(kind, nodes)) for kind, nodes, name in cells if name in names])[0]]
         for names in bodies:
-            own = [(kind, nodes[:, :len({n for side in sf.SIDES[kind] for n in side})]) for kind, nodes, name in cells if name in names]
+            own = [(kind, sf.corners_of(kind, nodes)) for kind, nodes, name in cells if name in names]
             full = [(kind, nodes) for kind, nodes, name in cells if name in names]
             if not full:
                 if not self.is_linked:
@@ -188,7 +204,7 @@ class Judge:
             closed_pieces, euler = closed_pieces + number, euler + one
             area += sum(float(sf.areas(mesh.points, nodes).sum()) for nodes in sf.outer(full))
             sides_of_faces += sum(map(len, sides))
-            outside += sides
+            outside += [] if by_planner else sides
         if "bodies" in truth:
             if not self.is_linked:
                 self.same("the number of bodies", len(bodies), truth["bodies"])
@@ -199,8 +215,8 @@ class Judge:
         if "area" in truth:
             self.compare("the area", area, truth["area"], max(self.allowed(truth["curved"]), truth.get("close", 0)))
         named = sum(len(rows) for name, rows in mesh.surfaces.items() if re.fullmatch(r"S_FACE_\d+", name))
-        if self.is_shared:
-            # A side between two bodies is outside of both and named once.
+        if self.is_shared or by_planner:
+            # A side between two bodies, or two pieces of one, is outside of both and named once.
             self.same("the number of sides in the surfaces of the faces", named, len({tuple(sorted(row)) for sides in outside for row in sides.tolist()}))
         elif not self.is_cut:
             self.same("the number of sides in the surfaces of the faces", named, sides_of_faces + sum(len(nodes) for shape, _, _, nodes in mesh.elements if shape in sf.FLAT))
@@ -311,7 +327,8 @@ class Judge:
         elif "joined" in self.truth and self.elements[0] != "auto":
             family = sf.SOLIDS
             forms = {sf.SOLIDS[shape][0] for shape in kinds & family.keys()}
-            self.same("the kinds of elements", sorted({"swept" if form in ("hex", "wedge") else "tet" for form in forms - {"pyramid"}}), sorted({"tet" if line[0] in ("tet4", "tet10") else "swept" for line in self.shapes}))
+            if not self.is_mostly:
+                self.same("the kinds of elements", sorted({"swept" if form in ("hex", "wedge") else "tet" for form in forms - {"pyramid"}}), sorted({"tet" if line[0] in ("tet4", "tet10") else "swept" for line in self.shapes}))
         if not kinds or not kinds <= family.keys():
             self.faults.append(f"it is made of {', '.join(sorted(kinds)) or 'nothing'}")
             return
@@ -445,6 +462,16 @@ def as_hexes(case):
     return {**case, "runs": [{"job": [size, "cut corners", f"elements {shape}"], "expect": expect} for size in list(sizes)[:1] for shape in ("hex8", "hex20", "hex20 wedge15")]}
 
 
+def as_rows(case):
+    """Asks for hexahedra in rows, and other elements between them, in place of tetrahedra."""
+    plain = next((one for one in case["runs"] if one["expect"].get("meshed") and any(line.startswith("elements tet") for line in one["job"])), None)
+    if plain is None or "volume" not in {**case["truth"], **plain.get("truth", {})}:
+        return None
+    # What stands for thin bodies stays, in first order
+    others = " ".join(first for second, first in (("quad8", "quad4"), ("line3", "line2")) if any(second in line or first in line for line in plain["job"] if line.startswith("elements")))
+    return {**case, "runs": [{**plain, "job": [f"elements hex8 tet4 {others}".strip() if line.startswith("elements") else line for line in plain["job"]]}]}
+
+
 def left_to_the_planner(case):
     """Leaves every choice to the planner, for solids of which the case says that they can be filled with tetrahedra. Then there has to be a mesh."""
     plain = next((one for one in case["runs"] if one["expect"].get("meshed") and any(line.startswith("elements tet") for line in one["job"])), None)
@@ -469,6 +496,7 @@ def main():
     parser.add_argument("--as", nargs="+", choices=VARIANTS, dest="variants")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--hex", action="store_true")
+    parser.add_argument("--mostly", action="store_true", help="hexahedra in rows, and other elements between them")
     parser.add_argument("--auto", action="store_true", help="leave every choice to the planner")
     parser.add_argument("--report", type=pathlib.Path, help="a file for all results, as JSON")
     parser.add_argument("--keep", help="a folder for the files, job and log of each failure")
@@ -479,10 +507,12 @@ def main():
     cases = [case for case in json.loads((HERE / "cases.json").read_text()) if not given.only or any(text in f"{case['family']}/{case['name']}" for text in given.only)]
     if given.hex:
         cases = [case for case in map(as_hexes, cases) if case]
+    if given.mostly:
+        cases = [case for case in map(as_rows, cases) if case]
     if given.auto:
         cases = [case for case in map(left_to_the_planner, cases) if case]
     # Each bug has its jobs, and each of them the variants that fail.
-    bugs = {} if given.hex or given.auto else {one["bug"]: one for one in json.loads((HERE / "open.json").read_text())}
+    bugs = {} if given.hex or given.mostly or given.auto else {one["bug"]: one for one in json.loads((HERE / "open.json").read_text())}
     known = {(case, job, variant): bug for bug, one in bugs.items() for case, job, *failing in one["jobs"] for variant in failing}
     jobs = {(case, job): bug for (case, job, _), bug in known.items()}
     start, rows = time.time(), []

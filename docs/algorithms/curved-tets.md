@@ -52,7 +52,7 @@ Keerthi do for distances.
 | a corner v | `n · (p - v) > 0` and `n · (v - q) > 0` for all other control points. All of P but v is in front of a plane through v, and all of Q behind |
 | the edge vw | the union of both is one to one, see below |
 
-If the test fails, both facets are cut in four, whose control points are again integers when multiplied by 4, and each pair of parts
+If the test fails, both facets are cut in four, whose control points are again integers when multiplied by 4 (or by 8 for a facet of degree 3; numbers that would get too large for 64 bits aren't cut, and count as not shown), and each pair of parts
 is tested, with the points and edges that they share. After six rounds or 4000 tests, the file is refused as `facets-not-shown-apart`.
 Thin curved walls need some rounds: an element that turns by 30 degrees bulges by more than a wall of 1% of the radius.
 

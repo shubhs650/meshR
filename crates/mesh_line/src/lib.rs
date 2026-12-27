@@ -46,6 +46,29 @@ pub fn mesh_edges(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin) -
     mesh_edges_alike(geometry, sizes, skin, &[])
 }
 
+/// The same, with as many segments as rows of elements go beside them
+pub fn mesh_edges_in_rows(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin) -> Result<(), Fault> {
+    let mut courses = courses(geometry, sizes)?;
+    for course in &mut courses {
+        course.count = rows(course.table[course.table.len() - 1].1).max(if course.is_closed { 3 } else { 1 });
+    }
+    cut_edges(geometry, skin, &courses, &courses.iter().map(|course| course.count).collect::<Vec<usize>>())
+}
+
+/// How many elements go through a wall, or along an edge, that is so many times the size long. They are too long by the same factor at most as too short, which also means that no
+/// round number is between two answers: with the nearest whole number, a wall of 2.5 sizes gets 2 rows in one place and 3 in another.
+pub fn rows(long: f64) -> usize {
+    let mut rows = 1;
+    while ((rows * (rows + 1)) as f64) < long * long {
+        rows += 1;
+    }
+    rows
+}
+
+fn courses(geometry: &dyn Geometry, sizes: &dyn Sizes) -> Result<Vec<Course>, Fault> {
+    geometry.topology().edges.ids().map(|edge| Course::of(geometry, sizes, edge)).collect()
+}
+
 /// As many segments as each edge of a group will have, for edges with these numbers of segments of their own and pairs that should have the same. All edges of a
 /// group get as many as the one that needs the most. The pairs whose numbers are the closest come first, and those that would give an edge more than twice
 /// what it needs stay apart: cells that are so much longer than wide are worse than a few triangles between them.
@@ -68,9 +91,13 @@ fn together(wanted: &[usize], pairs: &[[Id<Edge>; 2]]) -> Vec<usize> {
 
 /// The same, with as many segments on both edges of a pair, if they need about as many
 pub fn mesh_edges_alike(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, pairs: &[[Id<Edge>; 2]]) -> Result<(), Fault> {
-    let topology = geometry.topology();
-    let courses = topology.edges.ids().map(|edge| Course::of(geometry, sizes, edge)).collect::<Result<Vec<Course>, Fault>>()?;
+    let courses = courses(geometry, sizes)?;
     let counts = together(&courses.iter().map(|course| course.count).collect::<Vec<usize>>(), pairs);
+    cut_edges(geometry, skin, &courses, &counts)
+}
+
+fn cut_edges(geometry: &dyn Geometry, skin: &mut Skin, courses: &[Course], counts: &[usize]) -> Result<(), Fault> {
+    let topology = geometry.topology();
     let mut known = vec![None; topology.vertices.len()];
     for (node, spot) in skin.spots.iter().enumerate() {
         if let Spot::Vertex(vertex) = spot {
@@ -124,6 +151,7 @@ pub struct Course {
     pub table: Vec<(f64, f64)>,
     /// How many whole ones fit best
     pub count: usize,
+    pub is_closed: bool,
 }
 
 impl Course {
@@ -159,7 +187,7 @@ impl Course {
             }
         }
         let count = whole(sum).max(if is_closed { 3 } else { 1 });
-        Ok(Course { table, count })
+        Ok(Course { table, count, is_closed })
     }
 
     fn cut(&self, count: usize) -> Vec<f64> {

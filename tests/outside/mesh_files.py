@@ -155,13 +155,14 @@ output mesh.inp
 """
 
 
-def run(file, order, is_hex, step):
+def run(file, order, is_hex, is_mostly, step):
     """What came of it, the line that says so, all that was printed, and the time it took"""
     start = time.time()
     with tempfile.TemporaryDirectory() as folder:
         job = pathlib.Path(folder) / "a.job"
         # One for sheets as well, since a job without it is refused for that, and one file has a sheet without a thickness.
         elements = [["tet4 quad4", "tet10 quad8"], ["hex8", "hex20"]][is_hex][order - 1]
+        elements = "hex8 tet4 quad4" if is_mostly else elements
         job.write_text((HEX_JOB if is_hex else JOB).format(file, elements, step))
         command = 'ulimit -v 11000000; exec build/meshr mesh "$1"'
         try:
@@ -185,10 +186,11 @@ def main():
     options.add_argument("--only", default="")
     options.add_argument("--held-out", action="store_true")
     options.add_argument("--hex", action="store_true")
+    options.add_argument("--mostly", action="store_true", help="hexahedra in rows and other elements between them, in first order")
     options.add_argument("--report")
     options = options.parse_args()
     subprocess.run([HERE / "tools/rt", "build", "meshr"], check=True)
-    orders = [1, 2] if options.order == "both" else [int(options.order)]
+    orders = [1] if options.mostly else [1, 2] if options.order == "both" else [int(options.order)]
     # The largest files first, so that no long run is left at the end
     todo = [file for file in files(options.held_out, options.hex) if options.only in str(file)]
     todo.sort(key=lambda file: -file.stat().st_size)
@@ -197,7 +199,7 @@ def main():
         true = volumes(todo, pool)
         runs = [(file, order, "") for order in orders for file in todo]
         runs += [(file, order, REPAIRED[file.name]) for order in orders for file in todo if file.name in REPAIRED]
-        jobs = {pool.submit(run, file, order, options.hex, step): (file, order, step) for file, order, step in runs}
+        jobs = {pool.submit(run, file, order, options.hex, options.mostly, step): (file, order, step) for file, order, step in runs}
         for job in concurrent.futures.as_completed(jobs):
             file, order, step = jobs[job]
             outcome, line, text, seconds = job.result()

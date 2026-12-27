@@ -18,22 +18,25 @@ held back ran once, with the code as it is now. Gmsh's CAD kernel says what thei
 - Most refusals are of faulty files. Of the 33 of 200, 16 have bodies that run into each other, 8 have outlines that nearly touch, and 4 have parts that come too close to each other without touching.
 - No crash and no wrong mesh came of the 200. Four take longer than the two minutes that hexahedra get here.
 - In 21 of the 1,000 meshR and Gmsh find volumes that differ by more than a thousandth. Triangles that Gmsh itself puts on the faces agree with meshR in 19 of them. Of one, `00019187`, Gmsh makes two solids. `00016712` is open.
+- With `hex8 tet4`, 200 of the 800 ran, drawn by chance. Without the 28 whose bodies run into each other, 160 of 172 mesh, and hexahedra and wedges have at least half of the volume in 119 of these, three quarters in 64 and nine tenths in 42. The
+  least is a third. 9 are refused, 2 take over two minutes, and `00011632` gets 4.2 times the elements that the planner expected.
 - A person who looks at a part does better than the search for cuts: of 24 that it gave up on, 7 mesh as hexahedra with cuts chosen by eye. 5 of the others are faulty, and 8 have no way that anyone sees.
 
 ## The synthetic corpus
 
-`python3 tests/corpus/run.py` meshes 458 STEP files of our own by 1,302 jobs, and most files again turned, moved and shuffled. Each result is judged by
+`python3 tests/corpus/run.py` meshes 459 STEP files of our own by 1,304 jobs, and most files again turned, moved and shuffled. Each result is judged by
 what is known of the shape, from the Abaqus file and without the engine or meshcheck.
 
 | Run | Result |
 |---|---|
-| `run.py` | 3,639 results on 458 files, all right: 3,295 meshes and 344 refusals. An hour on two processes |
-| `run.py --auto --as drawn`: every choice left to the planner | 1,258 results on 317 files, all right: 1,224 meshes and 34 refusals. An hour, since the largest meshes have to come one at a time |
-| `run.py --hex --as drawn`: as hexahedra | 444 results: 378 meshes and 6 refusals that are right, and 60 refusals of 20 solids that the engine can't cut yet. None wrong |
+| `run.py` | 3,645 results on 459 files, all right: 3,301 meshes and 344 refusals. An hour on two processes |
+| `run.py --auto --as drawn`: every choice left to the planner | 1,282 results on 323 files, all right: 1,248 meshes and 34 refusals. 40 minutes, since the largest meshes have to come one at a time |
+| `run.py --hex --as drawn`: as hexahedra | 447 results: 378 meshes and 6 refusals that are right, and 63 refusals of 21 solids that the engine can't cut yet, 4 of them boxes with round edges. None wrong |
+| `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 323 results: 311 meshes and 9 refusals that are right. The other 3 are boxes with tiny roundings: one gets 7 times the elements that were expected, one would need more than 5 million, and one takes over 300 s |
 
 It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` is empty. New in this phase are 19 files of bodies that touch, by a face, a part of one, an edge or nearly.
 
-`python3 tests/corpus/planted.py`: 61 planted faults, 0 missed.
+`python3 tests/corpus/planted.py`: 73 planted faults, 0 missed.
 
 ## Triangles from 3D printing
 
@@ -53,6 +56,9 @@ Diazzi et al. (2023) fill all 4,408 of a similar set, so on such surfaces meshR 
 With `--seed 77`, 8,000 more on the code of the last gate: no crash and no wrong mesh. 4 of them took longer than the 60 s that the script allows, and end with a named reason after 135 to 225 s, so the script counts them as failed.
 In each, one point of a spline was moved far away, and the spike that it makes asks for up to 300,000 nodes on one face. `meshr --time` stops such a run earlier.
 About 17,000 before that found two faults, which are mended.
+
+With `--seed 1231`, 8,000 more on the code of the mixed fill: no crash and no wrong mesh. `inspect` of one STEP file, in which a point of a spline is 2^31 away, takes 66 s, and the script allows 60 s. With `--seed 1227` before that, the checker crashed on
+a native file whose coordinates are too large for its cuts, and one STEP file kept meshing for over 3 minutes. Both are mended.
 
 ## What works
 
@@ -82,6 +88,7 @@ About 17,000 before that found two faults, which are mended.
 | Bodies that touch: found, imprinted and shared, tied, or united to one solid ([touching.md](docs/algorithms/touching.md)) | done |
 | Ends of shells and beams on solids or on shells, as rigid links ([links.md](docs/algorithms/links.md)) | done. Sheets that lie flat on a body and beams along a wall are `not-supported` |
 | Hexahedra beside tetrahedra: pyramids in first order, ties in both ([mixed.md](docs/algorithms/mixed.md)) | done |
+| Hexahedra in rows inside one body, with wedges, pyramids and tetrahedra where they don't fit ([combine.md](docs/algorithms/combine.md)), and cuts by the planner that make more of the body fit | done, in first order |
 | Rigid and distributing couplings, springs and point masses, from the job file | done |
 | Choice of beam, shell, hexahedra or tetrahedra for each body, with the reason ([planner.md](docs/algorithms/planner.md)) | done, by the word `auto`. It is a rule of thumb about shape, not a judgement of the engineering |
 | Files | native, Abaqus, CalculiX and VTK, for all of these |
@@ -176,7 +183,11 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 
 **Hexahedra**
 - Not every solid can be cut. Balls, capsules, equal wyes, nozzles that touch the shell at a tangent, saddles, brackets with ribs and most free-form parts are refused. The hint
-  names tetrahedra, and nothing changes over by itself.
+  names `hex8 tet4` and tetrahedra, and nothing changes over by itself.
+- `hex8 tet4` puts hexahedra in rows into those, but only in first order, since no solver has a pyramid with nodes on its sides. Where rows from different sides meet there are tetrahedra, and up to 10 of 25,000 of them are nearly flat, with
+  angles from 1.6 degrees on the vessel parts and of 0.3 on one NIST part.
+- Rows keep the width that they have at the surface. Near tiny roundings they need several times the nodes of tetrahedra, up to 6 times on a box with a radius of an eightieth. The planner takes tetrahedra there, and a job that asks for
+  `hex8 tet4` gets rows at any cost.
 - A body whose end carries the print of another body isn't swept, and gets tetrahedra.
 - Skirts so thick that they reach the crown give folded `hex8` elements. The checker alone notices it, so the refusal comes late.
 - C3D8 is stiff in bending. Use `hex20`, which is written as C3D20R.
@@ -212,6 +223,6 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 
 ## Next three actions
 
-1. Hexahedra and tetrahedra inside one body: hexahedra in rows along the faces, and other elements where they don't fit. It's being written.
+1. Bodies that run into each other: cut or unite them, or mesh each by itself, when the job asks for it. It's being tested.
 2. Cuts along the wall of a pipe that isn't round, for hand holes, and cuts for lugs and brackets, which are the vessel parts that can't be hexahedra yet.
 3. More real vessel files that weren't made by our own scripts.

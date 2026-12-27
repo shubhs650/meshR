@@ -58,6 +58,8 @@ pub(crate) struct Judged {
     pub pieces: usize,
     pub quality: Quality,
     pub measures: Vec<Compared>,
+    /// The numbers of tetrahedra, pyramids, wedges and hexahedra, and their volumes
+    pub shapes: [(usize, f64); 4],
     /// The node on a tie that is furthest from the other side, and how far
     pub furthest: Option<(u32, f64)>,
 }
@@ -80,12 +82,20 @@ pub(crate) fn judge(file: &File) -> Result<Judged, Refusals> {
     let cube = file.step * file.step * file.step;
     let bodies = file.bodies();
     let mut sums = vec![0.0; bodies.len()];
+    let mut shapes = [(0, 0.0); 4];
     for (number, volume) in volumes.iter().enumerate() {
+        let kind = number.checked_sub(file.tets.len()).map_or(0, |brick| match file.bricks[brick].corners().len() {
+            5 => 1,
+            6 => 2,
+            _ => 3,
+        });
+        shapes[kind].0 += 1;
+        shapes[kind].1 += volume * cube;
         sums[bodies.binary_search(&file.body(number)).expect("every region's body is listed")] += volume * cube;
     }
     let of_faces = file.outlines.iter().zip(areas).map(|(outline, area)| (file.facets[outline.facet as usize].face, area));
     let measures = measures::settle(file, measures::with_faces(file, &sums, of_faces))?;
-    Ok(Judged { pieces: pieces.len(), quality, measures, furthest })
+    Ok(Judged { pieces: pieces.len(), quality, measures, shapes, furthest })
 }
 
 /// The volumes of the tetrahedra, and the least evenness if they are curved

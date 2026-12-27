@@ -483,7 +483,7 @@ impl Work<'_> {
         has
     }
 
-    /// If the edge is the common side of a pair of triangles, takes the pair's other diagonal instead, once. False if it can't.
+    /// If the edge is the common side of a pair of triangles that is still whole, takes the pair's other diagonal instead, once. False if it can't.
     fn turn_pair(&mut self, edge: u32) -> bool {
         let pair = std::mem::replace(&mut self.edges[edge as usize].pair, NONE);
         if pair == NONE {
@@ -491,6 +491,11 @@ impl Work<'_> {
         }
         let [a, b, c, d] = self.skin.pairs[pair as usize];
         let [one, other] = self.users(edge)[..] else { return false };
+        // Another turn or a new node beside it may have given its triangles other corners.
+        let across = [one, other].map(|of| self.skin.triangles[of as usize / 3].nodes[(of as usize + 2) % 3]);
+        if across != [b, d] && across != [d, b] {
+            return false;
+        }
         self.turn(edge, [one / 3, other / 3], [a, b, c, d]);
         self.skin.pairs[pair as usize] = [b, c, d, a];
         true

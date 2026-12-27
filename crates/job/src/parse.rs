@@ -5,6 +5,7 @@ use geom_api::vector::{Vector, length};
 use io::Solver;
 use mesh_core::Hold;
 use pipeline::{Cells, Filling, Order};
+use planner::Failed;
 use section::{Profile, Section};
 
 use crate::select::{Kind, Rule, Selection};
@@ -44,8 +45,8 @@ pub enum Step {
     CutAlong(Selection),
     /// Cuts solids into layers square to a direction
     CutLayers { way: Vector, selection: Option<Selection> },
-    /// Cuts at inner corners until everything can be swept
-    CutCorners { selection: Option<Selection> },
+    /// Cuts at inner corners until everything can be swept, or as far as that goes
+    CutCorners { is_partly: bool, selection: Option<Selection> },
     /// One face for two wherever solids touch, up to a tolerance
     Share { within: Option<f64>, selection: Option<Selection> },
     Unite { within: Option<f64>, selection: Option<Selection> },
@@ -139,6 +140,12 @@ pub struct Job {
     pub filling: Filling,
     /// Whether the planner chooses what fills each solid that has nothing of its own
     pub is_auto: bool,
+    /// The names of solids that it doesn't cut. No line says that: it is for another try, when their pieces couldn't be meshed.
+    pub whole: Vec<String>,
+    /// What went wrong with shells and beams of its choice in earlier tries, by the numbers of the bodies in the file
+    pub failed: Vec<Failed>,
+    /// The line of `elements`
+    pub filled_at: u32,
     /// What single solids are filled with, each with its line
     pub fillings: Vec<(u32, Filling, Selection)>,
     /// Whether there is a shape for solids, for sheets and for wires. Without `elements` there is one for each.
@@ -322,6 +329,7 @@ impl Line<'_> {
     fn shapes(&mut self) -> Result<(Order, Cells, Filling, [bool; 3]), Fault> {
         let mut found: [Option<(&str, Order)>; 4] = [None; 4];
         let mut is_alone = false;
+        let mut is_mixed = false;
         while self.at < self.words.len() || found == [None; 4] {
             if found != [None; 4] && (self.words[self.at] == "bodies" || self.words[self.at] == "body") {
                 break;
@@ -335,6 +343,22 @@ impl Line<'_> {
                 let detail = format!("`{}` is where one of {} should be", word, SHAPES.map(|shape| format!("`{}`", shape.0)).join(", "));
                 return Err(if LATER.contains(&word.as_str()) { Fault::new(NOT_SUPPORTED, Subject::Line(self.number), detail) } else { self.wrong(detail) });
             };
+            // Hexahedra, and tetrahedra where they don't fit
+            if let (0, Some((before, before_order))) = (family, found[0]) {
+                let is_pair = !is_mixed && before.starts_with("hex") != name.starts_with("hex");
+                if is_pair && before_order != order {
+                    return Err(self.wrong(format!("`{}` has nodes in the middle of its sides and `{}` hasn't, or the other way around", if order == Order::Second { name } else { before }, if order == Order::Second { before } else { name })));
+                }
+                if is_pair && order == Order::Second {
+                    let detail = format!("`{}` and `{}` can't share a body: between them would be pyramids with nodes in the middle of their sides, and solvers have none. `hex8 tet4` works", before, name);
+                    return Err(Fault::new(NOT_SUPPORTED, Subject::Line(self.number), detail));
+                }
+                if is_pair {
+                    is_mixed = true;
+                    found[0] = Some(("hex8", order));
+                    continue;
+                }
+            }
             if let Some((before, _)) = found[family] {
                 return Err(self.wrong(format!("`{}` and `{}` are for the same things", before, name)));
             }
@@ -351,6 +375,7 @@ impl Line<'_> {
         }
         let cells = if has_triangles { Cells::Triangles } else if is_alone { Cells::Quads } else { Cells::MostlyQuads };
         let filling = match (has_hexes, found[3]) {
+            _ if is_mixed => Filling::Mostly,
             (false, _) => Filling::Tets,
             (true, None) => Filling::Hexes,
             (true, Some(_)) => Filling::HexesAndWedges,
@@ -439,7 +464,7 @@ impl Line<'_> {
 pub fn read(text: &str) -> Result<Job, Fault> {
     let mut job = Job {
         geometry: String::new(), unit: None, steps: Vec::new(), size: None, smallest: None, growth: None, turn: None, through: None, across: None,
-        sizes: Vec::new(), sections: Vec::new(), material: None, materials: Vec::new(), joints: Vec::new(), points: Vec::new(), roles: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads, filling: Filling::Tets, is_auto: false,
+        sizes: Vec::new(), sections: Vec::new(), material: None, materials: Vec::new(), joints: Vec::new(), points: Vec::new(), roles: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads, filling: Filling::Tets, is_auto: false, whole: Vec::new(), failed: Vec::new(), filled_at: 0,
         fillings: Vec::new(), shaped: [true; 3], limit: LIMIT, outputs: Vec::new(),
     };
     // Settings that may come once, with their lines
@@ -521,7 +546,7 @@ pub fn read(text: &str) -> Result<Job, Fault> {
                 }
                 job.order = order;
                 if is_setting {
-                    (job.cells, job.filling, job.shaped, job.is_auto) = (cells, filling, shaped, is_auto);
+                    (job.cells, job.filling, job.shaped, job.is_auto, job.filled_at) = (cells, filling, shaped, is_auto, number);
                 } else if shaped != [true, false, false] {
                     return Err(line.wrong(String::from("only shapes for solids can be for some bodies alone: `tet4`, `tet10`, `hex8`, `hex20`, and wedges beside hexahedra")));
                 } else {
@@ -583,7 +608,7 @@ pub fn read(text: &str) -> Result<Job, Fault> {
                         Step::CutAlong(selection)
                     }
                     "layers" => Step::CutLayers { way: line.direction("the direction from layer to layer")?, selection: line.bodies("cut layers")? },
-                    "corners" => Step::CutCorners { selection: line.bodies("cut corners")? },
+                    "corners" => Step::CutCorners { is_partly: line.has("partly"), selection: line.bodies("cut corners")? },
                     other => {
                         let detail = format!("`{}` is where `plane`, `cylinder`, `along`, `layers` or `corners` should be", other);
                         return Err(line.wrong(detail));

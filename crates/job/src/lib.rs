@@ -9,6 +9,7 @@ mod list;
 mod parse;
 mod select;
 
+pub use auto::another;
 pub use hints::{hints, offers};
 pub use joints::joints;
 pub use list::{describe, sections, summary, words};
@@ -55,11 +56,20 @@ pub struct Prepared {
     pub done: Vec<Done>,
     /// What `auto` links, beside the job's own lines
     pub joints: Vec<(u32, Joint)>,
+    /// The names of the solids that the planner cut
+    pub cut: Vec<String>,
+    /// The solids of which it made shells and beams, by their numbers in the file
+    pub idealised: Vec<usize>,
 }
 
 impl Prepared {
     pub fn model(&self) -> &Model {
         self.work.model()
+    }
+
+    /// The same file after other steps
+    fn with(&self, work: Work) -> Prepared {
+        Prepared { work, unit: self.unit.clone(), metres: self.metres, uncertainty: self.uncertainty, notes: Vec::new(), done: Vec::new(), joints: Vec::new(), cut: Vec::new(), idealised: Vec::new() }
     }
 }
 
@@ -69,7 +79,7 @@ pub fn load(geometry: &[u8], unit: Option<(&str, f64)>, tolerance: f64) -> Resul
     let import = geom_source::read_open(geometry, unit, tolerance)?;
     let work = Work::new(import.model, import.open);
     let (unit, metres, uncertainty, notes) = (import.unit, import.metres, import.uncertainty, import.notes);
-    Ok(Prepared { work, unit, metres, uncertainty, notes, done: Vec::new(), joints: Vec::new() })
+    Ok(Prepared { work, unit, metres, uncertainty, notes, done: Vec::new(), joints: Vec::new(), cut: Vec::new(), idealised: Vec::new() })
 }
 
 fn faults<T>(failed: Vec<(T, Fault)>) -> Vec<Fault> {
@@ -186,11 +196,10 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
             partition::cut_layers(work, &bodies, *way)?;
             Vec::new()
         }
-        Step::CutCorners { selection } => {
+        Step::CutCorners { is_partly, selection } => {
             let bodies = solids(work, selection.as_ref())?;
             let size = in_model(size.unwrap_or(Length::Part(0.05)), work.model());
-            partition::decompose(work, &bodies, &|model, body| pipeline::strain(model, body, size))?;
-            Vec::new()
+            cut_corners(work, &bodies, size, partition::WORK, *is_partly)?.into_iter().collect()
         }
         Step::Share { within, selection } => {
             let bodies = solids(work, selection.as_ref())?;
@@ -217,6 +226,23 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
     Ok((if changes.is_empty() { String::from("nothing to do") } else { changes.join("; ") }, left))
 }
 
+/// Cuts solids so that the pieces can be swept with elements of a size. With `is_partly` that may leave some that can't, and what comes back tells of these.
+fn cut_corners(work: &mut Work, bodies: &[usize], size: f64, most: usize, is_partly: bool) -> Result<Option<Fault>, Fault> {
+    let judge = |model: &Model, body: Id<Body>| pipeline::strain(model, body, size);
+    let names: Vec<String> = bodies.iter().map(|&body| work.model().topology().bodies[Id::new(body)].name.clone()).collect();
+    partition::cut_corners(work, bodies, &judge, most, is_partly)?;
+    let model = work.model();
+    let all = model.topology();
+    let is_piece = |name: &str| names.iter().any(|own| name.strip_prefix(own.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
+    let pieces: Vec<Id<Body>> = all.bodies.ids().filter(|&body| all.bodies[body].kind == BodyKind::Solid && is_piece(&all.bodies[body].name)).collect();
+    let volume = |bodies: &[Id<Body>]| -> f64 { bodies.iter().map(|&body| model.volume(body).value).sum() };
+    let stuck: Vec<Id<Body>> = pieces.iter().copied().filter(|&body| judge(model, body).is_err()).collect();
+    let Some(largest) = stuck.iter().copied().max_by(|&one, &other| volume(&[one]).total_cmp(&volume(&[other]))) else { return Ok(None) };
+    let why = judge(model, largest).err().expect("it can't be swept");
+    let detail = format!("{} of {} pieces with {:.1}% of the volume can't be swept. The largest: {}", stuck.len(), pieces.len(), 100.0 * volume(&stuck) / volume(&pieces), why.detail);
+    Ok(Some(Fault { reason: partition::NO_CUTS, detail, ..why }))
+}
+
 /// Reads the geometry and does all steps. If one can't be done, the fault names its line.
 pub fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Fault> {
     crew::begin("reading the geometry");
@@ -226,10 +252,13 @@ pub fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Fault> {
     crew::begin("the steps of the job");
     for (line, step) in &job.steps {
         let done = match step {
-            Step::Auto { within, selection } => auto::choose(&mut prepared, *line, *within, selection.as_ref()),
+            Step::Auto { within, selection } => auto::choose(&mut prepared, *line, *within, selection.as_ref(), &job.failed),
             _ => act(&mut prepared.work, step, job.size).map(|(what, left)| vec![Done { line: *line, what, left }]),
         };
         prepared.done.extend(done.map_err(|fault| Fault { detail: format!("line {} of the job: {}", line, fault.detail), ..fault })?);
+    }
+    if job.is_auto {
+        auto::cut(job, &mut prepared)?;
     }
     Ok(prepared)
 }
@@ -292,7 +321,8 @@ pub fn ready(job: &Job, prepared: &Prepared) -> Result<Ready, Fault> {
     let mut request = request(job, prepared)?;
     joints::check_ends(prepared, &request)?;
     joints::check_touched(prepared, &request)?;
-    let filled = if job.is_auto { planner::fill(prepared.model(), &mut request)? } else { Vec::new() };
+    let has_choice = job.is_auto || request.filling == pipeline::Filling::Mostly || request.fillings.iter().any(|own| own.1 == pipeline::Filling::Mostly);
+    let filled = if has_choice { planner::fill(prepared.model(), &mut request, job.is_auto)? } else { Vec::new() };
     Ok(Ready { request, filled })
 }
 
@@ -402,7 +432,12 @@ pub fn mesh_and_tell(job: &Job, prepared: &Prepared) -> Result<(Checked, Vec<Fil
         };
         let subject = if let Trouble::Fault(fault) = &trouble { Some(&fault.subject) } else { None };
         let is_too_much = matches!(&trouble, Trouble::Fault(fault) if fault.reason == TOO_MANY);
-        if is_too_much || !planner::fill_otherwise(model, &mut request, &mut filled, subject, &trouble.to_string()) {
+        let has_other = if is_too_much {
+            planner::fill_without_rows(model, &mut request, &mut filled, &format!("hexahedra in rows would take too much here: {}", trouble))
+        } else {
+            planner::fill_otherwise(model, &mut request, &mut filled, subject, &trouble.to_string())
+        };
+        if !has_other {
             return Err(trouble);
         }
     }

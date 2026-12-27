@@ -22,7 +22,7 @@ pub struct Way {
 /// How each solid that is to have hexahedra would be swept, or what is in the way
 pub fn ways(geometry: &dyn Geometry, request: &Request) -> Vec<Way> {
     let all = geometry.topology();
-    let is_hexes = |body: Id<Body>| request.filling_of(body) != Filling::Tets;
+    let is_hexes = |body: Id<Body>| ![Filling::Tets, Filling::Mostly].contains(&request.filling_of(body));
     let bodies: Vec<Id<Body>> = all.bodies.ids().filter(|&body| all.bodies[body].kind == BodyKind::Solid && is_hexes(body)).collect();
     crew::map(bodies.len(), &|number| {
         let body = bodies[number];

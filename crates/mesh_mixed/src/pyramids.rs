@@ -10,7 +10,7 @@ use mesh_core::{Entity, Facet, Mesh, Shape};
 /// There is no room for a pyramid on a quadrilateral.
 pub const NO_PYRAMID: Reason = Reason("no-pyramid");
 
-/// A tetrahedron, or a pyramid whose last node is the top
+/// A tetrahedron, a pyramid whose last node is the top, or a wedge or a hexahedron, which stays as it is
 #[derive(Clone)]
 struct Element {
     nodes: Vec<u32>,
@@ -32,7 +32,7 @@ fn volume([a, b, c, d]: [Vector; 4]) -> f64 {
 }
 
 /// 1 for a regular tetrahedron, and 0 for a flat one
-fn shape_of(corners: [Vector; 4]) -> f64 {
+pub fn shape_of(corners: [Vector; 4]) -> f64 {
     let mut sum = 0.0;
     for i in 0..4 {
         for j in 0..i {
@@ -48,7 +48,7 @@ fn shape_of(corners: [Vector; 4]) -> f64 {
 const RIGHT_CORNER: f64 = 0.7698;
 
 /// How good a pyramid is: 1 with equal edges, and 0 or less if it is flat at a corner of its base
-fn shape_of_pyramid(base: [Vector; 4], top: Vector) -> f64 {
+pub fn shape_of_pyramid(base: [Vector; 4], top: Vector) -> f64 {
     let worst = (0..4).map(|k| shape_of([base[k], base[(k + 1) % 4], base[(k + 3) % 4], top])).fold(f64::INFINITY, f64::min);
     if worst > 0.0 && !is_open(base, top) { 0.0 } else { worst / RIGHT_CORNER }
 }
@@ -98,6 +98,7 @@ impl Opening<'_> {
                 }
                 shape_of_pyramid([positions[0], positions[1], positions[2], positions[3]], positions[4])
             }
+            // Wedges and hexahedra don't move.
             _ => return None,
         };
         (found > 0.0).then_some(found)
@@ -148,6 +149,9 @@ impl Opening<'_> {
         let at = quad.map(|node| self.position(node));
         let middle = scale(add(at[0], at[2]), 0.5);
         let fault = |detail: &str| Fault::new(NO_PYRAMID, Subject::Request, format!("{} on the quadrilateral of nodes {:?}", detail, quad)).at(middle);
+        if ring.iter().any(|&element| self.elements[element as usize].nodes.len() != 4) {
+            return Err(fault("there is more than tetrahedra"));
+        }
         let flat = ring.iter().copied().find(|&element| quad.iter().all(|node| self.elements[element as usize].nodes.contains(node)));
         if let (Some(flat), 1) = (flat, ring.len()) {
             self.elements[flat as usize].is_there = false;
@@ -195,7 +199,7 @@ impl Opening<'_> {
     }
 }
 
-/// A mesh of tetrahedra with a pyramid on each of some quadrilaterals. For each there are two facets, with an edge from its first to its third corner.
+/// A mesh with a pyramid on each of some quadrilaterals, behind which there are tetrahedra. For each there are two facets, with an edge from its first to its third corner.
 pub fn pyramids(mesh: &Mesh, quads: &[[u32; 4]]) -> Result<Mesh, Fault> {
     let mut opening = Opening { mesh, nodes: mesh.nodes().to_vec(), elements: Vec::new(), at: vec![Vec::new(); mesh.nodes().len()] };
     for block in mesh.blocks() {
@@ -238,7 +242,13 @@ impl Opening<'_> {
         (mesh.regions, mesh.sections, mesh.materials) = (old.regions.clone(), old.sections.clone(), old.materials.clone());
         self.nodes.iter().for_each(|&node| { mesh.add_node(node); });
         for element in self.elements.iter().filter(|element| element.is_there) {
-            mesh.add_element(if element.nodes.len() == 4 { Shape::Tet4 } else { Shape::Pyramid5 }, &element.nodes, element.region);
+            let shape = match element.nodes.len() {
+                4 => Shape::Tet4,
+                5 => Shape::Pyramid5,
+                6 => Shape::Wedge6,
+                _ => Shape::Hex8,
+            };
+            mesh.add_element(shape, &element.nodes, element.region);
         }
         let sorted = |mut nodes: [u32; 3]| {
             nodes.sort_unstable();

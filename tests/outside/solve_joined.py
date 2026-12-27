@@ -31,6 +31,50 @@ def read(folder, name):
     return nodes, sets
 
 
+# The nodes of an element's sides as Abaqus counts them. A normal by the order of the nodes points inwards.
+SIDES = {
+    4: ["123", "142", "243", "341"], 6: ["123", "465", "1452", "2563", "3641"], 8: ["1234", "5876", "1562", "2673", "3784", "4851"],
+}
+
+
+def pushed(folder, name, by):
+    """Nodal forces of a pressure on all of the geometry's faces. CalculiX itself takes one from the bent side of a wedge with an error"""
+    nodes, _ = read(folder, name)
+    elements, numbers, sides, part = {}, [], [], None
+    for line in open(f"{folder}/{name}.inp"):
+        if line.startswith("*"):
+            part = line.split(",")[0].strip() if not line.startswith("*SURFACE") or "S_FACE_" in line else None
+        elif part == "*ELEMENT":
+            numbers.extend(int(word) for word in line.split(",") if word.strip())
+            # A line that ends with a comma goes on.
+            if not line.rstrip().endswith(","):
+                elements[numbers[0]] = numbers[1:]
+                numbers = []
+        elif part == "*SURFACE":
+            number, side = line.split(",")
+            own = elements[int(number)]
+            around = [own[int(k) - 1] for k in SIDES[len(own)][int(side.strip()[1:]) - 1]]
+            sides.append([node for k, node in enumerate(around) if node != around[k - 1]])
+    cross = lambda a, b: [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    mix = lambda weights, side: [sum(weight * nodes[node][k] for weight, node in zip(weights, side)) for k in range(3)]
+    forces = {}
+    for side in sides:
+        if len(side) == 3:
+            points = [([1 / 3] * 3, [-1, 1, 0], [-1, 0, 1], 0.5)]
+        else:
+            half = 1 / math.sqrt(3)
+            points = [([(1 - r) * (1 - s) / 4, (1 + r) * (1 - s) / 4, (1 + r) * (1 + s) / 4, (1 - r) * (1 + s) / 4],
+                       [(s - 1) / 4, (1 - s) / 4, (1 + s) / 4, (-1 - s) / 4], [(r - 1) / 4, (-1 - r) / 4, (1 + r) / 4, (1 - r) / 4], 1.0)
+                      for r in (-half, half) for s in (-half, half)]
+        for shapes, along, across, weight in points:
+            normal = cross(mix(along, side), mix(across, side))
+            for shape, node in zip(shapes, side):
+                force = forces.setdefault(node, [0.0] * 3)
+                for k in range(3):
+                    force[k] += by * weight * shape * normal[k]
+    return "*CLOAD\n" + "".join(f"{node}, {k + 1}, {force[k]:.12e}\n" for node, force in sorted(forces.items()) for k in range(3))
+
+
 def solve(folder, name, case, supports, loads):
     """Displacements by node, stresses by element and integration point, and the sum of the reactions"""
     materials = f"*MATERIAL, NAME=MATERIAL\n*ELASTIC\n{YOUNG}, {POISSON}\n*DENSITY\n1.0\n"
@@ -84,7 +128,10 @@ def patch(folder, name):
     far = lambda axis: max(nodes, key=lambda node: nodes[node][axis])
     supports = [(a, 1, 0.0), (a, 2, 0.0), (a, 3, 0.0), (far(0), 2, 0.0), (far(0), 3, 0.0), (far(1), 3, 0.0)]
     surfaces = [key.replace("N_", "S_") for key in sets if re.match(r"N_FACE_\d+$", key)]
-    _, stress, _ = solve(folder, name, "pressed", supports, "*DSLOAD\n" + "".join(f"{key}, P, 100.0\n" for key in surfaces))
+    loads = "*DSLOAD\n" + "".join(f"{key}, P, 100.0\n" for key in surfaces)
+    if "TYPE=C3D6" in open(f"{folder}/{name}.inp").read():
+        loads = pushed(folder, name, 100.0)
+    _, stress, _ = solve(folder, name, "pressed", supports, loads)
     two = max(abs(a - b) for row in stress.values() for a, b in zip(row, [-100, -100, -100, 0, 0, 0])) / 100
     assert two < 1e-5, f"{name}: pressed, a stress is {two:.2e} off"
     return 0, f"{name}: a linear field within {one:.1e}, pressure on all sides within {two:.1e}"

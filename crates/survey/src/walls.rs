@@ -30,6 +30,8 @@ pub struct Sample {
     ahead: Option<Behind>,
     /// Whether it is seen from a solid that is swept
     is_swept: bool,
+    /// Whether that solid gets hexahedra in rows
+    is_in_rows: bool,
 }
 
 /// The other side of the body, or of a gap
@@ -160,7 +162,7 @@ fn samples_of(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, search: &
             continue;
         }
         let inwards = if side == 0 { -1.0 } else { 1.0 };
-        let is_swept = body.is_some_and(|body| wishes.swept.contains(&body));
+        let [is_swept, is_in_rows] = [&wishes.swept, &wishes.in_rows].map(|those| body.is_some_and(|body| those.contains(&body)));
         let own = rules.faces[face.index()];
         let sample = |corners: [Vector; 3]| {
             let [a, b, c] = corners;
@@ -174,7 +176,7 @@ fn samples_of(geometry: &dyn Geometry, wishes: &Wishes, rules: &Rules, search: &
             let reach = rules.on_face(face, &on).powi(2) * bends[0].abs().max(bends[1].abs()) / CHORD;
             let ahead = if has_front && reach > 0.0 { search.ahead(face, on.point, scale(way, -1.0), longest, reach) } else { None };
             let area = length(cross(sub(b, a), sub(c, a))) / 2.0;
-            Sample { face, at: on.point, radius: longest / 3.0f64.sqrt(), rough, way, area, corners, bends, behind, ahead, is_swept }
+            Sample { face, at: on.point, radius: longest / 3.0f64.sqrt(), rough, way, area, corners, bends, behind, ahead, is_swept, is_in_rows }
         };
         // One sample is enough for a triangle that is no larger than the sizes that it finds.
         let mut open = vec![([a, b, c], sample([a, b, c]), 0)];
@@ -293,6 +295,13 @@ pub fn add_sources(
 const PER_CUBE: f64 = 9.5;
 const PER_LAYER: f64 = 6.9;
 
+/// The same with hexahedra in rows and other elements between them, where two sides of a wall are across from each other: between flat sides, and between others, where fewer rows fit
+const IN_ROWS: [[f64; 2]; 2] = [[4.5, 1.7], [6.0, 2.5]];
+/// And where rows don't go, beside others where they do
+const BESIDE_ROWS: [f64; 2] = [12.0, 9.0];
+/// Rows go through a wall of up to so many sizes, and between flat sides through any.
+const ROWS: f64 = 12.0;
+
 /// A wall of up to so many sizes has one layer.
 const LAYER: f64 = 1.5;
 
@@ -326,7 +335,7 @@ fn even_parts(corners: [Vector; 3], shift: Vector, sizes: &dyn Sizes) -> Vec<([V
 const TURN: usize = 64;
 const ENOUGH: f64 = 2.0;
 
-/// About how many tetrahedra all solids take that aren't swept, or more than the limit
+/// About how many elements all solids take that aren't swept, or more than the limit
 pub fn estimate(geometry: &dyn Geometry, wishes: &Wishes, samples: &[Sample], sizes: &dyn Sizes) -> f64 {
     let samples: Vec<(&Sample, f64)> = samples.iter().filter(|sample| !sample.is_swept).filter_map(|sample| Some((sample, sample.behind?.far))).collect();
     let behind = |&(sample, far): &(&Sample, f64)| {
@@ -364,7 +373,7 @@ fn middle([a, b, c]: [Vector; 3]) -> Vector {
     scale(add(add(a, b), c), 1.0 / 3.0)
 }
 
-/// How many tetrahedra there are behind a part of the surface, half of the way to the other side, and their volume. The other half belongs to
+/// How many elements there are behind a part of the surface, half of the way to the other side, and their volume. The other half belongs to
 /// the side across. It stops where there are more than `enough`.
 fn column(sample: &Sample, corners: [Vector; 3], thickness: f64, sizes: &dyn Sizes, enough: f64) -> [f64; 2] {
     let area = |[a, b, c]: [Vector; 3]| length(cross(sub(b, a), sub(c, a))) / 2.0;
@@ -384,7 +393,14 @@ fn column(sample: &Sample, corners: [Vector; 3], thickness: f64, sizes: &dyn Siz
         let shift = scale(sample.way, inside);
         for (part, size) in even_parts(corners, shift, sizes) {
             let is_layer = thickness < LAYER * size;
-            count += area(part) * step * narrowed * if is_layer { PER_LAYER / thickness } else { PER_CUBE / size } / (size * size);
+            let is_flat = sample.bends == [0.0; 2];
+            let has_rows = sample.is_in_rows && sample.behind.is_some_and(|behind| behind.is_wall) && (thickness < ROWS * size || is_flat);
+            let [per_cube, per_layer] = match (sample.is_in_rows, has_rows) {
+                (true, true) => IN_ROWS[usize::from(!is_flat)],
+                (true, false) => BESIDE_ROWS,
+                _ => [PER_CUBE, PER_LAYER],
+            };
+            count += area(part) * step * narrowed * if is_layer { per_layer / thickness } else { per_cube / size } / (size * size);
         }
         total += area(corners) * step * narrowed;
         depth += step;

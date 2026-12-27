@@ -9,6 +9,12 @@ use geom_api::{Body, BodyKind, Geometry};
 use mesh_tet::TOO_MANY;
 use pipeline::{Filling, Order, Request, plan, ways};
 
+/// Where we chose hexahedra in rows, they may be made of so many times the tetrahedra that were expected. Rows that begin at narrow faces stay narrow far into the solid, and then the mesh
+/// has several times the elements that tetrahedra alone would have.
+const MORE: f64 = 1.5;
+/// So many of them do no harm, and in a small mesh the skin alone may ask for more than was expected.
+const FEW: f64 = 5e4;
+
 /// What fills one solid
 #[derive(Clone, Debug, PartialEq)]
 pub struct Filled {
@@ -16,11 +22,28 @@ pub struct Filled {
     pub name: String,
     pub filling: Filling,
     pub why: String,
+    /// What it gets if nothing better works. After that comes the refusal.
+    last: Filling,
+}
+
+impl Filled {
+    /// What to try after the present filling, if there is anything left
+    fn next(&self, order: Order) -> Option<Filling> {
+        match self.filling {
+            filling if filling == self.last => None,
+            Filling::Hexes | Filling::HexesAndWedges if order == Order::First => Some(Filling::Mostly),
+            _ => Some(self.last),
+        }
+    }
 }
 
 impl fmt::Display for Filled {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let what = if self.filling == Filling::Tets { "tetrahedra" } else { "hexahedra, and wedges where they don't fit" };
+        let what = match self.filling {
+            Filling::Tets => "tetrahedra",
+            Filling::Mostly => "hexahedra in rows, and other elements where they don't fit",
+            _ => "hexahedra, and wedges where they don't fit",
+        };
         write!(f, "body {} {}: {}, since {}", self.body.number(), self.name, what, self.why)
     }
 }
@@ -39,10 +62,12 @@ fn owners(geometry: &dyn Geometry, subject: &Subject) -> Vec<Id<Body>> {
     }).collect()
 }
 
-/// Gives tetrahedra to bodies that were to have hexahedra, and in second order to all that would share a face with those then. `request` follows.
+/// Gives bodies that were to have hexahedra the next best, and in second order tetrahedra to all that would share a face with those then. `request` follows.
 fn lower(geometry: &dyn Geometry, request: &mut Request, filled: &mut [Filled], bodies: &[Id<Body>], why: &str) {
-    for own in filled.iter_mut().filter(|own| bodies.contains(&own.body) && own.filling != Filling::Tets) {
-        (own.filling, own.why) = (Filling::Tets, String::from(why));
+    for own in filled.iter_mut().filter(|own| bodies.contains(&own.body)) {
+        if let Some(next) = own.next(request.order) {
+            (own.filling, own.why) = (next, String::from(why));
+        }
     }
     let all = geometry.topology();
     let mut sides: BTreeMap<u32, Vec<Id<Body>>> = BTreeMap::new();
@@ -70,35 +95,64 @@ fn give(request: &mut Request, filled: &[Filled]) {
     request.fillings.extend(filled.iter().map(|own| (own.body, own.filling)));
 }
 
-/// Chooses what fills the solids for which the request has nothing of its own, and puts it there.
-pub fn fill(geometry: &dyn Geometry, request: &mut Request) -> Result<Vec<Filled>, Fault> {
+/// Chooses what fills the solids that the request leaves to us, and puts it there: those to be filled mostly with hexahedra, which are swept if that goes, and with `is_auto` all
+/// for which it has nothing of its own.
+pub fn fill(geometry: &dyn Geometry, request: &mut Request, is_auto: bool) -> Result<Vec<Filled>, Fault> {
     let all = geometry.topology();
-    let own: Vec<Id<Body>> = request.fillings.iter().map(|own| own.0).collect();
-    let hopeful = Request { filling: Filling::HexesAndWedges, fillings: own.iter().map(|&body| (body, Filling::Tets)).collect(), ..request.clone() };
+    let is_free = |body: Id<Body>| is_auto && !request.fillings.iter().any(|own| own.0 == body);
+    let is_ours = |body: Id<Body>| is_free(body) || request.filling_of(body) == Filling::Mostly;
+    let others = all.bodies.ids().filter(|&body| !is_ours(body)).map(|body| (body, Filling::Tets));
+    let hopeful = Request { filling: Filling::HexesAndWedges, fillings: others.collect(), ..request.clone() };
+    let rest = if request.order == Order::First { Filling::Mostly } else { Filling::Tets };
     let mut filled: Vec<Filled> = ways(geometry, &hopeful).into_iter().map(|way| {
         let (filling, why) = match way.what {
             Ok((what, strain)) if strain <= 1.0 => (Filling::HexesAndWedges, what),
-            Ok((_, strain)) => (Filling::Tets, format!("the elements of a sweep would lean too much, {:.1} times as far as they may", strain)),
-            Err(fault) => (Filling::Tets, format!("it can't be swept: {}", fault)),
+            Ok((_, strain)) => (rest, format!("the elements of a sweep would lean too much, {:.1} times as far as they may", strain)),
+            Err(fault) => (rest, format!("it can't be swept: {}", fault)),
         };
-        Filled { body: way.body, name: all.bodies[way.body].name.clone(), filling, why }
+        let last = if is_free(way.body) { Filling::Tets } else { Filling::Mostly };
+        Filled { body: way.body, name: all.bodies[way.body].name.clone(), filling, why, last }
     }).collect();
     lower(geometry, request, &mut filled, &[], "");
-    while filled.iter().any(|own| own.filling != Filling::Tets) {
+    loop {
         match plan(geometry, request) {
-            Ok(_) => break,
-            Err(fault) if fault.reason == TOO_MANY => return Err(fault),
+            Ok(planned) => {
+                let is_too_much = planned.on_the_way > request.limit as f64;
+                let why = format!("hexahedra in rows would be made of about {:.1e} tetrahedra, and the limit is {}", planned.on_the_way, request.limit);
+                if is_too_much && fill_without_rows(geometry, request, &mut filled, &why) {
+                    continue;
+                }
+                // Those that a user asked for may take all that there is.
+                if filled.iter().all(|own| own.filling != Filling::Mostly || own.last == Filling::Tets) {
+                    request.on_the_way = (MORE * planned.on_the_way).max(FEW) as usize;
+                }
+                break;
+            }
+            Err(fault) if fault.reason == TOO_MANY => {
+                if !fill_without_rows(geometry, request, &mut filled, &fault.to_string()) {
+                    return Err(fault);
+                }
+            }
             Err(fault) => {
-                fill_otherwise(geometry, request, &mut filled, Some(&fault.subject), &fault.to_string());
+                if !fill_otherwise(geometry, request, &mut filled, Some(&fault.subject), &fault.to_string()) {
+                    break;
+                }
             }
         }
     }
     Ok(filled)
 }
 
-/// Gives tetrahedra to the bodies that `subject` is about, or to all if it is about none that has hexahedra by our choice. Without any left it returns false.
+/// Gives tetrahedra to the bodies that got hexahedra in rows by our own choice, since these need many more tetrahedra on the way. Without such a body it returns false.
+pub fn fill_without_rows(geometry: &dyn Geometry, request: &mut Request, filled: &mut [Filled], why: &str) -> bool {
+    let bodies: Vec<Id<Body>> = filled.iter().filter(|own| own.filling == Filling::Mostly && own.last == Filling::Tets).map(|own| own.body).collect();
+    lower(geometry, request, filled, &bodies, why);
+    !bodies.is_empty()
+}
+
+/// Gives the next best to the bodies that `subject` is about, or to all if it is about none for which we have something else. If there is none, it returns false.
 pub fn fill_otherwise(geometry: &dyn Geometry, request: &mut Request, filled: &mut Vec<Filled>, subject: Option<&Subject>, fault: &str) -> bool {
-    let chosen: Vec<Id<Body>> = filled.iter().filter(|own| own.filling != Filling::Tets).map(|own| own.body).collect();
+    let chosen: Vec<Id<Body>> = filled.iter().filter(|own| own.next(request.order).is_some()).map(|own| own.body).collect();
     if chosen.is_empty() {
         return false;
     }

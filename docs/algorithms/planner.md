@@ -48,16 +48,45 @@ Each round takes a step down, so it ends: at the latest when all are solids. A f
 
 ## What fills a solid
 
-Hexahedra where it can be swept (`sweep.md`), with wedges beside them, and tetrahedra where not. Then the choice is planned, and a body that is refused gets tetrahedra.
+Hexahedra where it can be swept (`sweep.md`), with wedges beside them. Where not, hexahedra in rows and other elements between them in first order (`combine.md`), and tetrahedra in second. Then the choice is planned,
+and a body that is refused gets the next best: rows after a sweep, and tetrahedra last. A job that asks for `hex8 tet4` itself never gets tetrahedra alone.
 
 **In second order** hexahedra and tetrahedra can't share a face, as solvers have no pyramid for that. So bodies that share faces all get tetrahedra if one of them can't
 be swept. Tied ones don't have to agree.
 
-If meshing or the checker refuses hexahedra that looked fine, the body gets tetrahedra and all is meshed again. The outcome says so.
+If meshing or the checker refuses hexahedra that looked fine, the body gets the next best and all is meshed again. The outcome says so.
+
+**Rows of hexahedra can cost more than they are worth.** They keep the width that they have at the surface, and tetrahedra soon grow. A box of 40 by 30 by 20 whose edges are rounded with a radius of 1 needs 66,175 nodes
+with rows and 18,070 without, and with a radius of 0.5 it needs 268,703 and 41,913, for a quarter of the volume in hexahedra. So rows that the planner chose give way to tetrahedra if
+
+- `limit` would leave no room for the tetrahedra of which they are made, about 3.5 for each element that is expected, or
+- one and a half times as many are really needed while meshing, and more than 50,000.
+
+A job that asks for `hex8 tet4` gets its rows at any cost up to `limit`.
+
+**It cuts solids by itself**, as `cut corners` would, if that lets it use hexahedra: in second order only a solid whose pieces can all be swept, and in first order also others, since rows of hexahedra can fill the rest there
+(`cut corners partly`). It stays whole, with the reason in the output, if
+
+- no cut would help: at least a twentieth of the volume that can't be swept has to become free,
+- the search takes more than a tenth of the work that `cut corners` may do, shared by all solids that need cuts,
+- the pieces don't fit together, or would need more than twice the elements. Where a cut meets a face at a small angle it leaves slivers, and one part of ABC would have got 20 times as many,
+- a line of the job names what a cut could divide: a face, edge or vertex by its number or place, or this solid. What names all, a group, or all that lies on a plane, cylinder or sphere means the same afterwards.
+
+## Another try
+
+Some choices show only in the mesh whether they work. Then `job::another` gives a job without that choice, and `cli` prepares and meshes again. The output says so and why.
+
+- A piece of a cut can't be meshed as planned and would end with tetrahedra alone: its solid stays whole.
+- The narrowest element of the mesh is in a piece of a cut and has an angle below 3 degrees between two sides: its solid stays whole. A cut near a slanted face can leave a tip that no element fits well. If the solid
+  itself has such a tip, its hexahedra are lost for nothing. Then `cut corners` in the job makes the cuts all the same.
+- The pieces of a solid lack more of its volume than sides explain that turn by as much as `turn` allows: t²/2 in first order and t⁴/40 in second, as on a ball. Its solid stays whole. A piece that is swept around a thin
+  hole has as many sides at its outside as at the hole. A drilled ball lost 16.6% in this way, and loses 4.3% as a whole.
+- The end of a shell or a beam stands on something that has too few nodes there to hold it (`link-too-coarse`): that body goes down a step, as above.
+
+Each try takes a choice back that no later one makes again, so this ends.
 
 ## What it doesn't do
 
-- It cuts nothing. If `cut corners` would make a sweep possible, `plan` offers it.
 - It doesn't weigh time or accuracy beyond the rules above.
 - A solid that lies on a shell's side, such as a thick lug on a vessel, can't be linked, so the vessel stays solid. If its wall is thin, there may be too many elements.
   Then the refusal names it.
@@ -65,7 +94,7 @@ If meshing or the checker refuses hexahedra that looked fine, the body gets tetr
 ## Tests
 
 `planner_test`: members and walls just above and below each limit; tubes that go on into a head and tubes that stand on a floor; every touching sample, also moved; each kind of
-step down. `job_test`: the lines that are printed give the same mesh as `auto` when they are written into the job. `tests/corpus/run.py --auto`: every solid of the synthetic corpus.
+step down. `job_test`: the lines that are printed give the same mesh as `auto` when they are written into the job; cuts that it makes, those that it doesn't for each of the reasons above, and other tries without them or without shells and beams. `tests/corpus/run.py --auto`: every solid of the synthetic corpus.
 
 ## Sources
 

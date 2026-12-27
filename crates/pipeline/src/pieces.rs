@@ -21,12 +21,17 @@ use crate::{Clock, Filling, Made, Request, SURELY, WRONG_SECTION, bricks, check_
 enum Family {
     /// First, since they leave the least choice
     Hexes,
+    /// Hexahedra in rows, and tetrahedra between them
+    Mostly,
     Tets,
     /// Shells and beams
     Thin,
 }
 
-const FAMILIES: [Family; 3] = [Family::Hexes, Family::Tets, Family::Thin];
+/// `combine` makes one element of about so many tetrahedra, counting those that are left.
+const ON_THE_WAY: f64 = 3.5;
+
+const FAMILIES: [Family; 4] = [Family::Hexes, Family::Mostly, Family::Tets, Family::Thin];
 
 struct Group<'a> {
     family: Family,
@@ -43,6 +48,7 @@ pub(crate) struct Sized<'a> {
     /// Those of sheets and wires, if they are others
     coarse: Option<Survey<'a>>,
     pub estimate: f64,
+    pub on_the_way: f64,
     pub thinnest: Option<Thinnest>,
 }
 
@@ -80,8 +86,8 @@ fn families(geometry: &dyn Geometry, request: &Request) -> Result<(Vec<Family>, 
             continue;
         }
         let filling = request.filling_of(body);
-        if filling == Filling::Tets {
-            families.push(Family::Tets);
+        if filling == Filling::Tets || filling == Filling::Mostly {
+            families.push(if filling == Filling::Tets { Family::Tets } else { Family::Mostly });
             continue;
         }
         let has_wedges = filling == Filling::HexesAndWedges;
@@ -124,7 +130,8 @@ pub(crate) fn sized<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result
         let detail = String::from("solids are in space, and this face has a section for 2D elements");
         return Err(Fault::new(WRONG_SECTION, Subject::Face(own.0.number()), detail));
     }
-    let swept: Vec<Id<Body>> = geometry.topology().bodies.ids().filter(|body| families[body.index()] == Family::Hexes).collect();
+    let of = |family: Family| -> Vec<Id<Body>> { geometry.topology().bodies.ids().filter(|body| families[body.index()] == family).collect() };
+    let (swept, in_rows) = (of(Family::Hexes), of(Family::Mostly));
     let (mut faces, mut edges) = (Vec::new(), Vec::new());
     for group in groups.iter().filter(|group| group.family == Family::Hexes) {
         let own = mesh_hex::layered(&group.view, &group.sweeps);
@@ -135,7 +142,7 @@ pub(crate) fn sized<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result
     let has_thin = families.contains(&Family::Thin);
     let is_all_thin = !has_solids;
     let coarse = if has_thin { sheets::coarse_wishes(request)? } else { None };
-    let layered = |wishes: Wishes| Wishes { layered: (faces.clone(), edges.clone()), swept: swept.clone(), ..wishes };
+    let layered = |wishes: Wishes| Wishes { layered: (faces.clone(), edges.clone()), swept: swept.clone(), in_rows: in_rows.clone(), ..wishes };
     let (sizes, coarse) = match coarse {
         Some(wishes) if is_all_thin => (look_with(wishes)?, None),
         Some(wishes) => {
@@ -157,13 +164,21 @@ pub(crate) fn sized<'a>(geometry: &'a dyn Geometry, request: &Request) -> Result
     }
     let thinnest = sizes.thinnest;
     if estimate > SURELY * request.limit as f64 {
-        return Err(too_many(estimate, thinnest.filter(|_| families.contains(&Family::Tets)), request.limit));
+        return Err(too_many(estimate, thinnest.filter(|_| families.iter().any(|family| [Family::Tets, Family::Mostly].contains(family))), request.limit));
+    }
+    let on_the_way = if families.contains(&Family::Mostly) { ON_THE_WAY * sizes.in_solids } else { 0.0 };
+    if on_the_way > SURELY * request.limit as f64 {
+        let detail = format!(
+            "about {:.1e} elements would be needed, made of {:.1e} tetrahedra, and the limit of {} is for these too",
+            estimate, on_the_way, request.limit
+        );
+        return Err(Fault::new(TOO_MANY, Subject::Request, detail));
     }
     for group in &groups {
         let sizes = coarse.as_ref().filter(|_| group.family == Family::Thin).unwrap_or(&sizes);
         mesh_line::check_lengths(&group.view, &Local { sizes, view: &group.view }).map_err(|fault| group.view.told(fault))?;
     }
-    Ok(Sized { groups, has_wedges, sizes, coarse, estimate, thinnest })
+    Ok(Sized { groups, has_wedges, sizes, coarse, estimate, on_the_way, thinnest })
 }
 
 /// What was meshed at one go each time, from which the mesh can be made again
@@ -263,8 +278,8 @@ fn one_piece(sized: &Sized, family: Family, view: &View, sweeps: &[Sweep], whole
             clock.done("sweeps");
             mesh
         }
-        Family::Tets => {
-            let (volume, mut taken) = solids::fill(view, &sizes, whole.frame.clone(), request, whole, clock)?;
+        Family::Mostly | Family::Tets => {
+            let (volume, mut taken) = solids::fill(view, &sizes, whole.frame.clone(), request, family == Family::Mostly, whole, clock)?;
             piece.same = std::mem::take(&mut taken.nodes);
             crew::begin("the nodes of the tetrahedra");
             let (mesh, curved) = solids::elements(view, &volume, request, &[])?;

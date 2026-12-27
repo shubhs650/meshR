@@ -26,6 +26,7 @@ actual graph.
 | 5 | `mesh_hex` | Finds the way in which a body can be swept, and fills it with hexahedra and wedges in layers | built |
 | 5 | `mesh_mixed` | Joins the meshes of several bodies, opens pyramids between hexahedra and tetrahedra, and links shells and beams to what they rest on | built |
 | 6 | `optimise`, `high_order` | Quality and curved elements | built for tetrahedra, shells and beams |
+| 6 | `combine` | Puts nodes in rows into tetrahedra, and makes hexahedra, wedges and pyramids of them where they fit | built, first order only |
 | 6 | `fit` | How far nodes are from the geometry | built |
 | 7 | `pipeline` | One call from a model to a mesh, with an estimate before any meshing | all families, alone or together |
 | 7 | `planner` | Chooses what stands for each body, what joins it and what fills it, and says why | built |

@@ -73,6 +73,9 @@ B-spline surface with thousands of points takes seconds, so a model full of thes
 
 The result is refused as a whole, with the edge that is left, if a piece can't be swept. If the search ran out of work, the refusal says so.
 
+**Partly.** `cut corners partly` keeps the best result that the search found even if some pieces can't be swept, for elements that need no sweep ([combine.md](combine.md)). If that frees less than a twentieth of the
+volume that couldn't be swept before, nothing is cut. The planner uses it too, with a tenth of the work ([planner.md](planner.md)).
+
 ## What can go wrong
 
 - A closed line smaller than a 64th of the face can be missed. The new face then runs through a hollow. The checker finds elements that cross there.

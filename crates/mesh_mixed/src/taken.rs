@@ -82,9 +82,15 @@ impl Taken {
         Taken { nodes: putting.nodes, triangles }
     }
 
+    /// The triangles
+    pub fn triangles(&self) -> Vec<[u32; 3]> {
+        self.triangles.iter().copied().collect()
+    }
+
     /// The first of the triangles, or of those that stand for a quadrilateral, that isn't in a skin any more
     pub fn lost(&self, skin: &Skin) -> Option<[u32; 3]> {
-        let now: BTreeSet<[u32; 3]> = skin.triangles.iter().map(|triangle| sorted(triangle.nodes)).collect();
+        let of_quads = skin.quads.iter().flat_map(|quad| { let [p, q, r, s] = quad.nodes; [[p, q, r], [p, r, s], [q, r, s], [q, s, p]] });
+        let now: BTreeSet<[u32; 3]> = skin.triangles.iter().map(|triangle| triangle.nodes).chain(of_quads).map(sorted).collect();
         let halves = skin.pairs.iter().flat_map(|&[p, q, r, s]| [[p, q, r], [p, r, s]]).map(sorted);
         self.triangles.iter().copied().chain(halves).find(|triangle| !now.contains(triangle))
     }

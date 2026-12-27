@@ -42,17 +42,20 @@ const SAME: f64 = 1e-7;
 /// Edges that turn less than this at a vertex, in degrees, go straight on.
 const SMOOTH: f64 = 1.0;
 
+/// Cuts that don't let everything be swept have to free this part of what couldn't be.
+const WORTH: f64 = 0.05;
+
 /// The most cuts of a model
 const MOST: usize = 200;
 
-/// How much the search may do, and as much again once it halves rings: the sum of the numbers of faces of the solids that it tries to cut. This is a
+/// How much a search may do, and as much again once it halves rings: the sum of the numbers of faces of the solids that it tries to cut. This is a
 /// minute or two, and doesn't depend on the machine.
-const WORK: usize = 20_000;
+pub const WORK: usize = 20_000;
 
 /// In how many directions a solid is cut into layers to see which is best
 const WAYS: usize = 4;
 
-/// If the first cut alone would take more than this part of `WORK`, the search can't come to an end, so layers are tried before it.
+/// If the first cut alone would take more than this part of the work that is allowed, the search can't come to an end, so layers are tried before it.
 const LONG: usize = 20;
 
 /// A place to cut from: an edge that had an inner corner, and the surface of one of its faces or one that is square to it, or two such edges with a
@@ -553,6 +556,12 @@ impl Search<'_> {
 /// Cuts solids until each one can be swept, by one step of the work, and says what it did. Solids whose names begin with that of one of `bodies` are
 /// its pieces. What can be swept already stays as it is.
 pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<String>, Fault> {
+    cut_corners(work, bodies, judge, WORK, false)
+}
+
+/// The same with a limit of its own for the work, usually `WORK`. With `is_partly` it goes as far as it can, with the cuts that leave the least that can't be swept, and does nothing if
+/// they let hardly anything be swept that couldn't be before.
+pub fn cut_corners(work: &mut Work, bodies: &[usize], judge: Judge, most: usize, is_partly: bool) -> Result<Vec<String>, Fault> {
     let is_simple = |work: &Work| bodies.iter().all(|&body| judge(work.model(), Id::new(body)).is_ok_and(|strain| strain <= 1.0));
     if is_simple(work) {
         return Ok(Vec::new());
@@ -569,7 +578,7 @@ pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<
     let draft = work.model().draft();
     let names: Vec<String> = bodies.iter().map(|&body| draft.bodies[body].name.clone()).collect();
     let is_mine = |name: &str| names.iter().any(|own| name.strip_prefix(own.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
-    let search = Search { starts: starts(&draft, bodies), is_mine: &is_mine, judge, known: RefCell::default(), left: Cell::new(WORK) };
+    let search = Search { starts: starts(&draft, bodies), is_mine: &is_mine, judge, known: RefCell::default(), left: Cell::new(most) };
     let tolerance = tolerance_of(work.model());
     // All tries are measured roughly, and what comes out exactly.
     let first = || {
@@ -577,10 +586,11 @@ pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<
         judged.ok_or_else(|| Fault::new(NO_CUTS, Subject::Request, String::from("the model isn't closed")))
     };
     let start = first()?;
+    let before = start.rest;
     let open = Search::open(&start, &[]);
     let faces: usize = open.map_or(0, |body| start.draft.bodies[body].shells.iter().map(Vec::len).sum());
     let mut best: Option<(Judged, Vec<String>)> = None;
-    if faces * search.starts.len() * LONG > WORK {
+    if faces * search.starts.len() * LONG > most {
         best = Some(search.layered(first()?, Vec::new(), tolerance)).filter(|end| end.0.rest.volume == 0.0);
     }
     let choices = open.filter(|_| best.is_none()).map_or(Vec::new(), |body| search.cuts(&start, body, &search.starts, TRIES));
@@ -600,7 +610,7 @@ pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<
         let rest = now.rest;
         let parts = search.layered(now, done, tolerance);
         let (one, other) = if whole.0.rest.is_less(&parts.0.rest) { (whole, parts) } else { (parts, whole) };
-        search.left.set(WORK);
+        search.left.set(most);
         (now, done) = if one.0.rest.stuck > 0.0 && one.0.rest.is_less(&rest) { search.go_on(one.0, one.1, &search.starts, false) } else { one };
         if now.rest.stuck > 0.0 && other.0.rest.is_less(&now.rest) {
             (now, done) = other;
@@ -611,7 +621,7 @@ pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<
         let planes = bodies.iter().flat_map(|&body| between(&draft, body));
         let planes: Vec<Start> = planes.map(|(surface, what)| Start { surface, paths: Vec::new(), towards: None, what }).collect();
         if !planes.is_empty() {
-            search.left.set(WORK);
+            search.left.set(most);
             let (apart, cuts) = search.go_on(first()?, Vec::new(), &planes, false);
             let (apart, cuts) = search.layered(apart, cuts, tolerance);
             let end = search.go_on(apart, cuts, &search.starts, false);
@@ -621,16 +631,19 @@ pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<
         }
     }
     if now.rest.stuck > 0.0 {
-        search.left.set(WORK);
+        search.left.set(most);
         (now, done) = search.go_on(now, done, &search.starts, true);
     }
-    if now.rest.stuck > 0.0 {
+    if now.rest.stuck > 0.0 && !is_partly {
         let body = now.strain.iter().position(|strain| strain.is_none()).expect("one can't be swept");
         let finished = now.draft.finish()?;
         let fault = judge(&finished.model, Id::new(body)).err().expect("it can't be swept");
         let why = if search.left.get() == 0 { " after as much work as one search may do" } else { "" };
         let detail = format!("{} cuts at inner corners leave a piece that can't be swept{}: {}", done.len(), why, fault.detail);
         return Err(Fault { reason: NO_CUTS, detail, ..fault });
+    }
+    if now.rest.stuck > (1.0 - WORTH) * before.stuck {
+        done.clear();
     }
     if !done.is_empty() {
         let mut result = Some(now.draft.exact());

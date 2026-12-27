@@ -11,6 +11,7 @@ rattle_library(
         "//crates/job",
         "//crates/meshcheck",
         "//crates/pipeline",
+        "//crates/planner",
         "//crates/prep",
         "@rattle//library/std",
     ],

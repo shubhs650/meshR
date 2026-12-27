@@ -6,6 +6,6 @@ mod bodies;
 mod fill;
 mod shape;
 
-pub use bodies::{Action, Planned, plan_bodies};
-pub use fill::{Filled, fill, fill_otherwise};
+pub use bodies::{Action, Failed, Planned, owners, plan_bodies};
+pub use fill::{Filled, fill, fill_otherwise, fill_without_rows};
 pub use shape::{BESIDE, Choice, Method, SLENDER, THIN, WALLS};

@@ -12,6 +12,6 @@ pub use groups::groups;
 pub use links::{LINK_TOO_COARSE, Linked, Point, Sprung, link, link_sizes, points};
 pub use near::{Near, on_triangle};
 pub use parts::{Parts, Sets};
-pub use pyramids::{NO_PYRAMID, pyramids};
+pub use pyramids::{NO_PYRAMID, pyramids, shape_of, shape_of_pyramid};
 pub use taken::Taken;
 pub use ties::{Tied, middles, tie};

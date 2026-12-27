@@ -69,6 +69,8 @@ pub struct Solid {
     /// Pieces of the outer surface: one for each body and one more for each cavity, if no two touch
     pub pieces: usize,
     pub quality: Quality,
+    /// How many tetrahedra, pyramids, wedges and hexahedra there are, and their volumes
+    pub shapes: [(usize, f64); 4],
     /// How far a node of a tie is from what it is glued to at most, if there are ties
     pub widest: Option<f64>,
 }
@@ -78,6 +80,13 @@ impl fmt::Display for Accepted {
         writeln!(f, "nodes {}", self.nodes)?;
         writeln!(f, "elements {}, {} order", self.elements, if self.is_second_order { "second" } else { "first" })?;
         if let Some(solid) = &self.solid {
+            let whole: f64 = solid.shapes.iter().map(|shape| shape.1).sum();
+            let own = |(name, (count, volume)): (&str, (usize, f64))| format!("{} {} ({:.1}%)", name, count, 100.0 * volume / whole);
+            let names = ["tetrahedra", "pyramids", "wedges", "hexahedra"];
+            let shapes: Vec<String> = names.into_iter().zip(solid.shapes).filter(|shape| shape.1.0 > 0).rev().map(own).collect();
+            if shapes.len() > 1 {
+                writeln!(f, "by volume: {}", shapes.join(", "))?;
+            }
             writeln!(f, "facets {}", solid.facets)?;
         }
         if let Some(thin) = &self.thin {
@@ -197,7 +206,7 @@ fn of_solids(file: &File) -> Result<(Solid, Vec<Compared>), Refusals> {
     if !file.has_tets_alone() {
         let judged = bricks::judge(file)?;
         let widest = judged.furthest.map(|(_, distance)| distance);
-        return Ok((Solid { facets: file.outlines.len(), pieces: judged.pieces, quality: judged.quality, widest }, judged.measures));
+        return Ok((Solid { facets: file.outlines.len(), pieces: judged.pieces, quality: judged.quality, shapes: judged.shapes, widest }, judged.measures));
     }
     faces::check_elements(file)?;
     faces::check_nodes(file)?;
@@ -218,5 +227,7 @@ fn of_solids(file: &File) -> Result<(Solid, Vec<Compared>), Refusals> {
     let measures = measures::check_measures(file, curved.as_ref())?;
     let mut quality = quality::measure(file)?;
     quality.evenness = curved.map(|(elements, _)| elements.evenness);
-    Ok((Solid { facets: file.facets.len(), pieces: pieces.len(), quality, widest: None }, measures))
+    let volume = measures.iter().filter(|own| own.kind == Kind::Body).map(|own| own.of_mesh).sum();
+    let shapes = [(file.tets.len(), volume), (0, 0.0), (0, 0.0), (0, 0.0)];
+    Ok((Solid { facets: file.facets.len(), pieces: pieces.len(), quality, shapes, widest: None }, measures))
 }

@@ -19,7 +19,7 @@ pub use recover::{COINCIDENT, NOT_RECOVERED, Recovery, SKIN_CROSSES, TOO_COARSE}
 pub use fault::TOO_MANY;
 pub use refine::BAD_SIZE;
 pub use tets::{ACROSS, EDGES, Found, NONE, Ring, Tets};
-pub use volume::{SKIN_FOLDS, Volume};
+pub use volume::{Cell, GONE, SKIN_FOLDS, Volume};
 
 use exact::Point;
 use fault::Fault;
@@ -55,15 +55,20 @@ impl Default for Options {
 /// been split. `optimise` should come next.
 pub fn fill(geometry: &dyn Geometry, skin: Skin, sizes: &dyn Sizes, options: Options) -> Result<Volume, Fault> {
     let mut volume = fill_skin(geometry, skin)?;
-    let frame = volume.skin.frame.clone();
-    let on_skin = volume.skin.nodes.len() as u32;
-    refine::refine(&frame, &mut volume.tets, on_skin, sizes, options.limit)?;
+    refine(&mut volume, sizes, options)?;
     Ok(volume)
+}
+
+/// Adds nodes until tetrahedra have the wanted sizes.
+pub fn refine(volume: &mut Volume, sizes: &dyn Sizes, options: Options) -> Result<(), Fault> {
+    let frame = volume.skin.frame.clone();
+    refine::refine(&frame, &mut volume.tets, volume.held.len() as u32, sizes, options.limit).map(|_| ())
 }
 
 /// Tetrahedra between the nodes of the skin alone, and those few inside that recovery needs
 pub fn fill_skin(geometry: &dyn Geometry, skin: Skin) -> Result<Volume, Fault> {
     let (skin, mut tets, numbers, recovery) = recover::recover(geometry, skin)?;
     material::keep_material(geometry, &skin, &mut tets, &numbers)?;
-    Ok(Volume { skin, tets, recovery })
+    let held = vec![true; skin.nodes.len()];
+    Ok(Volume { skin, tets, recovery, cells: Vec::new(), held })
 }

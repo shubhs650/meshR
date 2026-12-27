@@ -37,9 +37,10 @@ pub struct Planned {
 }
 
 /// A plan that didn't work out: why, and the bodies that this is about
-struct Failed {
-    fault: Fault,
-    bodies: Vec<usize>,
+#[derive(Clone, Debug, PartialEq)]
+pub struct Failed {
+    pub fault: Fault,
+    pub bodies: Vec<usize>,
 }
 
 fn act(work: &mut Work, action: &Action, tolerance: f64) -> Result<(), Fault> {
@@ -68,7 +69,7 @@ fn now(work: &Work, first: &[usize]) -> Vec<usize> {
 }
 
 /// The first bodies to which something belongs
-fn owners(work: &Work, subject: &Subject) -> Vec<usize> {
+pub fn owners(work: &Work, subject: &Subject) -> Vec<usize> {
     let draft = work.model().draft();
     let faces = |body: usize| draft.bodies[body].shells.iter().flatten().map(|side| side.0);
     let edges = |body: usize| faces(body).flat_map(|face| draft.faces[face].loops.iter().flatten()).map(|step| step.0).chain(draft.bodies[body].edges.iter().copied());
@@ -235,8 +236,8 @@ fn attempt(work: &Work, choices: &[Choice], touching: &[[usize; 2]], tolerance: 
     Ok((actions, has_ends, notes))
 }
 
-/// Chooses what stands for some solids, and what joins those that touch. `tolerance` is how far apart they may be then.
-pub fn plan_bodies(work: &Work, bodies: &[usize], tolerance: Option<f64>) -> Result<Planned, Fault> {
+/// Chooses what stands for some solids, and what joins those that touch. `tolerance` is how far apart they may be then, and `known` is what went wrong with earlier plans, one after another.
+pub fn plan_bodies(work: &Work, bodies: &[usize], tolerance: Option<f64>, known: &[Failed]) -> Result<Planned, Fault> {
     let model = work.model();
     let tolerance = tolerance.unwrap_or_else(|| tolerance_of(model));
     let is_one = |body: usize| bodies.contains(&body);
@@ -254,16 +255,10 @@ pub fn plan_bodies(work: &Work, bodies: &[usize], tolerance: Option<f64>) -> Res
         Some([find(pair[0])?, find(pair[1])?])
     }).collect();
     let mut choices = choose(model, bodies, &shapes, &places, tolerance);
-    let mut tries = 0;
-    loop {
-        tries += 1;
-        let mut failed = match attempt(work, &choices, &pairs, tolerance) {
-            Ok((actions, has_ends, notes)) => return Ok(Planned { choices, actions, has_ends, notes, tries }),
-            Err(failed) => failed,
-        };
+    let go_down = |choices: &mut [Choice], failed: &[Failed]| -> bool {
         // What failed for bodies that change now may work next time.
         let mut changed: BTreeSet<usize> = BTreeSet::new();
-        for Failed { bodies, fault } in &failed {
+        for Failed { bodies, fault } in failed {
             if bodies.iter().any(|body| changed.contains(body)) {
                 continue;
             }
@@ -275,7 +270,19 @@ pub fn plan_bodies(work: &Work, bodies: &[usize], tolerance: Option<f64>) -> Res
             (choices[one].method, choices[one].why) = (method, format!("{} wouldn't do: {}", before, fault));
             changed.insert(choices[one].body);
         }
-        if changed.is_empty() {
+        !changed.is_empty()
+    };
+    for failed in known {
+        go_down(&mut choices, std::slice::from_ref(failed));
+    }
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        let mut failed = match attempt(work, &choices, &pairs, tolerance) {
+            Ok((actions, has_ends, notes)) => return Ok(Planned { choices, actions, has_ends, notes, tries }),
+            Err(failed) => failed,
+        };
+        if !go_down(&mut choices, &failed) {
             return Err(failed.swap_remove(0).fault);
         }
     }
