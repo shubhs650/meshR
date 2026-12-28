@@ -1,16 +1,20 @@
-//! crates: arena fault geom_api geom_shape geom_model prep partition mesh_hex mesh_core survey pipeline checked meshcheck model_samples
+//! crates: arena fault geom_api geom_shape geom_model prep partition mesh_core mesh_surface survey mesh_hex pipeline checked meshcheck model_samples
 //! build: release
 //! How badly shaped the elements of a sweep would be, by hand, and cuts for solids with inner corners, whose pieces are meshed.
 
+use std::collections::BTreeSet;
+
 use arena::Id;
 use checked::mesh_checked;
-use fault::Fault;
-use geom_api::{Body, BodyKind, Geometry};
+use fault::{Fault, Subject};
+use geom_api::{Body, BodyKind, Edge, Face, Geometry};
 use geom_api::vector::{Vector, add as add_to, scale};
 use geom_model::Model;
 use geom_shape::{Basic, Kind, Path, Place, Surface, Swept};
+use mesh_hex::{CORNERS_DISAGREE, Sweep, fit_together};
+use mesh_surface::Outline;
 use model_samples::{Bend, Maker, Side, X, Z, cylinder, head_solid, plane, reversed, volume};
-use partition::decompose;
+use partition::{NO_CUTS, WORK, cut_corners, decompose};
 use pipeline::{Filling, Order, Request};
 use prep::Work;
 use survey::Wishes;
@@ -117,7 +121,7 @@ fn vertices() {
     assert!(cuts.is_empty() && work.model().topology().edges.len() == 2, "{:?}", cuts);
     // At 8 degrees they are corners that somebody drew.
     let fault = decompose(&mut Work::new(lens(8.0), Vec::new()), &[0], &|model, body| pipeline::strain(model, body, 0.2)).err();
-    assert!(fault.as_ref().is_some_and(|fault| fault.reason == partition::NO_CUTS), "{:?}", fault);
+    assert!(fault.as_ref().is_some_and(|fault| fault.reason == NO_CUTS), "{:?}", fault);
 }
 
 /// A ring that has to be halved, and beside it a solid with an inner corner. The cut through the ring's axis begins at no edge, and the search for the other
@@ -134,6 +138,86 @@ fn neighbours() {
     decompose(&mut work, &bodies, &judge).unwrap_or_else(|fault| panic!("{}", fault));
     let now = work.model();
     assert!(now.topology().bodies.ids().all(|body| judge(now, body).is_ok()) && (volume(now) - volume(&model)).abs() < 1e-7 * volume(&model));
+}
+
+/// Two boxes with an inner corner between them: the first one lies, and the second one stands on its end
+fn angle(high: f64) -> Work {
+    Work::new(solid("angle", &|maker| maker.boxes("angle", &[[[0.0; 3], [3.0, 1.0, 1.0]], [[0.0; 3], [1.0, 1.0, high]]])), Vec::new())
+}
+
+/// The error of a judge that is made up for a test
+fn stuck(body: Id<Body>) -> Fault {
+    Fault::new(mesh_hex::NOT_SWEPT, Subject::Body(body.number()), String::from("the test says so"))
+}
+
+/// Of two vertices that would do for a piece, the first one is on the face that it shares with the other piece, and spoils that. The second one doesn't.
+fn spoiling() {
+    let edges = |model: &Model, body: Id<Body>| -> BTreeSet<Id<Edge>> {
+        let topology = model.topology();
+        let faces = topology.bodies[body].shells.iter().flat_map(|&shell| topology.shells[shell].faces.iter().map(|side| side.face));
+        faces.flat_map(|face| topology.faces[face].loops.iter().flat_map(|ring| ring.edges.iter().map(|step| step.edge))).collect()
+    };
+    let is_small = |model: &Model, body: Id<Body>| model.volume(body).value.abs() < 1.1;
+    // The large piece has 15 edges, since the small one stands on a part of its face. The small one has 12 and needs another.
+    let judge = |model: &Model, body: Id<Body>| {
+        let (is_cut, wanted) = (model.topology().bodies.len() == 2, if is_small(model, body) { 13 } else { 15 });
+        if is_cut && edges(model, body).len() == wanted { Ok(0.1) } else { Err(stuck(body)) }
+    };
+    let lacking = |model: &Model, body: Id<Body>| {
+        let bodies: Vec<Id<Body>> = model.topology().bodies.ids().collect();
+        if bodies.len() < 2 || !is_small(model, body) {
+            return Vec::new();
+        }
+        let others = edges(model, if bodies[0] == body { bodies[1] } else { bodies[0] });
+        [true, false].map(|is_shared| {
+            let edge = edges(model, body).into_iter().find(|edge| others.contains(edge) == is_shared).expect("a box has both kinds");
+            let range = model.edge_range(edge);
+            vec![(edge, model.on_edge(edge, 0.5 * (range.low + range.high)).point)]
+        }).to_vec()
+    };
+    let mut work = angle(2.0);
+    cut_corners(&mut work, &[0], &judge, &lacking, WORK, false).unwrap_or_else(|fault| panic!("a vertex was put where it spoils the other piece: {}", fault));
+    assert!(work.model().topology().bodies.ids().all(|body| judge(work.model(), body).is_ok()));
+}
+
+/// One cut leaves a small piece that can't be swept, and the other one two pieces that can, though badly. Only the second one ends with a mesh.
+fn whole() {
+    let judge = |model: &Model, body: Id<Body>| match model.volume(body).value.abs() {
+        size if model.topology().bodies.len() == 1 || size < 1.4 => Err(stuck(body)),
+        size if (size - 1.5).abs() < 0.1 || (size - 2.0).abs() < 0.1 => Ok(2.0),
+        _ => Ok(0.1),
+    };
+    for is_partly in [false, true] {
+        let mut work = angle(1.5);
+        let cuts = cut_corners(&mut work, &[0], &judge, &|_, _| Vec::new(), WORK, is_partly).unwrap_or_else(|fault| panic!("cuts that do were dropped: {}", fault));
+        let model = work.model();
+        let least = model.topology().bodies.ids().map(|body| model.volume(body).value.abs()).fold(f64::INFINITY, f64::min);
+        // What is left over may be filled otherwise if the job says so, and then a small rest is better.
+        let wanted = if is_partly { 0.5 } else { 1.5 };
+        assert!(model.topology().bodies.len() == 2 && (least - wanted).abs() < 1e-9, "{} pieces, the least with {}, by {:?}", model.topology().bodies.len(), least, cuts);
+    }
+}
+
+/// Two pieces are swept past the face between them. It has to have the same four sides for both, from whichever each one starts.
+fn sides() {
+    let mut work = angle(1.5);
+    let judge = |model: &Model, body: Id<Body>| if model.topology().bodies.len() == 1 { Err(stuck(body)) } else { pipeline::strain(model, body, 0.25) };
+    decompose(&mut work, &[0], &judge).unwrap_or_else(|fault| panic!("{}", fault));
+    let model = work.model();
+    let sweeps = mesh_hex::sweeps(model, 0.25).unwrap_or_else(|fault| panic!("{}", fault));
+    let faces = |sweep: &Sweep| -> BTreeSet<Id<Face>> { sweep.rims.iter().flat_map(|rim| rim.steps.iter().flatten()).map(|band| band.face).collect() };
+    let shared = *faces(&sweeps[0]).intersection(&faces(&sweeps[1])).next().expect("both are swept past the cut");
+    let with = |change: &dyn Fn([mesh_surface::Side; 4]) -> [mesh_surface::Side; 4]| {
+        let mut sweeps = sweeps.clone();
+        for band in sweeps[1].rims.iter_mut().flat_map(|rim| rim.steps.iter_mut().flatten()).filter(|band| band.face == shared) {
+            let Outline::Corners(sides) = band.outline.clone() else { panic!("it has four sides") };
+            band.outline = Outline::Corners(change(sides));
+        }
+        fit_together(model, &sweeps)
+    };
+    assert!(with(&|[a, b, c, d]| [b, c, d, a]).is_ok(), "a sweep across the other one was refused");
+    let fault = with(&|[a, b, c, d]| [[a, b].concat(), Vec::new(), [c, d].concat(), Vec::new()]).expect_err("two corners in place of four fit");
+    assert!(fault.reason == CORNERS_DISAGREE && fault.subject == Subject::Face(shared.number()), "{}", fault);
 }
 
 /// A bar between two arcs that make corners of so many degrees where they meet, with one face around it. Its rim below is one edge, and that above two.
@@ -173,6 +257,9 @@ fn main() {
     strains();
     vertices();
     neighbours();
+    spoiling();
+    whole();
+    sides();
     ways_out();
     let mut cases: Vec<Case> = Vec::new();
     let mut add = |name: &'static str, model: Model, size: f64, pieces: usize, elements: usize, worst: f64| cases.push(Case { name, model, size, pieces, elements, worst });
@@ -260,7 +347,7 @@ fn main() {
     let before = volume(&four);
     let mut work = Work::new(four, Vec::new());
     let fault = decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, 0.1)).err().unwrap_or_else(|| panic!("{} was cut", name));
-    assert!(fault.reason == partition::NO_CUTS && fault.place.is_some() && fault.detail.contains("the source and the target touch"), "{}", fault);
+    assert!(fault.reason == NO_CUTS && fault.place.is_some() && fault.detail.contains("the source and the target touch"), "{}", fault);
     assert!(work.model().topology().bodies.len() == 1 && volume(work.model()) == before, "a refusal leaves the model as it was");
     println!("decompose: ok, {} solids are cut into {} pieces with {} elements", cases.len(), cases.iter().map(|case| case.pieces).sum::<usize>(), elements);
 }

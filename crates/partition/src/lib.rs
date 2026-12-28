@@ -2,6 +2,7 @@
 //! `docs/algorithms/layers.md` have the method.
 
 mod around;
+mod beside;
 mod between;
 mod decompose;
 mod follow;

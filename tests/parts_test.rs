@@ -26,7 +26,7 @@ const fn part(file: &'static str, size: u32, pieces: usize, elements: [usize; 2]
     Part { file, size, pieces, elements, worst }
 }
 
-const PARTS: [Part; 14] = [
+const PARTS: [Part; 18] = [
     // 20 times 20 cubes, with tunnels in all three directions. Layers cut it, where a search from corner to corner found no end.
     part("polyhedra/sponge_2", 12, 60, [400, 400], [0.999, 0.999]),
     // Five ridges that turn by 54 degrees: layers follow the ridges, and the ends are no discs.
@@ -48,13 +48,20 @@ const PARTS: [Part; 14] = [
     part("freeform/twist_whole", 10, 1, [157, 191], [0.63, 0.63]),
     part("turned/bearing_ring", 10, 2, [1782, 2178], [0.60, 0.60]),
     part("prisms/washer_eccentric_200", 10, 1, [117, 143], [0.56, 0.56]),
+    // The hole in it needs a block with flat sides, and so does a long pocket that ends within a rod.
+    part("pierced/rod_cross_hole", 10, 9, [1430, 1750], [0.51, 0.51]),
+    // This one leans and misses the bar's axis.
+    part("pierced/rod_leaning_hole", 10, 9, [2484, 3036], [0.40, 0.40]),
+    part("combined/slot_in_rod", 10, 18, [2617, 3199], [0.30, 0.30]),
     // It has two faces, which meet at its only edge. An edge around its top makes three of them, and a layer goes around it.
     part("turned/ball_half", 10, 1, [270, 330], [0.44, 0.48]),
+    // A pole of the ball as it is read lies between the two rings of its face, and rows of nodes go straight past that.
+    part("turned/ball_on_rod", 20, 2, [3060, 3740], [0.28, 0.30]),
 ];
 
 /// Parts that can't be cut into sweeps, with what the reason says
 const REFUSED: [(&str, u32, &str, &str); 4] = [
-    ("pierced/rod_cross_hole", 10, "no-cuts-found", "2 cuts at inner corners leave a piece"),
+    ("pierced/rod_wide_hole", 10, "no-cuts-found", "doesn't lead from the source to the target"),
     ("polyhedra/tetrahedron", 10, "no-cuts-found", "the source and the target touch"),
     ("turned/cone_needle", 10, "no-cuts-found", "degrees across a tip here"),
     ("polyhedra/octahedron", 10, "no-cuts-found", "between two others"),

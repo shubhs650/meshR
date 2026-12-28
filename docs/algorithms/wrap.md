@@ -51,6 +51,8 @@ was off by 0.19%.
   corpus allows 0.13%. It isn't among the solids that have to pass as hexahedra for that reason. Finer meshes have smaller cells there.
 - **Edges that are sharp stay sharp.** The layer divides their angle in two, so a corner of 40 degrees has elements with 20.
 - **Pits.** Half a ball taken out of a block is a round end seen from the other side. That needs a cut around it, which isn't built.
+- **Thin bores through round ends.** Such a solid is swept from the ball to the bore, and all cells around the ball have to fit around the bore. If the bore is less than about a tenth as wide as the ball, elements beside it are very crooked, with scaled Jacobians down to 0.01, or turn over, and the checker refuses them. Halving the solid first is no
+  better. The report has the worst element.
 - **Good shapes on cuts.** The layer leaves the cells of the surface as they are. Where a cut runs along a smooth edge, cells on it have two sides on one smooth curve, and scaled Jacobians there go down to 0.13. A layer in the faces, like the one here in the solid, would mend that.
 
 ## Sources

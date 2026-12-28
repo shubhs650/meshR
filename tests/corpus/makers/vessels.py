@@ -187,6 +187,8 @@ def combined():
     # Each cut between its plates and the shell ends in the middle of an edge of another piece, which has nothing across from there.
     joined("bracket_on_shell", "a plate with two ribs and a hole on a shell", [shell, box((95, -35, 80), (45, 70, 8)), *(box((95, y, 88), (38, 6, 60)) for y in (-24, 18))],
            [hollow, cylinder((125, 0, 70), (0, 0, 30), 5)], hex="blocks")
+    lugs = lambda r: [cylinder((0, y, 0), (0, 0, 14), r) for y in (-42, 42)]
+    joined("cap_with_lugs", "a cap with two drilled lugs at its foot", [cylinder((0, 0, 0), (0, 0, 28), 34), *lugs(13)], [cylinder((0, 0, 0), (0, 0, 25), 28), *lugs(5)], hex="blocks")
     joined("slot_in_rod", "a rod with a long pocket that ends in it", [cylinder((0, 0, 0), (0, 0, 200), 40)], long(20, 45, 12), hex="blocks")
     branches = lambda r: [cylinder((0, 0, 50 + 75 * k), (100, 0, 0), r) for k in range(5)]
     joined("manifold", "a header with five branches", [cylinder((0, 0, 0), (0, 0, 400), 40), *branches(20)], [cylinder((0, 0, 0), (0, 0, 400), 34), *branches(16)])

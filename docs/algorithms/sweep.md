@@ -43,6 +43,8 @@ At each part, the edge with the smallest size counts.
 - Closed edges with no vertex are turned against each other so that the ways between them on the band are the shortest, and the rings between them keep
   their shape. The second counts a hundred times as much, both squared, since a loop with ridges fits another in several turns and only one of them
   leads along the ridges. If vertices are there and are off by more than 0.35 of the way between them, they aren't across from each other.
+  Ways are straight in the surface's parameters if it closes. On a ball a pole may lie between the two loops, since the reader puts the poles away from all edges, and such ways would bend around it. If no parameter runs along both loops, the ball
+  is seen from the axis through their middles instead (`Ball` in `crates/mesh_surface/src/way.rs`).
 - A face that gets a net is asked in its inside too, at three rows in each direction, since a hill may be there that no edge knows of. A row counts only as
   much as it bends itself: a round hole needs no more segments along its axis.
 - Bands of different height around one body need the same sum. The one that is furthest below its wish gets more.
@@ -51,6 +53,9 @@ At each part, the edge with the smallest size counts.
 
 This is the problem that Mitchell (2000) solves with integer programs. Here every count only ever grows, and stops at the first one that fits. If none
 does, as when a side would need more segments than itself, the model is refused.
+
+A face between two bodies that are both swept past it needs the same four sides for both, whichever of these each one starts from. If one has a corner where the other goes straight on, their rows don't fit, and the model is refused as
+`corners-disagree` with both names. Each of them can be swept alone, so the search for cuts doesn't see this.
 
 ## 3. Faces
 

@@ -23,7 +23,7 @@ All sides of one level are compared before that way ends, so a solid usually get
 
 ## Who gets them
 
-A new vertex is on an edge that other solids share, and one of these may lack a vertex itself afterwards. So they are looked at next, and so on, up to 60 of them. It ends at solids that the vertex runs around in a circle, or that are swept along the edge. If
+A new vertex is on an edge that other solids share, and one of these may lack a vertex itself afterwards. Of up to three ways that do for the solid itself, the first one that spoils none of these is taken, and otherwise the one that leaves the least that can't be swept. The spoilt ones are looked at next, and so on, up to 60 of them. It ends at solids that the vertex runs around in a circle, or that are swept along the edge. If
 the volume that can't be swept is less in the end, all of these vertices stay, and otherwise none does.
 
 The search in `cut corners` ([cut.md](cut.md)) does this before any cut, if that is enough, and each time no cut helps any more. The names of these vertices begin with "across from a vertex", and later searches leave them where they are, although the edges beside them are smooth.

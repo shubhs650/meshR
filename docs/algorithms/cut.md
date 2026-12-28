@@ -64,6 +64,13 @@ that are left over. The better of the two is gone on from. Layers come before th
 makes a piece for each. For each direction of a flat face, the faces that aren't flat are put in order along it. Between two neighbours that don't have the
 same axis, the plane halfway is one to try. These come after the layers, and the pieces are then cut like a whole solid is.
 
+**Which end of the search counts.** A cut that leaves the smallest volume that can't be swept or only badly is gone on from. In the end another thing comes first: if hexahedra have to fill everything, an end where every piece can be swept, though some badly, is better than one
+where a small piece can't. With `hex8 tet4` the small piece gets tetrahedra, and the smallest volume counts to the end.
+
+**Holes across round bars.** A pin with a hole across it has no flat side where layers along the hole could end. Four planes make one: two along the bar and two square to it, each halfway between the hole and the bar's side, but from 0.5 to 0.87 of its radius from its axis. The block
+between them is swept along the hole, from one part of the round side to the other, with corners of 120 to 150 degrees there. What is left is a bar again, or the part of one beside a plane, and is swept along the bar. The hole may lean by up to 45 degrees. One that comes closer than those planes, or one of
+two holes whose blocks overlap, stays as it is or ends in elements that the checker refuses.
+
 **Rings as a last resort.** If a piece still can't be swept in the end, and all its edges close, it is halved by a plane through its axis. Its halves are
 swept around, whatever their section looks like, as with the foot of a forged skirt ring. That comes last because a section that is meshed freely is less
 regular than layers through a wall. The ends of the halves then lie on the faces of the solids beside it, so one of these that can't be swept any more is tried
