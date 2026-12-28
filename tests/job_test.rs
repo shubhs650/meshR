@@ -81,7 +81,7 @@ fn good_files() {
         assert!(fault.reason == BAD_JOB && !fault.detail.contains("is no statement"), "{}: {}", word, fault);
         statements += 1;
     }
-    assert_eq!(statements, 57);
+    assert_eq!(statements, 58);
 
     let all = job(
         "# nothing\n\n  \"unit\"   in # inches\nsmallest 1/400\nsize 1/20 # of the diagonal\ngrowth 0.5\nturn 20\nthrough 0\nacross 2.5\nelements tet4\n\
@@ -156,7 +156,8 @@ fn good_files() {
     ]);
     let cuts = job(
         "cut plane 1 2 3 0 0 2\ncut plane 0 0 0 1 0 0 bodies 1-2\ncut cylinder 1 2 3 0 1 0 4\ncut cylinder 0 0 0 0 0 1 5 body 7\ncut along faces 3\ncut around faces 4\n\
-         cut corners\ncut corners bodies 4\ncut corners partly\ncut corners partly bodies 4\ncut layers 0 1 2\ncut layers 1 0 0 bodies 5\n",
+         cut corners\ncut corners bodies 4\ncut corners partly\ncut corners partly bodies 4\ncut layers 0 1 2\ncut layers 1 0 0 bodies 5\n\
+         cut from edge 3 to edges 5-6\n",
     );
     let bodies = |from: u32, to: u32| Some(Selection { kind: Kind::Body, rule: Rule::Numbers(vec![[from, to]]) });
     let plane = |point: Vector, normal: Vector, selection| Step::Cut { by: Cutter::Plane { point, normal }, selection };
@@ -168,6 +169,7 @@ fn good_files() {
         Step::CutAlong(faces(Rule::Numbers(vec![[3, 3]]))), Step::CutAround(faces(Rule::Numbers(vec![[4, 4]]))), Step::CutCorners { is_partly: false, selection: None }, Step::CutCorners { is_partly: false, selection: bodies(4, 4) },
         Step::CutCorners { is_partly: true, selection: None }, Step::CutCorners { is_partly: true, selection: bodies(4, 4) },
         Step::CutLayers { way: [0.0, 1.0, 2.0], selection: None }, Step::CutLayers { way: [1.0, 0.0, 0.0], selection: bodies(5, 5) },
+        Step::CutFrom { sides: [[3, 3], [5, 6]].map(|numbers| Selection { kind: Kind::Edge, rule: Rule::Numbers(vec![numbers]) }) },
     ]);
 }
 
@@ -286,6 +288,7 @@ fn bad_files() -> usize {
         ("cut plane 0 0 0 0 0 1 faces 1", "bad-job"), ("cut cylinder 0 0 0 0 0 1", "bad-job"), ("cut cylinder 0 0 0 0 0 1 0", "bad-job"),
         ("cut along", "bad-job"), ("cut along edges 1", "bad-job"), ("cut around", "bad-job"), ("cut around bodies 1", "bad-job"), ("cut corners faces 1", "bad-job"), ("cut corners 1", "bad-job"), ("cut layers", "bad-job"), ("cut layers 0 0", "bad-job"),
         ("cut layers 0 0 0", "bad-job"), ("cut layers 0 0 1 faces 1", "bad-job"),
+        ("cut from", "bad-job"), ("cut from edges 1", "bad-job"), ("cut from edges 1 to", "bad-job"), ("cut from edges 1 to faces 2", "bad-job"), ("cut from faces 1 to edges 2", "bad-job"),
         ("share 0.1", "bad-job"), ("share faces 1", "bad-job"), ("share within bodies 1", "bad-job"), ("share within 0", "bad-job"),
         ("tie", "bad-job"), ("tie bodies 0", "bad-job"), ("tie bodies 0 bodies 1", "bad-job"), ("tie bodies 0 to", "bad-job"),
         ("tie edges 0 to faces 1", "bad-job"), ("tie faces 0 to vertices 1", "bad-job"), ("tie bodies 0 to bodies 1 2 x", "bad-job"),
@@ -1235,6 +1238,23 @@ fn too_much() -> usize {
     elements
 }
 
+/// Half a pipe with a branch of 0.92 of its width, cut from the edge outside to the one inside
+fn across_a_wall() {
+    let text = std::fs::read("tests/corpus/parts/combined/tee_half.step").expect("the tests run in the repository");
+    let whole = load(&text, None, 0.0).expect("a tee").work.volume();
+    // The straight part of the branch, from beyond the pipe to its end, and what the wall of the pipe adds to it at most
+    let (tube, wall) = (PI * (46.0 * 46.0 - 41.0 * 41.0) / 2.0 * 80.0, PI * 46.0 * 46.0 / 2.0 * 6.0);
+    let ready = prepare(&job("size 1/20\ncut from edge 1 to edges 21-22\nelements hex20"), &text).unwrap_or_else(|fault| panic!("{}", fault));
+    let model = ready.model();
+    let sizes: Vec<f64> = model.topology().bodies.ids().map(|body| model.volume(body).value.abs()).collect();
+    assert!(sizes.len() == 2 && sizes.iter().any(|size| *size > tube && *size < tube + 5.0 * wall), "{:?}, and the branch has {} or more", sizes, tube);
+    is_close("both pieces", ready.work.volume(), whole);
+    job::mesh(&job("size 1/20\nelements hex20"), &ready).unwrap_or_else(|trouble| panic!("{}", trouble));
+    // Edge 5 is at the end of the pipe, and goes around another axis.
+    let fault = prepare(&job("size 1/20\ncut from edge 1 to edge 5\nelements hex20"), &text).err().expect("they aren't across from each other");
+    assert!(fault.reason == partition::CUT_UNCLEAR && fault.place.is_some() && fault.detail.contains("line 4 of the job"), "{}", fault);
+}
+
 fn own_cuts() -> usize {
     let text = |file: &str| std::fs::read(&format!("tests/corpus/parts/{}.step", file)).expect("the tests run in the repository");
     let made = |file: &str, job: &Job| {
@@ -1362,6 +1382,7 @@ fn main() {
     // A floor doesn't stay a shell without its post, and neither does one course of a can beside solid ones.
     through_solids();
     cut_before_beams();
+    across_a_wall();
     assert_eq!([loose_ends("post_on_floor"), loose_ends("can_in_courses")], [vec![2, 0], vec![4, 3, 2, 0]]);
     let elements = meshes() + thin_meshes() + cuts() + joints() + overlaps() + links() + choices() + own_cuts() + too_much();
     println!("job: ok, {} wrong files refused, {} entities found by their places, {} elements", bad, found, elements);

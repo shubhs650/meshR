@@ -878,6 +878,16 @@ impl Search<'_> {
             has_all.push(what);
         }
         let is_better = |one: &Judged, other: &Judged| is_better(one, other, is_partly);
+        // Where everything can be swept, each piece more makes the elements less regular. So more of them have to be worth it.
+        let is_worth = |one: &Judged, other: &Judged| {
+            let [own, others] = [one, other].map(|end| if end.rest.stuck == 0.0 { end.rest.volume } else { f64::INFINITY });
+            match one.strain.len().cmp(&other.strain.len()) {
+                _ if own.max(others) == f64::INFINITY => is_better(one, other),
+                Ordering::Less => own * GAIN <= others,
+                Ordering::Equal => is_better(one, other),
+                Ordering::Greater => own <= others * GAIN,
+            }
+        };
         let open = Search::open(&start, &[]);
         let faces: usize = open.map_or(0, |body| start.draft.bodies[body].shells.iter().map(Vec::len).sum());
         let mut best: Option<(Judged, Vec<String>)> = None;
@@ -887,17 +897,7 @@ impl Search<'_> {
         let choices = open.filter(|_| best.is_none()).map_or(Vec::new(), |body| self.cuts(&start, body, &self.starts, TRIES));
         for (next, what) in choices {
             let end = self.go_on(next, vec![what], &self.starts, false);
-            // Where everything can be swept, each piece more makes the elements less regular. So more of them have to be worth it.
-            let is_worth = |best: &(Judged, Vec<String>)| {
-                let [own, other] = [&end, best].map(|end| if end.0.rest.stuck == 0.0 { end.0.rest.volume } else { f64::INFINITY });
-                match end.0.strain.len().cmp(&best.0.strain.len()) {
-                    _ if own.max(other) == f64::INFINITY => is_better(&end.0, &best.0),
-                    Ordering::Less => own * GAIN <= other,
-                    Ordering::Equal => is_better(&end.0, &best.0),
-                    Ordering::Greater => own <= other * GAIN,
-                }
-            };
-            if best.as_ref().is_none_or(is_worth) {
+            if best.as_ref().is_none_or(|best| is_worth(&end.0, &best.0)) {
                 best = Some(end);
             }
             if best.as_ref().is_some_and(|best| best.0.rest.volume == 0.0) {
@@ -910,7 +910,7 @@ impl Search<'_> {
             let whole = self.layered(first()?, Vec::new(), self.tolerance);
             let rest = now.rest;
             let parts = self.layered(now, done, self.tolerance);
-            let (one, other) = if is_better(&whole.0, &parts.0) { (whole, parts) } else { (parts, whole) };
+            let (one, other) = if is_worth(&whole.0, &parts.0) { (whole, parts) } else { (parts, whole) };
             self.left.set(most);
             (now, done) = if one.0.rest.stuck > 0.0 && one.0.rest.is_less(&rest) { self.go_on(one.0, one.1, &self.starts, false) } else { one };
             if now.rest.stuck > 0.0 && is_better(&other.0, &now) {

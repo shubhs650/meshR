@@ -174,6 +174,9 @@ def combined():
     tee("tee_equal", "two pipes of the same width: their edges cross where they are tangent", [(120, 0, 0)], hex="blocks")
     tee("cross_equal", "the same with a branch on both sides", [(120, 0, 0), (-120, 0, 0)], hex="blocks")
     tee("wye_equal", "a branch of the same width at 45 degrees", [(130, 0, 130)], hex="blocks")
+    # The cut between them ends at the plane, on edges that meet the curves across from each other.
+    joined("tee_half", "half of a pipe with a branch nearly as wide, up to the plane through both axes", [cylinder((0, 0, -120), (0, 0, 240), 50), cylinder((0, 0, 0), (130, 0, 0), 46)],
+           [cylinder((0, 0, -120), (0, 0, 240), 44), cylinder((0, 0, 0), (130, 0, 0), 41), box((-60, -60, -130), (200, 60, 260))], hex="blocks")
     shell, hollow = cylinder((0, 0, 0), (0, 0, 200), 100), cylinder((0, 0, 0), (0, 0, 200), 92)
     joined("lifting_lug", "a plate with a hole on a shell", [shell, box((95, -6, 70), (55, 12, 60))], [hollow, cylinder((130, -20, 100), (0, 40, 0), 12)])
     kernel("lug_on_pad", "a plate with a round top and a hole, on a pad on a shell", lug(100, 8, 200, (60, 6, 100), 12, 50, 40, 10)[0], hex="blocks")
