@@ -407,6 +407,8 @@ struct Search<'a> {
     known: RefCell<BTreeMap<(String, u64, u64, Vec<[u64; 3]>), Option<f64>>>,
     /// What is left of the work
     left: Cell<usize>,
+    /// The same for edges around round ends, which have as much work of their own
+    left_for_rims: Cell<usize>,
     /// What is this near is the same.
     tolerance: f64,
 }
@@ -617,7 +619,12 @@ impl Search<'_> {
             if from.strain[body].is_some() {
                 continue;
             }
-            let ways = rimmed(&from.draft, body).into_iter().filter_map(|draft| self.judged(draft));
+            let faces: usize = from.draft.bodies[body].shells.iter().map(Vec::len).sum();
+            let may_try = || {
+                self.left_for_rims.set(self.left_for_rims.get().saturating_sub(faces));
+                self.left_for_rims.get() > 0
+            };
+            let ways = rimmed(&from.draft, body, &may_try).into_iter().filter_map(|draft| self.judged(draft));
             if let Some(next) = ways.filter(|next| next.strain[body].is_some()).reduce(|best, next| if next.rest.is_less(&best.rest) { next } else { best }) {
                 best = Some(next);
             }
@@ -746,7 +753,7 @@ pub fn cut_corners(work: &mut Work, bodies: &[usize], judge: Judge, lacking: Lac
     let names: Vec<String> = bodies.iter().map(|&body| draft.bodies[body].name.clone()).collect();
     let is_mine = |name: &str| names.iter().any(|own| name.strip_prefix(own.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
     let tolerance = tolerance_of(work.model());
-    let search = Search { starts: starts(&draft, bodies), is_mine: &is_mine, judge, lacking, known: RefCell::default(), left: Cell::new(most), tolerance };
+    let search = Search { starts: starts(&draft, bodies), is_mine: &is_mine, judge, lacking, known: RefCell::default(), left: Cell::new(most), left_for_rims: Cell::new(most), tolerance };
     // All tries are measured roughly, and what comes out exactly.
     let first = || {
         let judged = search.judged(Draft { rough: Some(Vec::new()), ..draft.clone() });

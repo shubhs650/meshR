@@ -240,23 +240,31 @@ impl<'a> View<'a> {
         Some(2.0 * most.clamp(-1.0, 1.0).acos().to_degrees())
     }
 
-    /// The least and the greatest cosine between a direction and the normals at the edges of a face and across the middle of it
-    fn facing(&self, face: Id<Face>, way: Vector) -> [f64; 2] {
+    /// The normals at the edges of a face and across the middle of it. On a free surface each one takes a search.
+    fn normals(&self, face: Id<Face>) -> impl Iterator<Item = Vector> + '_ {
         let points = self.around(face);
-        let across = (0..points.len() / 2).map(|k| scale(add(points[k], points[k + points.len() / 2]), 0.5));
-        points.iter().copied().chain(across).fold([1.0, -1.0], |[least, most], point| {
-            let own = dot(self.normal(face, point), way);
-            [least.min(own), most.max(own)]
-        })
+        let across: Vec<Vector> = (0..points.len() / 2).map(|k| scale(add(points[k], points[k + points.len() / 2]), 0.5)).collect();
+        points.into_iter().chain(across).map(move |point| self.normal(face, point))
+    }
+
+    /// The faces that a face goes on to smoothly
+    fn going_on(&self, face: Id<Face>) -> Vec<Id<Face>> {
+        let steps = (0..self.geometry.topology().faces[face].loops.len()).flat_map(|ring| self.ring(face, ring));
+        steps.filter(|step| self.beside(step.edge).is_some_and(|beside| beside.angles.turn() <= 1.0)).filter_map(|step| self.across(step.edge, face)).collect()
     }
 
     /// Each flat face with the faces around it that go on smoothly and look the same way, down to those that stand upright
     pub fn facing_groups(&self) -> Vec<Vec<Id<Face>>> {
         let mut groups: Vec<Vec<Id<Face>>> = Vec::new();
+        // Many flat faces may have the same ones around them.
+        let mut known: BTreeMap<Id<Face>, Vec<Vector>> = BTreeMap::new();
         for start in self.faces() {
+            if self.going_on(start).is_empty() {
+                continue;
+            }
             let Some(step) = self.geometry.topology().faces[start].loops.first().and_then(|ring| ring.edges.first()) else { continue };
             let way = self.normal(start, self.geometry.on_edge(step.edge, self.geometry.edge_range(step.edge).low).point);
-            if self.facing(start, way)[0] < 1.0 - LEVEL {
+            if self.normals(start).any(|normal| dot(normal, way) < 1.0 - LEVEL) {
                 continue;
             }
             let mut own = vec![start];
@@ -264,13 +272,12 @@ impl<'a> View<'a> {
             while next < own.len() {
                 let face = own[next];
                 next += 1;
-                for step in (0..self.geometry.topology().faces[face].loops.len()).flat_map(|ring| self.ring(face, ring)) {
-                    let (Some(beside), Some(other)) = (self.beside(step.edge), self.across(step.edge, face)) else { continue };
-                    if beside.angles.turn() > 1.0 || own.contains(&other) {
+                for other in self.going_on(face) {
+                    if own.contains(&other) {
                         continue;
                     }
-                    let [least, most] = self.facing(other, way);
-                    if least > -LEVEL && most > LEVEL {
+                    let normals = known.entry(other).or_insert_with(|| self.normals(other).collect());
+                    if normals.iter().all(|&normal| dot(normal, way) > -LEVEL) && normals.iter().any(|&normal| dot(normal, way) > LEVEL) {
                         own.push(other);
                     }
                 }

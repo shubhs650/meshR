@@ -215,3 +215,5 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 128. **A shell or beam that goes through a solid makes way for a solid, after the checker has found it.** Looking for that beforehand would need the shell's mesh, since most of these only touch where their sides bend. It costs one more mesh for each round, and only where the first one is refused.
 129. **The plan that chose the elements is kept for the mesh.** Working out the sizes of a large model took up to a minute, and it was done for the choice, for the forecast and for the mesh. The plan goes along with the prepared model now, and is only made anew after the model changes. A test compares it with one made
      from the start.
+130. **Tries of edges around round ends have a limit of their own, as large as that for cuts.** All pairs of round faces were tried without a limit, and an ABC model with 342 faces took over five minutes, where it had taken 40 s. If both shared one limit, solids that need many cuts would lose some. The tries stop at a count and not
+     at a time, so the result doesn't depend on the machine.

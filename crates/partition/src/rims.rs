@@ -80,13 +80,18 @@ pub(crate) fn draw_ring(draft: &mut Draft, body: usize, face: usize, plane: &Sur
     divide_face(draft, face, &[edges[&line]], CUT_UNCLEAR).ok()
 }
 
-/// The solid with its round ends and tips parted from the sides around them, for each way in which that can be done: one face alone, or two
-pub(crate) fn rimmed(draft: &Draft, body: usize) -> Vec<Draft> {
+/// The solid with its round ends and tips parted from the sides around them, for each way in which that can be done: one face alone, or two. `may_try` is asked before
+/// each one, since a solid with many round faces has very many pairs of them.
+pub(crate) fn rimmed(draft: &Draft, body: usize, may_try: &dyn Fn() -> bool) -> Vec<Draft> {
     let faces: Vec<usize> = draft.bodies[body].shells.iter().flatten().map(|side| side.0).collect();
     let one = |draft: &Draft, face: usize| -> Option<Draft> {
         let mut draft = draft.clone();
         let mut parts = vec![face];
-        for plane in planes(&draft, face)? {
+        let planes = planes(&draft, face)?;
+        if !may_try() {
+            return None;
+        }
+        for plane in planes {
             // The second one is on what the first one left.
             let found = parts.iter().find_map(|&part| {
                 let mut next = draft.clone();

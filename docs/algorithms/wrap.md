@@ -26,7 +26,7 @@ Faces that meet smoothly used to be one end together. Now each face alone may be
 **Flat faces with the roundings around them.** From each flat face, an end grows across smooth edges to faces that look the same way, down to those that stand upright. So a box that is rounded everywhere is one sweep between two flat faces, each with four quarters of cylinders and four corners of
 a ball, and it needs no cuts. Both ends need the same number of faces, so a plate whose top alone is rounded isn't one, except where its roundings can be bands.
 
-**Edges around round ends.** A ball has no edge at all, and half a ball only one, so nothing is between the source and the target. A new edge on the round face makes a side of its lower part and an end of its upper part. It changes no shape, and nothing is cut.
+**Edges around round ends.** A ball has no edge at all, and half a ball only one, so nothing is between the source and the target. A new edge on the round face makes a side of its lower part and an end of its upper part. It changes no shape, and nothing is cut. A solid may need such an edge at both of its ends, so all pairs of round faces are tried, up to as many as the search may cut solids (`WORK`). A solid with many round faces has thousands of pairs.
 
 - A face with one loop gets an edge in the plane square to the way from the middle of the loop to the top, halfway up. The top is where the common direction of the ways into the face leads, or the tip of a cone.
 - A face without a loop gets two, at a quarter and three quarters of its longest extent.

@@ -2,6 +2,7 @@
 //! build: release
 //! How badly shaped the elements of a sweep would be, by hand, and cuts for solids with inner corners, whose pieces are meshed.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use arena::Id;
@@ -13,7 +14,7 @@ use geom_model::Model;
 use geom_shape::{Basic, Kind, Path, Place, Surface, Swept};
 use mesh_hex::{CORNERS_DISAGREE, Sweep, fit_together};
 use mesh_surface::Outline;
-use model_samples::{Bend, Maker, Side, X, Z, cylinder, head_solid, plane, reversed, volume};
+use model_samples::{Bend, Maker, Side, X, Z, ball, cylinder, head_solid, plane, reversed, volume};
 use partition::{NO_CUTS, WORK, cut_corners, decompose};
 use pipeline::{Filling, Order, Request};
 use prep::Work;
@@ -198,6 +199,27 @@ fn whole() {
     }
 }
 
+/// Every pair of round faces may be two ends that need an edge around them. A block with 30 hollow balls has hundreds of pairs, and the search doesn't try them all.
+fn many_balls() {
+    let model = solid("bubbles", &|maker| {
+        let mut counts = vec![maker.block([30.0, 2.0, 2.0], [Vec::new(), Vec::new()]).len()];
+        let hollows: Vec<usize> = (0..30).map(|k| maker.face("hollow", ball([0.5 + k as f64, 1.0, 1.0], Z, 0.3), Vec::new())).collect();
+        counts.resize(31, 1);
+        maker.shells("bubbles", &counts, &hollows);
+    });
+    let count = Cell::new(0);
+    let judge = |_: &Model, body: Id<Body>| {
+        count.set(count.get() + 1);
+        Err(stuck(body))
+    };
+    let faces = model.topology().faces.len();
+    let most = 40 * faces;
+    let fault = cut_corners(&mut Work::new(model, Vec::new()), &[0], &judge, &|_, _| Vec::new(), most, false).err();
+    assert!(fault.as_ref().is_some_and(|fault| fault.reason == NO_CUTS), "{:?}", fault);
+    // 40 tries are allowed. Without a limit 109 solids would be looked at, since edges can be drawn around 14 of the balls: the planes through the others touch what is beside them.
+    assert!((15..45).contains(&count.get()), "{} solids were looked at", count.get());
+}
+
 /// Two pieces are swept past the face between them. It has to have the same four sides for both, from whichever each one starts.
 fn sides() {
     let mut work = angle(1.5);
@@ -260,6 +282,7 @@ fn main() {
     spoiling();
     whole();
     sides();
+    many_balls();
     ways_out();
     let mut cases: Vec<Case> = Vec::new();
     let mut add = |name: &'static str, model: Model, size: f64, pieces: usize, elements: usize, worst: f64| cases.push(Case { name, model, size, pieces, elements, worst });
