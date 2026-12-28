@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use arena::Id;
-use geom_api::vector::{Vector, cross, dot, scale, unit};
+use geom_api::vector::{Vector, add, cross, dot, scale, sub, unit};
 use geom_api::{Body, Edge, EdgeUse, Face, Geometry};
 use mesh_surface::Side;
 
@@ -14,6 +14,12 @@ use crate::turn::{Missing, Strand, matched, turned};
 
 /// At how many places of an edge its angle is looked at
 const PLACES: usize = 9;
+
+/// The cosine between a face that stands upright and one that does nearly
+const LEVEL: f64 = 1e-3;
+
+/// How near to the tip of a cone its angle is looked at, as a part of the way to the edge
+const NEAR: f64 = 1e-3;
 
 /// The least and the greatest angle of material along an edge, in degrees
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -208,6 +214,71 @@ impl<'a> View<'a> {
             }
             own.sort_unstable();
             groups.push(own);
+        }
+        groups
+    }
+
+    /// Places on the edges of a face
+    fn around(&self, face: Id<Face>) -> Vec<Vector> {
+        let steps = (0..self.geometry.topology().faces[face].loops.len()).flat_map(|ring| self.ring(face, ring));
+        steps.flat_map(|step| {
+            let range = self.geometry.edge_range(step.edge);
+            (0..PLACES).map(move |place| self.geometry.on_edge(step.edge, range.low + (range.high - range.low) * (place as f64 + 0.5) / PLACES as f64).point)
+        }).collect()
+    }
+
+    /// The angle across the tip of a cone on a face where it is the narrowest, in degrees, if the face has one
+    pub fn across_tip(&self, face: Id<Face>) -> Option<f64> {
+        let topology = self.geometry.topology();
+        let tip = topology.vertices[*topology.faces[face].points.first()?].point;
+        let ways: Vec<Vector> = self.around(face).into_iter().filter_map(|place| {
+            let near = add(tip, scale(sub(place, tip), NEAR));
+            unit(sub(self.geometry.on_face(face, self.geometry.project_to_face(face, near).uv).point, tip))
+        }).collect();
+        let axis = unit(ways.iter().fold([0.0; 3], |sum, &way| add(sum, way)))?;
+        let most = ways.iter().map(|&way| dot(way, axis)).fold(-1.0, f64::max);
+        Some(2.0 * most.clamp(-1.0, 1.0).acos().to_degrees())
+    }
+
+    /// The least and the greatest cosine between a direction and the normals at the edges of a face and across the middle of it
+    fn facing(&self, face: Id<Face>, way: Vector) -> [f64; 2] {
+        let points = self.around(face);
+        let across = (0..points.len() / 2).map(|k| scale(add(points[k], points[k + points.len() / 2]), 0.5));
+        points.iter().copied().chain(across).fold([1.0, -1.0], |[least, most], point| {
+            let own = dot(self.normal(face, point), way);
+            [least.min(own), most.max(own)]
+        })
+    }
+
+    /// Each flat face with the faces around it that go on smoothly and look the same way, down to those that stand upright
+    pub fn facing_groups(&self) -> Vec<Vec<Id<Face>>> {
+        let mut groups: Vec<Vec<Id<Face>>> = Vec::new();
+        for start in self.faces() {
+            let Some(step) = self.geometry.topology().faces[start].loops.first().and_then(|ring| ring.edges.first()) else { continue };
+            let way = self.normal(start, self.geometry.on_edge(step.edge, self.geometry.edge_range(step.edge).low).point);
+            if self.facing(start, way)[0] < 1.0 - LEVEL {
+                continue;
+            }
+            let mut own = vec![start];
+            let mut next = 0;
+            while next < own.len() {
+                let face = own[next];
+                next += 1;
+                for step in (0..self.geometry.topology().faces[face].loops.len()).flat_map(|ring| self.ring(face, ring)) {
+                    let (Some(beside), Some(other)) = (self.beside(step.edge), self.across(step.edge, face)) else { continue };
+                    if beside.angles.turn() > 1.0 || own.contains(&other) {
+                        continue;
+                    }
+                    let [least, most] = self.facing(other, way);
+                    if least > -LEVEL && most > LEVEL {
+                        own.push(other);
+                    }
+                }
+            }
+            own.sort_unstable();
+            if own.len() > 1 && !groups.contains(&own) {
+                groups.push(own);
+            }
         }
         groups
     }

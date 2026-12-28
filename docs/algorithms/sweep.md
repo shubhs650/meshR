@@ -15,15 +15,15 @@ No method is known that fills every solid with hexahedra. A body that isn't of t
 1. **Angles.** At each edge, the angle of material between its two faces, at 9 places. 180 degrees is smooth, less is an outer corner and more
    an inner one.
 2. **Ends.** Faces that meet at a smooth edge belong together, as crown and knuckle of a head do. What counts as smooth is tried at 25, 50 and 75
-   degrees off a straight way, and each two groups with the same number of faces are tried as source and target. In a body with a cavity, its two
+   degrees off a straight way, and each two groups with the same number of faces are tried as source and target. So is each face alone. In a body with a cavity, its two
    shells are tried as well.
 3. **Bands.** All other faces have to be bands. Those around the source are the first ones, and others follow until the target is reached.
    Each has either two rings, or one loop that runs along what is below, up, along something else, and down again. Holes may
    need other numbers of steps than the outside, as where only one of them has a bevel.
 4. **Both ends look alike.** Beginning at the bands, faces and edges of the source and the target are paired until none is left on either side. Loops
    that no band touches, as the circle between crown and knuckle, are paired by their distance.
-5. **Corners** between bands and the two ends need 20 to 160 degrees, since an element there has the same angle. Where one band follows another,
-   the way may turn by 70 degrees.
+5. **Corners** between bands and the two ends need 20 to 160 degrees, since an element there has the same angle. Up to 200 are possible with a layer all around the
+   body ([wrap.md](wrap.md)), which halves the angle. Where one band follows another, the way may turn by 70 degrees.
 
 6. **Not through the outside.** The straight way between paired edges inside the two ends has to lead into the material. If it is 90 degrees or more off the
    way in, the layers would leave the body, as in a dome whose outer edge is far down its side while its inner one is near the top.
@@ -31,7 +31,7 @@ No method is known that fills every solid with hexahedra. A body that isn't of t
 Before each pair of groups is followed, a quick look at the faces around them tells most hopeless ones apart: a face with one loop and a corner in it
 that no band can have, or a loop with nothing to climb to.
 
-Of several ways through a body, one whose source maps to rectangles and rings comes first, then the one with the most even numbers of steps, with
+Of several ways through a body that are as good, one without a layer around it comes first, then one whose source maps to rectangles and rings, then the one with the most even numbers of steps, with
 corners closest to 90 degrees, and with the largest source.
 
 ## 2. How many segments
@@ -43,6 +43,8 @@ At each part, the edge with the smallest size counts.
 - Closed edges with no vertex are turned against each other so that the ways between them on the band are the shortest, and the rings between them keep
   their shape. The second counts a hundred times as much, both squared, since a loop with ridges fits another in several turns and only one of them
   leads along the ridges. If vertices are there and are off by more than 0.35 of the way between them, they aren't across from each other.
+  Ways are straight in the surface's parameters if it closes. On a ball a pole may lie between the two loops, since the reader puts the poles away from all edges, and such ways would bend around it. If no parameter runs along both loops, the ball
+  is seen from the axis through their middles instead (`Ball` in `crates/mesh_surface/src/way.rs`).
 - A face that gets a net is asked in its inside too, at three rows in each direction, since a hill may be there that no edge knows of. A row counts only as
   much as it bends itself: a round hole needs no more segments along its axis.
 - Bands of different height around one body need the same sum. The one that is furthest below its wish gets more.
@@ -51,6 +53,9 @@ At each part, the edge with the smallest size counts.
 
 This is the problem that Mitchell (2000) solves with integer programs. Here every count only ever grows, and stops at the first one that fits. If none
 does, as when a side would need more segments than itself, the model is refused.
+
+A face between two bodies that are both swept past it needs the same four sides for both, whichever of these each one starts from. If one has a corner where the other goes straight on, their rows don't fit, and the model is refused as
+`corners-disagree` with both names. Each of them can be swept alone, so the search for cuts doesn't see this.
 
 ## 3. Faces
 
@@ -62,7 +67,7 @@ Each face is meshed once, whatever the bodies on its sides use it for.
    One loop without corners, which bends one way everywhere up to a small dent, is a disc: a square in the middle and four nets around it. If that
    would take more than five times the cells that the size asks for, the face is meshed freely, as a thin head with a fine rim.
 3. The target gets the same cells. A node goes to the nearest point of the target's surface, or, if that fits the boundary less well, first
-   through the affine map that fits the boundary best (Roca and Sarrate 2010). What is still missing at the boundary, where nodes are known, is
+   through the affine map that fits the boundary best (Roca and Sarrate 2010), mirrored if the two ends bulge to opposite sides ([wrap.md](wrap.md)). What is still missing at the boundary, where nodes are known, is
    spread over the inside.
 
 **Spreading** takes values at some nodes to all others: the affine function of the place that fits best, and what it leaves by making each other

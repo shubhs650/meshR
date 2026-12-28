@@ -25,7 +25,6 @@ use geom_api::vector::distance;
 use geom_model::Model;
 use geom_shape::{Basic, Place, Surface};
 use mesh_core::{Entity, Group, Mesh};
-use mesh_tet::TOO_MANY;
 use pipeline::{Request, Tied};
 use planner::Filled;
 use prep::Work;
@@ -461,13 +460,8 @@ pub fn mesh_and_tell(job: &Job, prepared: &Prepared) -> Result<(Checked, Vec<Fil
             }
             Err(trouble) => explained(model, trouble),
         };
-        let subject = if let Trouble::Fault(fault) = &trouble { Some(&fault.subject) } else { None };
-        let is_too_much = matches!(&trouble, Trouble::Fault(fault) if fault.reason == TOO_MANY);
-        let has_other = if is_too_much {
-            planner::fill_without_rows(model, &mut request, &mut filled, &format!("hexahedra in rows would take too much here: {}", trouble))
-        } else {
-            planner::fill_otherwise(model, &mut request, &mut filled, subject, &trouble.to_string())
-        };
+        let fault = if let Trouble::Fault(fault) = &trouble { Some(fault) } else { None };
+        let has_other = planner::fill_again(model, &mut request, &mut filled, fault, &trouble.to_string());
         if !has_other {
             return Err(trouble);
         }

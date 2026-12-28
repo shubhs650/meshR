@@ -14,9 +14,11 @@ use prep::Work;
 use virtual_topo::{Deviation, split_edge, split_ring};
 
 use crate::around::{Ring, cut_around, rings};
+use crate::beside::beside_holes;
 use crate::between::between;
 use crate::layers::{Lead, directions, layers};
 use crate::lines::{Cutter, middle};
+use crate::rims::rimmed;
 use crate::{Cut, cut};
 
 /// No cuts were found that make all pieces simple.
@@ -349,6 +351,9 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
                 }
             }
         }
+        for (surface, what) in beside_holes(draft, &sides, cutter.near) {
+            starts.push(Start { surface, paths: Vec::new(), towards: None, what, ring: None });
+        }
         if starts.len() == before && !has_known {
             starts.extend(halves(draft, &sides, &cutter));
         }
@@ -539,13 +544,15 @@ impl Search<'_> {
         Some(draft)
     }
 
-    /// One solid with the vertices that it lacks, if it can be swept with them
+    /// One solid with the vertices that it lacks, if it can be swept with them. Its neighbours get them too, and of several choices the one is taken
+    /// that leaves the most of them as they can be swept.
     fn completed(&self, now: &Judged, body: usize) -> Option<Judged> {
         let choices = |now: &Judged| -> Vec<Vec<(usize, Vector)>> {
             let Ok(finished) = now.draft.clone().finish() else { return Vec::new() };
             let lists = (self.lacking)(&finished.model, Id::new(body));
             lists.into_iter().map(|list| list.into_iter().map(|(edge, at)| (finished.edges[edge.index()], at)).collect()).collect()
         };
+        let mut best: Option<Judged> = None;
         for first in choices(now).into_iter().take(TRIES) {
             let mut places = Some(first);
             let mut state = now.draft.clone();
@@ -553,11 +560,19 @@ impl Search<'_> {
                 let Some(own) = places.take() else { break };
                 self.left.set(self.left.get().saturating_sub(now.draft.bodies[body].shells.iter().map(Vec::len).sum()));
                 if self.left.get() == 0 {
-                    return None;
+                    return best;
                 }
                 let Some(next) = self.with_vertices(&state, &own).and_then(|draft| self.judged(draft)) else { break };
                 match next.strain[body] {
-                    Some(strain) if strain <= 1.0 => return Some(next),
+                    Some(strain) if strain <= 1.0 => {
+                        if next.rest.stuck < now.rest.stuck {
+                            return Some(next);
+                        }
+                        if best.as_ref().is_none_or(|best| next.rest.stuck < best.rest.stuck) {
+                            best = Some(next);
+                        }
+                        break;
+                    }
                     Some(_) => break,
                     None => {}
                 }
@@ -565,7 +580,7 @@ impl Search<'_> {
                 state = next.draft;
             }
         }
-        None
+        best
     }
 
     /// Solids that can't be swept only because a vertex has none across from it get these, and so do those beside them, which lack them then. What was cut across a wall from one side
@@ -592,6 +607,24 @@ impl Search<'_> {
         let best = best?;
         let count = best.draft.vertices.len() - now.draft.vertices.len();
         Some((best, format!("{} vertices across from others", count)))
+    }
+
+    /// Solids that can be swept once a round end or a tip is a face of its own
+    fn rimmed(&self, now: &Judged) -> Option<(Judged, String)> {
+        let mut best: Option<Judged> = None;
+        for body in 0..now.strain.len() {
+            let from = best.as_ref().unwrap_or(now);
+            if from.strain[body].is_some() {
+                continue;
+            }
+            let ways = rimmed(&from.draft, body).into_iter().filter_map(|draft| self.judged(draft));
+            if let Some(next) = ways.filter(|next| next.strain[body].is_some()).reduce(|best, next| if next.rest.is_less(&best.rest) { next } else { best }) {
+                best = Some(next);
+            }
+        }
+        let best = best?;
+        let count = best.draft.edges.len() - now.draft.edges.len();
+        Some((best, format!("{} edges around round ends", count)))
     }
 
     /// A solid whose edges all close, cut through its axis
@@ -668,7 +701,7 @@ impl Search<'_> {
                     now = next;
                     done.push(what);
                 }
-                None if now.strain[body].is_none() => match self.matched(&now) {
+                None if now.strain[body].is_none() => match self.matched(&now).or_else(|| self.rimmed(&now)) {
                     Some((next, what)) => {
                         now = next;
                         done.push(what);
@@ -723,10 +756,16 @@ pub fn cut_corners(work: &mut Work, bodies: &[usize], judge: Judge, lacking: Lac
     let before = start.rest;
     let mut has_all: Vec<String> = Vec::new();
     // Nothing has to be cut if vertices are enough.
-    if let Some((next, what)) = search.matched(&start).filter(|next| next.0.rest.volume == 0.0) {
+    let is_done = |next: &(Judged, String)| next.0.rest.volume == 0.0;
+    if let Some((next, what)) = search.matched(&start).filter(is_done).or_else(|| search.rimmed(&start).filter(is_done)) {
         start = next;
         has_all.push(what);
     }
+    // Of two ends of the search, one where all can be swept is better than one that leaves a small piece, unless what is left may be filled otherwise.
+    let is_better = |one: &Judged, other: &Judged| {
+        let [is_whole, others] = [one, other].map(|end| end.rest.stuck == 0.0);
+        if is_partly || is_whole == others { one.rest.is_less(&other.rest) } else { is_whole }
+    };
     let open = Search::open(&start, &[]);
     let faces: usize = open.map_or(0, |body| start.draft.bodies[body].shells.iter().map(Vec::len).sum());
     let mut best: Option<(Judged, Vec<String>)> = None;
@@ -736,7 +775,7 @@ pub fn cut_corners(work: &mut Work, bodies: &[usize], judge: Judge, lacking: Lac
     let choices = open.filter(|_| best.is_none()).map_or(Vec::new(), |body| search.cuts(&start, body, &search.starts, TRIES));
     for (next, what) in choices {
         let end = search.go_on(next, vec![what], &search.starts, false);
-        if best.as_ref().is_none_or(|best| end.0.rest.is_less(&best.0.rest)) {
+        if best.as_ref().is_none_or(|best| is_better(&end.0, &best.0)) {
             best = Some(end);
         }
         if best.as_ref().is_some_and(|best| best.0.rest.volume == 0.0) {
@@ -749,10 +788,10 @@ pub fn cut_corners(work: &mut Work, bodies: &[usize], judge: Judge, lacking: Lac
         let whole = search.layered(first()?, Vec::new(), tolerance);
         let rest = now.rest;
         let parts = search.layered(now, done, tolerance);
-        let (one, other) = if whole.0.rest.is_less(&parts.0.rest) { (whole, parts) } else { (parts, whole) };
+        let (one, other) = if is_better(&whole.0, &parts.0) { (whole, parts) } else { (parts, whole) };
         search.left.set(most);
         (now, done) = if one.0.rest.stuck > 0.0 && one.0.rest.is_less(&rest) { search.go_on(one.0, one.1, &search.starts, false) } else { one };
-        if now.rest.stuck > 0.0 && other.0.rest.is_less(&now.rest) {
+        if now.rest.stuck > 0.0 && is_better(&other.0, &now) {
             (now, done) = other;
         }
     }
@@ -765,7 +804,7 @@ pub fn cut_corners(work: &mut Work, bodies: &[usize], judge: Judge, lacking: Lac
             let (apart, cuts) = search.go_on(first()?, Vec::new(), &planes, false);
             let (apart, cuts) = search.layered(apart, cuts, tolerance);
             let end = search.go_on(apart, cuts, &search.starts, false);
-            if end.0.rest.is_less(&now.rest) {
+            if is_better(&end.0, &now) {
                 (now, done) = end;
             }
         }
@@ -778,7 +817,7 @@ pub fn cut_corners(work: &mut Work, bodies: &[usize], judge: Judge, lacking: Lac
         for (next, what) in stuck.map_or(Vec::new(), |body| search.layers(&start, body, tolerance)).into_iter().skip(1) {
             let (next, cuts) = search.layered(next, vec![what], tolerance);
             let end = search.go_on(next, cuts, &search.starts, false);
-            if end.0.rest.is_less(&now.rest) {
+            if is_better(&end.0, &now) {
                 (now, done) = end;
             }
             if now.rest.stuck == 0.0 {

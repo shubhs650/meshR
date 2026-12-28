@@ -50,7 +50,8 @@ still a place to cut from, because the inside of the wall needs an edge across f
 First, vertices at which edges go straight on are taken out, since nothing is across from them. Two edges may turn by 1 degree there, and by 5 if neither is a
 straight line: the arcs of one hole in a file are often curves that are only near its circle.
 
-The sides of a pipe, a boss or a pocket that isn't round are one more thing to try, all of them in one cut ([cut-around.md](cut-around.md)). Where no cut helps, a piece may only lack a vertex across from one that it has, and gets it ([across.md](across.md)).
+The sides of a pipe, a boss or a pocket that isn't round are one more thing to try, all of them in one cut ([cut-around.md](cut-around.md)). Where no cut helps, a piece may only lack a vertex across from one that it has, and gets it ([across.md](across.md)), or a round end
+may need an edge around it ([wrap.md](wrap.md)).
 
 `partition::decompose` judges a solid by its strain ([sweep.md](sweep.md)): none if it can't be swept, and up to 1 if it is good enough. It takes the first
 solid that isn't, tries all surfaces, and keeps the cut that leaves the least: first the volume of what can't be swept or only badly, then the number of
@@ -62,6 +63,13 @@ that are left over. The better of the two is gone on from. Layers come before th
 **Planes between features.** A plate with holes from one side and others through its edge has no inner corner that helps, but a plane between the two kinds
 makes a piece for each. For each direction of a flat face, the faces that aren't flat are put in order along it. Between two neighbours that don't have the
 same axis, the plane halfway is one to try. These come after the layers, and the pieces are then cut like a whole solid is.
+
+**Which end of the search counts.** A cut that leaves the smallest volume that can't be swept or only badly is gone on from. In the end another thing comes first: if hexahedra have to fill everything, an end where every piece can be swept, though some badly, is better than one
+where a small piece can't. With `hex8 tet4` the small piece gets tetrahedra, and the smallest volume counts to the end.
+
+**Holes across round bars.** A pin with a hole across it has no flat side where layers along the hole could end. Four planes make one: two along the bar and two square to it, each halfway between the hole and the bar's side, but from 0.5 to 0.87 of its radius from its axis. The block
+between them is swept along the hole, from one part of the round side to the other, with corners of 120 to 150 degrees there. What is left is a bar again, or the part of one beside a plane, and is swept along the bar. The hole may lean by up to 45 degrees. One that comes closer than those planes, or one of
+two holes whose blocks overlap, stays as it is or ends in elements that the checker refuses.
 
 **Rings as a last resort.** If a piece still can't be swept in the end, and all its edges close, it is halved by a plane through its axis. Its halves are
 swept around, whatever their section looks like, as with the foot of a forged skirt ring. That comes last because a section that is meshed freely is less

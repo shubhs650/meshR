@@ -1,7 +1,9 @@
 //! Straight ways on a face
 
+use std::f64::consts::TAU;
+
 use arena::Id;
-use geom_api::vector::{Vector, add, cross, distance, dot, length, scale};
+use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
 use geom_api::{Face, Geometry, OnSurface, Range};
 
 /// Into how many pieces a way is cut where it is followed
@@ -18,6 +20,60 @@ pub struct Start {
 /// A way leads along a parameter if the cosine of the angle between them is above this.
 const ALONG: f64 = 0.7;
 
+/// A ball seen from an axis that both loops of a face on it run around. The ball's own parameters may have a pole between the loops, and ways that are
+/// straight in them bend around it.
+#[derive(Clone, Copy, Debug)]
+struct Ball {
+    centre: Vector,
+    radius: f64,
+    /// Square to each other, with the axis last
+    frame: [Vector; 3],
+}
+
+/// How far places may be off a ball, as a part of its radius
+const ROUND: f64 = 1e-6;
+
+impl Ball {
+    /// `loops` are places along both of them, with the surface's normal.
+    fn between(loops: &[Vec<(Vector, Vector)>]) -> Option<Ball> {
+        let [one, other] = loops else { return None };
+        let (from, to) = (one.first()?, other.first()?);
+        let turn = sub(from.1, to.1);
+        // Its sign says to which side the normal points.
+        let radius = dot(sub(from.0, to.0), turn) / dot(turn, turn);
+        let centre = sub(from.0, scale(from.1, radius));
+        let is_on = |place: &(Vector, Vector)| distance(sub(place.0, scale(place.1, radius)), centre) < ROUND * radius.abs();
+        if !radius.is_finite() || !one.iter().chain(other).all(is_on) {
+            return None;
+        }
+        let middle = |places: &[(Vector, Vector)]| scale(places.iter().fold([0.0; 3], |sum, place| add(sum, place.0)), 1.0 / places.len() as f64);
+        let axis = unit(sub(middle(other), middle(one)))?;
+        let x = unit(sub(sub(from.0, centre), scale(axis, dot(sub(from.0, centre), axis))))?;
+        let ball = Ball { centre, radius: radius.abs(), frame: [x, cross(axis, x), axis] };
+        let goes_around = |places: &[(Vector, Vector)]| {
+            let angles: Vec<f64> = places.iter().map(|place| ball.angles(place.0)[0]).collect();
+            let turns: f64 = (0..angles.len()).map(|k| (angles[(k + 1) % angles.len()] - angles[k]) / TAU).map(|by| by - by.round()).sum();
+            turns.abs() > 0.5
+        };
+        (goes_around(one) && goes_around(other)).then_some(ball)
+    }
+
+    /// Around the axis, and up from its equator
+    fn angles(&self, point: Vector) -> [f64; 2] {
+        let [x, y, z] = self.frame.map(|axis| dot(sub(point, self.centre), axis));
+        [y.atan2(x), z.atan2(x.hypot(y))]
+    }
+
+    fn at(&self, from: Vector, to: Vector, part: f64) -> Vector {
+        let (from, to) = (self.angles(from), self.angles(to));
+        let around = (to[0] - from[0]) / TAU;
+        let (angle, up) = (from[0] + part * TAU * (around - around.round()), from[1] + part * (to[1] - from[1]));
+        let [x, y, z] = self.frame;
+        let out = add(scale(x, angle.cos()), scale(y, angle.sin()));
+        add(self.centre, scale(add(scale(out, up.cos()), scale(z, up.sin())), self.radius))
+    }
+}
+
 /// Ways from one loop of a face to another. On a surface that closes, they are straight in its parameters, and on others in space and then on the surface.
 pub struct Way<'a> {
     geometry: &'a dyn Geometry,
@@ -25,6 +81,7 @@ pub struct Way<'a> {
     ranges: [Range; 2],
     /// Whether the loops of the face run around the surface along u, and along v
     is_around: [bool; 2],
+    ball: Option<Ball>,
 }
 
 /// How many steps along an edge tell whether it runs around
@@ -32,18 +89,24 @@ const STEPS: usize = 16;
 
 impl<'a> Way<'a> {
     pub fn new(geometry: &'a dyn Geometry, face: Id<Face>) -> Way<'a> {
-        let mut way = Way { geometry, face, ranges: geometry.face_range(face), is_around: [false; 2] };
+        let mut way = Way { geometry, face, ranges: geometry.face_range(face), is_around: [false; 2], ball: None };
         if way.ranges.iter().all(|range| range.period.is_none()) {
             return way;
         }
+        // Whether some parameter grows along all loops
+        let mut goes_along = [true; 2];
+        let mut places = Vec::new();
         for ring in &geometry.topology().faces[face].loops {
+            let mut own = Vec::new();
             let mut turns = [0.0; 2];
             let mut last: Option<[f64; 2]> = None;
             for step in &ring.edges {
                 let range = geometry.edge_range(step.edge);
                 for k in 0..=STEPS {
                     let part = if step.is_forward { k as f64 } else { (STEPS - k) as f64 } / STEPS as f64;
-                    let uv = way.on(geometry.on_edge(step.edge, range.low + part * (range.high - range.low)).point).uv;
+                    let on = way.on(geometry.on_edge(step.edge, range.low + part * (range.high - range.low)).point);
+                    own.push((on.point, geometry.on_face(face, on.uv).normal));
+                    let uv = on.uv;
                     let before = last.replace(uv).unwrap_or(uv);
                     for x in 0..2 {
                         let by = way.ranges[x].period.map_or(0.0, |period| (uv[x] - before[x]) / period);
@@ -52,8 +115,14 @@ impl<'a> Way<'a> {
                 }
             }
             for x in 0..2 {
-                way.is_around[x] |= turns[x].abs() > 0.5;
+                let is_around = turns[x].abs() > 0.5;
+                way.is_around[x] |= is_around;
+                goes_along[x] &= is_around;
             }
+            places.push(own);
+        }
+        if goes_along == [false; 2] {
+            way.ball = Ball::between(&places);
         }
         way
     }
@@ -87,6 +156,10 @@ impl<'a> Way<'a> {
     /// The place at a part of the way
     pub fn at(&self, start: &Start, to: &OnSurface, part: f64) -> (Vector, [f64; 2]) {
         let from = &start.on;
+        if let Some(ball) = self.ball {
+            let on = self.on(ball.at(from.point, to.point, part));
+            return (on.point, on.uv);
+        }
         if self.ranges.iter().all(|range| range.period.is_none()) {
             let on = self.on(add(scale(from.point, 1.0 - part), scale(to.point, part)));
             return (on.point, on.uv);

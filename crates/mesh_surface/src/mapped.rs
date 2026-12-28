@@ -186,7 +186,7 @@ pub fn map(
 
 /// The points of such a face
 pub(crate) fn net_on(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>]) -> Option<Net> {
-    let is_good = |net: &Net| are_good(geometry, sizes, face, &net.points, &net.cells());
+    let is_good = |net: &Net| are_good(geometry, sizes, face, &net.points, &net.cells(), None);
     match outline(geometry, face)? {
         Outline::Corners(sides) => rectangle(geometry, skin, face, sides.map(|side| nodes_along(&side, by_edge))).filter(is_good),
         Outline::Rings(rings) => {
@@ -197,24 +197,35 @@ pub(crate) fn net_on(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, fa
     }
 }
 
+/// The cosine of how far the normal may turn along a side near the tip of a cone: 50 degrees, since eight sides go around it
+const BENT: f64 = 0.642;
+
 /// A point of a face with its parameters, and its node if it has one already
 type NetPoint = (Vector, [f64; 2], Option<u32>);
 
 /// Whether cells are neither too large for the wanted sizes nor too crooked
-fn are_good(geometry: &dyn Geometry, sizes: &dyn Sizes, face: Id<Face>, points: &[NetPoint], cells: &[[usize; 4]]) -> bool {
-    let normals: Vec<Vector> = points.iter().map(|point| geometry.on_face(face, point.1).normal).collect();
+fn are_good(geometry: &dyn Geometry, sizes: &dyn Sizes, face: Id<Face>, points: &[NetPoint], cells: &[[usize; 4]], tip: Option<u32>) -> bool {
+    // A cone has no normal at its tip.
+    let normal = |point: &NetPoint| if tip.is_some() && point.2 == tip { None } else { Some(geometry.on_face(face, point.1).normal) };
+    let normals: Vec<Option<Vector>> = points.iter().map(normal).collect();
     let own_sizes: Vec<f64> = points.iter().map(|point| sizes.on_face(face, &geometry.on_face(face, point.1))).collect();
+    let size_at_loop = if tip.is_some() { own_sizes.iter().copied().fold(0.0, f64::max) } else { 0.0 };
     cells.iter().all(|cell| {
         let corners = cell.map(|k| points[k].0);
         let is_small = (0..4).all(|k| {
             let next = (k + 1) % 4;
             // Segments on edges are as they are.
             let is_given = points[cell[k]].2.is_some() && points[cell[next]].2.is_some();
-            is_given || distance(corners[k], corners[next]) <= LONGEST * own_sizes[cell[k]].max(own_sizes[cell[next]])
+            // Towards a tip a cone gets ever rounder, and small sizes are meant for the way around it. Along it, the loop's size will do.
+            let straight = match [normals[cell[k]], normals[cell[next]]] {
+                [Some(one), Some(other)] if tip.is_some() && dot(one, other) < BENT => 0.0,
+                _ => size_at_loop,
+            };
+            is_given || distance(corners[k], corners[next]) <= LONGEST * own_sizes[cell[k]].max(own_sizes[cell[next]]).max(straight)
         });
         // The normals themselves may not turn too far either.
-        let turns = (0..4).any(|k| dot(normals[cell[k]], normals[cell[(k + 1) % 4]]) < 0.5);
-        is_small && !turns && sines(&corners, &cell.map(|k| Some(normals[k]))) >= LEAST
+        let turns = (0..4).any(|k| matches!([normals[cell[k]], normals[cell[(k + 1) % 4]]], [Some(one), Some(other)] if dot(one, other) < 0.5));
+        is_small && !turns && sines(&corners, &cell.map(|k| normals[k])) >= LEAST
     })
 }
 
@@ -226,45 +237,54 @@ fn numbered(points: Vec<NetPoint>, skin: &mut Skin, face: Id<Face>) -> Result<Ve
     }).collect()
 }
 
-/// The outline of a face with one loop that goes straight on everywhere, like a disc
+/// The outline of a face with one loop that goes straight on everywhere, like a disc, or like a cone with a tip in its middle
 pub fn disc(geometry: &dyn Geometry, face: Id<Face>) -> Option<Side> {
     let own = &geometry.topology().faces[face];
     let [ring] = &own.loops[..] else { return None };
     let steps: Side = ring.edges.iter().map(|step| (step.edge, step.is_forward)).collect();
     let is_ring = steps.len() == 1 && geometry.topology().edges[steps[0].0].ends.is_none();
     let goes_on = |k: usize| is_corner(geometry, face, steps[(k + steps.len() - 1) % steps.len()], steps[k]) == Some(false);
-    (own.points.is_empty() && (is_ring || (0..steps.len()).all(goes_on)) && bends_one_way(geometry, face, &steps)).then_some(steps)
+    (own.points.len() <= 1 && (is_ring || (0..steps.len()).all(goes_on)) && bends_one_way(geometry, face, &steps)).then_some(steps)
 }
 
 /// Where a loop bends out of its face more than this part of what it bends into it, rings don't follow it any more, as with a star.
 const DENT: f64 = 0.2;
 
-/// Whether a loop turns to the same side everywhere, seen on the face. Around a face deeper than half a ball it is the outer side.
+/// Whether a loop turns to the same side everywhere, seen on the face. Around a face deeper than half a ball it is the outer side, and around half a ball it
+/// goes straight on.
 fn bends_one_way(geometry: &dyn Geometry, face: Id<Face>, side: &Side) -> bool {
     const PLACES: usize = 24;
+    // How much of a bend is there because of rounding, at most
+    const NOTHING: f64 = 1e-6;
     let bends = side.iter().flat_map(|&(edge, is_forward)| {
         let range = geometry.edge_range(edge);
         (0..PLACES).filter_map(move |k| {
             let at = geometry.on_edge(edge, range.low + (range.high - range.low) * (k as f64 + 0.5) / PLACES as f64);
             let normal = geometry.on_face(face, geometry.project_to_face(face, at.point).uv).normal;
-            let inward = cross(normal, scale(at.first, if is_forward { 1.0 } else { -1.0 }));
-            let bend = dot(at.second, inward) / length(at.first).powi(3);
-            bend.is_finite().then_some(bend)
+            let speed = length(at.first);
+            let bend = scale(cross(at.first, at.second), 1.0 / speed.powi(3));
+            let into = dot(bend, normal) * if is_forward { 1.0 } else { -1.0 };
+            into.is_finite().then_some((into, length(bend)))
         })
     });
-    let [least, most] = bends.fold([0.0f64; 2], |[least, most], bend| [least.min(bend), most.max(bend)]);
-    -least <= DENT * most || most <= -DENT * least
+    let (least, most, all) = bends.fold((0.0f64, 0.0f64, 0.0f64), |(least, most, all), (into, bend)| (least.min(into), most.max(into), all.max(bend)));
+    let nothing = NOTHING * all;
+    -least <= DENT * most + nothing || most <= -DENT * least + nothing
 }
 
 /// Half of the diagonal of the square in the middle of a disc, and how far its sides are bent outwards, as parts of the radius
 const SQUARE: f64 = 0.62;
 const BULGE: f64 = 0.12;
+/// A disc is a dome if its normal turns by more than 45 degrees between its middle and its loop. There, sides are at most this many times as long as
+/// wanted.
+const DOME: f64 = 0.7;
+const LONG: f64 = 1.2;
 
 /// How many pieces a spoke has
 const SPOKE: usize = 16;
 
 /// Ways on a face like a disc from its middle to each place along its loop. The face may be as deep as a dished head, or deeper than half a ball.
-fn spokes(geometry: &dyn Geometry, face: Id<Face>, around: &[Vector]) -> Vec<Vec<Vector>> {
+fn spokes(geometry: &dyn Geometry, face: Id<Face>, around: &[Vector], tip: Option<Vector>) -> Vec<Vec<Vector>> {
     let count = around.len();
     let middle = scale(around.iter().fold([0.0; 3], |sum, &at| add(sum, at)), 1.0 / count as f64);
     // At the loop of a deep face, the ways into it have a direction in common. Its middle lies there.
@@ -274,7 +294,7 @@ fn spokes(geometry: &dyn Geometry, face: Id<Face>, around: &[Vector]) -> Vec<Vec
         let inward = cross(normal, along);
         add(sum, scale(inward, 1.0 / (length(inward) * count as f64)))
     });
-    let middle = geometry.project_to_face(face, add(middle, scale(inward, geometry.area(face).value.sqrt()))).point;
+    let middle = tip.unwrap_or_else(|| geometry.project_to_face(face, add(middle, scale(inward, geometry.area(face).value.sqrt()))).point);
     around.iter().map(|&end| {
         // The surface is nearer to a straight way than its other side is, unless the face is almost a whole ball.
         let on = |piece: usize| geometry.project_to_face(face, add(middle, scale(sub(end, middle), piece as f64 / SPOKE as f64))).point;
@@ -292,19 +312,21 @@ fn place_at(way: &[Vector], part: f64) -> Vector {
 }
 
 /// Adds the cells of a face like a disc, if all of them are good: a square in the middle, and rings around it. The number of nodes along its loop has
-/// to be a multiple of 4.
+/// to be a multiple of 4, or of 8 if there is a tip, so that a node is in the middle.
 pub fn map_disc(
     geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>],
 ) -> Option<Vec<[u32; 4]>> {
     let mut ring = nodes_along(&disc(geometry, face)?, by_edge);
     ring.pop();
     let count = ring.len();
-    if count % 4 != 0 || count < 8 {
+    let tip = geometry.topology().faces[face].points.first().and_then(|&vertex| skin.spots.iter().position(|spot| *spot == Spot::Vertex(vertex)));
+    if count % if tip.is_some() { 8 } else { 4 } != 0 || count < 8 {
         return None;
     }
+    let tip = tip.map(|node| node as u32);
     let across = count / 4;
     let around: Vec<Vector> = ring.iter().map(|&node| skin.position(node)).collect();
-    let spokes = spokes(geometry, face, &around);
+    let spokes = spokes(geometry, face, &around, tip.map(|tip| skin.position(tip)));
     // The place at a part of the way from the middle to the loop, and at so many nodes along the loop
     let place = |part: f64, along: f64| {
         let along = along.rem_euclid(count as f64);
@@ -340,6 +362,14 @@ pub fn map_disc(
         sizes.on_face(face, &geometry.on_face(face, on.uv))
     }).sum::<f64>() / count as f64;
     let rows = ((0.9 * (1.0 - SQUARE * 0.75) * radius / size).round() as usize).max(1);
+    // On a dome, longer sides turn too far. The longest ones end at the middle of the square's sides.
+    let turn = |spoke: &Vec<Vector>| {
+        let [low, high] = [spoke[0], spoke[spoke.len() - 1]].map(|at| geometry.on_face(face, geometry.project_to_face(face, at).uv).normal);
+        dot(low, high)
+    };
+    let is_dome = spokes.iter().any(|spoke| turn(spoke) < DOME);
+    let longest = (1.0 - SQUARE * std::f64::consts::FRAC_1_SQRT_2 * (1.0 + BULGE)) * radius;
+    let rows = if is_dome { rows.max((longest / (LONG * size)).ceil() as usize) } else { rows };
 
     // Numbers: the loop, the rings inside of it, and then the square with its border
     let mut points: Vec<NetPoint> = Vec::new();
@@ -360,7 +390,7 @@ pub fn map_disc(
         for i in 0..=across {
             let (part, along) = in_square(i, j);
             let on = place(part, along);
-            points.push((on.point, on.uv, None));
+            points.push((on.point, on.uv, tip.filter(|_| 2 * i == across && 2 * j == across)));
         }
     }
     let square = |i: usize, j: usize| first + j * (across + 1) + i;
@@ -380,7 +410,7 @@ pub fn map_disc(
     for j in 0..across {
         cells.extend((0..across).map(|i| [square(i, j), square(i + 1, j), square(i + 1, j + 1), square(i, j + 1)]));
     }
-    if !are_good(geometry, sizes, face, &points, &cells) {
+    if !are_good(geometry, sizes, face, &points, &cells, tip) {
         return None;
     }
     let numbers = numbered(points, skin, face).ok()?;

@@ -10,6 +10,7 @@ mod strain;
 mod sweep;
 mod turn;
 mod view;
+mod wrap;
 
 pub use counts::{COUNTS_DISAGREE, VERTICES_DISAGREE};
 pub use layers::ENDS_DISAGREE;
@@ -19,9 +20,9 @@ pub use turn::{Missing, Turn};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use arena::Id;
-use fault::{Fault, INTERNAL, Subject};
+use fault::{Fault, INTERNAL, Reason, Subject};
 use geom_api::vector::{Vector, between, distance};
-use geom_api::{Edge, Face, Geometry};
+use geom_api::{Body, Edge, Face, Geometry};
 use mesh_core::{Corner, Entity, Facet, Frame, Mesh, Region, Section, Segment, Shape};
 use mesh_surface::Outline;
 use size_field::Sizes;
@@ -57,9 +58,37 @@ pub struct Swept {
 /// elements there
 pub type Bent = (Middles, Vec<([u32; 2], f64)>, f64);
 
-/// Finds a way to sweep each body into elements of about some size, or says which one has none.
+/// Two bodies are swept past a face that they share, and each needs its corners at other vertices.
+pub const CORNERS_DISAGREE: Reason = Reason("corners-disagree");
+
+/// Finds a way to sweep each body into elements of about some size, or says which one has none, or which two don't fit together.
 pub fn sweeps(geometry: &dyn Geometry, size: f64) -> Result<Vec<Sweep>, Fault> {
-    geometry.topology().bodies.ids().map(|body| sweep(geometry, body, size)).collect()
+    let sweeps = geometry.topology().bodies.ids().map(|body| sweep(geometry, body, size)).collect::<Result<Vec<Sweep>, Fault>>()?;
+    fit_together(geometry, &sweeps)?;
+    Ok(sweeps)
+}
+
+/// Whether a face between two bodies that are both swept past it has the same four sides for both, whichever of them each one starts from. Its cells are in
+/// rows and columns between these.
+pub fn fit_together(geometry: &dyn Geometry, sweeps: &[Sweep]) -> Result<(), Fault> {
+    let mut known: BTreeMap<Id<Face>, (BTreeSet<Vec<Id<Edge>>>, Id<Body>)> = BTreeMap::new();
+    for sweep in sweeps {
+        for band in sweep.rims.iter().flat_map(|rim| rim.steps.iter().flatten()) {
+            let Outline::Corners(sides) = &band.outline else { continue };
+            let sides: BTreeSet<Vec<Id<Edge>>> = sides.iter().map(|side| {
+                let mut edges: Vec<Id<Edge>> = side.iter().map(|step| step.0).collect();
+                edges.sort_unstable();
+                edges
+            }).collect();
+            let (first, other) = known.entry(band.face).or_insert_with(|| (sides.clone(), sweep.body));
+            if *first != sides {
+                let [one, two] = [*other, sweep.body].map(|body| &geometry.topology().bodies[body].name);
+                let detail = format!("{} and {} are swept past this face in different ways, and each needs its corners at other vertices", one, two);
+                return Err(Fault::new(CORNERS_DISAGREE, Subject::Face(band.face.number()), detail));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The faces and edges whose numbers of cells don't depend on how narrow they are, for the sizes: those between the ends of sweeps, and ends that get
@@ -140,6 +169,9 @@ pub fn mesh(
     let own = bent.as_ref().map(|bent| &bent.0);
     let mut filled = layers::fill(geometry, &mut faces, sweeps, own)?;
     let mut skin = faces.skin;
+    for sweep in sweeps.iter().filter(|sweep| sweep.is_wrapped) {
+        wrap::wrap(&mut skin, &mut filled, sweep.body, own)?;
+    }
     relax::relax(&mut skin, &mut filled, own)?;
 
     let topology = geometry.topology();

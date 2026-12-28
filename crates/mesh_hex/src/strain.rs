@@ -43,7 +43,8 @@ pub fn strain(view: &View, sweep: &Sweep, slant: f64, size: f64) -> Result<f64, 
         if let Some(edge) = edge.filter(|_| own >= 90.0) {
             return Err((edge, own));
         }
-        slant = slant.max(own);
+        // The layer around it and what is inside share the angle.
+        slant = slant.max(if sweep.is_wrapped { own / 2.0 } else { own });
     }
     let pinch = pinch(&climbs).max(narrow);
     Ok((lean(geometry, &rims, size) / LEAN).max(slant / SLANT).max((most / least - 1.0) / (UNEVEN - 1.0)).max((pinch - 1.0) / (PINCH - 1.0)))

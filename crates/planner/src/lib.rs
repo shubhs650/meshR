@@ -7,5 +7,5 @@ mod fill;
 mod shape;
 
 pub use bodies::{Action, Failed, Planned, owners, plan_bodies};
-pub use fill::{Filled, fill, fill_otherwise, fill_without_rows};
+pub use fill::{Filled, fill, fill_again, fill_otherwise};
 pub use shape::{BESIDE, Choice, Method, SLENDER, THIN, WALLS};

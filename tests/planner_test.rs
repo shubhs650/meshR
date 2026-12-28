@@ -11,7 +11,7 @@ use geom_shape::Place;
 use model_samples::{Maker, Side, X, Z, alone, bar, boxed, changed, holed, together, touching};
 use pipeline::{Filling, Order, Request};
 use survey::Wishes;
-use planner::{Action, Choice, Filled, Method, Planned, fill, fill_otherwise, plan_bodies};
+use planner::{Action, Choice, Filled, Method, Planned, fill, fill_again, fill_otherwise, plan_bodies};
 use prep::Work;
 
 use Method::{Beam, Shell, Solid};
@@ -268,6 +268,17 @@ fn fillings() {
         let filled = fill(ball.model(), &mut self::request(order), true).unwrap();
         assert!(what(&filled) == [expected] && filled[0].why.contains("can't be swept: not-sweepable"), "{:?}", filled);
     }
+    // Rows that turn out to need too many tetrahedra on the way give way to tetrahedra alone, and only they do.
+    let mut own = self::request(Order::First);
+    let mut filled = fill(ball.model(), &mut own, true).unwrap();
+    own.on_the_way = 10;
+    let Err(fault) = pipeline::mesh(ball.model(), &own) else { panic!("ten tetrahedra don't fill a ball") };
+    assert!(fault.reason == fault::TOO_MANY && fill_again(ball.model(), &mut own, &mut filled, Some(&fault), &fault.to_string()), "{}", fault);
+    assert!(what(&filled) == [Tets] && filled[0].why.starts_with("hexahedra in rows would take too much here: too-many-elements"), "{:?}", filled);
+    pipeline::mesh(ball.model(), &own).expect("only rows have that limit");
+    let (mut own, mut swept) = start(Order::First);
+    assert!(!fill_again(work.model(), &mut own, &mut swept, Some(&fault), "too much") && what(&swept) == [HexesAndWedges; 3], "{:?}", swept);
+    assert!(fill_again(work.model(), &mut own, &mut swept, None, "a trial") && what(&swept) == [Mostly; 3], "{:?}", swept);
     // A ring whose outside has its edges higher than its inside can be swept, but its elements would lean by atan(1.2 / 0.2), and 50 degrees are the limit.
     let ring = alone("ring", &|maker: &mut Maker| maker.hoop("ring", &[[1.0, 0.0], [1.2, 0.0], [1.2, 1.6], [1.2, 2.0], [1.0, 2.0], [1.0, 0.4]]));
     let filled = fill(&ring, &mut self::request(Order::Second), true).unwrap();

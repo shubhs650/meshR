@@ -1143,29 +1143,37 @@ fn wild_surface() {
     assert!(is_right && fault.place.is_some(), "{}", fault);
 }
 
-/// Hexahedra in rows are made of tetrahedra, and near narrow faces of many. Where that is too much and the planner chose them, the solid gets tetrahedra. What a user asked for is refused.
+/// Roundings that are tiny beside a solid make rows of hexahedra narrow all the way through it. Where that is too much and the planner chose them, the solid gets tetrahedra. What a user asked
+/// for is refused.
 fn too_much() -> usize {
     let text = std::fs::read("tests/corpus/parts/rounded/rounded_box_tight.step").expect("the tests run in the repository");
     let made = |lines: &str| {
-        let job = job(lines);
+        // Cuts of the planner's own are another matter.
+        let job = Job { whole: ["part/1", "part/2"].map(String::from).to_vec(), ..job(lines) };
         job::mesh_and_tell(&job, &prepare(&job, &text).unwrap())
     };
-    let (alone, _, _) = made("size 1/8\nelements tet4").unwrap_or_else(|trouble| panic!("{}", trouble));
-    let mut elements = alone.made.mesh.element_count();
-    // About 1.0e5 tetrahedra are expected on the way, and there are more than 1.6e5. The first limit is known to be too small before anything is meshed.
-    for (limit, is_planned) in [(90_000, true), (120_000, false), (5_000_000, false)] {
-        let (checked, first, changed) = made(&format!("size 1/8\nlimit {}\nelements auto first-order", limit)).unwrap_or_else(|trouble| panic!("{}: {}", limit, trouble));
-        let own = if is_planned { &first } else { &changed };
-        assert!(first.len() == 1 && changed.is_empty() == is_planned && own[0].filling == Filling::Tets, "{}: {:?}, then {:?}", limit, first, changed);
-        let why = if is_planned { "hexahedra in rows would be made of about 1.0e5 tetrahedra, and the limit is 90000" } else { "hexahedra in rows would take too much here: too-many-elements" };
-        assert!(own[0].why.contains(why), "{}: {}", limit, own[0].why);
+    let mut elements = 0;
+    // The whole box can be swept, with about 1.8e5 hexahedra. With a corner cut off, neither part can, and rows would be made of about 1.6e5 tetrahedra.
+    let corner = "cut plane 26 19 13 1 1.2 1.5\n";
+    for (cut, limit, why) in [
+        ("", 90_000, "hexahedra would take about 1.8e5 elements, and the limit is 90000"),
+        ("", 5_000_000, "hexahedra would take about 1.8e5 elements, and tetrahedra would be fewer"),
+        (corner, 90_000, "hexahedra in rows would be made of about 1.6e5 tetrahedra, and the limit is 90000"),
+    ] {
+        let of = |last: &str| made(&format!("size 1/8\nlimit {}\n{}elements {}", limit, cut, last)).unwrap_or_else(|trouble| panic!("{}{}: {}", cut, limit, trouble));
+        let ((alone, _, _), (checked, first, changed)) = (of("tet4"), of("auto first-order"));
+        assert!(changed.is_empty() && first.iter().all(|own| own.filling == Filling::Tets), "{}: {:?}, then {:?}", limit, first, changed);
+        assert!(first[0].why.contains(why), "{}: {}", limit, first[0].why);
         assert!(io::native(&checked.made.mesh) == io::native(&alone.made.mesh), "{}: another mesh than with tetrahedra", limit);
         elements += checked.made.mesh.element_count();
     }
-    for limit in [90_000, 120_000] {
-        let Err(Trouble::Fault(fault)) = made(&format!("size 1/8\nlimit {}\nelements hex8 tet4", limit)) else { panic!("{}: nobody asked for tetrahedra alone", limit) };
-        assert!(fault.reason == fault::TOO_MANY && fault.detail.contains("hexahedra are made of tetrahedra here"), "{}", fault);
-    }
+    // Who asks for them gets them.
+    let (swept, _, _) = made("size 1/8\nelements hex8").unwrap_or_else(|trouble| panic!("{}", trouble));
+    assert!(swept.made.mesh.element_count() > 150_000, "{} elements", swept.made.mesh.element_count());
+    let Err(Trouble::Fault(fault)) = made(&format!("size 1/8\nlimit 90000\n{}elements hex8 tet4", corner)) else { panic!("nobody asked for tetrahedra alone") };
+    assert!(fault.reason == fault::TOO_MANY && fault.detail.contains("hexahedra are made of tetrahedra here"), "{}", fault);
+    let Err(Trouble::Fault(fault)) = made("size 1/8\nlimit 60000\nelements hex8") else { panic!("nobody asked for tetrahedra") };
+    assert!(fault.reason == fault::TOO_MANY, "{}", fault);
     elements
 }
 
@@ -1176,14 +1184,14 @@ fn own_cuts() -> usize {
         let checked = job::mesh_and_tell(job, &ready).unwrap_or_else(|trouble| panic!("{}: {}", file, trouble));
         (ready, checked)
     };
-    // A knob: a block with a round part on it. Half its pieces, with a third of the volume, can't be swept.
+    // A knob: a round base, a neck with a groove and a dome. The piece between groove and dome, with a fifth of the volume, can't be swept.
     let knob = "dialects/inches";
     let by_hand = job("size 1/12\ncut corners partly\nelements hex8 tet4");
     let (ready, (cut, _, _)) = made(knob, &by_hand);
     let whole = load(&text(knob), None, 0.0).expect("a knob").work.volume();
     let left = &ready.done[0].left;
-    assert!(ready.model().topology().bodies.len() == 4 && left.len() == 1 && left[0].reason == partition::NO_CUTS, "{:?}", left);
-    assert!(left[0].detail.starts_with("2 of 4 pieces with 32.8% of the volume can't be swept. The largest: "), "{}", left[0]);
+    assert!(ready.model().topology().bodies.len() == 3 && left.len() == 1 && left[0].reason == partition::NO_CUTS, "{:?}", left);
+    assert!(left[0].detail.starts_with("1 of 3 pieces with 19.6% of the volume can't be swept. The largest: "), "{}", left[0]);
     is_close(knob, ready.work.volume(), whole);
     let share = |checked: &checked::Checked| checked.accepted.solid.as_ref().unwrap().shapes[3].1;
     let (_, (uncut, _, _)) = made(knob, &job("size 1/12\nelements hex8 tet4"));
