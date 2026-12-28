@@ -10,7 +10,7 @@ use geom_api::Geometry;
 use geom_model::Model;
 use model_samples::{Flange, Maker, Neck, flange, head_solid, head_with_neck, head_with_skirt, shell_with_neck};
 use partition::decompose;
-use pipeline::{Filling, Order, Request};
+use pipeline::{Filling, Order, Request, Steps};
 use prep::Work;
 use survey::Wishes;
 
@@ -239,7 +239,7 @@ impl Tally {
 fn try_part(what: &str, model: Model, size: f64, is_told: bool, tally: &mut Tally) {
     let mut work = Work::new(model, Vec::new());
     let clock = Instant::now();
-    let cuts = match decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, size)) {
+    let cuts = match decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, size, Steps::Even)) {
         Ok(cuts) => cuts,
         Err(fault) => return tally.refuse(what, &Trouble::Fault(fault), is_told),
     };

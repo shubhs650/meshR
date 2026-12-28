@@ -12,7 +12,7 @@ use mesh_core::Shape;
 use mesh_hex::sweep;
 use model_samples::{Bend, Maker, alone, bar, changed, rounded_box, together, volume, whole_ball};
 use partition::{WORK, cut_corners};
-use pipeline::{Filling, Order, Request};
+use pipeline::{Filling, Order, Request, Steps};
 use prep::Work;
 use step_samples::Random;
 use survey::Wishes;
@@ -70,8 +70,8 @@ fn prepared(name: &str, model: Model) -> (Model, usize, usize) {
     let edges = model.topology().edges.len();
     let mut work = Work::new(model, Vec::new());
     let bodies: Vec<usize> = (0..work.model().topology().bodies.len()).collect();
-    let judge = |model: &Model, body| pipeline::strain(model, body, SIZE);
-    let done = cut_corners(&mut work, &bodies, &judge, &|model, body| pipeline::lacking(model, body), WORK, false);
+    let judge = |model: &Model, body| pipeline::strain(model, body, SIZE, Steps::Even);
+    let done = cut_corners(&mut work, &bodies, &[&judge], &|model, body| pipeline::lacking(model, body), WORK, false);
     assert!(done.is_ok(), "{}: {}", name, done.unwrap_err());
     let model = work.model().clone();
     let (now, bodies) = (model.topology().edges.len(), model.topology().bodies.len());
@@ -110,8 +110,8 @@ fn round_solids() {
         for size in [1.0, 250.0] {
             let other = changed(&case.model, &random.place(), size, k as u64 + 1);
             let mut work = Work::new(other, Vec::new());
-            let judge = |model: &Model, body| pipeline::strain(model, body, SIZE * size);
-            cut_corners(&mut work, &[0], &judge, &|_, _| Vec::new(), WORK, false).unwrap_or_else(|why| panic!("{} moved: {}", case.name, why));
+            let judge = |model: &Model, body| pipeline::strain(model, body, SIZE * size, Steps::Even);
+            cut_corners(&mut work, &[0], &[&judge], &|_, _| Vec::new(), WORK, false).unwrap_or_else(|why| panic!("{} moved: {}", case.name, why));
             mesh(case.name, work.model(), SIZE * size, if k % 2 == 0 { Order::First } else { Order::Second });
         }
     }
@@ -123,8 +123,8 @@ fn coarse() {
         let case = cases().into_iter().find(|case| case.name == name).expect("it is one of them");
         for size in sizes {
             let mut work = Work::new(case.model.clone(), Vec::new());
-            let judge = |model: &Model, body| pipeline::strain(model, body, size);
-            cut_corners(&mut work, &[0], &judge, &|_, _| Vec::new(), WORK, false).unwrap_or_else(|why| panic!("{}: {}", name, why));
+            let judge = |model: &Model, body| pipeline::strain(model, body, size, Steps::Even);
+            cut_corners(&mut work, &[0], &[&judge], &|_, _| Vec::new(), WORK, false).unwrap_or_else(|why| panic!("{}: {}", name, why));
             let checked = mesh(name, work.model(), size, Order::Second);
             let least = checked.accepted.solid.as_ref().expect("it has solid elements").quality.scaled_jacobian.value;
             let off = (checked.accepted.measures[0].of_mesh / case.volume - 1.0).abs();
@@ -138,8 +138,8 @@ fn coarse() {
 fn needles() {
     for across in [3.0f64, 40.0, 44.0] {
         let needle = turned("needle", &[([0.0, 0.0], Bend::Straight), ([1.0, 0.0], Bend::Straight), ([0.0, 1.0 / (across / 2.0).to_radians().tan()], Bend::Straight)]);
-        let judge = |model: &Model, body| pipeline::strain(model, body, SIZE);
-        let why = cut_corners(&mut Work::new(needle, Vec::new()), &[0], &judge, &|_, _| Vec::new(), WORK, false).expect_err("it is too sharp");
+        let judge = |model: &Model, body| pipeline::strain(model, body, SIZE, Steps::Even);
+        let why = cut_corners(&mut Work::new(needle, Vec::new()), &[0], &[&judge], &|_, _| Vec::new(), WORK, false).expect_err("it is too sharp");
         assert!(why.detail.contains(&format!("there are {:.0} degrees across a tip here", across)), "{}", why);
     }
 }
@@ -149,7 +149,7 @@ fn others() -> usize {
     let samples = model_samples::sweeps();
     for sample in &samples {
         for body in sample.model.topology().bodies.ids() {
-            let found = sweep(&sample.model, body, 0.2).unwrap_or_else(|why| panic!("{}: {}", sample.name, why));
+            let found = sweep(&sample.model, body, 0.2, Steps::Even).unwrap_or_else(|why| panic!("{}: {}", sample.name, why));
             assert!(!found.is_wrapped, "{} needs no layer around it", sample.name);
         }
     }

@@ -6,7 +6,7 @@ use geom_api::vector::Vector;
 use geom_api::{Body, BodyKind, Edge, Geometry, View, located};
 use high_order::{Given, Outcome};
 use mesh_core::{Frame, Mesh};
-use mesh_hex::{Options, Sweep, Swept};
+use mesh_hex::{Options, Steps, Sweep, Swept};
 use mesh_tet::TOO_MANY;
 use size_field::Sizes;
 use skin::{Middles, Skin};
@@ -27,12 +27,13 @@ pub fn ways(geometry: &dyn Geometry, request: &Request) -> Vec<Way> {
     let bodies: Vec<Id<Body>> = all.bodies.ids().filter(|&body| all.bodies[body].kind == BodyKind::Solid && is_hexes(body)).collect();
     crew::map(bodies.len(), &|number| {
         let body = bodies[number];
-        let what = mesh_hex::sweep(geometry, body, request.wishes.size).map(|sweep| {
+        let what = mesh_hex::sweep(geometry, body, request.wishes.size, Steps::Any).map(|sweep| {
             let [from, to] = sweep.caps[0];
             let more = if sweep.caps.len() > 1 { format!(" and {} more", sweep.caps.len() - 1) } else { String::new() };
             let around = if sweep.is_wrapped { ", with a layer all around it" } else { "" };
+            let steps = if sweep.walls.is_empty() { "" } else { ", past sides with steps at different heights" };
             let how = format!(
-                "{} is swept from face {} {}{} to face {} {}{}{}", all.bodies[body].name, from.number(), all.faces[from].name, more, to.number(), all.faces[to].name, more, around
+                "{} is swept from face {} {}{} to face {} {}{}{}{}", all.bodies[body].name, from.number(), all.faces[from].name, more, to.number(), all.faces[to].name, more, around, steps
             );
             (how, sweep.strain)
         });
@@ -41,8 +42,8 @@ pub fn ways(geometry: &dyn Geometry, request: &Request) -> Vec<Way> {
 }
 
 /// Why a solid can't be swept, or how badly its elements would be shaped, if they have about some size: up to 1 is good enough
-pub fn strain(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<f64, Fault> {
-    mesh_hex::sweep(geometry, body, size).map(|sweep| sweep.strain).map_err(|fault| located(geometry, fault))
+pub fn strain(geometry: &dyn Geometry, body: Id<Body>, size: f64, steps: Steps) -> Result<f64, Fault> {
+    mesh_hex::sweep(geometry, body, size, steps).map(|sweep| sweep.strain).map_err(|fault| located(geometry, fault))
 }
 
 /// The vertices without which a solid can't be swept, as places on its edges: one list for each way to sweep it that lacks nothing else as far as it is known, the most hopeful one first

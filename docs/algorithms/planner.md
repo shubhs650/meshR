@@ -82,7 +82,7 @@ If other solids become shells or beams, the cuts come before that, as nothing ca
 
 Some choices show only in the mesh whether they work. Then `job::another` gives a job without that choice, and `cli` prepares and meshes again. The output says so and why.
 
-- A piece of a cut can't be meshed as planned and would end with tetrahedra alone: its solid stays whole.
+- Pieces of a cut can't be meshed as planned and would end with tetrahedra alone, and together they have more than a third of the volume of their solid: it stays whole. If they have less, the hexahedra in the other pieces are worth the cut.
 - The narrowest element of the mesh is in a piece of a cut and has an angle below 3 degrees between two sides: its solid stays whole. A cut near a slanted face can leave a tip that no element fits well. If the solid
   itself has such a tip, its hexahedra are lost for nothing. Then `cut corners` in the job makes the cuts all the same.
 - The pieces of a solid lack more of its volume than sides explain that turn by as much as `turn` allows: t²/2 in first order and t⁴/40 in second, as on a ball. Its solid stays whole. A piece that is swept around a thin

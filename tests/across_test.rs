@@ -12,7 +12,7 @@ use geom_shape::{Basic, Kind, Place, Surface};
 use mesh_core::Shape;
 use model_samples::{Side, X, Z, alone, bar, boxed, changed, cylinder, place, plane, reversed, together, volume};
 use partition::{NO_CUTS, WORK, cut_corners, decompose};
-use pipeline::{Filling, Order, Request};
+use pipeline::{Filling, Order, Request, Steps};
 use prep::Work;
 use survey::Wishes;
 
@@ -140,12 +140,12 @@ fn main() {
                 share(&mut work, &bodies, tolerance_of(&model)).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
             }
             let size = 0.3 * scale;
-            let judge = |model: &Model, body: Id<Body>| pipeline::strain(model, body, size);
+            let judge = |model: &Model, body: Id<Body>| pipeline::strain(model, body, size, Steps::Even);
             // Without them something has to be cut.
             let mut alone = Work::new(work.model().clone(), Vec::new());
             let by_cuts = decompose(&mut alone, &bodies, &judge);
             assert!(vertices.is_none() || by_cuts.as_ref().map_or_else(|fault| fault.reason == NO_CUTS, |cuts| !cuts.is_empty()), "{}: nothing was in the way", name);
-            let done = cut_corners(&mut work, &bodies, &judge, &|model, body| pipeline::lacking(model, body), WORK, false).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
+            let done = cut_corners(&mut work, &bodies, &[&judge], &|model, body| pipeline::lacking(model, body), WORK, false).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
             let now = work.model();
             assert!((volume(now) - volume(&model)).abs() < 1e-7 * volume(&model), "{}: another volume", name);
             if let Some(vertices) = vertices {
@@ -155,7 +155,7 @@ fn main() {
             // The same again finds nothing to do, and leaves the vertices.
             let all = [now.topology().vertices.len(), now.topology().edges.len()];
             let pieces: Vec<usize> = (0..now.topology().bodies.len()).collect();
-            let again = cut_corners(&mut work, &pieces, &judge, &|_, _| Vec::new(), WORK, false).unwrap_or_else(|fault| panic!("{} again: {}", name, fault));
+            let again = cut_corners(&mut work, &pieces, &[&judge], &|_, _| Vec::new(), WORK, false).unwrap_or_else(|fault| panic!("{} again: {}", name, fault));
             assert!(again.is_empty() && all == [work.model().topology().vertices.len(), work.model().topology().edges.len()], "{}: {:?}", name, again);
             for order in [Order::First, Order::Second] {
                 let request = Request { order, filling: Filling::Hexes, ..Request::with(Wishes::new(size)) };

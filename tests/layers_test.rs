@@ -10,7 +10,7 @@ use geom_model::Model;
 use geom_shape::{Basic, Kind, Place, Surface};
 use model_samples::{Maker, Side, Z, changed, fits, reversed, volume};
 use partition::{NOTHING_TO_CUT, cut_layers, decompose};
-use pipeline::{Filling, Order, Request};
+use pipeline::{Filling, Order, Request, Steps};
 use prep::Work;
 use step_samples::Random;
 use survey::Wishes;
@@ -220,9 +220,9 @@ fn main() {
             }
             // The search for cuts finds these layers, or something else that can be swept.
             let mut work = Work::new(model.clone(), Vec::new());
-            let cuts = decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, 0.21 * size)).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+            let cuts = decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, 0.21 * size, Steps::Even)).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
             let bodies = work.model().topology().bodies.ids();
-            let strains: Vec<f64> = bodies.map(|body| pipeline::strain(work.model(), body, 0.21 * size).unwrap_or_else(|fault| panic!("{}: {}", what, fault))).collect();
+            let strains: Vec<f64> = bodies.map(|body| pipeline::strain(work.model(), body, 0.21 * size, Steps::Even).unwrap_or_else(|fault| panic!("{}: {}", what, fault))).collect();
             assert!(strains.iter().all(|&strain| strain <= 1.0) && !cuts.is_empty(), "{}: strains of {:?} after {:?}", what, strains, cuts);
             assert!((volume(work.model()) / size.powi(3) - case.volume).abs() < 1e-7 * case.volume, "{}: a volume of {}", what, volume(work.model()));
             println!("{}: {:?}", what, cuts);

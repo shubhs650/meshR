@@ -14,7 +14,7 @@ use geom_model::Model;
 use mesh_core::{Entity, Facet, Frame, Measure, Mesh, Region, Shape};
 use mesh_mixed::{Near, Parts, Taken, Tied, groups};
 use model_samples::{alone, bar, boxed, holed, hollowed, together, touching, whole_ball};
-use pipeline::{Filling, Order, Request, TOO_CLOSE};
+use pipeline::{Filling, Order, Request, Steps, TOO_CLOSE};
 use prep::Work;
 use skin::Skin;
 
@@ -312,7 +312,7 @@ fn mixes(tally: &mut Tally) {
         for one in 0..bodies {
             for size in [0.11 * long, 0.05 * long] {
                 let request = |order: Order, model: &Model| {
-                    let is_swept = pipeline::strain(model, body(one), size).is_ok_and(|strain| strain < 2.0);
+                    let is_swept = pipeline::strain(model, body(one), size, Steps::Even).is_ok_and(|strain| strain < 2.0);
                     let fillings = if is_swept { vec![(body(one), Filling::HexesAndWedges)] } else { Vec::new() };
                     (is_swept, Request { order, fillings, ..Request::new(size) })
                 };

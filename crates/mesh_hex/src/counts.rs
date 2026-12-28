@@ -1,6 +1,6 @@
 //! How many segments each edge gets, and where, so that all sweeps of a model fit together
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use arena::Id;
 use fault::{Fault, Reason, Subject};
@@ -13,6 +13,7 @@ use size_field::Sizes;
 use crate::arc::Arc;
 use crate::sweep::{Pair, Sweep};
 use crate::turn::Turn;
+use crate::wall::Rise;
 
 /// No numbers of segments satisfy all faces and bodies at once.
 pub const COUNTS_DISAGREE: Reason = Reason("counts-disagree");
@@ -75,38 +76,29 @@ impl Classes {
     }
 }
 
-/// One way up, along which layers are counted
+/// Edges or ways up bands one after the other, whose segments add up
 #[derive(Clone, Debug, Default)]
-pub struct Ladder {
-    pub body: usize,
+struct Ladder {
     /// The numbers of the items that add up
     items: Vec<usize>,
     /// For each item, whether its own parts grow on the way up, and how long it is
     ways: Vec<(bool, f64)>,
 }
 
-/// Lets sides with one step have their layers where sides of the same body with several steps have them, so that layers don't lean. Each class
+/// Lets an item have its nodes where a ladder has them that it is across from, so that layers don't lean. `leads` has the number of the item, whether its own parts grow along the ladder, and the ladder. Each class
 /// follows the first one that leads it. More rounds are needed where bodies lead each other in a row.
-fn follow(classes: &Classes, ladders: &[Ladder], parts: &mut [Vec<f64>]) {
-    // For each ladder, the one that leads it
-    let mut leaders: Vec<Option<usize>> = vec![None; ladders.len()];
+fn follow(classes: &Classes, leads: &[(usize, bool, &Ladder)], parts: &mut [Vec<f64>]) {
     let mut is_led = vec![false; parts.len()];
-    for (number, ladder) in ladders.iter().enumerate() {
-        let own = || ladders.iter().enumerate().filter(|(_, other)| other.body == ladder.body);
-        let Some(most) = own().map(|(_, other)| other.items.len()).max() else { continue };
-        let &[item] = &ladder.items[..] else { continue };
-        let first = classes.first(item).0;
-        if most > 1 && !classes.is_two_way[first] && !std::mem::replace(&mut is_led[first], true) {
-            leaders[number] = own().find(|(_, other)| other.items.len() == most).map(|found| found.0);
-        }
-    }
-    for _ in 0..ladders.len() {
+    let leads: Vec<&(usize, bool, &Ladder)> = leads.iter().filter(|(item, ..)| {
+        let first = classes.first(*item).0;
+        !classes.is_two_way[first] && !std::mem::replace(&mut is_led[first], true)
+    }).collect();
+    for _ in 0..leads.len() {
         let mut is_same = true;
-        for (ladder, leader) in ladders.iter().zip(&leaders) {
-            let Some(leader) = leader else { continue };
-            let places = ladders[*leader].places(classes, parts);
-            let (first, turn) = classes.first(ladder.items[0]);
-            let mut own: Vec<f64> = places.into_iter().map(|part| turn.of(if ladder.ways[0].0 { part } else { 1.0 - part })).collect();
+        for (item, is_up, leader) in &leads {
+            let places = leader.places(classes, parts);
+            let (first, turn) = classes.first(*item);
+            let mut own: Vec<f64> = places.into_iter().map(|part| turn.of(if *is_up { part } else { 1.0 - part })).collect();
             own.sort_by(f64::total_cmp);
             is_same &= own.iter().zip(&parts[first]).all(|(a, b)| (a - b).abs() < 1e-12);
             parts[first] = own;
@@ -144,12 +136,40 @@ pub struct Counts {
     parts: Vec<Vec<f64>>,
     /// For each sweep, how many layers it has
     pub layers: Vec<usize>,
-    /// The items of the bands without an upright edge, by sweep, hole, step
-    rows: Vec<Vec<Vec<usize>>>,
+    /// The items of the bands without an upright edge, by the sweep and the band's face, or the source if there is no band at all
+    rows: BTreeMap<(usize, Id<Face>), usize>,
 }
 
 /// Where segments are wanted: how many up to each part
 type Wish = Vec<(f64, f64)>;
+
+/// Where wishes come from
+pub enum Wishes<'a> {
+    Sizes(&'a dyn Sizes),
+    /// As many segments as elements of this size need, for a quick look, with the length of each edge that counts
+    Even(f64, &'a dyn Fn(Id<Edge>) -> f64),
+}
+
+impl Wishes<'_> {
+    fn even(wanted: f64) -> Wish {
+        vec![(0.0, 0.0), (1.0, wanted)]
+    }
+
+    fn of_edge(&self, geometry: &dyn Geometry, edge: Id<Edge>) -> Result<Wish, Fault> {
+        match self {
+            Wishes::Sizes(sizes) => wish_of_edge(geometry, *sizes, edge),
+            Wishes::Even(size, long) => Ok(Wishes::even(long(edge) / size)),
+        }
+    }
+
+    /// Of the way from one ring of a face to the other, which is about so long
+    fn of_rings(&self, geometry: &dyn Geometry, face: Id<Face>, low: &Side, pairs: &[Pair], long: f64) -> Wish {
+        match self {
+            Wishes::Sizes(sizes) => wish_of_rings(geometry, *sizes, face, low, pairs),
+            Wishes::Even(size, _) => Wishes::even(long / size),
+        }
+    }
+}
 
 fn wish_of_edge(geometry: &dyn Geometry, sizes: &dyn Sizes, edge: Id<Edge>) -> Result<Wish, Fault> {
     let arc = Arc::new(geometry, edge);
@@ -381,18 +401,31 @@ fn has_edge(geometry: &dyn Geometry, face: Id<Face>, edge: Id<Edge>) -> bool {
     geometry.topology().faces[face].loops.iter().flat_map(|ring| &ring.edges).any(|step| step.edge == edge)
 }
 
-/// Finds numbers that fit all sweeps. `across` are pairs of edges on both sides of mapped sources, `rules` the edges whose number has to
-/// be a multiple of 2 or 4 and at least another one, and `through` the least number of layers.
-pub fn count(
-    geometry: &dyn Geometry, sizes: &dyn Sizes, sweeps: &[Sweep], across: &[Pair], rules: &[Rule], through: usize,
-) -> Result<Counts, Fault> {
+/// Two sides of a face whose segments have to be as many
+pub type Even = (Id<Face>, [Side; 2]);
+
+/// What asks for numbers of segments
+#[derive(Default)]
+pub struct Rules {
+    /// Pairs of edges on both sides of mapped sources
+    pub across: Vec<Pair>,
+    /// Opposite sides of mapped sources that have different numbers of edges
+    pub evens: Vec<Even>,
+    /// Edges whose number has to be a multiple of 2 or 4 and at least another one
+    pub multiples: Vec<Rule>,
+    /// The least number of layers
+    pub through: usize,
+}
+
+/// Finds numbers that fit all sweeps.
+pub fn count(geometry: &dyn Geometry, wishes_from: &Wishes, sweeps: &[Sweep], rules: &Rules) -> Result<Counts, Fault> {
     let topology = geometry.topology();
     let edges = topology.edges.len();
     let mut classes = Classes {
         above: (0..edges).collect(), turns: vec![Turn::NONE; edges], is_ring: topology.edges.ids().map(|edge| topology.edges[edge].ends.is_none()).collect(),
         is_two_way: vec![false; edges],
     };
-    for pair in sweeps.iter().flat_map(|sweep| sweep.pairs.iter().chain(&sweep.rungs)).chain(across) {
+    for pair in sweeps.iter().flat_map(|sweep| sweep.pairs.iter().chain(&sweep.rungs)).chain(&rules.across) {
         if !classes.join(pair.edges[0].index(), pair.edges[1].index(), pair.turn) {
             let detail = format!(
                 "its places are across from other ones of edge {} than vertices say, by another way through the model; removing vertices or a cut may help",
@@ -404,8 +437,9 @@ pub fn count(
 
     // Ways up
     let mut wishes: Vec<Option<Wish>> = vec![None; edges];
-    let mut rows = Vec::new();
-    let mut ladders = Vec::new();
+    let mut rows: BTreeMap<(usize, Id<Face>), usize> = BTreeMap::new();
+    // With the number of the sweep
+    let mut ladders: Vec<(usize, Ladder)> = Vec::new();
     // Sides without an upright edge that were counted, with the first edge below
     let mut shared: BTreeMap<Id<Face>, (usize, Id<Edge>)> = BTreeMap::new();
     let mut add = |classes: &mut Classes, wishes: &mut Vec<Option<Wish>>, wish: Wish| {
@@ -416,11 +450,25 @@ pub fn count(
         wishes.push(Some(wish));
         wishes.len() - 1
     };
+    let along = |side: &Side| Ladder {
+        items: side.iter().map(|step| step.0.index()).collect(), ways: side.iter().map(|step| (step.1, geometry.length(step.0).value)).collect(),
+    };
     for (number, sweep) in sweeps.iter().enumerate() {
-        let mut of_rims = Vec::new();
+        // The way up a band without an upright edge
+        let mut across = |classes: &mut Classes, wishes: &mut Vec<Option<Wish>>, face: Id<Face>, [low, high]: [&Side; 2]| {
+            let around = |side: &Side| side.iter().map(|step| geometry.length(step.0).value).sum::<f64>();
+            let long = 2.0 * geometry.area(face).value / (around(low) + around(high));
+            let item = add(classes, wishes, wishes_from.of_rings(geometry, face, low, &sweep.rungs, long));
+            // The body on the other side has the same rows, and may count them from the other end.
+            let (known, from) = *shared.entry(face).or_insert((item, low[0].0));
+            if known != item {
+                classes.join(known, item, Turn::plain(from == low[0].0));
+            }
+            rows.insert((number, face), item);
+            (item, long)
+        };
         for rim in &sweep.rims {
-            let mut of_steps = Vec::new();
-            let mut ladder = Ladder { body: number, ..Ladder::default() };
+            let mut ladder = Ladder::default();
             for bands in &rim.steps {
                 match &bands[0].outline {
                     // All its upright edges are paired around the hole already.
@@ -429,36 +477,66 @@ pub fn count(
                             let detail = String::from("it has another number of edges on its way up than the face beside it");
                             return Err(Fault::new(COUNTS_DISAGREE, Subject::Face(band.face.number()), detail));
                         }
-                        ladder.items.extend(right.iter().map(|step| step.0.index()));
-                        ladder.ways.extend(right.iter().map(|step| (step.1, geometry.length(step.0).value)));
-                        of_steps.push(right[0].0.index());
+                        let own = along(right);
+                        ladder.items.extend(own.items);
+                        ladder.ways.extend(own.ways);
                     }
                     Outline::Rings([low, high]) => {
-                        let face = bands[0].face;
-                        let item = add(&mut classes, &mut wishes, wish_of_rings(geometry, sizes, face, low, &sweep.rungs));
-                        // The body on the other side has the same rows, and may count them from the other end.
-                        let (known, from) = *shared.entry(face).or_insert((item, low[0].0));
-                        if known != item {
-                            classes.join(known, item, Turn::plain(from == low[0].0));
-                        }
+                        let (item, long) = across(&mut classes, &mut wishes, bands[0].face, [low, high]);
                         ladder.items.push(item);
-                        let around = |side: &Side| side.iter().map(|step| geometry.length(step.0).value).sum::<f64>();
-                        ladder.ways.push((true, 2.0 * geometry.area(face).value / (around(low) + around(high))));
-                        of_steps.push(item);
+                        ladder.ways.push((true, long));
                     }
                 }
             }
-            of_rims.push(of_steps);
-            ladders.push(ladder);
+            ladders.push((number, ladder));
         }
-        if sweep.rims.is_empty() {
-            let item = add(&mut classes, &mut wishes, wish_of_wall(geometry, sizes, sweep));
-            ladders.push(Ladder { body: number, items: vec![item], ways: vec![(true, 1.0)] });
-            of_rims.push(vec![item]);
+        for wall in &sweep.walls {
+            let mut rings: BTreeMap<Id<Face>, (usize, f64)> = BTreeMap::new();
+            for band in &wall.bands {
+                if let Outline::Rings([low, high]) = &band.outline {
+                    rings.insert(band.face, across(&mut classes, &mut wishes, band.face, [low, high]));
+                }
+            }
+            let mut ladder = Ladder::default();
+            for rise in &wall.way {
+                let (item, way) = match *rise {
+                    Rise::Along(edge, is_forward) => (edge.index(), (is_forward, geometry.length(edge).value)),
+                    Rise::Across(face) => (rings[&face].0, (true, rings[&face].1)),
+                };
+                ladder.items.push(item);
+                ladder.ways.push(way);
+            }
+            ladders.push((number, ladder));
         }
-        rows.push(of_rims);
+        if sweep.is_closed() {
+            let wish = match wishes_from {
+                Wishes::Sizes(sizes) => wish_of_wall(geometry, *sizes, sweep),
+                Wishes::Even(..) => Wishes::even(1.0),
+            };
+            let item = add(&mut classes, &mut wishes, wish);
+            ladders.push((number, Ladder { items: vec![item], ways: vec![(true, 1.0)] }));
+            rows.insert((number, sweep.caps[0][0]), item);
+        }
     }
     join_rows_across(geometry, sweeps, &mut classes, &shared);
+
+    // Opposite sides with different edges. Those with the same ones are in the same classes already.
+    let of_walls = sweeps.iter().flat_map(|sweep| &sweep.walls).flat_map(|wall| &wall.bands).filter_map(|band| match &band.outline {
+        Outline::Corners(sides) => Some((band.face, sides)),
+        Outline::Rings(_) => None,
+    });
+    let opposite = of_walls.flat_map(|(face, [low, right, high, left])| [(face, [low, high]), (face, [right, left])]);
+    let mut balances: Vec<(Id<Face>, [Ladder; 2])> = Vec::new();
+    for (face, sides) in opposite.chain(rules.evens.iter().map(|(face, [one, other])| (*face, [one, other]))) {
+        // Both in the same direction
+        let back = |ladder: Ladder| Ladder { items: ladder.items.into_iter().rev().collect(), ways: ladder.ways.into_iter().rev().map(|(is_up, long)| (!is_up, long)).collect() };
+        let [one, other] = sides.map(along);
+        let other = back(other);
+        let firsts = |ladder: &Ladder| ladder.items.iter().map(|&item| classes.first(item).0).collect::<Vec<usize>>();
+        if firsts(&one) != firsts(&other) {
+            balances.push((face, [one, other]));
+        }
+    }
 
     let mut members: Vec<Vec<Member>> = vec![Vec::new(); wishes.len()];
     let mut least = vec![1usize; wishes.len()];
@@ -471,16 +549,19 @@ pub fn count(
                 if topology.edges[edge].ends.is_none_or(|ends| ends[0] == ends[1]) {
                     least[first] = 3;
                 }
-                wish_of_edge(geometry, sizes, edge)?
+                wishes_from.of_edge(geometry, edge)?
             }
         };
         members[first].push((turn, classes.is_ring[item], wish));
     }
-    let is_band = |face: Id<Face>| sweeps.iter().any(|sweep| sweep.rims.iter().any(|rim| rim.steps.iter().flatten().any(|band| band.face == face)));
-    for face in topology.faces.ids().filter(|&face| is_band(face) || across.iter().any(|pair| has_edge(geometry, face, pair.edges[0]))) {
-        for (edge, wish) in wishes_inside(geometry, sizes, &classes, face) {
-            let (first, turn) = classes.first(edge.index());
-            members[first].push((turn, classes.is_ring[edge.index()], wish));
+    if let Wishes::Sizes(sizes) = wishes_from {
+        let bands: BTreeSet<Id<Face>> = sweeps.iter().flat_map(Sweep::bands).map(|band| band.face).collect();
+        let is_mapped = |face: Id<Face>| rules.across.iter().any(|pair| has_edge(geometry, face, pair.edges[0])) || rules.evens.iter().any(|even| even.0 == face);
+        for face in topology.faces.ids().filter(|&face| bands.contains(&face) || is_mapped(face)) {
+            for (edge, wish) in wishes_inside(geometry, *sizes, &classes, face) {
+                let (first, turn) = classes.first(edge.index());
+                members[first].push((turn, classes.is_ring[edge.index()], wish));
+            }
         }
     }
     let joined: Vec<Wish> = members.iter().enumerate().map(|(item, members)| {
@@ -488,44 +569,79 @@ pub fn count(
     }).collect();
     let wanted: Vec<f64> = joined.iter().map(|wish| wish.last().map_or(0.0, |last| last.1)).collect();
     let mut multiples = vec![1; wanted.len()];
-    for rule in rules {
+    for rule in &rules.multiples {
         let (first, _) = classes.first(rule.edge.index());
         multiples[first] = multiples[first].max(rule.multiple);
         least[first] = least[first].max(rule.least);
     }
     let mut counts: Vec<usize> = wanted.iter().zip(&least).map(|(&wanted, &least)| whole(wanted).max(least)).collect();
-    let firsts: Vec<Ladder> = ladders.iter().map(|ladder| Ladder { items: ladder.items.iter().map(|&item| classes.first(item).0).collect(), ..ladder.clone() }).collect();
-    let layers = fit(&mut counts, &wanted, &multiples, &firsts, sweeps, through)?;
+    let firsts = |ladder: &Ladder| ladder.items.iter().map(|&item| classes.first(item).0).collect::<Vec<usize>>();
+    let ups: Vec<(usize, Vec<usize>)> = ladders.iter().map(|(number, ladder)| (*number, firsts(ladder))).collect();
+    let evens: Vec<(Id<Face>, [Vec<usize>; 2])> = balances.iter().map(|(face, sides)| (*face, sides.each_ref().map(firsts))).collect();
+    let layers = fit(&mut counts, &wanted, &multiples, &ups, &evens, sweeps, rules.through)?;
     let mut parts: Vec<Vec<f64>> = joined.iter().zip(&counts).map(|(wish, &count)| if wish.is_empty() { Vec::new() } else { cut(wish, count) }).collect();
-    follow(&classes, &ladders, &mut parts);
+
+    // An edge follows several that are across from it, and sides with one step follow those of the same body that have the most. A wall has its rows where its edges do, also if one of them leads
+    // all the way up.
+    let mut leads: Vec<(usize, bool, &Ladder)> = Vec::new();
+    for (_, [one, other]) in &balances {
+        for (ladder, leader) in [(one, other), (other, one)] {
+            if let (&[item], true) = (&ladder.items[..], leader.items.len() > 1) {
+                leads.push((item, ladder.ways[0].0, leader));
+            }
+        }
+    }
+    for (number, ladder) in &ladders {
+        let own = || ladders.iter().filter(|other| other.0 == *number).map(|other| &other.1);
+        let most = own().map(|other| other.items.len()).max().unwrap_or(0);
+        if let (&[item], true) = (&ladder.items[..], most > 1 || !sweeps[*number].walls.is_empty()) {
+            leads.extend(own().find(|other| other.items.len() == most).filter(|leader| leader.items != ladder.items).map(|leader| (item, ladder.ways[0].0, leader)));
+        }
+    }
+    follow(&classes, &leads, &mut parts);
     Ok(Counts { classes, parts, layers, rows })
 }
 
-/// Raises counts until all are multiples of what they have to be, and all ways up through a body have the same sum. Gives the numbers of layers.
+/// Raises counts until all are multiples of what they have to be, all ways up through a body have the same sum, and so have opposite sides. `ladders` has the ways up with the numbers of their sweeps, and `evens` the
+/// sides. Gives the numbers of layers.
 fn fit(
-    counts: &mut [usize], wanted: &[f64], multiples: &[usize], ladders: &[Ladder], sweeps: &[Sweep], through: usize,
+    counts: &mut [usize], wanted: &[f64], multiples: &[usize], ladders: &[(usize, Vec<usize>)], evens: &[(Id<Face>, [Vec<usize>; 2])], sweeps: &[Sweep], through: usize,
 ) -> Result<Vec<usize>, Fault> {
     let most: Vec<usize> = counts.iter().map(|&count| MOST * (count + through + 1)).collect();
+    let sum = |counts: &[usize], items: &[usize]| -> usize { items.iter().map(|&item| counts[item]).sum() };
+    // Brings some items nearer to a sum, by the one whose segments are the longest for what is wanted. Gives a number that got too large.
+    let raise = |counts: &mut [usize], items: &[usize], lacks: usize| {
+        let long = |item: usize| wanted[item] / counts[item] as f64;
+        let item = *items.iter().rev().max_by(|&&a, &&b| long(a).total_cmp(&long(b))).expect("a way has a step");
+        counts[item] += if items.len() == 1 { lacks } else { 1 };
+        (counts[item] > most[item]).then_some(most[item])
+    };
     loop {
         let mut is_done = true;
         for (count, multiple) in counts.iter_mut().zip(multiples) {
             *count = count.next_multiple_of(*multiple);
         }
         let mut layers = vec![through.max(1); sweeps.len()];
-        for ladder in ladders {
-            layers[ladder.body] = layers[ladder.body].max(ladder.items.iter().map(|&item| counts[item]).sum());
+        for (number, items) in ladders {
+            layers[*number] = layers[*number].max(sum(counts, items));
         }
-        for ladder in ladders {
-            let sum: usize = ladder.items.iter().map(|&item| counts[item]).sum();
-            if sum < layers[ladder.body] {
+        for (number, items) in ladders {
+            let own = sum(counts, items);
+            if own < layers[*number] {
                 is_done = false;
-                // The one whose segments are the longest for what is wanted
-                let long = |item: usize| wanted[item] / counts[item] as f64;
-                let item = *ladder.items.iter().rev().max_by(|&&a, &&b| long(a).total_cmp(&long(b))).expect("a way up has a step");
-                counts[item] += if ladder.items.len() == 1 { layers[ladder.body] - sum } else { 1 };
-                if counts[item] > most[item] {
-                    let detail = format!("no numbers of layers fit all sides of the body: one of them would need more than {}", most[item]);
-                    return Err(Fault::new(COUNTS_DISAGREE, Subject::Body(sweeps[ladder.body].body.number()), detail));
+                if let Some(most) = raise(counts, items, layers[*number] - own) {
+                    let detail = format!("no numbers of layers fit all sides of the body: one of them would need more than {}", most);
+                    return Err(Fault::new(COUNTS_DISAGREE, Subject::Body(sweeps[*number].body.number()), detail));
+                }
+            }
+        }
+        for (face, [one, other]) in evens {
+            let sums = [one, other].map(|items| sum(counts, items));
+            if sums[0] != sums[1] {
+                is_done = false;
+                if let Some(most) = raise(counts, if sums[0] < sums[1] { one } else { other }, sums[0].abs_diff(sums[1])) {
+                    let detail = format!("no numbers of segments fit opposite sides of the face: one of its edges would need more than {}", most);
+                    return Err(Fault::new(COUNTS_DISAGREE, Subject::Face(face.number()), detail));
                 }
             }
         }
@@ -553,6 +669,26 @@ impl Counts {
         self.parts[first].iter().map(|&part| back.of(part)).collect()
     }
 
+    /// The nodes along a side, each as an edge and its place in the edge's class. A ring has its first node only once.
+    pub fn along(&self, geometry: &dyn Geometry, side: &Side, is_ring: bool) -> Vec<(Id<Edge>, usize)> {
+        let mut nodes = Vec::new();
+        for &(edge, is_forward) in side {
+            let places = self.places(edge);
+            let count = places.len() - 1;
+            // The class's own order may be against the edge.
+            let is_up = if geometry.topology().edges[edge].ends.is_none() { places[count] > places[0] } else { places[0] < places[count] };
+            let order: Vec<usize> = if is_up == is_forward { (0..=count).collect() } else { (0..=count).rev().collect() };
+            if !nodes.is_empty() {
+                nodes.pop();
+            }
+            nodes.extend(order.into_iter().map(|k| (edge, k)));
+        }
+        if is_ring {
+            nodes.pop();
+        }
+        nodes
+    }
+
     /// Which node of the second edge is across from the node `k` of the first one, both in the order of their classes
     pub fn across(&self, pair: &Pair, k: usize) -> usize {
         let count = self.segments(pair.edges[0]) as i64;
@@ -562,9 +698,9 @@ impl Counts {
         if place >= 0 && place <= count { place as usize } else { place.rem_euclid(count) as usize }
     }
 
-    /// The parts of the way up a band where rows are, for a band that has no upright edge
-    pub fn rows(&self, sweep: usize, rim: usize, step: usize) -> Vec<f64> {
-        let (first, turn) = self.classes.first(self.rows[sweep][rim][step]);
+    /// The parts of the way up a band where rows are, for a band that has no upright edge, or of the way from a source to its target if there is no band
+    pub fn rows(&self, sweep: usize, face: Id<Face>) -> Vec<f64> {
+        let (first, turn) = self.classes.first(self.rows[&(sweep, face)]);
         let back = turn.back();
         let mut rows: Vec<f64> = self.parts[first].iter().map(|&part| back.of(part)).collect();
         rows.sort_by(f64::total_cmp);

@@ -81,6 +81,9 @@ solids that it tried to cut had 20,000 faces together. It gets as much again for
 resort. The count is the same on every machine, so a result never depends on the time. With plain faces that is several minutes at most. A cut through a
 B-spline surface with thousands of points takes seconds, so a model full of these can take much longer, and `meshr --time` puts an end to it.
 
+**Two judges.** All pieces should be swept with flat layers. If some can't be in the end, sides with steps at any height count too ([walls.md](walls.md)): the search goes on from where it ended, and if that isn't enough, it starts all over with this judge and the better end counts. Cuts, layers and edges
+around round ends don't depend on the judge, so what came out of them is kept for the second search. A cut that failed isn't tried on the same solid again.
+
 The result is refused as a whole, with the edge that is left, if a piece can't be swept. If the search ran out of work, the refusal says so.
 
 **Partly.** `cut corners partly` keeps the best result that the search found even if some pieces can't be swept, for elements that need no sweep ([combine.md](combine.md)). If that frees less than a twentieth of the

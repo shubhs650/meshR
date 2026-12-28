@@ -15,8 +15,8 @@ use geom_shape::{Basic, Kind, Path, Place, Surface, Swept};
 use mesh_hex::{CORNERS_DISAGREE, Sweep, fit_together};
 use mesh_surface::Outline;
 use model_samples::{Bend, Maker, Side, X, Z, ball, cylinder, head_solid, plane, reversed, volume};
-use partition::{NO_CUTS, WORK, cut_corners, decompose};
-use pipeline::{Filling, Order, Request};
+use partition::{Judge, NO_CUTS, WORK, cut_corners, decompose};
+use pipeline::{Filling, Order, Request, Steps};
 use prep::Work;
 use survey::Wishes;
 
@@ -47,7 +47,7 @@ fn countersunk(low: f64, high: f64) -> Model {
 /// Strains that can be worked out by hand: each shape has one thing that is bad about its best sweep.
 fn strains() {
     let of = |name: &str, model: &Model, size: f64, should: f64| {
-        let strain = pipeline::strain(model, Id::new(0), size).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
+        let strain = pipeline::strain(model, Id::new(0), size, Steps::Even).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
         assert!((strain - should).abs() < 0.02 * should.max(0.05), "{}: a strain of {} and not {}", name, strain, should);
     };
     of("block", &countersunk(0.2, 0.2), 0.3, 0.0);
@@ -79,7 +79,7 @@ fn dome(outside: f64, inside: f64) -> Model {
 
 /// The way between two edges of a dome is within its wall if they are close, and else it goes through the hollow below it.
 fn ways_out() {
-    let strain = |outside: f64, inside: f64| pipeline::strain(&dome(outside, inside), Id::new(0), 0.2);
+    let strain = |outside: f64, inside: f64| pipeline::strain(&dome(outside, inside), Id::new(0), 0.2, Steps::Even);
     assert!(strain(45.0, 45.0).is_ok_and(|strain| strain < 0.1), "{:?}", strain(45.0, 45.0));
     for (outside, inside) in [(60.0, 20.0), (15.0, 60.0)] {
         let fault = strain(outside, inside).err().unwrap_or_else(|| panic!("a dome with edges at {} and {} degrees was swept", outside, inside));
@@ -105,7 +105,7 @@ fn arcs(below: f64, above: f64) -> Model {
 
 /// Vertices of two rims have to be across from each other, since a row of nodes goes up from each.
 fn vertices() {
-    let strain = |below: f64, above: f64| pipeline::strain(&arcs(below, above), Id::new(0), 0.2);
+    let strain = |below: f64, above: f64| pipeline::strain(&arcs(below, above), Id::new(0), 0.2, Steps::Even);
     assert!(strain(180.0, 180.0).is_ok_and(|strain| strain < 0.01));
     assert!(strain(180.0, 170.0).is_ok_and(|strain| strain < 1.0));
     for above in [90.0, 60.0, 300.0] {
@@ -114,14 +114,14 @@ fn vertices() {
     }
     // Vertices on smooth edges mean nothing, and are taken out before a cut is looked for.
     let mut work = Work::new(arcs(180.0, 60.0), Vec::new());
-    let cuts = decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, 0.2)).unwrap_or_else(|fault| panic!("{}", fault));
+    let cuts = decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, 0.2, Steps::Even)).unwrap_or_else(|fault| panic!("{}", fault));
     assert!(cuts.is_empty() && work.model().topology().edges.len() == 2, "{:?}", cuts);
     // Curves in files are often only near what they stand for, and turn a little where they meet. Then the same has to come out for a corner of 3 degrees.
     let mut work = Work::new(lens(3.0), Vec::new());
-    let cuts = decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, 0.2)).unwrap_or_else(|fault| panic!("{}", fault));
+    let cuts = decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, 0.2, Steps::Even)).unwrap_or_else(|fault| panic!("{}", fault));
     assert!(cuts.is_empty() && work.model().topology().edges.len() == 2, "{:?}", cuts);
     // At 8 degrees they are corners that somebody drew.
-    let fault = decompose(&mut Work::new(lens(8.0), Vec::new()), &[0], &|model, body| pipeline::strain(model, body, 0.2)).err();
+    let fault = decompose(&mut Work::new(lens(8.0), Vec::new()), &[0], &|model, body| pipeline::strain(model, body, 0.2, Steps::Even)).err();
     assert!(fault.as_ref().is_some_and(|fault| fault.reason == NO_CUTS), "{:?}", fault);
 }
 
@@ -135,7 +135,7 @@ fn neighbours() {
     });
     let mut work = Work::new(model.clone(), Vec::new());
     let bodies: Vec<usize> = (0..model.topology().bodies.len()).collect();
-    let judge = |model: &Model, body: Id<Body>| pipeline::strain(model, body, 0.25);
+    let judge = |model: &Model, body: Id<Body>| pipeline::strain(model, body, 0.25, Steps::Even);
     decompose(&mut work, &bodies, &judge).unwrap_or_else(|fault| panic!("{}", fault));
     let now = work.model();
     assert!(now.topology().bodies.ids().all(|body| judge(now, body).is_ok()) && (volume(now) - volume(&model)).abs() < 1e-7 * volume(&model));
@@ -177,7 +177,7 @@ fn spoiling() {
         }).to_vec()
     };
     let mut work = angle(2.0);
-    cut_corners(&mut work, &[0], &judge, &lacking, WORK, false).unwrap_or_else(|fault| panic!("a vertex was put where it spoils the other piece: {}", fault));
+    cut_corners(&mut work, &[0], &[&judge], &lacking, WORK, false).unwrap_or_else(|fault| panic!("a vertex was put where it spoils the other piece: {}", fault));
     assert!(work.model().topology().bodies.ids().all(|body| judge(work.model(), body).is_ok()));
 }
 
@@ -190,7 +190,7 @@ fn whole() {
     };
     for is_partly in [false, true] {
         let mut work = angle(1.5);
-        let cuts = cut_corners(&mut work, &[0], &judge, &|_, _| Vec::new(), WORK, is_partly).unwrap_or_else(|fault| panic!("cuts that do were dropped: {}", fault));
+        let cuts = cut_corners(&mut work, &[0], &[&judge], &|_, _| Vec::new(), WORK, is_partly).unwrap_or_else(|fault| panic!("cuts that do were dropped: {}", fault));
         let model = work.model();
         let least = model.topology().bodies.ids().map(|body| model.volume(body).value.abs()).fold(f64::INFINITY, f64::min);
         // What is left over may be filled otherwise if the job says so, and then a small rest is better.
@@ -214,7 +214,7 @@ fn many_balls() {
     };
     let faces = model.topology().faces.len();
     let most = 40 * faces;
-    let fault = cut_corners(&mut Work::new(model, Vec::new()), &[0], &judge, &|_, _| Vec::new(), most, false).err();
+    let fault = cut_corners(&mut Work::new(model, Vec::new()), &[0], &[&judge], &|_, _| Vec::new(), most, false).err();
     assert!(fault.as_ref().is_some_and(|fault| fault.reason == NO_CUTS), "{:?}", fault);
     // 40 tries are allowed. Without a limit 109 solids would be looked at, since edges can be drawn around 14 of the balls: the planes through the others touch what is beside them.
     assert!((15..45).contains(&count.get()), "{} solids were looked at", count.get());
@@ -223,7 +223,7 @@ fn many_balls() {
 /// Two pieces are swept past the face between them. It has to have the same four sides for both, from whichever each one starts.
 fn sides() {
     let mut work = angle(1.5);
-    let judge = |model: &Model, body: Id<Body>| if model.topology().bodies.len() == 1 { Err(stuck(body)) } else { pipeline::strain(model, body, 0.25) };
+    let judge = |model: &Model, body: Id<Body>| if model.topology().bodies.len() == 1 { Err(stuck(body)) } else { pipeline::strain(model, body, 0.25, Steps::Even) };
     decompose(&mut work, &[0], &judge).unwrap_or_else(|fault| panic!("{}", fault));
     let model = work.model();
     let sweeps = mesh_hex::sweeps(model, 0.25).unwrap_or_else(|fault| panic!("{}", fault));
@@ -275,8 +275,32 @@ struct Case {
     worst: f64,
 }
 
+/// Judges that are asked one after the other. The second one has no say if the first one is content. If that isn't, the cut it likes the most may be one with which the second one can't do
+/// anything, and then the search has to start all over.
+fn judges() {
+    let judge = |wanted: [f64; 2]| move |model: &Model, body: Id<Body>| {
+        let size = model.volume(body).value.abs();
+        if wanted.iter().any(|wanted| (size - wanted).abs() < 1e-6) { Ok(0.1) } else { Err(stuck(body)) }
+    };
+    let sizes = |judges: &[Judge]| -> Vec<f64> {
+        let mut work = angle(1.5);
+        cut_corners(&mut work, &[0], judges, &|_, _| Vec::new(), WORK, false).unwrap_or_else(|fault| panic!("two judges, and no cut: {}", fault));
+        let model = work.model();
+        let mut sizes: Vec<f64> = model.topology().bodies.ids().map(|body| (1e6 * model.volume(body).value.abs()).round() / 1e6).collect();
+        sizes.sort_by(f64::total_cmp);
+        sizes
+    };
+    // One cut leaves a box of 0.5 on one of 3, and the other one a box of 1.5 beside one of 2.
+    let (across, beside, one_of_two, none) = (judge([0.5, 3.0]), judge([1.5, 2.0]), judge([2.0, 2.0]), judge([0.0, 0.0]));
+    assert_eq!(sizes(&[&beside, &none]), [1.5, 2.0]);
+    assert_eq!(sizes(&[&none, &beside]), [1.5, 2.0]);
+    assert_eq!(sizes(&[&one_of_two, &beside]), [1.5, 2.0]);
+    assert_eq!(sizes(&[&one_of_two, &across]), [0.5, 3.0]);
+}
+
 fn main() {
     strains();
+    judges();
     vertices();
     neighbours();
     spoiling();
@@ -291,6 +315,11 @@ fn main() {
     }), 0.1, 2, 1800, 0.99);
     // One cut around the lug's four walls does it, where planes along them would leave seven pieces.
     add("lug", solid("lug", &|maker| maker.boxes("plate", &[[[0.0; 3], [2.0, 1.0, 0.1]], [[0.8, 0.4, 0.0], [1.2, 0.6, 0.4]]])), 0.1, 2, 224, 0.99);
+    // The cut of the second one is tried on the first one too, where it does nothing.
+    add("two lugs", solid("two lugs", &|maker| {
+        maker.boxes("plate", &[[[0.0; 3], [2.0, 1.0, 0.1]], [[0.8, 0.4, 0.0], [1.2, 0.6, 0.4]]]);
+        maker.boxes("other", &[[[5.0, 0.0, 0.0], [7.0, 1.0, 0.1]], [[5.8, 0.4, 0.0], [6.2, 0.6, 0.4]]]);
+    }), 0.1, 4, 448, 0.99);
     add("groove", solid("groove", &|maker| {
         maker.hoop("tube", &[[0.8, 0.0], [1.0, 0.0], [1.0, 1.0], [0.9, 1.0], [0.9, 1.2], [1.0, 1.2], [1.0, 2.0], [0.8, 2.0]]);
     }), 0.1, 3, 2394, 0.99);
@@ -340,9 +369,10 @@ fn main() {
     add("thin head", head_solid(1.0, 0.004, 1.8, 0.2, 0.1), 0.2, 1, 2292, 0.7);
     let (mut elements, mut wrong) = (0, 0);
     for Case { name, model, size, pieces, elements: should, worst } in &cases {
-        let judge = |model: &Model, body: Id<Body>| -> Result<f64, Fault> { pipeline::strain(model, body, *size) };
+        let judge = |model: &Model, body: Id<Body>| -> Result<f64, Fault> { pipeline::strain(model, body, *size, Steps::Even) };
         let mut work = Work::new(model.clone(), Vec::new());
-        let cuts = decompose(&mut work, &[0], &judge).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
+        let bodies: Vec<usize> = (0..work.model().topology().bodies.len()).collect();
+        let cuts = decompose(&mut work, &bodies, &judge).unwrap_or_else(|fault| panic!("{}: {}", name, fault));
         let found = work.model().topology().bodies.len();
         assert!((volume(work.model()) - volume(model)).abs() < 1e-7 * volume(model), "{}: the pieces have another volume", name);
         assert!(found == *pieces && cuts.is_empty() == (found == 1), "{}: {} pieces by {:?}", name, found, cuts);
@@ -369,7 +399,7 @@ fn main() {
     });
     let before = volume(&four);
     let mut work = Work::new(four, Vec::new());
-    let fault = decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, 0.1)).err().unwrap_or_else(|| panic!("{} was cut", name));
+    let fault = decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, 0.1, Steps::Even)).err().unwrap_or_else(|| panic!("{} was cut", name));
     assert!(fault.reason == NO_CUTS && fault.place.is_some() && fault.detail.contains("the source and the target touch"), "{}", fault);
     assert!(work.model().topology().bodies.len() == 1 && volume(work.model()) == before, "a refusal leaves the model as it was");
     println!("decompose: ok, {} solids are cut into {} pieces with {} elements", cases.len(), cases.iter().map(|case| case.pieces).sum::<usize>(), elements);

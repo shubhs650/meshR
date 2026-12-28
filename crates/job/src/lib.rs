@@ -25,7 +25,7 @@ use geom_api::vector::distance;
 use geom_model::Model;
 use geom_shape::{Basic, Place, Surface};
 use mesh_core::{Entity, Group, Mesh};
-use pipeline::{Plan, Request, Tied};
+use pipeline::{Plan, Request, Steps, Tied};
 use planner::Filled;
 use prep::Work;
 use section::Section;
@@ -257,9 +257,11 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
 
 /// Cuts solids so that the pieces can be swept with elements of a size. With `is_partly` that may leave some that can't, and what comes back tells of these.
 fn cut_corners(work: &mut Work, bodies: &[usize], size: f64, most: usize, is_partly: bool) -> Result<Option<Fault>, Fault> {
-    let judge = |model: &Model, body: Id<Body>| pipeline::strain(model, body, size);
+    // Sides with the same steps all around come first, since the layers between them are the better ones.
+    let even = |model: &Model, body: Id<Body>| pipeline::strain(model, body, size, Steps::Even);
+    let judge = |model: &Model, body: Id<Body>| pipeline::strain(model, body, size, Steps::Any);
     let names: Vec<String> = bodies.iter().map(|&body| work.model().topology().bodies[Id::new(body)].name.clone()).collect();
-    partition::cut_corners(work, bodies, &judge, &|model, body| pipeline::lacking(model, body), most, is_partly)?;
+    partition::cut_corners(work, bodies, &[&even, &judge], &|model, body| pipeline::lacking(model, body), most, is_partly)?;
     let model = work.model();
     let all = model.topology();
     let is_piece = |name: &str| names.iter().any(|own| name.strip_prefix(own.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));

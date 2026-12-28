@@ -58,6 +58,8 @@ pub struct View<'a> {
     turned: RefCell<BTreeMap<(Id<Face>, Id<Edge>), Result<Vec<Pair>, Vec<Missing>>>>,
     /// and by a loop at each end, with how far they are from each other
     matched: RefCell<BTreeMap<[Ring; 2], Option<(f64, Vec<Pair>)>>>,
+    /// The angles of a face at the corners of a loop
+    corners: RefCell<BTreeMap<Ring, Rc<Vec<Option<f64>>>>>,
 }
 
 /// A loop of a face, by its number
@@ -81,7 +83,7 @@ impl<'a> View<'a> {
         }
         let mut view = View {
             geometry, body, shells, outward, beside: vec![None; topology.edges.len()],
-            strands: RefCell::default(), turned: RefCell::default(), matched: RefCell::default(),
+            strands: RefCell::default(), turned: RefCell::default(), matched: RefCell::default(), corners: RefCell::default(),
         };
         let mut uses: Vec<Vec<(Id<Face>, bool)>> = vec![Vec::new(); topology.edges.len()];
         for &face in view.shells.iter().flatten() {
@@ -130,6 +132,30 @@ impl<'a> View<'a> {
         let found = matched(self, one, other);
         self.matched.borrow_mut().insert([one, other], found.clone());
         found
+    }
+
+    /// The angle that a face has before each edge of one of its loops, in degrees, with the loop as `ring` gives it. None before an edge that closes without a
+    /// vertex, and where an edge has no direction.
+    pub fn corners(&self, face: Id<Face>, ring: usize) -> Rc<Vec<Option<f64>>> {
+        if let Some(known) = self.corners.borrow().get(&(face, ring)) {
+            return known.clone();
+        }
+        let steps = self.ring(face, ring);
+        // Where the loop is at an end of an edge, and which way it goes there
+        let end = |step: &EdgeUse, is_start: bool| {
+            let range = self.geometry.edge_range(step.edge);
+            let on = self.geometry.on_edge(step.edge, if step.is_forward == is_start { range.low } else { range.high });
+            Some((on.point, scale(unit(on.first)?, if step.is_forward { 1.0 } else { -1.0 })))
+        };
+        let angles = (0..steps.len()).map(|k| {
+            self.geometry.topology().edges[steps[k].edge].ends?;
+            let ((at, before), (_, after)) = (end(&steps[(k + steps.len() - 1) % steps.len()], false)?, end(&steps[k], true)?);
+            let turn = dot(cross(before, after), self.normal(face, at)).atan2(dot(before, after)).to_degrees();
+            Some(180.0 - turn)
+        });
+        let angles = Rc::new(angles.collect::<Vec<_>>());
+        self.corners.borrow_mut().insert((face, ring), angles.clone());
+        angles
     }
 
     pub fn faces(&self) -> impl Iterator<Item = Id<Face>> + '_ {

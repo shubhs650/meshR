@@ -13,7 +13,8 @@ use size_field::Sizes;
 use skin::{Quad, Segment, Skin, Spot, Triangle};
 
 use crate::arc::Arc;
-use crate::counts::{Counts, Rule, count};
+use crate::columns::{Columns, columns};
+use crate::counts::{Counts, Even, Rule, Rules, Wishes, count};
 use crate::spread::{Spread, sides_of};
 use crate::sweep::{Pair, Sweep};
 use crate::turn::{Strand, Turn, turned};
@@ -32,6 +33,8 @@ pub struct Faces {
     /// The cells of each face
     pub cells: Vec<Vec<Cell>>,
     pub counts: Counts,
+    /// For each sweep with walls, the nodes of these from the source up
+    pub columns: Vec<Columns>,
 }
 
 /// Twice the wanted sizes
@@ -96,40 +99,49 @@ fn links(geometry: &dyn Geometry, sweeps: &[Sweep]) -> Links {
     Links { near, groups }
 }
 
-/// The pairs of edges that let a face be mapped, or None if it can't be
-fn across(geometry: &dyn Geometry, face: Id<Face>) -> Option<Vec<Pair>> {
+/// The edges that have to fit for a face to be mapped, or None if it can't be. `may_differ` lets opposite sides have different numbers of edges.
+fn across(geometry: &dyn Geometry, face: Id<Face>, may_differ: bool) -> Option<(Vec<Pair>, Vec<Even>)> {
     let long = |side: &Side| side.iter().map(|step| geometry.length(step.0).value).sum::<f64>();
     let are_alike = |one: &Side, other: &Side| {
         let (a, b) = (long(one), long(other));
-        one.len() == other.len() && a <= ALIKE * b && b <= ALIKE * a
+        (one.len() == other.len() || may_differ) && a <= ALIKE * b && b <= ALIKE * a
     };
     match mesh_surface::outline(geometry, face)? {
         Outline::Corners([a, b, c, d]) => {
             if !are_alike(&a, &c) || !are_alike(&b, &d) {
                 return None;
             }
-            let pairs = |one: &Side, other: &Side| -> Vec<Pair> {
-                one.iter().zip(other.iter().rev()).map(|(a, b)| Pair { edges: [a.0, b.0], turn: Turn::plain(a.1 != b.1) }).collect()
-            };
-            Some(pairs(&a, &c).into_iter().chain(pairs(&b, &d)).collect())
+            let (mut pairs, mut evens) = (Vec::new(), Vec::new());
+            for [one, other] in [[a, c], [b, d]] {
+                if one.len() == other.len() {
+                    pairs.extend(one.iter().zip(other.iter().rev()).map(|(a, b)| Pair { edges: [a.0, b.0], turn: Turn::plain(a.1 != b.1) }));
+                } else {
+                    evens.push((face, [one, other]));
+                }
+            }
+            Some((pairs, evens))
         }
-        Outline::Rings([one, other]) => if are_alike(&one, &other) { turned(geometry, face, &one, &other, &|edge| Rc::new(Strand::new(geometry, edge))).ok() } else { None },
+        Outline::Rings([one, other]) => {
+            let is_even = one.len() == other.len() && are_alike(&one, &other);
+            let pairs = if is_even { turned(geometry, face, &one, &other, &|edge| Rc::new(Strand::new(geometry, edge))).ok() } else { None };
+            pairs.map(|pairs| (pairs, Vec::new()))
+        }
     }
 }
 
 /// How a source is meshed that leads others
 enum Method {
-    /// Between four sides or two rings, whose edges have to fit
-    Net(Vec<Pair>),
+    /// Between four sides or two rings, whose edges have to fit: pairs of them, and sides with different numbers of edges
+    Net(Vec<Pair>, Vec<Even>),
     /// A square with rings around it
     Disc,
     /// In rows, and cut in four if it has to be quadrilaterals alone
     Free,
 }
 
-fn first_method(geometry: &dyn Geometry, face: Id<Face>) -> Method {
-    match across(geometry, face) {
-        Some(pairs) => Method::Net(pairs),
+fn first_method(geometry: &dyn Geometry, face: Id<Face>, may_differ: bool) -> Method {
+    match across(geometry, face, may_differ) {
+        Some((pairs, evens)) => Method::Net(pairs, evens),
         None if mesh_surface::disc(geometry, face).is_some() => Method::Disc,
         None => Method::Free,
     }
@@ -138,20 +150,22 @@ fn first_method(geometry: &dyn Geometry, face: Id<Face>) -> Method {
 /// The sources that lead others, and how they are meshed. The largest face of each group leads, unless some body uses one as a band. A face with the tip of a
 /// cone comes before those without, since the cells have to have a node there.
 fn leaders(geometry: &dyn Geometry, sweeps: &[Sweep], links: &Links) -> BTreeMap<Id<Face>, Method> {
-    let bands: BTreeSet<Id<Face>> = sweeps.iter().flat_map(|sweep| &sweep.rims).flat_map(|rim| rim.steps.iter().flatten()).map(|band| band.face).collect();
+    let bands: BTreeSet<Id<Face>> = sweeps.iter().flat_map(Sweep::bands).map(|band| band.face).collect();
     links.groups.iter().filter(|group| !group.iter().any(|face| bands.contains(face))).map(|group| {
         let area = |face: Id<Face>| geometry.area(face).value;
         let tips = |face: Id<Face>| geometry.topology().faces[face].points.len();
         let is_above = |face: Id<Face>, best: Id<Face>| if tips(face) == tips(best) { area(face) > area(best) * (1.0 + 1e-9) } else { tips(face) > tips(best) };
         let leader = group.iter().copied().fold(group[0], |best, face| if is_above(face, best) { face } else { best });
-        (leader, first_method(geometry, leader))
+        // Cuts that end at the sides of a body leave vertices there that nothing is across from.
+        let has_walls = group.iter().flat_map(|face| &links.near[face.index()]).any(|near| !sweeps[near.1].walls.is_empty());
+        (leader, first_method(geometry, leader, has_walls))
     }).collect()
 }
 
 /// The sources and targets that get nets, so that their numbers of cells are known like those of layers
 pub fn nets(geometry: &dyn Geometry, sweeps: &[Sweep]) -> Vec<Id<Face>> {
     let links = links(geometry, sweeps);
-    let others: Vec<Id<Face>> = leaders(geometry, sweeps, &links).into_iter().filter(|(_, method)| !matches!(method, Method::Net(_))).map(|(face, _)| face).collect();
+    let others: Vec<Id<Face>> = leaders(geometry, sweeps, &links).into_iter().filter(|(_, method)| !matches!(method, Method::Net(..))).map(|(face, _)| face).collect();
     links.groups.iter().filter(|group| !group.iter().any(|face| others.contains(face))).flatten().copied().collect()
 }
 
@@ -159,8 +173,13 @@ fn counts_for(
     geometry: &dyn Geometry, sizes: &dyn Sizes, sweeps: &[Sweep], methods: &BTreeMap<Id<Face>, Method>, through: usize, has_wedges: bool,
 ) -> Result<Counts, Fault> {
     let topology = geometry.topology();
-    let pairs: Vec<Pair> = methods.values().filter_map(|method| if let Method::Net(pairs) = method { Some(pairs) } else { None }).flatten().copied().collect();
-    let mut rules = Vec::new();
+    let mut rules = Rules { through, ..Rules::default() };
+    for method in methods.values() {
+        if let Method::Net(pairs, evens) = method {
+            rules.across.extend(pairs);
+            rules.evens.extend(evens.iter().cloned());
+        }
+    }
     for (&face, method) in methods {
         for ring in &topology.faces[face].loops {
             let edges = ring.edges.len();
@@ -174,10 +193,10 @@ fn counts_for(
                 Method::Free if !has_wedges => (2, 2 * 3usize.div_ceil(edges)),
                 _ => continue,
             };
-            rules.extend(ring.edges.iter().map(|step| Rule { edge: step.edge, multiple, least }));
+            rules.multiples.extend(ring.edges.iter().map(|step| Rule { edge: step.edge, multiple, least }));
         }
     }
-    count(geometry, sizes, sweeps, &pairs, &rules, through)
+    count(geometry, &Wishes::Sizes(sizes), sweeps, &rules)
 }
 
 /// Two triangles cover about as much as a quadrilateral.
@@ -237,7 +256,7 @@ pub fn estimate(
         // A layer around it has as many elements as there are cells on its faces.
         let around = || sweep.rims.iter().filter_map(|rim| rim.steps.first()).flatten().map(|band| match &band.outline {
             Outline::Corners([low, ..]) | Outline::Rings([low, _]) => long(low),
-        }).sum::<f64>();
+        }).chain(sweep.walls.iter().map(|wall| long(&wall.low))).sum::<f64>();
         layers as f64 * on_caps + if sweep.is_wrapped { 2.0 * on_caps + layers as f64 * around() } else { 0.0 }
     }).sum())
 }
@@ -266,13 +285,14 @@ pub fn mesh(
     loop {
         let counts = counts_for(geometry, sizes, sweeps, &methods, through, has_wedges)?;
         let (skin, strung) = string(geometry, frame.clone(), &counts)?;
-        let mut faces = Faces { skin, strung, cells: vec![Vec::new(); topology.faces.len()], counts };
+        let mut faces = Faces { skin, strung, cells: vec![Vec::new(); topology.faces.len()], counts, columns: Vec::new() };
         faces.add_bands(geometry, sweeps)?;
+        faces.columns = sweeps.iter().map(|sweep| columns(&faces, sweep)).collect::<Result<_, Fault>>()?;
         let by_edge = faces.by_edge(topology.edges.len());
         let mut bad = None;
         for (&face, method) in &methods {
             let cells = match method {
-                Method::Net(_) => mesh_surface::map(geometry, sizes, &mut faces.skin, face, &by_edge),
+                Method::Net(..) => mesh_surface::map(geometry, sizes, &mut faces.skin, face, &by_edge),
                 Method::Disc => {
                     mesh_surface::disc(geometry, face)
                         .and_then(|side| on_disc(geometry, &faces.counts, &side, PER_TRIANGLE * triangles[face.index()]))
@@ -375,51 +395,29 @@ impl Faces {
         by_edge
     }
 
-    /// The nodes along a side, each as an edge and its place in the edge's class. A ring has its first node only once.
-    fn along(&self, geometry: &dyn Geometry, side: &Side, is_ring: bool) -> Vec<(Id<Edge>, usize)> {
-        let mut nodes = Vec::new();
-        for &(edge, is_forward) in side {
-            let places = self.counts.places(edge);
-            let count = places.len() - 1;
-            // The class's own order may be against the edge.
-            let is_up = if geometry.topology().edges[edge].ends.is_none() { places[count] > places[0] } else { places[0] < places[count] };
-            let order: Vec<usize> = if is_up == is_forward { (0..=count).collect() } else { (0..=count).rev().collect() };
-            if !nodes.is_empty() {
-                nodes.pop();
-            }
-            nodes.extend(order.into_iter().map(|k| (edge, k)));
-        }
-        if is_ring {
-            nodes.pop();
-        }
-        nodes
-    }
-
     fn node(&self, (edge, k): (Id<Edge>, usize)) -> u32 {
         self.strung[edge.index()][k]
     }
 
     fn add_bands(&mut self, geometry: &dyn Geometry, sweeps: &[Sweep]) -> Result<(), Fault> {
         for (number, sweep) in sweeps.iter().enumerate() {
-            for (rim, step, band) in sweep.rims.iter().enumerate().flat_map(|(rim, own)| {
-                own.steps.iter().enumerate().flat_map(move |(step, bands)| bands.iter().map(move |band| (rim, step, band)))
-            }) {
+            for band in sweep.bands() {
                 if !self.cells[band.face.index()].is_empty() {
                     continue;
                 }
                 let cells = match &band.outline {
                     Outline::Corners(sides) => {
-                        let nodes = sides.each_ref().map(|side| self.along(geometry, side, false).into_iter().map(|at| self.node(at)).collect::<Vec<u32>>());
+                        let nodes = sides.each_ref().map(|side| self.counts.along(geometry, side, false).into_iter().map(|at| self.node(at)).collect::<Vec<u32>>());
                         mesh_surface::add_between_sides(geometry, &mut self.skin, band.face, nodes)?
                     }
                     Outline::Rings([low, _]) => {
-                        let low = self.along(geometry, low, true);
+                        let low = self.counts.along(geometry, low, true);
                         let high: Vec<u32> = low.iter().map(|&(edge, k)| {
                             let pair = sweep.rungs.iter().find(|pair| pair.edges[0] == edge).expect("both rings are paired");
                             self.node((pair.edges[1], self.counts.across(pair, k)))
                         }).collect();
                         let low: Vec<u32> = low.into_iter().map(|at| self.node(at)).collect();
-                        let rows = self.counts.rows(number, rim, step);
+                        let rows = self.counts.rows(number, band.face);
                         mesh_surface::add_between_rings(geometry, &mut self.skin, band.face, [&low, &high], &rows)?
                     }
                 };
@@ -495,7 +493,7 @@ impl Faces {
                 next += 1;
                 for &(to, sweep, is_source) in &links.near[face.index()] {
                     if self.cells[to.index()].is_empty() {
-                        self.carry(geometry, &sweeps[sweep], is_source, [face, to], by_edge)?;
+                        self.carry(geometry, (sweep, &sweeps[sweep]), is_source, [face, to], by_edge)?;
                         // Where its edges are closer together than those of the first one, cells got narrow. The others stay across from theirs.
                         let worths = mesh_surface::worths(geometry, &self.skin, face, &self.cells[face.index()], by_edge);
                         let goals: Vec<f64> = worths.iter().map(|worth| KEPT * worth).collect();
@@ -509,23 +507,30 @@ impl Faces {
     }
 
     /// The nodes across from those on the edges of a face at one end of a sweep
-    pub fn opposite(&self, geometry: &dyn Geometry, sweep: &Sweep, is_source: bool, face: Id<Face>) -> BTreeMap<u32, u32> {
+    pub fn opposite(&self, geometry: &dyn Geometry, (number, sweep): (usize, &Sweep), is_source: bool, face: Id<Face>) -> BTreeMap<u32, u32> {
         let mut opposite = BTreeMap::new();
         for step in geometry.topology().faces[face].loops.iter().flat_map(|ring| &ring.edges) {
             let own = sweep.pairs.iter().find(|pair| pair.edges[if is_source { 0 } else { 1 }] == step.edge);
-            let pair = own.map(|pair| if is_source { *pair } else { pair.back() }).expect("all edges of both ends are paired");
+            let Some(pair) = own.map(|pair| if is_source { *pair } else { pair.back() }) else {
+                // It is at a wall whose steps aren't the same all around.
+                continue;
+            };
             for (k, &node) in self.strung[step.edge.index()].iter().enumerate() {
                 opposite.insert(node, self.strung[pair.edges[1].index()][self.counts.across(&pair, k)]);
             }
+        }
+        for column in self.columns[number].values() {
+            let ends = [column[0], column[column.len() - 1]];
+            opposite.insert(ends[if is_source { 0 } else { 1 }], ends[if is_source { 1 } else { 0 }]);
         }
         opposite
     }
 
     /// Puts the cells of one face on the one across from it.
     fn carry(
-        &mut self, geometry: &dyn Geometry, sweep: &Sweep, is_source: bool, [from, to]: [Id<Face>; 2], by_edge: &[Vec<[u32; 2]>],
+        &mut self, geometry: &dyn Geometry, (number, sweep): (usize, &Sweep), is_source: bool, [from, to]: [Id<Face>; 2], by_edge: &[Vec<[u32; 2]>],
     ) -> Result<(), Fault> {
-        let mut opposite = self.opposite(geometry, sweep, is_source, from);
+        let mut opposite = self.opposite(geometry, (number, sweep), is_source, from);
         // The tips of two cones are across from each other.
         if let [[one], [other]] = [from, to].map(|face| &geometry.topology().faces[face].points[..]) {
             opposite.insert(self.on_vertex(*one), self.on_vertex(*other));

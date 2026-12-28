@@ -8,7 +8,7 @@ use geom_api::{Body, BodyKind, Geometry};
 use mesh_core::Entity;
 use meshcheck::Refusals;
 use mesh_mixed::LINK_TOO_COARSE;
-use pipeline::{Filling, Order};
+use pipeline::{Filling, Order, Steps};
 use planner::{Action, Failed, Filled, Method, owners, plan_bodies};
 use survey::Wishes;
 use virtual_topo::Region;
@@ -138,7 +138,11 @@ pub fn cut(job: &Job, prepared: &mut Prepared, later: &[(Step, String)]) -> Resu
     let all = &model.topology().bodies;
     let is_named = |body: Id<Body>| job.whole.contains(&all[body].name) || whole.as_ref().is_some_and(|whole| whole.contains(&all[body].name));
     let is_solid = |body: Id<Body>| all[body].kind == BodyKind::Solid && !prepared.work.followed()[body.index()].iter().any(|one| prepared.idealised.contains(one));
-    let mut own: Vec<usize> = all.ids().filter(|&body| is_solid(body) && !is_named(body) && pipeline::strain(model, body, size).is_err()).map(|body| body.index()).collect();
+    // Cuts may be better than layers that lean a lot.
+    let is_stuck = |body: Id<Body>| {
+        pipeline::strain(model, body, size, Steps::Even).is_err() && !pipeline::strain(model, body, size, Steps::Any).is_ok_and(|strain| strain <= 1.0)
+    };
+    let mut own: Vec<usize> = all.ids().filter(|&body| is_solid(body) && !is_named(body) && is_stuck(body)).map(|body| body.index()).collect();
     if own.is_empty() {
         return Ok(());
     }
@@ -186,6 +190,9 @@ pub fn cut(job: &Job, prepared: &mut Prepared, later: &[(Step, String)]) -> Resu
     }
     Ok(())
 }
+
+/// If pieces with more than this part of a solid's volume end with tetrahedra alone, rows in the whole of it would lead to more hexahedra. They fill about half of what isn't thin.
+const LOST: f64 = 1.0 / 3.0;
 
 /// Where a cut leaves a smaller angle than this between two sides of an element, in degrees, the solid is better off whole.
 const NARROW: f64 = 3.0;
@@ -258,7 +265,7 @@ fn nearest(prepared: &Prepared, at: Vector) -> Option<usize> {
     (0..draft.bodies.len()).filter(|&body| is_own(body)).map(|body| (body, far(body))).min_by(|one, other| one.1.total_cmp(&other.1)).map(|own| own.0)
 }
 
-/// The job for another try, and what to say about it, if a choice of the planner is what went wrong: solids whose pieces end with tetrahedra alone, with a very narrow element or without
+/// The job for another try, and what to say about it, if a choice of the planner is what went wrong: solids of which much ends with tetrahedra alone, with a very narrow element or without
 /// much of their volume stay whole, and so do all if the pieces weren't meshed at all. A shell or beam goes down a step if nothing can hold its end, or if it goes through a solid.
 pub fn another(job: &Job, prepared: &Prepared, meshed: &Result<(Checked, Vec<Filled>, Vec<Filled>), Trouble>) -> Option<(Job, String)> {
     let failed = match meshed {
@@ -276,8 +283,14 @@ pub fn another(job: &Job, prepared: &Prepared, meshed: &Result<(Checked, Vec<Fil
     let (whole, why) = match meshed {
         Ok((checked, filled, changed)) => {
             let lost: Vec<&Filled> = changed.iter().filter(|own| own.filling == Filling::Tets).collect();
-            if let Some(first) = lost.first() {
-                (prepared.cut.iter().filter(|own| lost.iter().any(|piece| is_piece(&piece.name, own))).cloned().collect(), first.to_string())
+            let volume = |own: &[&Filled], name: &str| -> f64 {
+                let pieces: Vec<u32> = own.iter().filter(|own| is_piece(&own.name, name)).map(|own| own.body.number()).collect();
+                checked.accepted.measures.iter().filter(|own| own.kind == meshcheck::Kind::Body && pieces.contains(&own.entity)).map(|own| own.of_geometry).sum()
+            };
+            let all: Vec<&Filled> = filled.iter().collect();
+            let worse: Vec<String> = prepared.cut.iter().filter(|name| volume(&lost, name) > LOST * volume(&all, name)).cloned().collect();
+            if let Some(first) = lost.iter().find(|own| worse.iter().any(|name| is_piece(&own.name, name))) {
+                (worse, first.to_string())
             } else if let Some((name, lost, allowed)) = blunt(job, prepared, checked, filled) {
                 let why = format!("the pieces of {} lack {:.2}% of its volume, and {:.2}% is what sides of the wanted size explain", name, 100.0 * lost, 100.0 * allowed);
                 (vec![name], why)
