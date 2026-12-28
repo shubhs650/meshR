@@ -47,6 +47,9 @@ A link has one node that holds others. The holding node belongs to a shell, a be
   (`loose-link`).
 - A side of a shell doesn't turn around itself: what its nodes and those of the next sides hold isn't all on one line along it, up to a quarter of the shell's thickness
   (`loose-link`). A wall that holds a single row of a solid's nodes would stand on a hinge.
+- A wall doesn't slide along itself (`loose-link`). A shell doesn't resist turning around its normal, so a node of it can go around a row of a solid's nodes through the wall that is beside it. On each side
+  of a shell with links, one of its nodes or of those of the next sides has to be steady: seen along the normal, what it holds is no further from it on the average than twice as far as it is spread, or not
+  beside it at all. A node where shells meet at more than 37 degrees is steady, since one resists what the other doesn't. The normals come from the elements of the file.
 - **Shells and beams share no nodes with solids** (`hinge`). A solid's nodes don't turn, so the beam would swing there, and solvers don't say so.
 - Shells and beams touch no solid, but for elements at a joint, and those only in the first quarter of their length (`solid-pierced`). A node is at a joint if it holds something, or if
   a node on the same free side of a shell element does: where a shell's elements are smaller than the solid's, some have nothing left to hold. Everything thin is outside of the solids

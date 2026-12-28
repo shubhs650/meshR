@@ -149,6 +149,26 @@ fn free_sides(file: &File) -> Vec<(u32, [u32; 3])> {
     sides.into_values().filter(|side| side.0 == 1).map(|side| (side.1, side.2)).collect()
 }
 
+/// What a shell's node holds may be this many times as far from it on the average as it is spread, seen along the shell's normal.
+const LEVER: f64 = 2.0;
+
+/// Whether a node of a shell can't move along the shell while what it holds stands still. The shell doesn't resist turning around its normal, so if all that is held is at one place beside the
+/// node, seen along the normal, the node can go around it. Where shells meet at an angle, one resists what the other doesn't.
+fn is_steady(at: [f64; 3], normals: &[[f64; 3]], side: f64, held: &[[f64; 3]]) -> bool {
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let Some(&first) = normals.first() else { return false };
+    // Their fronts may be on different sides.
+    if normals.iter().any(|&other| dot(first, other).abs() < 0.8) {
+        return true;
+    }
+    let sum = normals.iter().fold([0.0; 3], |sum, &other| { let sign = if dot(first, other) < 0.0 { -1.0 } else { 1.0 }; [0, 1, 2].map(|k| sum[k] + sign * other[k]) });
+    let normal = sum.map(|x| x / size(sum));
+    let ways: Vec<[f64; 3]> = held.iter().map(|&to| less(to, at)).map(|way| [0, 1, 2].map(|k| way[k] - dot(way, normal) * normal[k])).collect();
+    let mean = size([0, 1, 2].map(|k| ways.iter().map(|way| way[k]).sum::<f64>() / ways.len() as f64));
+    let spread = ways.iter().enumerate().flat_map(|(k, &one)| ways[k + 1..].iter().map(move |&other| size(less(one, other)))).fold(0.0, f64::max);
+    !held.is_empty() && (mean <= 2e-3 * side || mean <= LEVER * spread)
+}
+
 /// Links, springs and masses are on nodes that can take them, and each node is held once at most.
 pub(crate) fn check(file: &File, held: &Held, widest: f64) -> Result<Joined, Refusals> {
     let mut found = Refusals::new();
@@ -202,6 +222,13 @@ pub(crate) fn check(file: &File, held: &Held, widest: f64) -> Result<Joined, Ref
     let sides = free_sides(file);
     let mut at: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     sides.iter().enumerate().for_each(|(number, side)| side.1.iter().for_each(|&node| at.entry(node).or_default().push(number)));
+    let mut normals: BTreeMap<u32, Vec<[f64; 3]>> = BTreeMap::new();
+    for flat in &file.flats {
+        let corners: Vec<[f64; 3]> = flat.corners().iter().map(|&node| file.place(node)).collect();
+        let (one, other) = (less(corners[2], corners[0]), less(corners[corners.len() - 1], corners[1]));
+        let normal = [one[1] * other[2] - one[2] * other[1], one[2] * other[0] - one[0] * other[2], one[0] * other[1] - one[1] * other[0]];
+        flat.nodes().iter().filter(|node| holding.contains_key(node)).for_each(|&node| normals.entry(node).or_default().push(normal.map(|x| x / size(normal))));
+    }
     for (region, nodes) in &sides {
         let Section::Shell { thickness, .. } = file.sections[file.regions[*region as usize].section as usize] else { continue };
         if !nodes.iter().any(|node| holding.contains_key(node)) {
@@ -222,6 +249,13 @@ pub(crate) fn check(file: &File, held: &Held, widest: f64) -> Result<Joined, Ref
         };
         if own.iter().all(|&node| off(file.place(node)) < thickness / 4.0) {
             found.add("loose-link", Some(a), || format!("what the nodes {:?} of a shell's side hold is on one line along it, so the wall can turn there", nodes));
+        }
+        let is_steady = |link: usize| {
+            let (node, all) = (file.links[link].node, &held.links[link]);
+            is_steady(file.place(node), &normals[&node], long, &all.iter().map(|&node| file.place(node)).collect::<Vec<_>>())
+        };
+        if !links.into_iter().any(is_steady) {
+            found.add("loose-link", Some(a), || format!("each of the nodes {:?} of a shell's side, and of those beside it, holds one row across the shell, so the wall can slide along itself", nodes));
         }
     }
     for (number, spring) in file.springs.iter().enumerate() {

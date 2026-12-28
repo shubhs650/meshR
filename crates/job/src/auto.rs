@@ -2,13 +2,16 @@
 
 use arena::Id;
 use checked::{Checked, Trouble};
-use fault::Fault;
+use fault::{Fault, Reason, Subject};
+use geom_api::vector::Vector;
 use geom_api::{Body, BodyKind, Geometry};
 use mesh_core::Entity;
+use meshcheck::Refusals;
 use mesh_mixed::LINK_TOO_COARSE;
 use pipeline::{Filling, Order};
 use planner::{Action, Failed, Filled, Method, owners, plan_bodies};
 use survey::Wishes;
+use virtual_topo::Region;
 
 use crate::parse::{Job, Joint, Role, Step};
 use crate::select::{Kind, Rule, Selection};
@@ -41,29 +44,36 @@ fn step_of(action: &Action, within: Option<f64>) -> (Step, String) {
     }
 }
 
-/// Lets the planner choose for some solids, does what it says, and tells all of it.
-pub fn choose(prepared: &mut Prepared, line: u32, within: Option<f64>, selection: Option<&Selection>, failed: &[Failed]) -> Result<Vec<Done>, Fault> {
+/// Lets the planner choose for some solids, does what it says, and tells all of it. If the planner is to fill solids as well, it cuts them before others become shells and beams, since
+/// nothing can be cut afterwards.
+pub fn choose(job: &Job, prepared: &mut Prepared, line: u32, within: Option<f64>, selection: Option<&Selection>) -> Result<(), Fault> {
     let bodies = solids(&prepared.work, selection)?;
     let first = prepared.work.followed().to_vec();
-    let known: Vec<Failed> = failed.iter().map(|own| {
+    let known: Vec<Failed> = job.failed.iter().map(|own| {
         let is_own = |body: &usize| first[*body].iter().any(|one| own.bodies.contains(one));
         Failed { bodies: (0..first.len()).filter(is_own).collect(), fault: own.fault.clone() }
     }).collect();
     let planned = plan_bodies(&prepared.work, &bodies, within, &known)?;
     prepared.idealised.extend(planned.choices.iter().filter(|choice| choice.method != Method::Solid).flat_map(|choice| first[choice.body].iter().copied()));
     let told = |what: String| Done { line, what, left: Vec::new() };
-    let mut done: Vec<Done> = planned.choices.iter().map(|choice| told(choice.to_string())).collect();
-    done.extend(planned.notes.into_iter().map(told));
-    for action in &planned.actions {
-        let (step, text) = step_of(action, within);
-        let (what, left) = act(&mut prepared.work, &step, None)?;
-        done.push(Done { line, what: format!("`{}`: {}", text, what), left });
-    }
+    prepared.done.extend(planned.choices.iter().map(|choice| told(choice.to_string())));
+    prepared.done.extend(planned.notes.into_iter().map(told));
     if planned.has_ends {
         prepared.joints.push((line, Joint { within: None, sides: None }));
-        done.push(told(String::from("`link`: ends of shells and beams rest on other bodies")));
     }
-    Ok(done)
+    let steps: Vec<(Step, String)> = planned.actions.iter().map(|action| step_of(action, within)).collect();
+    let is_last = |step: &Step| matches!(step, Step::Shells { .. } | Step::Beams { .. });
+    for (number, (step, text)) in steps.iter().enumerate() {
+        if job.is_auto && is_last(step) && !steps[..number].iter().any(|own| is_last(&own.0)) {
+            cut(job, prepared, &steps[number..])?;
+        }
+        let (what, left) = act(&mut prepared.work, step, None)?;
+        prepared.done.push(Done { line, what: format!("`{}`: {}", text, what), left });
+    }
+    if planned.has_ends {
+        prepared.done.push(told(String::from("`link`: ends of shells and beams rest on other bodies")));
+    }
+    Ok(())
 }
 
 /// How much work the planner's search for cuts may do, as a part of what a search may do that the user asks for
@@ -71,11 +81,21 @@ const PART: usize = 10;
 /// Cuts may lead to this many times the elements, about. Where they meet a face at a small angle they leave slivers that need far more.
 const MORE: f64 = 2.0;
 
-/// The solids that have to stay whole since a line of the job names them, or none if some line would mean something else after any cut
-fn named(job: &Job, prepared: &Prepared) -> Result<Option<Vec<u32>>, Fault> {
+/// The same after the steps that still have to come
+fn after(prepared: &Prepared, later: &[(Step, String)]) -> Result<Prepared, Fault> {
+    let mut last = Prepared { joints: prepared.joints.clone(), ..prepared.with(prepared.work.clone()) };
+    for (step, _) in later {
+        act(&mut last.work, step, None)?;
+    }
+    Ok(last)
+}
+
+/// The names of the solids that have to stay whole since a line of the job names them, or none if some line would mean something else after any cut. `prepared` is the model that the lines mean.
+fn named(job: &Job, prepared: &Prepared) -> Result<Option<Vec<String>>, Fault> {
     let of_joints = job.joints.iter().chain(&prepared.joints).flat_map(|(line, joint)| joint.sides.iter().flatten().map(move |selection| (*line, selection)));
     let of_points = job.roles.iter().filter_map(|(line, _, role)| if let Role::Couple(_, selection) = role { Some((*line, selection)) } else { None });
     let lines = job.sizes.iter().map(|own| (own.0, &own.2)).chain(job.sections.iter().map(|own| (own.0, &own.2))).chain(job.materials.iter().map(|own| (own.0, &own.2)));
+    let bodies = &prepared.model().topology().bodies;
     // Those with shapes of their own aren't the planner's.
     let mut whole: Vec<u32> = Vec::new();
     for (line, _, selection) in &job.fillings {
@@ -85,39 +105,55 @@ fn named(job: &Job, prepared: &Prepared) -> Result<Option<Vec<u32>>, Fault> {
         match selection.rule {
             // What lies on a shape or belongs to a group still does when it is divided.
             Rule::All | Rule::Group(_) | Rule::Plane { .. } | Rule::Cylinder { .. } | Rule::Sphere { .. } => {}
-            // The first piece takes the place of its solid and the others come last, so the numbers of the other bodies stay.
-            _ if selection.kind == Kind::Body && !matches!(selection.rule, Rule::Box(_)) => whole.extend(found(prepared, line, selection)?),
+            // The first piece takes the place of its solid and the others come last, so the numbers of the other solids stay. Shells and beams come after all solids, and get others.
+            _ if selection.kind == Kind::Body && !matches!(selection.rule, Rule::Box(_)) => {
+                let own = found(prepared, line, selection)?;
+                if matches!(selection.rule, Rule::Numbers(_)) && own.iter().any(|&body| bodies[Id::new(body as usize)].kind != BodyKind::Solid) {
+                    return Ok(None);
+                }
+                whole.extend(own);
+            }
             _ => return Ok(None),
         }
     }
-    Ok(Some(whole))
+    Ok(Some(whole.into_iter().map(|body| bodies[Id::new(body as usize)].name.clone()).collect()))
 }
 
-/// About how many elements there would be
-fn expected(job: &Job, prepared: &Prepared) -> Result<f64, Fault> {
-    Ok(pipeline::plan(prepared.model(), &ready(job, prepared)?.request)?.estimate)
+/// About how many elements there would be after the steps that still have to come
+fn expected(job: &Job, prepared: &Prepared, later: &[(Step, String)]) -> Result<f64, Fault> {
+    let last = after(prepared, later)?;
+    Ok(ready(job, &last)?.plan(last.model())?.estimate)
 }
 
 /// Cuts the solids that the planner is to fill and that can't be swept, if that lets it use hexahedra: in second order those whose pieces can all be swept, and in first order also others,
-/// since hexahedra and tetrahedra can be in one solid there. A solid stays whole if its pieces don't fit together or need far more elements.
-pub fn cut(job: &Job, prepared: &mut Prepared) -> Result<(), Fault> {
-    let Some(size) = job.size.map(|size| in_model(size, prepared.model())) else { return Ok(()) };
+/// since hexahedra and tetrahedra can be in one solid there. A solid stays whole if its pieces don't fit together or need far more elements. `later` are the steps
+/// that make shells and beams of other solids afterwards.
+pub fn cut(job: &Job, prepared: &mut Prepared, later: &[(Step, String)]) -> Result<(), Fault> {
+    let last = after(prepared, later)?;
+    let Some(size) = job.size.map(|size| in_model(size, last.model())) else { return Ok(()) };
     let is_partly = job.order == Order::First;
     let put = |prepared: &mut Prepared, what: String, left: Vec<Fault>| prepared.done.push(Done { line: job.filled_at, what, left });
-    let whole = named(job, prepared)?;
+    let whole = named(job, &last)?;
     let model = prepared.model();
     let all = &model.topology().bodies;
-    let is_named = |body: Id<Body>| job.whole.contains(&all[body].name) || whole.as_ref().is_some_and(|whole| whole.contains(&body.number()));
-    let mut own: Vec<usize> = all.ids().filter(|&body| all[body].kind == BodyKind::Solid && !is_named(body) && pipeline::strain(model, body, size).is_err()).map(|body| body.index()).collect();
+    let is_named = |body: Id<Body>| job.whole.contains(&all[body].name) || whole.as_ref().is_some_and(|whole| whole.contains(&all[body].name));
+    let is_solid = |body: Id<Body>| all[body].kind == BodyKind::Solid && !prepared.work.followed()[body.index()].iter().any(|one| prepared.idealised.contains(one));
+    let mut own: Vec<usize> = all.ids().filter(|&body| is_solid(body) && !is_named(body) && pipeline::strain(model, body, size).is_err()).map(|body| body.index()).collect();
     if own.is_empty() {
+        return Ok(());
+    }
+    if let Err(fault) = prepared.work.can_change() {
+        // What the planner made itself came after its cuts.
+        if prepared.idealised.is_empty() {
+            put(prepared, format!("nothing is cut: {}", fault.detail), Vec::new());
+        }
         return Ok(());
     }
     if whole.is_none() {
         put(prepared, String::from("nothing is cut, since other lines name what a cut could divide"), Vec::new());
         return Ok(());
     }
-    // What can't be planned whole fails later with its own reason.
-    let Ok(mut before) = expected(job, prepared) else { return Ok(()) };
+    let mut before: Option<f64> = None;
     let most = partition::WORK / PART / own.len();
     own.reverse();
     for body in own {
@@ -125,20 +161,24 @@ pub fn cut(job: &Job, prepared: &mut Prepared) -> Result<(), Fault> {
         let mut trial = Prepared { joints: prepared.joints.clone(), ..prepared.with(prepared.work.clone()) };
         let count = trial.work.changes().len();
         let done = cut_corners(&mut trial.work, &[body], size, most, is_partly).and_then(|left| {
-            assembly::check_joined(&trial.work)?;
-            Ok((left, expected(job, &trial)?))
+            let is_cut = trial.model().topology().bodies.len() > prepared.model().topology().bodies.len();
+            Ok(if is_cut { Some((left, expected(job, &trial, later)?)) } else { None })
         });
         let text = format!("`cut corners{} body {}`", if is_partly { " partly" } else { "" }, body);
         match done {
-            Ok(_) if trial.model().topology().bodies.len() == prepared.model().topology().bodies.len() => put(prepared, format!("{} stays whole, since no cut would help enough", name), Vec::new()),
-            Ok((_, after)) if after > MORE * before => {
-                put(prepared, format!("{} stays whole, since {} would lead to about {:.0} elements in place of {:.0}", name, text, after, before), Vec::new());
-            }
-            Ok((left, after)) => {
+            Ok(None) => put(prepared, format!("{} stays whole, since no cut would help enough", name), Vec::new()),
+            Ok(Some((left, after))) => {
+                // Only asked for once there is a cut, since on a large model it takes a minute. What can't be planned whole fails later with its own reason.
+                let Some(whole) = before.or_else(|| expected(job, prepared, later).ok()) else { return Ok(()) };
+                if after > MORE * whole {
+                    put(prepared, format!("{} stays whole, since {} would lead to about {:.0} elements in place of {:.0}", name, text, after, whole), Vec::new());
+                    before = Some(whole);
+                    continue;
+                }
                 let what: Vec<String> = trial.work.changes()[count..].iter().map(|change| change.to_string()).collect();
                 prepared.work = trial.work;
                 prepared.cut.push(name);
-                before = after;
+                before = Some(after);
                 put(prepared, format!("{}: {}", text, what.join("; ")), left.into_iter().collect());
             }
             Err(fault) => put(prepared, format!("{} stays whole, since {} wouldn't do: {}", name, text, fault), Vec::new()),
@@ -185,15 +225,53 @@ fn is_piece(piece: &str, name: &str) -> bool {
     piece.strip_prefix(name).is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// The job for another try, and what to say about it, if a choice of the planner is what went wrong: solids whose pieces end with tetrahedra alone, with a very narrow element or without
-/// much of their volume stay whole, and so do all if the pieces weren't meshed at all. A shell or beam whose end nothing can hold goes down a step.
-pub fn another(job: &Job, prepared: &Prepared, meshed: &Result<(Checked, Vec<Filled>, Vec<Filled>), Trouble>) -> Option<(Job, String)> {
-    if let Err(Trouble::Fault(fault)) = meshed {
-        let bodies: Vec<usize> = owners(&prepared.work, &fault.subject).into_iter().filter(|body| prepared.idealised.contains(body)).collect();
-        if fault.reason == LINK_TOO_COARSE && !bodies.is_empty() {
-            let failed = job.failed.iter().cloned().chain([Failed { fault: fault.clone(), bodies }]).collect();
-            return Some((Job { failed, ..job.clone() }, format!("another try without the shell or beam that this is about: {}", fault)));
+/// What the checker finds if a shell or a beam goes through a solid, or is inside of one
+const THROUGH: [&str; 2] = ["solid-pierced", "inside-solid"];
+
+/// The shells and beams of the planner that go through solids, by what the checker found first. Its places are on them, or nearly where they bend.
+fn through(prepared: &Prepared, found: &Refusals) -> Vec<Failed> {
+    let mut failed: Vec<Failed> = Vec::new();
+    for own in found.first.iter().filter(|own| THROUGH.contains(&own.reason)) {
+        let Some((body, at)) = own.place.and_then(|at| Some((nearest(prepared, at)?, at))) else { continue };
+        let bodies = prepared.work.followed()[body].clone();
+        if !failed.iter().any(|known| known.bodies == bodies) {
+            failed.push(Failed { fault: Fault::new(Reason(own.reason), Subject::Body(body as u32), own.detail.clone()).at(at), bodies });
         }
+    }
+    failed
+}
+
+/// The shell or beam of the planner that is the nearest one to a place
+fn nearest(prepared: &Prepared, at: Vector) -> Option<usize> {
+    let draft = prepared.model().draft();
+    let far = |body: usize| {
+        let faces = draft.bodies[body].shells.iter().flatten().map(|side| {
+            let face = &draft.faces[side.0];
+            let region = Region::new(&draft, &face.surface, &face.loops);
+            let on = face.surface.project(at);
+            if region.has(on.uv) { on.distance } else { region.nearest(at).map_or(f64::INFINITY, |near| near.1.distance) }
+        });
+        let edges = draft.bodies[body].edges.iter().map(|&edge| draft.edges[edge].path.project(at).distance);
+        faces.chain(edges).fold(f64::INFINITY, f64::min)
+    };
+    let is_own = |body: usize| draft.bodies[body].kind != BodyKind::Solid && prepared.work.followed()[body].iter().any(|one| prepared.idealised.contains(one));
+    (0..draft.bodies.len()).filter(|&body| is_own(body)).map(|body| (body, far(body))).min_by(|one, other| one.1.total_cmp(&other.1)).map(|own| own.0)
+}
+
+/// The job for another try, and what to say about it, if a choice of the planner is what went wrong: solids whose pieces end with tetrahedra alone, with a very narrow element or without
+/// much of their volume stay whole, and so do all if the pieces weren't meshed at all. A shell or beam goes down a step if nothing can hold its end, or if it goes through a solid.
+pub fn another(job: &Job, prepared: &Prepared, meshed: &Result<(Checked, Vec<Filled>, Vec<Filled>), Trouble>) -> Option<(Job, String)> {
+    let failed = match meshed {
+        Err(Trouble::Fault(fault)) if fault.reason == LINK_TOO_COARSE => {
+            let bodies: Vec<usize> = owners(&prepared.work, &fault.subject).into_iter().filter(|body| prepared.idealised.contains(body)).collect();
+            if bodies.is_empty() { Vec::new() } else { vec![Failed { fault: fault.clone(), bodies }] }
+        }
+        Err(Trouble::Refused(found)) => through(prepared, found),
+        _ => Vec::new(),
+    };
+    if let Some(first) = failed.first() {
+        let what = format!("another try without the shell or beam that this is about: {}", first.fault);
+        return Some((Job { failed: job.failed.iter().cloned().chain(failed).collect(), ..job.clone() }, what));
     }
     let (whole, why) = match meshed {
         Ok((checked, filled, changed)) => {

@@ -203,6 +203,7 @@ fn check_sections(geometry: &dyn Geometry, request: &Request) -> Result<(), Faul
 }
 
 /// How a model would be meshed
+#[derive(Clone, Debug)]
 pub struct Plan {
     pub makeup: Makeup,
     /// About how many elements there would be

@@ -135,12 +135,13 @@ fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Stop> {
 }
 
 fn plan(job: &Job, prepared: &Prepared) -> Result<(), Stop> {
-    let job::Ready { request, filled } = job::ready(job, prepared)?;
+    let ready = job::ready(job, prepared)?;
+    let (request, filled) = (&ready.request, &ready.filled);
     filled.iter().for_each(|own| println!("{}", own));
-    for way in pipeline::ways(prepared.model(), &request).into_iter().filter(|way| !filled.iter().any(|own| own.body == way.body)) {
+    for way in pipeline::ways(prepared.model(), request).into_iter().filter(|way| !filled.iter().any(|own| own.body == way.body)) {
         println!("body {}: {}", way.body.number(), way.what.map_or_else(|fault| format!("can't be swept: {}", fault), |what| what.0));
     }
-    let plan = pipeline::plan(prepared.model(), &request)?;
+    let plan = ready.plan(prepared.model())?;
     let mut fillings: Vec<&str> = Vec::new();
     for body in prepared.model().topology().bodies.ids().filter(|&body| prepared.model().topology().bodies[body].kind == BodyKind::Solid) {
         let name = match request.filling_of(body) {

@@ -7,7 +7,7 @@ use arena::Id;
 use fault::{Fault, Subject};
 use geom_api::{Body, BodyKind, Geometry};
 use mesh_tet::TOO_MANY;
-use pipeline::{Filling, Order, Request, plan, ways};
+use pipeline::{Filling, Order, Plan, Request, plan, ways};
 
 /// Where we chose hexahedra in rows, they may be made of so many times the tetrahedra that were expected. Rows that begin at narrow faces stay narrow far into the solid, and then the mesh
 /// has several times the elements that tetrahedra alone would have.
@@ -96,8 +96,8 @@ fn give(request: &mut Request, filled: &[Filled]) {
 }
 
 /// Chooses what fills the solids that the request leaves to us, and puts it there: those to be filled mostly with hexahedra, which are swept if that goes, and with `is_auto` all
-/// for which it has nothing of its own.
-pub fn fill(geometry: &dyn Geometry, request: &mut Request, is_auto: bool) -> Result<Vec<Filled>, Fault> {
+/// for which it has nothing of its own. The plan of the request as it is then comes back as well, if it has one, since a plan of a large model takes a minute.
+pub fn fill(geometry: &dyn Geometry, request: &mut Request, is_auto: bool) -> Result<(Vec<Filled>, Option<Plan>), Fault> {
     let all = geometry.topology();
     let is_free = |body: Id<Body>| is_auto && !request.fillings.iter().any(|own| own.0 == body);
     let is_ours = |body: Id<Body>| is_free(body) || request.filling_of(body) == Filling::Mostly;
@@ -132,7 +132,7 @@ pub fn fill(geometry: &dyn Geometry, request: &mut Request, is_auto: bool) -> Re
                 if filled.iter().all(|own| own.filling != Filling::Mostly || own.last == Filling::Tets) {
                     request.on_the_way = (MORE * planned.on_the_way).max(FEW) as usize;
                 }
-                break;
+                return Ok((filled, Some(planned)));
             }
             Err(fault) if fault.reason == TOO_MANY => {
                 let why = fault.to_string();
@@ -142,12 +142,11 @@ pub fn fill(geometry: &dyn Geometry, request: &mut Request, is_auto: bool) -> Re
             }
             Err(fault) => {
                 if !fill_otherwise(geometry, request, &mut filled, Some(&fault.subject), &fault.to_string()) {
-                    break;
+                    return Ok((filled, None));
                 }
             }
         }
     }
-    Ok(filled)
 }
 
 /// Gives tetrahedra to the bodies that got hexahedra in rows by our own choice, since these need many more tetrahedra on the way. Without such a body it returns false.

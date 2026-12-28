@@ -17,6 +17,9 @@ only a part is, it is no end: a tube that just fits into the hole passes through
 
 An edge is looked at in 9 places, and each has to be on the faces within their outlines. If only some are, that is `touch-unclear`, since one can't know what is meant.
 
+**All faces under it** are found by looking again, once in each length of the wall's thickness, but at 3,000 places at most. A solid that was cut has many faces, and those between two of the 9 places were missed
+at first. The shell wasn't held there: at a tube sheet it hung free on 40 mm in four places. Near a link the elements are as long as the wall is thick, so the nodes of a face that is narrower than that are on its edges, and those belong to the faces beside it too.
+
 **A wall stands on a face** if their normals are at least 30 degrees apart. If not, it goes on along the face or lies on it, as two courses of a shell do that were made into sheets one by one.
 What it covers there is too narrow to hold it, so `link` refuses that with `not-supported`. Two walls that go on into each other become one shell if `unite` comes before `idealise`.
 
@@ -38,8 +41,19 @@ That makes the joint stiffer than it is, by up to an element, and goes away with
 
 A single node can turn around what holds it, so it goes to a neighbour that has others, or gets one from the nearest that has more than two.
 
-If something is still loose after that, it is `link-too-coarse`: a node of the end without any follower on its own sides, or a side where all that follow it and the next sides are within half
-of the footprint.
+**Rows across a wall.** A shell doesn't resist turning around its own normal: its elements have no stiffness for that, or next to none. So a node of the edge can go around whatever follows it, if all of
+that is at one place beside the node, seen along the normal. This happens where a wall goes on from hexahedra. The solid's nodes are in straight rows through the wall, and unless the shell's nodes are
+at the rows, each has one row a bit beside itself. All nodes can go around their rows at once, and the wall slides along itself. We found it with a column whose lowest course is of hexahedra: the shell
+above it parted from the solid by 57 mm, and stresses were 5% off.
+
+With tetrahedra the followers of a node are at different places along the edge, and that holds. So, let `m` be how far the followers of a node are from it on the average, with the directions counted, and `s`
+how far apart they are at most, both seen along the normal. A node is **steady** if it has at least two followers and `m ≤ 1.5 s`, or if `m` is nothing, since a node at its row can't go around it. The
+forces on the followers are then no more than about 1.5 times what the node carries. The nodes of an edge are visited in their order. One that isn't steady takes the nearest follower that makes it steady from a
+node up to two further on. That one has to stay steady, or not be steady yet and come later. So each holds parts of two rows. At the end of an edge nothing may be left to take, and the node gives all of its
+followers to a neighbour, unless one beside it is steady already, or a node would be left without any follower on its own sides. The end of a shell that stands on another shell isn't changed, since the nodes there turn with it.
+
+If something is still loose after that, it is `link-too-coarse`: a node of the end without any follower on its own sides, a side where all that follow it and the next sides are within half
+of the footprint, or a side where neither its own nodes nor those of the next sides are steady.
 
 **Sizes.** Near a link the mesh gets elements of one wall thickness, or a third of a beam's smaller width. That isn't needed where the footprint reaches from one edge of the faces to another, as
 where a wall goes on, since there are nodes on those edges anyway.

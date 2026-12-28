@@ -98,6 +98,15 @@ pub fn standing() -> Vec<Standing> {
     // The block's side has two faces.
     put("a plate over two faces", &[two_tops, flat("plate", &[[0.3, 0.0, 0.5], [1.7, 0.0, 0.5], [1.7, -0.8, 0.5], [0.3, -0.8, 0.5]])], vec![("plate", wall(0.08))],
         [1, 0, 2], 0.0, [2.0, 1.4 * 0.8, 0.0]);
+    // Two of the faces are narrower than a ninth of the plate, and wider than the plate is thick.
+    let strips = alone("block", &|maker: &mut Maker| {
+        let along = [0.0, 0.6, 0.69, 1.0, 1.2, 1.29, 2.0].map(|x| Side::Straight([x, 0.0, 0.0]));
+        let outline: Vec<Side> = along.into_iter().chain([Side::Straight([2.0, 1.0, 0.0]), Side::Straight([0.0, 1.0, 0.0])]).collect();
+        maker.prism(&outline, 1.0);
+        maker.body("block", BodyKind::Solid, &[]);
+    });
+    put("a plate over narrow faces", &[strips, flat("plate", &[[0.3, 0.0, 0.5], [1.7, 0.0, 0.5], [1.7, -0.8, 0.5], [0.3, -0.8, 0.5]])], vec![("plate", wall(0.08))],
+        [1, 0, 6], 0.0, [2.0, 1.4 * 0.8, 0.0]);
     put("a leaning plate", &[block.clone(), flat("plate", &[[0.4, 1.0, 1.0], [1.5, 1.0, 1.0], [1.5, 1.6, 1.8], [0.4, 1.6, 1.8]])], vec![("plate", wall(0.08))],
         [1, 0, 1], 0.0, [4.0, 1.1, 0.0]);
 

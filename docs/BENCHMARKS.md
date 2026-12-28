@@ -145,7 +145,7 @@ A later gate needs new ones.
 
 | Set | What it tests | Run by |
 |---|---|---|
-| Files with bodies that share faces, ties, links, springs and pyramids, and 208 ways to break them | the checker | `tools/rt test joined_test` |
+| Files with bodies that share faces, ties, links, springs and pyramids, and 209 ways to break them | the checker | `tools/rt test joined_test` |
 | Patch tests of pyramids; bars of two shapes; tied blocks and pipes; beams and shells that go on from a solid; posts and plates on a block | each kind of joint in CalculiX | `tests/outside/solve_joined.py`, by `tools/rt outside` |
 | Blocks, rings, pads, balls and tubes that touch in whole, in part, at an edge, nearly and not at all | `share`, `tie`, `unite` | `tools/rt test assembly_test` |
 | Boxes at random places, pieces of pipes, and bulges, each meshed by itself | that every overlap is found and named, and that the checker excuses nothing else | `tools/rt test overlap_test` |
@@ -193,7 +193,7 @@ Nobody chose these files, so there is no list of what has to come out. A mesh is
 
 ## 10. The synthetic corpus
 
-`tests/corpus` holds 476 STEP files of our own with 1,390 jobs: shapes whose volume, area and connections are known by calculation, features to
+`tests/corpus` holds 478 STEP files of our own with 1,399 jobs: shapes whose volume, area and connections are known by calculation, features to
 remove, ways to write a file, and broken files. Unlike the sets above it is committed. `python3 tests/corpus/run.py` judges each result by what is known of
 the shape, and each file also turned, moved and with its entities in another order. `tests/corpus/README.md` has the families and what a mesh is judged by.
 

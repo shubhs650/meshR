@@ -74,6 +74,9 @@ or where only tetrahedra are expected to stay below `limit`, tetrahedra fill wha
 - the search takes more than a tenth of the work that `cut corners` may do, shared by all solids that need cuts,
 - the pieces don't fit together, or would need more than twice the elements. Where a cut meets a face at a small angle it leaves slivers, and one part of ABC would have got 20 times as many,
 - a line of the job names what a cut could divide: a face, edge or vertex by its number or place, or this solid. What names all, a group, or all that lies on a plane, cylinder or sphere means the same afterwards.
+  Nor does it cut anything if a line names a shell or a beam by its number, since those come after all solids and would get another one.
+
+If other solids become shells or beams, the cuts come before that, as nothing can be cut afterwards. How many elements there would be is counted on the model as it is after all steps. If lines of the job make the shells and beams, nothing is cut, and the output says so.
 
 ## Another try
 
@@ -85,6 +88,8 @@ Some choices show only in the mesh whether they work. Then `job::another` gives 
 - The pieces of a solid lack more of its volume than sides explain that turn by as much as `turn` allows: t²/2 in first order and t⁴/40 in second, as on a ball. Its solid stays whole. A piece that is swept around a thin
   hole has as many sides at its outside as at the hole. A drilled ball lost 16.6% in this way, and loses 4.3% as a whole.
 - The end of a shell or a beam stands on something that has too few nodes there to hold it (`link-too-coarse`): that body goes down a step, as above.
+- A shell or a beam goes through a solid or is inside of one (`solid-pierced`, `inside-solid`). That happens to bodies that run into each other and are kept apart with `overlap keep`, and where a coarse shell and a round solid beside it are closer
+  than their sides bend. The checker says where, and the nearest shell or beam of the planner goes down a step. This isn't known before meshing, as a long bar through a block looks like any other bar.
 
 Each try takes a choice back that no later one makes again, so this ends.
 

@@ -1,6 +1,6 @@
 # Status
 
-**All phases are done, 0 to 6.** The last set of the gate of phase 6, 1,000 models of ABC, has run: each ends with a mesh or a named reason, but 6 of the 800 that may be looked at take longer than five minutes. [docs/GATES.md](docs/GATES.md)
+**All phases are done, 0 to 6.** The last set of the gate of phase 6, 1,000 models of ABC, has run: each ends with a mesh or a named reason, but 6 of the 800 that may be looked at take longer than five minutes, and 16 if every choice is left to the planner. [docs/GATES.md](docs/GATES.md)
 has what was measured at the gate of each phase.
 
 ## CAD files that nobody chose
@@ -13,13 +13,15 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
 | Tetrahedra, C3D4 | 597, 75% | 636, 80% | 762, 95% | 167, 84% | 196, 98% |
 | Tetrahedra, C3D10 | not run at first | 631, 79% | 757, 95% | 167, 84% | 194, 97% |
 | Hexahedra alone, C3D8, cut without help | not run at first | about 350, 44% | not run | 88, 44% | not run |
-| Every choice left to the planner, second order | not run at first | 639, 80%, of which 144 have hexahedra | 739, 92%, of which 192 have hexahedra | 166, 83%, of which 32 have hexahedra | not run |
+| Every choice left to the planner, second order | not run at first | 639, 80%, of which 144 have hexahedra | 746, 93%, of which 212 or more have hexahedra | 166, 83%, of which 32 have hexahedra | not run |
 
 - For the column with overlaps, the 185 models that had failed for any reason ran again, and 147 mesh: 42 with `overlap cut`, 22 with `overlap keep`, 52 with `overlap keep touching` and 31 without such a line. The other 615 ran with the code before
   that. 38 are refused: 9 `segments-too-long`, 8 `loops-cross`, 4 `too-many-elements`, 4 `no-section`, 4 `edge-off-curve`, 3 `skin-crosses` and 6 others. Gmsh's CAD kernel finds no volume in 12 of these.
   In second order 142 of the 185 mesh, 42 are refused, and `00006038` takes more than 300 s. `00003495`, `00025680` and `00029851` mesh in 210 to 240 s if nothing else runs beside them.
-- With every choice left to the planner, 14 of the 800 take more than 300 s on one thread. As C3D10 alone 8 of these mesh in 80 to 270 s, 5 are refused and `00006038` takes too long as well. The planner tries hexahedra first,
-  and that time is lost where it takes tetrahedra in the end.
+- With every choice left to the planner, 16 of the 800 take more than 300 s on one thread, two of them (`00005935` and `00012328`) were refused as `solid-pierced` or `inside-solid` before. As C3D10 alone 8 of the other 14 mesh in 80 to 270 s, 5 are refused
+  and `00006038` takes too long as well. The planner tries hexahedra first, and that time is lost where it takes tetrahedra in the end. These 16 haven't run again since the search for cuts was made faster.
+- After the planner's last change, which cuts solids before others become shells and beams, the 102 models with several bodies that it had meshed at first ran again, and the 10 that were refused as `solid-pierced` or `inside-solid`. All 102 mesh, and 49
+  of them have hexahedra, where 29 had. Of the 10, 7 mesh. `00009814` takes 296 s, close to the limit.
 - Of the 200 held back, the 40 that had failed or had another volume than Gmsh ran again in the same way. Four are refused in both orders: `00007962` as `segments-too-long`, `00010617` as `skin-crosses`, `00028650` as `step-content` and
   `00029362` as `edge-off-curve`. In second order `00005698` and `00016016` take more than 300 s. Gmsh meshes 188 of the 200.
 - Most refusals are of faulty files. Of the 33 of 200 at first, 16 have bodies that run into each other, 8 have outlines that nearly touch, and 4 have parts that come too close to each other without touching.
@@ -28,20 +30,20 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
   `00006038`, `00007713`, `00013558`, `00017377` and `00017485`. `00016712` and `00008768` are open: of the second, Gmsh can't mesh one face, and the areas agree to 0.05%.
 - With `hex8 tet4`, 200 of the 800 ran, drawn by chance: 183 mesh, and hexahedra and wedges have at least half of the volume in 137 of these, three quarters in 70 and nine tenths in 45. The least is a third. 9 are refused, 7 take over two minutes,
   and `00011632` got 4.2 times the elements that the planner expected, and now gets 1.5 times.
-- Cuts around walls that aren't round and vertices across from others helped 15 of the 288 models for which no cuts had been found. With layers around round solids and blocks around holes across round bars, 34 of the 288 mesh as C3D8, and none of the earlier ones is lost. 241 still have no cuts, 7 take over two minutes, two are refused as `corners-disagree`, two as
+- Cuts around walls that aren't round and vertices across from others helped 15 of the 288 models for which no cuts had been found. With layers around round solids and blocks around holes across round bars, 34 of the 288 mesh as C3D8, and none of the earlier ones is lost. 242 still have no cuts, 6 take over two minutes, two are refused as `corners-disagree`, two as
   `inverted-element`, and `00021360` and `00028373` for other reasons. When this was last counted, what stopped most of the others was: sides with other numbers of edges below and above (61), faces that don't lead from
   one end to the other (59), and ends that touch (56). `00024516` takes over two minutes to be refused, most of it for the forecast in its hint.
 - A person who looks at a part does better than the search for cuts: of 24 that it gave up on, 7 mesh as hexahedra with cuts chosen by eye. 5 of the others are faulty, and 8 have no way that anyone sees.
 
 ## The synthetic corpus
 
-`python3 tests/corpus/run.py` meshes 476 STEP files of our own by 1,390 jobs, and most files again turned, moved and shuffled. Each result is judged by
+`python3 tests/corpus/run.py` meshes 478 STEP files of our own by 1,399 jobs, and most files again turned, moved and shuffled. Each result is judged by
 what is known of the shape, from the Abaqus file and without the engine or meshcheck.
 
 | Run | Result |
 |---|---|
-| `run.py` | 3,903 results on 476 files, all right: 3,523 meshes and 380 refusals. The last 8 files ran by themselves. An hour on two processes |
-| `run.py --auto --as drawn`: every choice left to the planner | 1,350 results on 340 files, all right: 1,316 meshes and 34 refusals. The last 4 files ran by themselves. 19 minutes on two processes |
+| `run.py` | 3,930 results on 478 files, all right: 3,541 meshes and 389 refusals. The last 10 files ran by themselves. An hour on two processes |
+| `run.py --auto --as drawn`: every choice left to the planner | 1,356 results on 342 files, all right: 1,322 meshes and 34 refusals. The last 6 files ran by themselves, and the families with several bodies ran again after the last change of the planner. 19 minutes on two processes |
 | `run.py --hex --as drawn`: as hexahedra | 477 results: 443 meshes and 3 refusals that are right, 30 refusals of 10 solids that the engine can't cut yet, and 1 mesh that is judged wrong: `rounded_box_full` in second order with wedges is 0.15% off in volume, where 0.13% is allowed. 4 minutes |
 | `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 340 results: 330 meshes and 9 refusals that are right. The other one, `rounded_box_fine`, would need 1.7e8 elements, since its roundings are a four hundredth of its size. 4 minutes |
 
@@ -215,7 +217,9 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 - Two walls that go on into each other, like the courses of a shell, need `unite` before `idealise`. The planner does that by itself.
 - A sheet that lies flat on a body, and a beam along a wall, can't be linked. A lug, a rib or a skirt on the side of a vessel makes the course that it touches solid too, unless one shell can stand for both. The other
   courses and the heads stay shells.
-- CalculiX needs 10 GB for `w09_on_table`, with 228,000 elements. The mesh of the column `w07` has 918,000 nodes, which is too many for it here, so its test solves a coarser one.
+- The mesh of the column `w07` has 207,000 nodes in second order, and its test still solves the coarser one that was chosen when there were 918,000. The table `w09` has 11,193 elements, where it had 228,000: the planner
+  fills its thick parts with hexahedra now.
+- Meshes made before PR 21 in which a shell ends on hexahedra may slide there: `docs/algorithms/links.md` says why. `meshr check` refuses them now.
 - Bodies that run into each other without a common face are noticed once their skins are filled, not before. So the refusal comes late.
 - `overlap cut` refuses pairs whose faces nearly coincide, like a thread drawn onto its bolt, and `overlap keep` doesn't join anything: contact or ties are up to the user.
 - A link holds the nodes of the solid under it stiffly, so stresses there aren't real. Beside a tie they are wrong by up to 54%. `docs/algorithms/writers.md` has the numbers.

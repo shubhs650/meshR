@@ -1126,6 +1126,64 @@ fn loose_ends(file: &str) -> Vec<usize> {
     thin
 }
 
+/// A shell or a beam of the planner that goes through a solid makes way for a solid. The checker's place says which one it is.
+fn through_solids() {
+    let text = |file: &str| std::fs::read(&format!("tests/corpus/parts/{}.step", file)).expect("the tests run in the repository");
+    let bar = job("size 1/10\noverlap keep\nauto\nelements auto");
+    let ready = prepare(&bar, &text("overlaps/long_bar")).unwrap_or_else(|fault| panic!("{}", fault));
+    let meshed = job::mesh_and_tell(&bar, &ready);
+    assert!(ready.idealised == [1] && matches!(&meshed, Err(Trouble::Refused(found)) if found.first[0].reason == "solid-pierced"), "a beam goes through the block");
+    let (again, what) = job::another(&bar, &ready, &meshed).expect("the bar can be a solid");
+    assert!(again.failed.len() == 1 && again.failed[0].bodies == [1] && what.contains("solid-pierced"), "{}", what);
+    let ready = prepare(&again, &text("overlaps/long_bar")).unwrap_or_else(|fault| panic!("{}", fault));
+    let meshed = job::mesh_and_tell(&again, &ready);
+    assert!(ready.idealised.is_empty() && meshed.is_ok() && job::another(&again, &ready, &meshed).is_none());
+
+    // A post stands on a thin floor. What was found is made up.
+    let both = job("size 1/12\nauto\nelements auto");
+    let ready = prepare(&both, &text("joined/post_on_floor")).unwrap_or_else(|fault| panic!("{}", fault));
+    assert_eq!(ready.idealised, [0, 1]);
+    let found = |reason: &'static str, places: &[[f64; 3]]| {
+        let first: Vec<meshcheck::Refusal> = places.iter().map(|&at| meshcheck::Refusal { reason, place: Some(at), detail: String::from("made up") }).collect();
+        Err(Trouble::Refused(meshcheck::Refusals { count: first.len(), first, facets: Vec::new() }))
+    };
+    let [post, floor] = [[2.0, 1.0, 20.0], [25.0, 0.0, -1.0]];
+    for (places, bodies) in [(vec![post], vec![[1]]), (vec![floor], vec![[0]]), (vec![floor, post, floor], vec![[0], [1]])] {
+        for reason in ["solid-pierced", "inside-solid"] {
+            let (next, _) = job::another(&both, &ready, &found(reason, &places)).expect("both can be solids");
+            assert_eq!(next.failed.iter().map(|failed| failed.bodies.clone()).collect::<Vec<Vec<usize>>>(), bodies, "{} at {:?}", reason, places);
+        }
+    }
+    assert!(job::another(&both, &ready, &found("inverted-element", &[post])).is_none(), "that has nothing to do with the post");
+}
+
+/// The planner cuts solids before it makes shells and beams of others, as nothing can be cut afterwards.
+fn cut_before_beams() {
+    let text = std::fs::read("tests/corpus/parts/joined/post_on_notched.step").expect("the tests run in the repository");
+    // Whether the block is cut, and whether that has to be explained
+    for (more, is_cut, is_told) in [
+        ("", true, false),
+        ("\nmaterial STEEL bodies named thin", true, false),
+        // The post is the last body and gets another number, and the block would be only a part of itself.
+        ("\nmaterial STEEL bodies 1", false, true),
+        ("\nmaterial STEEL bodies 0", false, false),
+    ] {
+        let own = job(&format!("size 1/12\nauto\nelements auto{}", more));
+        let ready = prepare(&own, &text).unwrap_or_else(|fault| panic!("{:?}: {}", more, fault));
+        let told: Vec<&str> = ready.done.iter().map(|done| done.what.as_str()).collect();
+        assert!(ready.idealised == [1] && ready.cut.is_empty() != is_cut && told.iter().any(|what| what.starts_with("nothing is cut")) == is_told, "{:?}: {:?}", more, told);
+        let (checked, filled, _) = job::mesh_and_tell(&own, &ready).unwrap_or_else(|trouble| panic!("{:?}: {}", more, trouble));
+        assert!(filled.len() == if is_cut { 7 } else { 1 } && filled.iter().all(|own| (own.filling == Filling::HexesAndWedges) == is_cut), "{:?}: {:?}", more, filled);
+        let steel = checked.made.mesh.regions.iter().filter(|region| checked.made.mesh.materials[region.material as usize] == "STEEL").count();
+        assert_eq!(steel, usize::from(!more.is_empty()), "{:?}", more);
+    }
+    // A line of the job that makes the beam comes before the planner's turn.
+    let own = job("size 1/12\nidealise beams bodies 1\nlink\nelements auto");
+    let ready = prepare(&own, &text).unwrap_or_else(|fault| panic!("{}", fault));
+    let told = &ready.done.last().expect("two steps").what;
+    assert!(ready.cut.is_empty() && told.starts_with("nothing is cut: solids have become shells or beams already"), "{}", told);
+}
+
 /// Cuts that leave some pieces which can't be swept, by a line of the job and by the planner's choice
 /// One point of a saddle that is ten million times too far out, as in a damaged file. The surface would need hundreds of millions of triangles, and that is said before any is made.
 fn wild_surface() {
@@ -1284,6 +1342,8 @@ fn main() {
     touching_edges();
     wild_surface();
     // A floor doesn't stay a shell without its post, and neither does one course of a can beside solid ones.
+    through_solids();
+    cut_before_beams();
     assert_eq!([loose_ends("post_on_floor"), loose_ends("can_in_courses")], [vec![2, 0], vec![4, 3, 2, 0]]);
     let elements = meshes() + thin_meshes() + cuts() + joints() + overlaps() + links() + choices() + own_cuts() + too_much();
     println!("job: ok, {} wrong files refused, {} entities found by their places, {} elements", bad, found, elements);

@@ -131,6 +131,26 @@ fn mesh() -> (usize, usize) {
     (count, held)
 }
 
+/// A plate that goes on from a thin block of hexahedra, with sides that aren't as long as the block's. Each row of the block's nodes through the wall is beside a node of the plate then, and
+/// a plate whose nodes each hold one row slides along itself. The checker refuses that.
+fn rows() -> usize {
+    let mut count = 0;
+    let model = together(&[boxed("block", &[[[0.0; 3], [2.0, 0.08, 1.0]]]), flat("plate", &[[0.0, 0.04, 1.0], [2.0, 0.04, 1.0], [2.0, 0.04, 1.8], [0.0, 0.04, 1.8]])]);
+    let sample = Standing { model, sections: vec![("plate", wall(0.08))], ..standing().swap_remove(0) };
+    let plate = Id::new(sample.model.topology().faces.len() - 1);
+    for order in [Order::First, Order::Second] {
+        for own in [0.31, 0.24, 0.19, 0.17, 0.14, 0.11, 0.07] {
+            let mut wish = Request { order, filling: Filling::Hexes, ..request(&sample, 0.16) };
+            wish.wishes.faces = vec![(plate, own)];
+            let what = format!("a plate with sides of {} on hexahedra of 0.16, {:?}", own, order);
+            let mesh = accepted(&what, &sample.model, &wish).made.mesh;
+            assert!(!mesh.links.is_empty() && holds(&mesh).0 < 0.31 + 0.08, "{}", what);
+            count += 1;
+        }
+    }
+    count
+}
+
 /// What rests on something only in part, or not at all, and what can't be held
 fn others() {
     let block = boxed("block", &[[[0.0; 3], [2.0, 2.0, 1.0]]]);
@@ -221,5 +241,6 @@ fn main() {
     others();
     let ends = find();
     let (meshes, held) = mesh();
-    println!("links: ok, {} ends, {} meshes in which {} nodes are held", ends, meshes, held);
+    let rows = rows();
+    println!("links: ok, {} ends, {} meshes in which {} nodes are held, and {} on rows of hexahedra", ends, meshes, held, rows);
 }
