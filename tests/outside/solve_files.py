@@ -62,26 +62,30 @@ def meshed(folder, source, steps, solver="calculix"):
 
 
 def solved(folder, nodes, fixed, loads, elements=(), materials="", more=""):
-    """Each node's displacements, and the mean of the stresses at all integration points of each of the elements. `materials` adds to steel's lines, and `more` to the model."""
+    """Each node's displacements, and for each of the elements the six stresses and the place of all its integration points. `materials` adds to steel's lines, and `more` to the
+    model."""
     sets = lambda name, kind, numbers: f"*{kind}, {kind}={name}\n" + "".join(f"{number}\n" for number in numbers)
     text = f"*MATERIAL, NAME=MATERIAL\n*ELASTIC\n{STEEL[0]}, {STEEL[1]}\n{materials}*INCLUDE, INPUT=part.inp\n" + more + sets("EVERY", "NSET", nodes)
     text += (sets("ASKED", "ELSET", elements) if elements else "") + "*BOUNDARY\n" + "".join(f"{node}, {first}, {last}\n" for node, first, last in fixed)
-    text += f"*STEP\n*STATIC\n{loads}*NODE PRINT, NSET=EVERY\nU\n" + ("*EL PRINT, ELSET=ASKED, GLOBAL=YES\nS\n" if elements else "") + "*END STEP\n"
+    text += f"*STEP\n*STATIC\n{loads}*NODE PRINT, NSET=EVERY\nU\n" + ("*EL PRINT, ELSET=ASKED, GLOBAL=YES\nS, COORD\n" if elements else "") + "*END STEP\n"
     (folder / "solve.inp").write_text(text)
     run = subprocess.run(["ccx", "solve"], cwd=folder, capture_output=True, text=True, timeout=600, env={**os.environ, "OMP_NUM_THREADS": "1"})
     assert run.returncode == 0 and "*ERROR" not in run.stdout, f"CalculiX says\n{run.stdout[-1500:]}"
-    moved, stress, rows = {}, collections.defaultdict(list), None
+    moved, stress, places, rows = {}, collections.defaultdict(list), collections.defaultdict(list), None
     for line in open(folder / "solve.dat"):
         words = line.split()
-        if words and words[0] in ("displacements", "stresses"):
+        if words and words[0] in ("displacements", "stresses", "global"):
             rows = words[0]
         elif words[:4] == list("STEP") or not rows:
             continue
         elif words and rows == "displacements":
             moved[int(words[0])] = numpy.array([float(word) for word in words[1:4]])
-        elif words:
+        elif words and rows == "stresses":
             stress[int(words[0])].append([float(word) for word in words[2:8]])
-    return moved, {number: numpy.mean(points, axis=0) for number, points in stress.items()}
+        elif words:
+            places[int(words[0])].append([float(word) for word in words[2:5]])
+    assert all(len(places[number]) == len(points) for number, points in stress.items()), "each integration point has a stress and a place"
+    return moved, {number: list(zip(points, places[number])) for number, points in stress.items()}
 
 
 # Vessels
@@ -184,14 +188,16 @@ def vessel(folder, source, size, inside, base, bores, zones):
 
 
 def compared(what, zones, chosen, middles, stress, walls, areas):
-    """What to say of the forces per width in all zones, or an error if one is too far off. For each element there is its middle, its mean stress, its wall
-    and its area."""
+    """What to say of the forces per width in all zones, or an error if one is too far off. For each element there is its middle, the stresses at its integration points, its wall
+    and its area. Each point has a direction of its own: an element that spans 20 degrees of a cylinder would lose 1% of the stress around if its mean were seen along
+    the direction in the middle."""
     said, wrong = [what], []
     for (name, _, *wanted), asked in zip(zones, chosen):
         assert len(asked) > 5, f"{name}: only {len(asked)} elements"
         area = [areas[number] for number in asked]
         for what, way, should, is_even in wanted:
-            parts = [along(stress[number], way(*middles[number])) * walls[number] / should(*middles[number]) - 1 for number in asked]
+            means = {number: numpy.mean([along(own, way(*place)) for own, place in stress[number]]) for number in asked}
+            parts = [float(means[number]) * walls[number] / should(*middles[number]) - 1 for number in asked]
             mean, worst = sum(map(float.__mul__, parts, area)) / sum(area), max(parts, key=abs)
             said.append(f"{name}, {what}: {mean:+.2%} on average" + (f" and {worst:+.2%} at worst" if is_even else "") + f" in {len(asked)} elements")
             # A value that is no number is wrong too, and `max` can pass over it.

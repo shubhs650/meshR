@@ -231,3 +231,6 @@ Newest last. Each says what was chosen, why, and what would make us think again.
      change much within one span too. Halving needs only what an edge can say already.
 137. **Hooks at the ends of curves are ignored by their length and not by the turn.** They turn by a right angle, so the rule for curvature can't tell them from a rounding. What tells them apart is that they end within a hundredth of the size beside them, where
      no segment could follow them and still be of use. The limit is a choice, far below the 6% by which a segment may leave a curve anyway.
+138. **Stresses from CalculiX are compared at each integration point, along the direction that belongs there.** The mean over an element, seen along the direction in its middle, loses the square of the sine of half the angle between its points: 0.8% where an element
+     spans 17 degrees, which was most of the 1% that `whole_files.py` allows. The limits are the same as before. A value that is no number counts as wrong. From PR 20 to PR 23 the heads of `closed_vessel_of_hexahedra` weren't compared, since an element on the axis gave
+     such values and the script passed them. They are within 0.1% of theory.
