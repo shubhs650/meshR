@@ -21,7 +21,7 @@ use crate::between::between;
 use crate::layers::{Lead, directions, layers};
 use crate::lines::{Cutter, middle};
 use crate::rims::rimmed;
-use crate::ruled::{EXACT, across, ruled};
+use crate::strip::{WIDE, across, beyond, cut_strips, rows, strips};
 use crate::{Cut, cut};
 
 /// No cuts were found that make all pieces simple.
@@ -74,18 +74,32 @@ const WAYS: usize = 4;
 /// If the first cut alone would take more than this part of the work that is allowed, the search can't come to an end, so layers are tried before it.
 const LONG: usize = 20;
 
+/// Along what a cut goes
+enum Tool {
+    Surface(Surface),
+    /// Walls that aren't round
+    Ring(Ring),
+    /// Straight lines across a wall
+    Strip,
+}
+
 /// A place to cut from: an edge that had an inner corner, and the surface of one of its faces or one that is square to it, or two such edges with a
 /// cone between them
 struct Start {
-    surface: Surface,
+    tool: Tool,
     /// None if it goes through all of a solid
     paths: Vec<Path>,
-    /// The edge where the cut has to end, if it leads from one edge to another
-    towards: Option<Path>,
+    /// The edges where the cut has to end, if it leads from some to others
+    towards: Vec<Path>,
     /// What the surface is, for the report
     what: String,
-    /// If it goes along walls that aren't round. The surface is only one of them then.
-    ring: Option<Ring>,
+}
+
+impl Start {
+    /// All through a solid, or from an edge
+    fn along(surface: Surface, paths: Vec<Path>, what: String) -> Start {
+        Start { tool: Tool::Surface(surface), paths, towards: Vec::new(), what }
+    }
 }
 
 /// How far a model is from a good one: the volume of the solids that can't be swept or only badly, that of those that can't at all, and how many
@@ -309,13 +323,13 @@ fn halves(draft: &Draft, sides: &[(usize, bool)], cutter: &Cutter) -> Vec<Start>
             _ => continue,
         };
         let is_known = halves.iter().any(|known| {
-            let Surface::Basic(Basic { place: known, .. }) = &known.surface else { return false };
+            let Tool::Surface(Surface::Basic(Basic { place: known, .. })) = &known.tool else { return false };
             // The other one's axis is its x.
             dot(known.x, place.z).abs() > 0.999_999 && length(cross(sub(place.origin, known.origin), known.x)) <= cutter.near
         });
         let Some(plane) = Place::along(place.origin, place.x, place.z).filter(|_| !is_known) else { continue };
         let what = format!("through the axis of {}", draft.faces[face].name);
-        halves.push(Start { surface: Surface::Basic(Basic { place: plane, kind: Kind::Plane }), paths: Vec::new(), towards: None, what, ring: None });
+        halves.push(Start::along(Surface::Basic(Basic { place: plane, kind: Kind::Plane }), Vec::new(), what));
     }
     halves
 }
@@ -324,13 +338,14 @@ fn halves(draft: &Draft, sides: &[(usize, bool)], cutter: &Cutter) -> Vec<Start>
 fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
     let mut starts: Vec<Start> = Vec::new();
     // They come last, since a plane through both edges leads farther than the strip between them, and has to be tried too.
-    let mut strips: Vec<Start> = Vec::new();
+    let mut last: Vec<Start> = Vec::new();
     for &body in bodies {
         let sides: Vec<(usize, bool)> = draft.bodies[body].shells.iter().flatten().copied().collect();
         // Any surface will do to learn about edges and sizes.
         let Some(first) = sides.first() else { continue };
         let cutter = Cutter::new(draft, body, &draft.faces[first.0].surface);
         let mut creases: Vec<Crease> = Vec::new();
+        let mut inner: Vec<usize> = Vec::new();
         let before = starts.len();
         let mut has_known = false;
         for edge in cutter.edges() {
@@ -364,11 +379,8 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
                 };
                 found.push((square.unwrap_or_else(|| draft.faces[own].surface.clone()), what));
             }
-            let is_plain = is_smooth || path.plain(1e-6 * path_size(path)).is_some();
-            let other = if is_plain { None } else { across(draft, &sides, edge, &cutter.edges()) };
-            if let Some((other, surface)) = other.and_then(|other| Some((other, ruled(path, &draft.edges[other].path, EXACT * cutter.size)?))) {
-                let what = format!("along straight lines from {} to {}", draft.edges[edge].name, draft.edges[other].name);
-                strips.push(Start { surface, paths: vec![path.clone()], towards: Some(draft.edges[other].path.clone()), what, ring: None });
+            if !is_smooth {
+                inner.push(edge);
             }
             if let Some(plane) = plane_of(path, normals) {
                 found.push((plane, format!("in the plane of {}", draft.edges[edge].name)));
@@ -382,32 +394,33 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
             for (surface, what) in found {
                 // Those through the axis of another solid begin at no edge.
                 let is_known = |start: &&mut Start| {
-                    let Some(own) = start.paths.first() else { return false };
-                    is_same(&surface, &start.surface, std::slice::from_ref(path), cutter.near) && is_same(&start.surface, &surface, std::slice::from_ref(own), cutter.near)
+                    let (Some(own), Tool::Surface(known)) = (start.paths.first(), &start.tool) else { return false };
+                    is_same(&surface, known, std::slice::from_ref(path), cutter.near) && is_same(known, &surface, std::slice::from_ref(own), cutter.near)
                 };
                 match starts.iter_mut().find(is_known) {
                     Some(start) => {
                         has_known = true;
                         start.paths.push(path.clone());
                     }
-                    None => starts.push(Start { surface, paths: vec![path.clone()], towards: None, what, ring: None }),
+                    None => starts.push(Start::along(surface, vec![path.clone()], what)),
                 }
             }
         }
         for (surface, what) in beside_holes(draft, &sides, cutter.near) {
-            starts.push(Start { surface, paths: Vec::new(), towards: None, what, ring: None });
+            starts.push(Start::along(surface, Vec::new(), what));
         }
         if starts.len() == before && !has_known {
             starts.extend(halves(draft, &sides, &cutter));
         }
         for ring in rings(draft, &sides, cutter.near) {
-            if starts.iter().any(|start| start.ring.as_ref().is_some_and(|known| known.is_same(&ring))) {
+            if starts.iter().any(|start| matches!(&start.tool, Tool::Ring(known) if known.is_same(&ring))) {
                 continue;
             }
             let face = ring.first();
             let what = format!("around the walls that {} is one of", draft.faces[face].name);
-            starts.push(Start { surface: draft.faces[face].surface.clone(), paths: Vec::new(), towards: None, what, ring: Some(ring) });
+            starts.push(Start { tool: Tool::Ring(ring), paths: Vec::new(), towards: Vec::new(), what });
         }
+        last.extend(strips_from(draft, &sides, &inner));
         let rings: Vec<(usize, Circle)> = sides.iter().filter_map(|side| Some((side.0, Circle::within(draft, side.0)?))).collect();
         for (k, one) in creases.iter().enumerate() {
             let name = &draft.edges[one.edge].name;
@@ -416,18 +429,41 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
                 let ways = other.ways.map(|way| turned(way, &one.circle.place, other.at, one.at));
                 if let Some(surface) = cone_between(one, &other.circle, &ways) {
                     let what = format!("on a cone from {} to {}", name, draft.edges[other.edge].name);
-                    starts.push(Start { surface, paths: vec![one.path.clone()], towards: Some(other.path.clone()), what, ring: None });
+                    starts.push(Start { towards: vec![other.path.clone()], ..Start::along(surface, vec![one.path.clone()], what) });
                 }
             }
             for (face, ring) in &rings {
                 if let Some(surface) = cone_between(one, ring, &[]) {
                     let what = format!("on a cone from {} to the middle of {}", name, draft.faces[*face].name);
-                    starts.push(Start { surface, paths: vec![one.path.clone()], towards: None, what, ring: None });
+                    starts.push(Start::along(surface, vec![one.path.clone()], what));
                 }
             }
         }
     }
-    starts.extend(strips);
+    starts.extend(last);
+    starts
+}
+
+/// The rows of edges with inner corners that have another row across a wall. For those that are straight or round the surfaces in `starts` do.
+fn strips_from(draft: &Draft, sides: &[(usize, bool)], inner: &[usize]) -> Vec<Start> {
+    let is_plain = |edge: &usize| draft.edges[*edge].path.plain(1e-6 * path_size(&draft.edges[*edge].path)).is_some();
+    let mut from = rows(draft, inner);
+    for row in from.clone().iter().filter(|row| !row.closes() && row.edges().len() > 1) {
+        from.extend(row.edges().into_iter().flat_map(|edge| rows(draft, &[edge])));
+    }
+    let mut starts = Vec::new();
+    for row in from {
+        let others = beyond(draft, sides, &row);
+        let Some(other) = across(draft, sides, &row, &others, WIDE) else { continue };
+        let [own, there] = [row.edges(), others[other].edges()];
+        if own.iter().chain(&there).all(is_plain) {
+            continue;
+        }
+        let paths = |edges: &BTreeSet<usize>| edges.iter().map(|&edge| draft.edges[edge].path.clone()).collect::<Vec<Path>>();
+        let names = |edges: &BTreeSet<usize>| edges.iter().map(|&edge| draft.edges[edge].name.as_str()).collect::<Vec<&str>>().join(" and ");
+        let what = format!("along straight lines from {} to {}", names(&own), names(&there));
+        starts.push(Start { tool: Tool::Strip, paths: paths(&own), towards: paths(&there), what });
+    }
     starts
 }
 
@@ -590,7 +626,8 @@ impl Search<'_> {
         // Others are made for one step, and their numbers mean nothing after it.
         let is_own = starts.as_ptr() == self.starts.as_ptr();
         for (number, start) in starts.iter().enumerate() {
-            let cutter = Cutter::new(&now.draft, body, &start.surface);
+            let Some(first) = now.draft.bodies[body].shells.iter().flatten().next() else { break };
+            let cutter = Cutter::new(&now.draft, body, &now.draft.faces[first.0].surface);
             // A path is no further from its points than half the way between two of them.
             let is_far = |from: &Path, at: Vector| {
                 let points = from.points();
@@ -604,7 +641,7 @@ impl Search<'_> {
             };
             let edges: Vec<usize> = cutter.edges().into_iter().filter(|&edge| start.paths.iter().any(|from| on(from, edge))).collect();
             let towards: Vec<usize> = start.towards.iter().flat_map(|to| cutter.edges().into_iter().filter(|&edge| on(to, edge))).collect();
-            if start.towards.is_some() && towards.is_empty() {
+            if !start.towards.is_empty() && towards.is_empty() {
                 continue;
             }
             // Or from where it ended, on what a cut before this one parted from it
@@ -616,7 +653,7 @@ impl Search<'_> {
             let mut vertices: Vec<usize> = if edges.is_empty() { cutter.edges().into_iter().flat_map(|edge| now.draft.edges[edge].ends).filter(is_end).collect() } else { Vec::new() };
             vertices.sort();
             vertices.dedup();
-            if edges.is_empty() && vertices.is_empty() && !start.paths.is_empty() {
+            if edges.is_empty() && (vertices.is_empty() || matches!(start.tool, Tool::Strip)) && !start.paths.is_empty() {
                 continue;
             }
             self.left.set(self.left.get().saturating_sub(cutter.sides.len()));
@@ -625,9 +662,10 @@ impl Search<'_> {
             }
             let make = || {
                 let mut draft = now.draft.clone();
-                let done = match &start.ring {
-                    Some(ring) => cut_around(&mut draft, body, ring, self.tolerance),
-                    None => cut(&mut draft, body, &Cut { surface: start.surface.clone(), edges, vertices, towards }),
+                let done = match &start.tool {
+                    Tool::Ring(ring) => cut_around(&mut draft, body, ring, self.tolerance),
+                    Tool::Surface(surface) => cut(&mut draft, body, &Cut { surface: surface.clone(), edges, vertices, towards }),
+                    Tool::Strip => strips(&draft, body, &edges, &towards).and_then(|strips| cut_strips(&mut draft, body, &strips)),
                 };
                 Outcome { drafts: done.ok().map(|_| draft).into_iter().collect(), has_led: false }
             };
@@ -918,7 +956,7 @@ impl Search<'_> {
         if now.rest.stuck > 0.0 {
             // Features that cross are parted first, and then the pieces are cut like the whole was.
             let planes = bodies.iter().flat_map(|&body| between(draft, body));
-            let planes: Vec<Start> = planes.map(|(surface, what)| Start { surface, paths: Vec::new(), towards: None, what, ring: None }).collect();
+            let planes: Vec<Start> = planes.map(|(surface, what)| Start::along(surface, Vec::new(), what)).collect();
             if !planes.is_empty() {
                 self.left.set(most);
                 let (apart, cuts) = self.go_on(first()?, Vec::new(), &planes, false);

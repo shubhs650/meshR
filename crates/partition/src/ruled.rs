@@ -1,17 +1,11 @@
 //! Surfaces of straight lines from an edge to the one across a wall. `docs/algorithms/cut-from.md` has the method.
 
 use geom_api::CurvePoint;
-use geom_model::Draft;
 use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
 use geom_shape::{Free, Path, SplineSurface, Surface, along_bezier, bezier};
 
-use crate::decompose::Corner;
-
-/// The surface goes on past both edges, and past the ends of open ones, by this part of its width, so that it goes through what is there.
-const BEYOND: f64 = 0.25;
-
-/// How near to both edges it goes, as a part of the size of the solid. Cuts take what is three times as far for the same.
-pub(crate) const EXACT: f64 = 1e-7;
+/// The surface goes on past both edges by this part of its width, and past the ends of open ones by this part of the first one's length, so that no place on an edge is at its very end.
+const BEYOND: f64 = 0.05;
 
 /// How many pieces the surface has at least
 const PIECES: usize = 8;
@@ -21,6 +15,9 @@ const HALVINGS: usize = 8;
 
 /// One edge may be at most so many times as long as the other one, anywhere along them.
 const STRETCH: f64 = 20.0;
+
+/// The cosine of the least angle between an edge and the line at its end: 20 degrees, as a sweep needs
+const SLANT: f64 = 0.94;
 
 /// A straight line of the surface
 #[derive(Clone, Copy, Debug)]
@@ -73,9 +70,11 @@ impl<'a> Ladder<'a> {
                 let sign = if far(1) < far(0) { -1.0 } else { 1.0 };
                 let mut ladder = Ladder { from, to, sign, ends: None };
                 let off = |t: f64, s: f64| {
-                    let off = ladder.lean(&from.at(t), &to.at(s))?.0;
+                    let (a, b) = (from.at(t), to.at(s));
+                    let way = unit(sub(b.point, a.point))?;
                     // Ends that aren't across from each other
-                    (off.abs() <= distance(from.point(t), to.point(s))).then_some(off)
+                    let is_across = |along: Vector| Some(dot(way, unit(along)?).abs() <= SLANT);
+                    (is_across(a.first)? && is_across(b.first)?).then_some(ladder.lean(&a, &b)?.0)
                 };
                 let last = if sign > 0.0 { [other.low, other.high] } else { [other.high, other.low] };
                 ladder.ends = Some([(places[0], off(own.low, last[0])?), (places[1], off(own.high, last[1])?)]);
@@ -163,50 +162,6 @@ impl<'a> Ladder<'a> {
     }
 }
 
-/// The least angle between the lines and the faces beside their ends, in degrees. Whoever takes the cut has to see whether its pieces are any good.
-const SHARP: f64 = 10.0;
-
-/// The lines are at most this part of the first edge's length.
-const WIDE: f64 = 0.25;
-
-/// The edge across the wall from one with an inner corner, if there is one: straight lines to it run through the material all along, and clearly between the faces at both ends. `edges` are those to
-/// choose from.
-pub(crate) fn across(draft: &Draft, sides: &[(usize, bool)], from: usize, edges: &[usize]) -> Option<usize> {
-    const PLACES: [f64; 6] = [0.05, 0.23, 0.41, 0.59, 0.77, 0.95];
-    let path = &draft.edges[from].path;
-    let range = path.range();
-    let points = path.points();
-    let long: f64 = points.windows(2).map(|pair| distance(pair[0], pair[1])).sum();
-    let at = path.point(range.low + 0.41 * (range.high - range.low));
-    let mut near: Vec<(f64, usize)> = Vec::new();
-    for &edge in edges.iter().filter(|&&edge| edge != from) {
-        let other = &draft.edges[edge].path;
-        // The nearest end of a long edge isn't near enough if none of its points is.
-        let least = other.points().into_iter().map(|point| distance(point, at)).fold(f64::INFINITY, f64::min);
-        if other.range().period.is_some() == range.period.is_some() && least <= 2.0 * WIDE * long {
-            let away = other.project(at).distance;
-            if away <= WIDE * long {
-                near.push((away, edge));
-            }
-        }
-    }
-    near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let is_across = |edge: usize| {
-        let Some(ladder) = Ladder::new(path, &draft.edges[edge].path) else { return false };
-        PLACES.iter().all(|part| {
-            let Some(rung) = ladder.rung(range.low + part * (range.high - range.low)) else { return false };
-            let way = sub(rung.ends[1], rung.ends[0]);
-            let is_inside = |edge: usize, t: f64, way: Vector| {
-                let Some(corner) = Corner::at(draft, sides, edge, t) else { return false };
-                let angle = corner.angle(way);
-                angle > SHARP && angle < corner.wide - SHARP
-            };
-            length(way) <= WIDE * long && is_inside(from, rung.t, way) && is_inside(edge, rung.s, scale(way, -1.0))
-        })
-    };
-    near.into_iter().map(|(_, edge)| edge).find(|&edge| is_across(edge))
-}
-
 /// The surface of straight lines from each place of one edge to the place across from it on another, where the line leans equally to both. It goes through both edges up to a
 /// distance, and a little past them. None if they aren't across from each other all along, or if the lines cross
 pub fn ruled(from: &Path, to: &Path, near: f64) -> Option<Surface> {
@@ -220,7 +175,6 @@ pub fn ruled(from: &Path, to: &Path, near: f64) -> Option<Surface> {
     // The control points along each of both edges, and the knots
     let mut lines: [Vec<Vector>; 2] = [Vec::new(), Vec::new()];
     let mut knots: Vec<f64> = vec![0.0];
-    let mut wide: f64 = 0.0;
     let mut ends: Option<[Rung; 2]> = None;
     while let Some((a, b, halvings)) = todo.pop() {
         let middle = ladder.post((a.rung.t + b.rung.t) / 2.0)?;
@@ -229,7 +183,6 @@ pub fn ruled(from: &Path, to: &Path, near: f64) -> Option<Surface> {
                 line.extend(&own[if line.is_empty() { 0 } else { 1 }..]);
             }
             knots.push(knots[knots.len() - 1] + long);
-            wide = wide.max(distance(a.rung.ends[0], a.rung.ends[1]));
             ends = Some([ends.map_or(a.rung, |ends| ends[0]), b.rung]);
         } else if halvings < HALVINGS {
             todo.push((middle, b, halvings + 1));
@@ -240,7 +193,7 @@ pub fn ruled(from: &Path, to: &Path, near: f64) -> Option<Surface> {
     }
     let closes = range.period.is_some();
     if let (false, Some([first, last])) = (closes, ends) {
-        let by = BEYOND * wide;
+        let by = BEYOND * (knots[knots.len() - 1] - knots[0]);
         for (k, line) in lines.iter_mut().enumerate() {
             let past = |rung: &Rung, by: f64| add(rung.ends[k], scale(rung.ways[k], by));
             line.splice(0..0, [5.0, 4.0, 3.0, 2.0, 1.0].map(|part| past(&first, -by * part / 5.0)));

@@ -32,24 +32,24 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
   alone give an area of 8,815.56 mm², meshR has 8,815.55 and Gmsh 8,166.69. Of `00008768` 24 faces differ by 0.1 to 0.2%, and Gmsh's own triangles on them, made finer, come within 0.003% of meshR's areas.
 - With `hex8 tet4`, 200 of the 800 ran, drawn by chance: 183 mesh, and hexahedra and wedges have at least half of the volume in 137 of these, three quarters in 70 and nine tenths in 45. The least is a third. 9 are refused, 7 take over two minutes,
   and `00011632` got 4.2 times the elements that the planner expected, and now gets 1.5 times.
-- Of the 288 models for which no cuts had been found at first, 47 mesh as C3D8 now, by `--kind hex`: 15 through cuts around walls that aren't round and vertices across from others, 19 more through layers around round solids and blocks around holes across round
-  bars, 12 more since sides may have steps ([walls.md](docs/algorithms/walls.md)), and `00029520` since nodes stay apart where a spline's parameter suddenly runs faster. None of the earlier ones is lost. The script counts `00029169` among other volumes, where Gmsh's own is slightly off.
-  219 still have no cuts, 14 take over two minutes where 7 did, and 8 are refused for other reasons: `inverted-element` (`00008229`, `00010851`, `00016630`), `corners-disagree` (`00017965`, `00024628`), `loops-cross` (`00011151`), `counts-disagree`
-  (`00013182`) and `too-many-elements` (`00021360`). A search that finds nothing takes about 1.5 times as long as before there were steps.
+- Of the 288 models for which no cuts had been found at first, 48 mesh as C3D8 now, by `--kind hex`: 15 through cuts around walls that aren't round and vertices across from others, 19 more through layers around round solids and blocks around holes across round
+  bars, 12 more since sides may have steps ([walls.md](docs/algorithms/walls.md)), `00029520` since nodes stay apart where a spline's parameter suddenly runs faster, and `00008229` since PR 25. None of the earlier ones is lost. The script counts `00029169` and `00008229` among other volumes. Gmsh's own is slightly off there:
+  its triangles on `00008229` give 26,875 mm³ where it says 26,942 and meshR 26,887. 218 still have no cuts, 14 take over two minutes, and 8 are refused for other reasons: `inverted-element` (`00010851`, `00016630`), `corners-disagree` (`00013182`, `00017965`,
+  `00024628`), `loops-cross` (`00011151`), `facets-not-shown-apart` (`00028373`) and `too-many-elements` (`00021360`). A search that finds nothing takes about 1.5 times as long as before there were steps.
   A second pass over 140 of the models gave the same words and numbers for each.
 - A person who looks at a part does better than the search for cuts: of 24 that it gave up on, 7 mesh as hexahedra with cuts chosen by eye. 5 of the others are faulty, and 8 have no way that anyone sees.
 
 ## The synthetic corpus
 
-`python3 tests/corpus/run.py` meshes 505 STEP files of our own by 1,489 jobs, and most files again turned, moved and shuffled. Each result is judged by
+`python3 tests/corpus/run.py` meshes 511 STEP files of our own by 1,501 jobs, and most files again turned, moved and shuffled. Each result is judged by
 what is known of the shape, from the Abaqus file and without the engine or meshcheck.
 
 | Run | Result |
 |---|---|
-| `run.py` | 4,200 results on 505 files, all right: 3,811 meshes and 389 refusals. 18 minutes: 6 for most families on four processes, and 12 for `rounded`, `pierced` and `vessels` on two |
-| `run.py --auto --as drawn`: every choice left to the planner | 1,464 results on 369 files, all right: 1,430 meshes and 34 refusals. 15 minutes, with the processes as above |
-| `run.py --hex --as drawn`: as hexahedra | 558 results: 527 meshes and 3 refusals that are right, 27 refusals of 9 solids that the engine can't cut yet, and 1 mesh that is judged wrong: `rounded_box_full` in second order with wedges is 0.15% off in volume, where 0.13% is allowed. 4 minutes |
-| `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 369 results: 359 meshes and 9 refusals that are right. The other one, `rounded_box_fine`, would need 1.7e8 elements, since its roundings are a four hundredth of its size. 4 minutes |
+| `run.py` | 4,236 results on 511 files, all right: 3,847 meshes and 389 refusals. 18 minutes: 6 for most families on four processes, and 12 for `rounded`, `pierced` and `vessels` on two |
+| `run.py --auto --as drawn`: every choice left to the planner | 1,488 results on 375 files, all right: 1,454 meshes and 34 refusals. 15 minutes, with the processes as above |
+| `run.py --hex --as drawn`: as hexahedra | 576 results: 545 meshes and 3 refusals that are right, 27 refusals of 9 solids that the engine can't cut yet, and 1 mesh that is judged wrong: `rounded_box_full` in second order with wedges is 0.15% off in volume, where 0.13% is allowed. 4 minutes |
+| `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 375 results: 365 meshes and 9 refusals that are right. The other one, `rounded_box_fine`, would need 1.7e8 elements, since its roundings are a four hundredth of its size. 4 minutes |
 
 It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` is empty. New in this phase are 19 files of bodies that touch, by a face, a part of one, an edge or nearly.
 
@@ -98,7 +98,7 @@ a native file whose coordinates are too large for its cuts, and one STEP file ke
 | Hexahedra and wedges of both orders: swept, mapped and revolved bodies, layers through walls, one count of segments over the whole model | done, for bodies that are or can be cut into stacks of layers |
 | Hexahedra in balls, capsules, cones and solids with round edges, by a layer all around them ([wrap.md](docs/algorithms/wrap.md)) | done, for tips from 45 to 140 degrees across. Round pits aren't |
 | Hexahedra in solids whose sides have steps, terraces or windows that go around them, as one net of rows and columns ([walls.md](docs/algorithms/walls.md)) | done, for faces without inner corners |
-| Cuts from the edge outside to the one inside, where a nozzle is nearly as wide as its pipe ([cut-from.md](docs/algorithms/cut-from.md)) | done. Equal bores with different walls aren't |
+| Cuts from the edge outside to the one inside, where a nozzle is nearly as wide as its pipe ([cut-from.md](docs/algorithms/cut-from.md)) | done, also with one bore or one outside if the walls don't differ much: 6 and 4 on a radius of 50 are fine, and 6 and 3 aren't. Also halves of such parts, and of necks with round and straight sides |
 | Cuts beside holes across round bars ([cut.md](docs/algorithms/cut.md)) | done, for holes that lean by up to 45 degrees and leave enough of the bar beside them |
 | Cuts by planes, cylinders and existing faces, and automatic cuts for shells, heads, nozzles, pads, skirts and flanges | done, with the ranges in [recipes.md](docs/algorithms/recipes.md) |
 | Quadrilaterals: mapped, mostly quadrilaterals, or those alone | done |
@@ -204,7 +204,7 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 - CalculiX has no I sections, so a frame with them can only be written for Abaqus.
 
 **Hexahedra**
-- Not every solid can be cut. Pipes with one bore and different walls, a wye that ends right at the end of its pipe, nozzles that touch the shell at a tangent, sharp cones, rods with a cross hole nearly as wide as they are, and most free-form parts are refused. The hint
+- Not every solid can be cut. Pipes with one bore or one outside and very different walls, a wye that ends right at the end of its pipe, nozzles that touch the shell at a tangent, sharp cones, rods with a cross hole nearly as wide as they are, and most free-form parts are refused. The hint
   names `hex8 tet4` and tetrahedra, and nothing changes over by itself.
 - `hex8 tet4` puts hexahedra in rows into those, but only in first order, since no solver has a pyramid with nodes on its sides. Where rows from different sides meet there are tetrahedra. One hexahedron gives way beside each that comes out nearly
   flat, so the smallest angle is now 7.0 degrees on the vessel parts, 6.2 on MAMBO, 5.0 on NIST and 3.8 on HexMe. In meshes of more than a million tetrahedra this is done once and not six times.
@@ -250,7 +250,7 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 
 ## Next three actions
 
-1. Tubes that meet at a tangent, and those of one bore or one outside but with different walls, where one side of the cut has corners and the other one has none.
+1. Tubes that meet at a tangent, and a wye that ends at the end of its pipe.
 2. Ends of several faces whose edges reach the sides, and edges within a side, such as the print of a round boss: the next things that keep pieces from being swept.
 3. More real vessel files that weren't made by our own scripts.
 

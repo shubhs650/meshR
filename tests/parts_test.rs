@@ -29,7 +29,7 @@ const fn part(file: &'static str, size: u32, pieces: usize, elements: [usize; 2]
     Part { file, size, pieces, elements, worst }
 }
 
-const PARTS: [Part; 20] = [
+const PARTS: [Part; 25] = [
     // 20 times 20 cubes, with tunnels in all three directions. Layers cut it, where a search from corner to corner found no end.
     part("polyhedra/sponge_2", 12, 60, [400, 400], [0.999, 0.999]),
     // Five ridges that turn by 54 degrees: layers follow the ridges, and the ends are no discs.
@@ -38,10 +38,18 @@ const PARTS: [Part; 20] = [
     part("pierced/plate_slanted_hole", 10, 1, [1462, 1786], [0.24, 0.24]),
     // A groove that only inner nodes can give way to
     part("turned/pulley", 10, 4, [5976, 7304], [0.25, 0.12]),
-    // Two equal pipes meet in halves of ellipses, whose planes are the only good cuts.
-    part("combined/tee_equal", 12, 3, [221, 271], [0.46, 0.46]),
+    // Two equal pipes meet in halves of ellipses. One cut goes from those outside to those inside, where the planes of both take two and make three pieces.
+    part("combined/tee_equal", 12, 2, [247, 301], [0.46, 0.46]),
     // The cut from the edge outside to the one inside is a strip that goes around half a pipe. Places across it were once looked for at its other end.
     part("combined/tee_half", 20, 2, [219, 267], [0.54, 0.54]),
+    // Only one of the two edges between the pipes has corners. Where that is the one outside, elements get flat unless the inside is meshed first.
+    part("combined/tee_one_bore", 12, 2, [781, 955], [0.27, 0.27]),
+    part("combined/tee_one_outside", 12, 2, [1712, 2092], [0.25, 0.25]),
+    part("combined/tee_one_bore_half", 12, 2, [678, 828], [0.277, 0.277]),
+    // The inside is no good net here, and meshed first it would take many more elements.
+    part("combined/tee_half_leaning", 12, 2, [214, 262], [0.336, 0.336]),
+    // One row is on a single face outside and on three inside, so which way it runs matters, and it has lines and curves in it.
+    part("combined/hand_hole_half", 12, 2, [983, 1201], [0.42, 0.42]),
     // No edge says where to cut a ring. It takes a plane through its axis.
     part("turned/torus", 5, 2, [907, 1109], [0.76, 0.76]),
     part("turned/napkin_ring", 10, 2, [178, 218], [0.32, 0.32]),

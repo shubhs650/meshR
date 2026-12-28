@@ -2,7 +2,7 @@
 
 Parts a solid along a surface, so that each piece can be swept. Used by `cut` and `cut-corners` in a job. Crate `partition`.
 
-**Input** a solid and a surface: a plane, a cylinder, the surface of one of the solid's faces, which goes on into the material, or one of straight lines between two edges ([cut-from.md](cut-from.md)). **Output** two or
+**Input** a solid and a surface: a plane, a cylinder, or the surface of one of the solid's faces, which goes on into the material. Faces of straight lines between edges are put in without following a surface ([cut-from.md](cut-from.md)). **Output** two or
 more solids that share the new faces. All other faces and edges keep their surfaces and curves. They are only divided.
 
 ## Method

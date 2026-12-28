@@ -179,6 +179,16 @@ def combined():
     # The cut between them ends at the plane, on edges that meet the curves across from each other.
     joined("tee_half", "half of a pipe with a branch nearly as wide, up to the plane through both axes", [cylinder((0, 0, -120), (0, 0, 240), 50), cylinder((0, 0, 0), (130, 0, 0), 46)],
            [cylinder((0, 0, -120), (0, 0, 240), 44), cylinder((0, 0, 0), (130, 0, 0), 41), box((-60, -60, -130), (200, 60, 260))], hex="blocks")
+    # The flat ends of the branch's half have narrow corners, and only one of the two is a good net.
+    joined("tee_half_leaning", "the same with a branch at 60 degrees", [cylinder((0, 0, -120), (0, 0, 240), 50), cylinder((0, 0, 0), (156, 0, 90), 45)],
+           [cylinder((0, 0, -120), (0, 0, 240), 44), cylinder((0, 0, 0), (156, 0, 90), 40), box((-60, -60, -130), (300, 60, 300))], hex="blocks")
+    # Where the walls differ, one of the two edges between the pipes has corners and the other one has none.
+    walls = lambda way, *radii: [[cylinder((0, 0, -120), (0, 0, 240), pipe), cylinder((0, 0, 0), way, branch)] for pipe, branch in radii]
+    joined("tee_one_bore", "two pipes of the same bore, where the branch has the thinner wall", *walls((120, 0, 0), (50, 49), (44, 44)), hex="blocks")
+    joined("tee_one_outside", "two pipes of the same width, where the branch has the thicker wall", *walls((120, 0, 0), (50, 50), (45, 44)), hex="blocks")
+    joined("tee_one_outside_leaning", "the same with a branch at 60 degrees", *walls((130, 0, 75), (50, 50), (45, 44)), hex="blocks")
+    hull, bore = walls((120, 0, 0), (50, 49), (44, 44))
+    joined("tee_one_bore_half", "half of a tee with one bore, whose corner is in the middle of the edge inside", hull, [*bore, box((-60, -60, -130), (200, 60, 260))], hex="blocks")
     shell, hollow = cylinder((0, 0, 0), (0, 0, 200), 100), cylinder((0, 0, 0), (0, 0, 200), 92)
     joined("lifting_lug", "a plate with a hole on a shell", [shell, box((95, -6, 70), (55, 12, 60))], [hollow, cylinder((130, -20, 100), (0, 40, 0), 12)])
     kernel("lug_on_pad", "a plate with a round top and a hole, on a pad on a shell", lug(100, 8, 200, (60, 6, 100), 12, 50, 40, 10)[0], hex="blocks")
@@ -188,6 +198,8 @@ def combined():
            [cylinder((0, 0, 0), (0, 0, 300), 92)])
     long = lambda start, end, r: [box((start, -r, 80), (end - start, 2 * r, 40)), *(cylinder((start, 0, z), (end - start, 0, 0), r) for z in (80, 120))]
     joined("hand_hole", "a shell with a neck that has two round and two straight sides", [shell, *long(60, 130, 14)], [hollow, *long(50, 140, 10)], hex="blocks")
+    # An edge with a corner in the middle of its row has lines and curves in it, and its two sides of the wall are one face outside and three inside.
+    joined("hand_hole_half", "half of a shell with a neck that has round and straight sides", [shell, *long(60, 130, 14)], [hollow, *long(50, 140, 10), box((-120, 0, -10), (260, 120, 220))], hex="blocks")
     joined("duct_on_pipe", "a square duct on a shell", [shell, box((60, -30, 70), (75, 60, 60))], [hollow, box((50, -24, 76), (90, 48, 48))], hex="blocks")
     # Each cut between its plates and the shell ends in the middle of an edge of another piece, which has nothing across from there.
     joined("bracket_on_shell", "a plate with two ribs and a hole on a shell", [shell, box((95, -35, 80), (45, 70, 8)), *(box((95, y, 88), (38, 6, 60)) for y in (-24, 18))],

@@ -13,6 +13,7 @@ mod pieces;
 mod rims;
 mod ruled;
 mod steps;
+mod strip;
 
 use fault::Reason;
 use geom_shape::Surface;
