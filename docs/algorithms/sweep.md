@@ -40,7 +40,8 @@ corners closest to 90 degrees, and with the largest source.
 
 Paired edges and opposite sides of bands need the same number of segments, over the whole model at once. They form classes. All edges of a
 class are cut at the same parts of their lengths, so that opposite nodes face each other also in walls that are far thinner than their elements are wide.
-At each part, the edge with the smallest size counts.
+At each part, the edge with the smallest size counts. Lengths come from Gauss's rule with 5 points in each of 64 pieces of an edge. A piece is halved, up to 24 times, while the speed of the parameter changes by more than a tenth
+within it. Across a knot where a spline's parameter suddenly runs faster, the rule is wrong by so much that two nodes had the same place.
 
 - Closed edges with no vertex are turned against each other so that the ways between them on the band are the shortest, and the rings between them keep
   their shape. The second counts a hundred times as much, both squared, since a loop with ridges fits another in several turns and only one of them

@@ -41,7 +41,7 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
 
 ## The synthetic corpus
 
-`python3 tests/corpus/run.py` meshes 497 STEP files of our own by 1,473 jobs, and most files again turned, moved and shuffled. Each result is judged by
+`python3 tests/corpus/run.py` meshes 498 STEP files of our own by 1,475 jobs, and most files again turned, moved and shuffled. Each result is judged by
 what is known of the shape, from the Abaqus file and without the engine or meshcheck.
 
 | Run | Result |

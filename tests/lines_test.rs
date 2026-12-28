@@ -118,6 +118,53 @@ impl Sizes for Each {
 }
 
 /// Edges in pairs get the same number of segments if none has to take more than twice what it needs, and the closest pairs come first.
+/// Small sizes along a part of a straight edge that runs up from `low`
+struct Hooked {
+    low: f64,
+    from: f64,
+    to: f64,
+    size: f64,
+}
+
+impl Sizes for Hooked {
+    fn at(&self, point: Vector) -> f64 {
+        let up = point[2] - self.low;
+        if self.from <= up && up <= self.to { self.size } else { 0.1 }
+    }
+}
+
+/// A size that holds for less than a hundredth of the size beside it doesn't count, wherever it is, and one that holds for longer does.
+fn hooks() {
+    let mut model = Model::new();
+    let block = model.block("block", Place::at([5.0, 0.0, 0.0]), [1.0, 2.0, 3.0]).unwrap();
+    model.add_body("block", block);
+    let edges = &model.topology().edges;
+    let up = |edge: Id<Edge>| {
+        let range = model.edge_range(edge);
+        let [low, high] = [range.low, range.high].map(|t| model.on_edge(edge, t).point);
+        (distance(low, high) - (high[2] - low[2])).abs() < 1e-9
+    };
+    let edge = edges.ids().find(|&edge| up(edge)).unwrap();
+    let low = model.on_edge(edge, model.edge_range(edge).low).point[2];
+    let count = |from: f64, long: f64, size: f64| cut(&model, &Hooked { low, from, to: from + long, size }, edge).unwrap().len() - 1;
+    let plain = count(9.0, 1.0, 0.1);
+    assert_eq!(plain, 30);
+    for from in [0.0, 1.234, 2.0] {
+        // The curves of files have such ends: a quarter of a circle with a radius of a billionth
+        for (long, size) in [(1e-9, 1e-10), (1e-7, 1e-9), (1e-5, 1e-6), (4e-4, 1e-5)] {
+            let from = if from == 2.0 { 3.0 - long } else { from };
+            let own = count(from, long, size);
+            assert_eq!(own, plain, "a hook of {} at {}", long, from);
+        }
+        for (long, size) in [(0.004, 0.0004), (0.02, 0.002), (0.2, 0.01)] {
+            let from = if from == 2.0 { 3.0 - long } else { from };
+            let own = count(from, long, size) as f64;
+            let wanted = 30.0 - long / 0.1 + long / size;
+            assert!((own - wanted).abs() < 1.6, "{} segments with {} of the size {} at {}, and not {}", own, long, size, from, wanted);
+        }
+    }
+}
+
 fn pairs() {
     let mut model = Model::new();
     let cube = model.block("cube", Place::HOME, [1.0; 3]).unwrap();
@@ -209,6 +256,7 @@ fn main() {
     twins();
     fields(&mut random);
     edges();
+    hooks();
     pairs();
     in_rows(&mut random);
     println!("size_field, mesh_line: ok");

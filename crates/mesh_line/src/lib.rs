@@ -23,6 +23,16 @@ const TOO_SHORT: f64 = 2e-6;
 /// How many pieces of an edge the integral uses for one segment
 const FINE: f64 = 6.0;
 
+/// A piece is halved while it wants this many times as many segments at one place as at another, as where the parameter of a spline suddenly runs faster,
+const EVEN: f64 = 2.0;
+
+/// but not once it has less than this part of a segment.
+const LITTLE: f64 = 1e-3;
+
+/// A smaller size that holds for less than this part of the size beside it doesn't count. The curves of real files have hooks at their ends that turn by a right angle
+/// within a millionth of a millimetre, and a segment that ignores one is off by less than half of its length.
+const BRIEF: f64 = 0.01;
+
 /// Refuses a model with an edge beside which no element could be anything but flat.
 pub fn check_lengths(geometry: &dyn Geometry, sizes: &dyn Sizes) -> Result<(), Fault> {
     for edge in geometry.topology().edges.ids() {
@@ -187,33 +197,53 @@ impl Course {
     pub fn of(geometry: &dyn Geometry, sizes: &dyn Sizes, edge: Id<Edge>) -> Result<Course, Fault> {
         let range = geometry.edge_range(edge);
         let is_closed = geometry.topology().edges[edge].ends.is_none_or(|[start, end]| start == end);
-        // A piece is as long as its first half says.
-        let mut table = vec![(range.low, 0.0)];
-        let (mut t, mut sum) = (range.low, 0.0);
+        // The speed of the parameter, and the size
+        let look = |t: f64| {
+            let at = geometry.on_edge(edge, t);
+            let size = sizes.on_edge(edge, &at);
+            if size > 0.0 && size.is_finite() {
+                return Ok([length(at.first), size]);
+            }
+            let detail = format!("the wanted size is {}", size);
+            Err(Fault::new(BAD_SIZE, Subject::Edge(edge.number()), detail).at(at.point))
+        };
+        let rate = |[speed, size]: [f64; 2]| speed / size;
+        // The ends of pieces, and the ways in both halves of each with the sizes there
+        let (mut ends, mut ways) = (vec![range.low], Vec::new());
+        let (mut t, mut first) = (range.low, rate(look(range.low)?));
         let longest = (range.high - range.low) / 24.0;
         while t < range.high {
-            let rate = |t: f64| {
-                let at = geometry.on_edge(edge, t);
-                let size = sizes.on_edge(edge, &at);
-                if size > 0.0 && size.is_finite() {
-                    return Ok(length(at.first) / size);
-                }
-                let detail = format!("the wanted size is {}", size);
-                Err(Fault::new(BAD_SIZE, Subject::Edge(edge.number()), detail).at(at.point))
-            };
-            let step = (1.0 / (FINE * rate(t)?)).min(longest);
+            // A piece is as long as its start says, unless that isn't true for the rest of it.
+            let step = (1.0 / (FINE * first)).min(longest);
             // The last piece isn't a sliver of rounding.
-            let next = if t + 1.01 * step >= range.high { range.high } else { t + step };
-            // Gauss with two points, which is exact up to cubic rates
-            let (middle, half) = ((t + next) / 2.0, (next - t) / 2.0);
-            let away = half * 0.577_350_269_189_625_8;
-            sum += half * (rate(middle - away)? + rate(middle + away)?);
+            let mut next = if t + 1.01 * step >= range.high { range.high } else { t + step };
+            loop {
+                // Gauss with two points, which is exact up to cubic rates
+                let (middle, half) = ((t + next) / 2.0, (next - t) / 2.0);
+                let away = half * 0.577_350_269_189_625_8;
+                let (one, other, last) = (look(middle - away)?, look(middle + away)?, rate(look(next)?));
+                let [least, most] = [rate(one), rate(other), last].iter().fold([first; 2], |[least, most], &own| [least.min(own), most.max(own)]);
+                if most > EVEN * least && most * (next - t) > LITTLE && t < middle && middle < next {
+                    next = middle;
+                    continue;
+                }
+                ways.extend([one, other].map(|[speed, size]| [half * speed, size]));
+                first = last;
+                break;
+            }
             t = next;
-            table.push((t, sum));
-            if table.len() as f64 > FINE * MOST as f64 {
+            ends.push(t);
+            if ends.len() as f64 > FINE * MOST as f64 {
                 let detail = format!("more than {} segments would be needed", MOST);
                 return Err(Fault::new(BAD_SIZE, Subject::Edge(edge.number()), detail));
             }
+        }
+        ignore_brief(&mut ways);
+        let mut table = vec![(range.low, 0.0)];
+        let mut sum = 0.0;
+        for (&end, own) in ends[1..].iter().zip(ways.chunks(2)) {
+            sum += own[0][0] / own[0][1] + own[1][0] / own[1][1];
+            table.push((end, sum));
         }
         let count = whole(sum).max(if is_closed { 3 } else { 1 });
         Ok(Course { table, count, is_closed })
@@ -237,5 +267,25 @@ impl Course {
             parameters.push(t0 + (t1 - t0) * ((wanted - s0) / (s1 - s0)).min(1.0));
         }
         parameters
+    }
+}
+
+/// Raises sizes that hold for a short way only to those beside it: from a place with some size, sizes fall by no more than the way divided by `BRIEF`, towards both sides. Where they
+/// do so from one side only, or slower, as in a size field, they stay. An edge goes on behind its ends as if it were mirrored there. Each entry is a way and the size on it.
+fn ignore_brief(ways: &mut [[f64; 2]]) {
+    // What the size is at least in the middle of a way and at its far side, coming from a size on its near side
+    let along = |[way, size]: [f64; 2], near: f64| [0.5, 1.0].map(|part| size.max(near - part * way / BRIEF));
+    let behind = ways.iter().rev().fold(0.0, |near, &way| along(way, near)[1]);
+    let mut near = behind;
+    let mut from_left = Vec::with_capacity(ways.len());
+    for &way in ways.iter() {
+        let [middle, far] = along(way, near);
+        from_left.push(middle);
+        near = far;
+    }
+    for (way, left) in ways.iter_mut().zip(&from_left).rev() {
+        let [middle, far] = along(*way, near);
+        way[1] = left.min(middle);
+        near = far;
     }
 }

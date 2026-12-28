@@ -23,7 +23,7 @@ Code: `crates/survey`, which gives a `Sizes` for all generators, and `crates/siz
   as the middle of its sides. So on faces of such solids k is the root of the sum of both squares. A cylinder keeps its size, and a ball gets 0.71 of it. Without this, 27 small balls lost 15% of their volume, and 9% with it. Tetrahedra lose 8%.
 - **Bends that end soon.** Patches of B-splines may bend without end towards a corner, over ever shorter ways, and hardly turn. So
   where curvature asks for less than a hundredth of a face's own size (the root of its area), steps in eight directions show over which
-  distance the surface really turns by `turn`, and that counts.
+  distance the surface really turns by `turn`, and that counts. Hooks in edges are left out where the nodes are placed ([surface-mesh.md](surface-mesh.md)).
 - **Tips.** Towards the tip of a cone, k grows without end, but smaller triangles don't fit it any better: there are as many
   around the tip at any size. The same goes for the thickness there. So on a face with a tip, both rules stop at a fifth of the
   largest size that curvature asks for on it. Of the parts tried from 0.15 to 0.5, that gave curved elements the most room.

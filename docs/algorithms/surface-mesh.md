@@ -6,6 +6,14 @@ segments. Each face is on its own, so faces can't disagree about a shared edge, 
 The nodes on edges come from `crates/mesh_line`. A closed edge gets three segments at least. Of several edges between the same two vertices, only the shortest
 may be a single segment, and each other one gets two: a crescent whose two arcs are one segment each would be a line, with nothing in it.
 
+The nodes stand at equal steps of the integral of 1 / size along the edge. It is summed in pieces, a sixth of a segment each, by Gauss's rule with two points. That fails across a knot of a spline where the parameter suddenly
+runs faster: the speed before the knot counts for what is behind it, and segments came out from a fiftieth to twice as long as wanted. So a piece is halved while the rate at which it wants segments changes by more than a factor
+of 2 within it, until it has less than a thousandth of a segment. The rate at the end of one piece is the one at the start of the next, so this costs about nothing where the rate is even.
+
+Such pieces also find each hook of a curve, however short. Free curves in files begin with some that turn by a right angle within a millionth of a millimetre, and the rule for curvature asks for three segments there, whose nodes would be at one place.
+So a small size counts only if it holds for more than about a hundredth of the size beside it: going along the edge from a place with size S, sizes fall by no more than 100 times the way, from both sides, and the lower of both bounds holds. Beyond its ends
+an edge goes on as its mirror image. A segment that goes past a hook is off by less than a hundredth of its length, where a turn of 30 degrees leaves it off by 6%. Sizes of the field fall by 0.3 of the way, so this never touches them.
+
 ## 1. A triangulation in parameters
 
 The face's u and v become integers of up to 2^36, scaled so that a step has about the same length in both. `exact` decides

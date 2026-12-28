@@ -227,3 +227,7 @@ Newest last. Each says what was chosen, why, and what would make us think again.
      have to follow for nothing.
 135. **The search keeps what came out of its steps, and not only what was said of them.** It takes the same steps for each judge, and over half of its time went into cuts that failed before. A cut that failed counts for the same solid whatever its neighbours look like by then. Another
      neighbour could make it work in rare cases, and then the search misses it.
+136. **Lengths of edges are summed in pieces that get shorter where the parameter's speed changes, and not between the knots of splines.** To stop at each knot is exact, but `geom_api` would have to tell the knots, also through merged and cut edges, and speed can
+     change much within one span too. Halving needs only what an edge can say already.
+137. **Hooks at the ends of curves are ignored by their length and not by the turn.** They turn by a right angle, so the rule for curvature can't tell them from a rounding. What tells them apart is that they end within a hundredth of the size beside them, where
+     no segment could follow them and still be of use. The limit is a choice, far below the 6% by which a segment may leave a curve anyway.

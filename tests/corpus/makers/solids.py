@@ -275,6 +275,11 @@ def prisms():
     solid("ellipse_thin", "an ellipse twenty times as long as wide", prism([ellipse((0, 0), (40, 2))], 5.0))
     outline = curve_through(lambda t: ((20 + 6 * math.cos(TAU * t) + 2 * math.cos(3 * TAU * t)) * math.cos(TAU * t), (20 + 6 * math.cos(TAU * t)) * math.sin(TAU * t)), 12)
     solid("cam", "a free curve as its outline", prism([[Segment("spline", outline[2][0], outline[2][-1], spline=(3, outline[2], outline[3]))], circle((3, 0), 5)], 8.0), hex="swept")
+    # A parabola from the right to the left, in two parts. The parameter runs 97 times as fast through the second one.
+    top, slope = lambda x: 1 + 0.02 * x * (10 - x), lambda x: 0.02 * (10 - 2 * x)
+    inner = [((a + b) / 2, top(a) + slope(a) * (b - a) / 2) for a, b in ((10.0, 9.8), (9.8, 0.0))]
+    curve = ("spline", 2, [inner[0], (9.8, top(9.8)), inner[1]], [0.0] * 3 + [1.99] * 2 + [3.0] * 3)
+    solid("strip_uneven", "a strip below a curve whose parameter suddenly runs much faster", prism([[(0, 0), (10, 0), (10, 1), curve, (0, 1)]], 0.2), sizes=("1/120",), hex="swept")
     solid("beam_i", "a rolled section, with its roundings", prism(
         [rounded([(-50, 0), (50, 0), (50, 8), (3, 8), (3, 92), (50, 92), (50, 100), (-50, 100), (-50, 92), (-3, 92), (-3, 8), (-50, 8)], [0, 0, 0, 12, 12, 0, 0, 0, 0, 12, 12, 0])], 400.0),
         sizes=("1/20",), hex="swept")
