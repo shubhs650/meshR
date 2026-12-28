@@ -13,13 +13,13 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
 | Tetrahedra, C3D4 | 597, 75% | 636, 80% | 762, 95% | 167, 84% | 196, 98% |
 | Tetrahedra, C3D10 | not run at first | 631, 79% | 757, 95% | 167, 84% | 194, 97% |
 | Hexahedra alone, C3D8, cut without help | not run at first | about 350, 44% | not run | 88, 44% | not run |
-| Every choice left to the planner, second order | not run at first | 639, 80%, of which 144 have hexahedra | 746, 93%, of which 212 or more have hexahedra | 166, 83%, of which 32 have hexahedra | not run |
+| Every choice left to the planner, second order | not run at first | 639, 80%, of which 144 have hexahedra | 747, 93%, of which 212 or more have hexahedra | 166, 83%, of which 32 have hexahedra | not run |
 
 - For the column with overlaps, the 185 models that had failed for any reason ran again, and 147 mesh: 42 with `overlap cut`, 22 with `overlap keep`, 52 with `overlap keep touching` and 31 without such a line. The other 615 ran with the code before
   that. 38 are refused: 9 `segments-too-long`, 8 `loops-cross`, 4 `too-many-elements`, 4 `no-section`, 4 `edge-off-curve`, 3 `skin-crosses` and 6 others. Gmsh's CAD kernel finds no volume in 12 of these.
   In second order 142 of the 185 mesh, 42 are refused, and `00006038` takes more than 300 s. `00003495`, `00025680` and `00029851` mesh in 210 to 240 s if nothing else runs beside them.
-- With every choice left to the planner, 16 of the 800 take more than 300 s on one thread, two of them (`00005935` and `00012328`) were refused as `solid-pierced` or `inside-solid` before. As C3D10 alone 8 of the other 14 mesh in 80 to 270 s, 5 are refused
-  and `00006038` takes too long as well. The planner tries hexahedra first, and that time is lost where it takes tetrahedra in the end. These 16 haven't run again since the search for cuts was made faster.
+- With every choice left to the planner, 15 of the 800 take more than 300 s on one thread, two of them (`00005935` and `00012328`) were refused as `solid-pierced` or `inside-solid` before. As C3D10 alone 8 of the other 14, counting `00016712`, mesh in 80 to 270 s, 5 are refused
+  and `00006038` takes too long as well. The planner tries hexahedra first, and that time is lost where it takes tetrahedra in the end. They ran again after PR 21, and `00016712` meshes in 257 s now. Samples of the program show no single slow step: sizes, surfaces, hexahedra and the last check each take their part.
 - After the planner's last change, which cuts solids before others become shells and beams, the 102 models with several bodies that it had meshed at first ran again, and the 10 that were refused as `solid-pierced` or `inside-solid`. All 102 mesh, and 49
   of them have hexahedra, where 29 had. Of the 10, 7 mesh. `00009814` takes 296 s, close to the limit.
 - Of the 200 held back, the 40 that had failed or had another volume than Gmsh ran again in the same way. Four are refused in both orders: `00007962` as `segments-too-long`, `00010617` as `skin-crosses`, `00028650` as `step-content` and
@@ -27,7 +27,8 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
 - Most refusals are of faulty files. Of the 33 of 200 at first, 16 have bodies that run into each other, 8 have outlines that nearly touch, and 4 have parts that come too close to each other without touching.
 - No crash and no wrong mesh came of the 200. Four take longer than the two minutes that hexahedra get here.
 - In 35 of the 1,000 meshR and Gmsh find volumes that differ by more than a thousandth. Triangles that Gmsh itself puts on the faces agree with meshR in 27 of them. Of `00019187` Gmsh makes two solids, and it leaves out bodies or faces of
-  `00006038`, `00007713`, `00013558`, `00017377` and `00017485`. `00016712` and `00008768` are open: of the second, Gmsh can't mesh one face, and the areas agree to 0.05%.
+  `00006038`, `00007713`, `00013558`, `00017377` and `00017485`. In the last two meshR is right as well. Of `00016712` one threaded face differs: the edges of that face
+  alone give an area of 8,815.56 mm², meshR has 8,815.55 and Gmsh 8,166.69. Of `00008768` 24 faces differ by 0.1 to 0.2%, and Gmsh's own triangles on them, made finer, come within 0.003% of meshR's areas.
 - With `hex8 tet4`, 200 of the 800 ran, drawn by chance: 183 mesh, and hexahedra and wedges have at least half of the volume in 137 of these, three quarters in 70 and nine tenths in 45. The least is a third. 9 are refused, 7 take over two minutes,
   and `00011632` got 4.2 times the elements that the planner expected, and now gets 1.5 times.
 - Cuts around walls that aren't round and vertices across from others helped 15 of the 288 models for which no cuts had been found. With layers around round solids and blocks around holes across round bars, 34 of the 288 mesh as C3D8, and none of the earlier ones is lost. 242 still have no cuts, 6 take over two minutes, two are refused as `corners-disagree`, two as
