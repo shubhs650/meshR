@@ -150,7 +150,8 @@ def along(stress, way):
     return xx * x * x + yy * y * y + zz * z * z + 2 * (xy * x * y + xz * x * z + yz * y * z)
 
 
-AROUND, UP = lambda x, y, z: (-y, x, 0.0), lambda x, y, z: (0.0, 0.0, 1.0)
+# On the axis itself, where an element's middle can be, each direction across it is one around it.
+AROUND, UP = lambda x, y, z: (-y, x, 0.0) if x or y else (0.0, 1.0, 0.0), lambda x, y, z: (0.0, 0.0, 1.0)
 
 
 def walls_of(sets, folder):
@@ -193,7 +194,9 @@ def compared(what, zones, chosen, middles, stress, walls, areas):
             parts = [along(stress[number], way(*middles[number])) * walls[number] / should(*middles[number]) - 1 for number in asked]
             mean, worst = sum(map(float.__mul__, parts, area)) / sum(area), max(parts, key=abs)
             said.append(f"{name}, {what}: {mean:+.2%} on average" + (f" and {worst:+.2%} at worst" if is_even else "") + f" in {len(asked)} elements")
-            wrong += [said[-1]] if abs(mean) > MEAN or is_even and abs(worst) > WORST else []
+            # A value that is no number is wrong too, and `max` can pass over it.
+            is_right = all(map(math.isfinite, parts)) and abs(mean) <= MEAN and (not is_even or abs(worst) <= WORST)
+            wrong += [] if is_right else [said[-1]]
     assert not wrong, "; ".join(wrong)
     return said
 
@@ -242,7 +245,7 @@ def head(a, b, wall, z0):
         up, across = radii(x, y, z)
         return ((1 - wall / (2 * up)) * (1 - wall / (2 * across)) - upwards(x, y, z) / up) * across
     # The direction along is square to the one around and to the normal of the ellipse.
-    return [("around", AROUND, around, True), ("along", lambda x, y, z: numpy.cross((x / a**2, y / a**2, (z - z0) / b**2), (-y, x, 0.0)), upwards, True)]
+    return [("around", AROUND, around, True), ("along", lambda x, y, z: numpy.cross((x / a**2, y / a**2, (z - z0) / b**2), AROUND(x, y, z)), upwards, True)]
 
 
 def closed(folder):
@@ -405,7 +408,7 @@ def frame(folder, name, size, is_foot, loads):
     parts = [numpy.linalg.norm(moved[near] - way) / largest for near, way in zip(at_joint, should)]
     worst = max(range(len(parts)), key=lambda k: parts[k])
     said = f"{len(joints)} joints move within {parts[worst]:.2%} of the largest way, {largest:.3f} mm, of our own stiffness method"
-    assert parts[worst] < FRAME, f"{said}: at {joints[worst]} it is {moved[at_joint[worst]]} and should be {should[worst]}"
+    assert all(map(math.isfinite, parts)) and parts[worst] < FRAME, f"{said}: at {joints[worst]} it is {moved[at_joint[worst]]} and should be {should[worst]}"
     return [said]
 
 

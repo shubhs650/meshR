@@ -32,10 +32,10 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
   alone give an area of 8,815.56 mm², meshR has 8,815.55 and Gmsh 8,166.69. Of `00008768` 24 faces differ by 0.1 to 0.2%, and Gmsh's own triangles on them, made finer, come within 0.003% of meshR's areas.
 - With `hex8 tet4`, 200 of the 800 ran, drawn by chance: 183 mesh, and hexahedra and wedges have at least half of the volume in 137 of these, three quarters in 70 and nine tenths in 45. The least is a third. 9 are refused, 7 take over two minutes,
   and `00011632` got 4.2 times the elements that the planner expected, and now gets 1.5 times.
-- Of the 288 models for which no cuts had been found at first, 46 mesh as C3D8 now, by `--kind hex`: 15 through cuts around walls that aren't round and vertices across from others, 19 more through layers around round solids and blocks around holes across round
-  bars, and 12 more since sides may have steps ([walls.md](docs/algorithms/walls.md)). None of the earlier ones is lost. The script counts `00029169` among other volumes, where Gmsh's own is slightly off.
-  219 still have no cuts, 14 take over two minutes where 7 did, and 9 are refused for other reasons: `inverted-element` (`00008229`, `00010851`, `00016630`), `corners-disagree` (`00017965`, `00024628`), `loops-cross` (`00011151`), `counts-disagree`
-  (`00013182`), `too-many-elements` (`00021360`) and `bad-number` (`00029520`, a fault of ours on splines whose parameter suddenly runs faster). A search that finds nothing takes about 1.5 times as long as before there were steps.
+- Of the 288 models for which no cuts had been found at first, 47 mesh as C3D8 now, by `--kind hex`: 15 through cuts around walls that aren't round and vertices across from others, 19 more through layers around round solids and blocks around holes across round
+  bars, 12 more since sides may have steps ([walls.md](docs/algorithms/walls.md)), and `00029520` since nodes stay apart where a spline's parameter suddenly runs faster. None of the earlier ones is lost. The script counts `00029169` among other volumes, where Gmsh's own is slightly off.
+  219 still have no cuts, 14 take over two minutes where 7 did, and 8 are refused for other reasons: `inverted-element` (`00008229`, `00010851`, `00016630`), `corners-disagree` (`00017965`, `00024628`), `loops-cross` (`00011151`), `counts-disagree`
+  (`00013182`) and `too-many-elements` (`00021360`). A search that finds nothing takes about 1.5 times as long as before there were steps.
   A second pass over 140 of the models gave the same words and numbers for each.
 - A person who looks at a part does better than the search for cuts: of 24 that it gave up on, 7 mesh as hexahedra with cuts chosen by eye. 5 of the others are faulty, and 8 have no way that anyone sees.
 
