@@ -17,6 +17,7 @@ use crate::around::{Ring, cut_around, rings};
 use crate::between::between;
 use crate::layers::{Lead, directions, layers};
 use crate::lines::{Cutter, middle};
+use crate::rims::rimmed;
 use crate::{Cut, cut};
 
 /// No cuts were found that make all pieces simple.
@@ -594,6 +595,24 @@ impl Search<'_> {
         Some((best, format!("{} vertices across from others", count)))
     }
 
+    /// Solids that can be swept once a round end or a tip is a face of its own
+    fn rimmed(&self, now: &Judged) -> Option<(Judged, String)> {
+        let mut best: Option<Judged> = None;
+        for body in 0..now.strain.len() {
+            let from = best.as_ref().unwrap_or(now);
+            if from.strain[body].is_some() {
+                continue;
+            }
+            let ways = rimmed(&from.draft, body).into_iter().filter_map(|draft| self.judged(draft));
+            if let Some(next) = ways.filter(|next| next.strain[body].is_some()).reduce(|best, next| if next.rest.is_less(&best.rest) { next } else { best }) {
+                best = Some(next);
+            }
+        }
+        let best = best?;
+        let count = best.draft.edges.len() - now.draft.edges.len();
+        Some((best, format!("{} edges around round ends", count)))
+    }
+
     /// A solid whose edges all close, cut through its axis
     fn halved(&self, now: &Judged, body: usize, planes: &mut Vec<Start>) -> Option<(Judged, String)> {
         let sides: Vec<(usize, bool)> = now.draft.bodies[body].shells.iter().flatten().copied().collect();
@@ -668,7 +687,7 @@ impl Search<'_> {
                     now = next;
                     done.push(what);
                 }
-                None if now.strain[body].is_none() => match self.matched(&now) {
+                None if now.strain[body].is_none() => match self.matched(&now).or_else(|| self.rimmed(&now)) {
                     Some((next, what)) => {
                         now = next;
                         done.push(what);
@@ -723,7 +742,8 @@ pub fn cut_corners(work: &mut Work, bodies: &[usize], judge: Judge, lacking: Lac
     let before = start.rest;
     let mut has_all: Vec<String> = Vec::new();
     // Nothing has to be cut if vertices are enough.
-    if let Some((next, what)) = search.matched(&start).filter(|next| next.0.rest.volume == 0.0) {
+    let is_done = |next: &(Judged, String)| next.0.rest.volume == 0.0;
+    if let Some((next, what)) = search.matched(&start).filter(is_done).or_else(|| search.rimmed(&start).filter(is_done)) {
         start = next;
         has_all.push(what);
     }

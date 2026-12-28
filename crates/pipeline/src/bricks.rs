@@ -30,8 +30,9 @@ pub fn ways(geometry: &dyn Geometry, request: &Request) -> Vec<Way> {
         let what = mesh_hex::sweep(geometry, body, request.wishes.size).map(|sweep| {
             let [from, to] = sweep.caps[0];
             let more = if sweep.caps.len() > 1 { format!(" and {} more", sweep.caps.len() - 1) } else { String::new() };
+            let around = if sweep.is_wrapped { ", with a layer all around it" } else { "" };
             let how = format!(
-                "{} is swept from face {} {}{} to face {} {}{}", all.bodies[body].name, from.number(), all.faces[from].name, more, to.number(), all.faces[to].name, more
+                "{} is swept from face {} {}{} to face {} {}{}{}", all.bodies[body].name, from.number(), all.faces[from].name, more, to.number(), all.faces[to].name, more, around
             );
             (how, sweep.strain)
         });

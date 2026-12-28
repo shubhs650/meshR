@@ -249,9 +249,16 @@ fn main() {
         }
     }
     assert!(wrong == 0, "{} meshes have changed", wrong);
-    let (name, plug, _) = model_samples::no_sweeps().into_iter().find(|sample| sample.0 == "tapered plug").expect("a sample");
-    let before = volume(&plug);
-    let mut work = Work::new(plug, Vec::new());
+    // Four faces that all meet each other, so that no two of them can be ends, and no inner corner to cut from
+    let (name, corners) = ("four corners", [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.3, 0.9, 0.0], [0.4, 0.3, 0.8]]);
+    let four = solid(name, &|maker| {
+        for face in [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]] {
+            maker.flat("side", &face.map(|k: usize| corners[k]), Vec::new());
+        }
+        maker.body(name, BodyKind::Solid, &[]);
+    });
+    let before = volume(&four);
+    let mut work = Work::new(four, Vec::new());
     let fault = decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, 0.1)).err().unwrap_or_else(|| panic!("{} was cut", name));
     assert!(fault.reason == partition::NO_CUTS && fault.place.is_some() && fault.detail.contains("the source and the target touch"), "{}", fault);
     assert!(work.model().topology().bodies.len() == 1 && volume(work.model()) == before, "a refusal leaves the model as it was");

@@ -50,7 +50,8 @@ still a place to cut from, because the inside of the wall needs an edge across f
 First, vertices at which edges go straight on are taken out, since nothing is across from them. Two edges may turn by 1 degree there, and by 5 if neither is a
 straight line: the arcs of one hole in a file are often curves that are only near its circle.
 
-The sides of a pipe, a boss or a pocket that isn't round are one more thing to try, all of them in one cut ([cut-around.md](cut-around.md)). Where no cut helps, a piece may only lack a vertex across from one that it has, and gets it ([across.md](across.md)).
+The sides of a pipe, a boss or a pocket that isn't round are one more thing to try, all of them in one cut ([cut-around.md](cut-around.md)). Where no cut helps, a piece may only lack a vertex across from one that it has, and gets it ([across.md](across.md)), or a round end
+may need an edge around it ([wrap.md](wrap.md)).
 
 `partition::decompose` judges a solid by its strain ([sweep.md](sweep.md)): none if it can't be swept, and up to 1 if it is good enough. It takes the first
 solid that isn't, tries all surfaces, and keeps the cut that leaves the least: first the volume of what can't be swept or only badly, then the number of

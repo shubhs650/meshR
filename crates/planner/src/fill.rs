@@ -12,7 +12,7 @@ use pipeline::{Filling, Order, Request, plan, ways};
 /// Where we chose hexahedra in rows, they may be made of so many times the tetrahedra that were expected. Rows that begin at narrow faces stay narrow far into the solid, and then the mesh
 /// has several times the elements that tetrahedra alone would have.
 const MORE: f64 = 1.5;
-/// So many of them do no harm, and in a small mesh the skin alone may ask for more than was expected.
+/// So many of them do no harm, and in a small mesh the skin alone may ask for more than was expected. Nor do so many hexahedra of a sweep, even if tetrahedra would be fewer.
 const FEW: f64 = 5e4;
 
 /// What fills one solid
@@ -122,6 +122,12 @@ pub fn fill(geometry: &dyn Geometry, request: &mut Request, is_auto: bool) -> Re
                 if is_too_much && fill_without_rows(geometry, request, &mut filled, &why) {
                     continue;
                 }
+                let is_over = planned.estimate > request.limit as f64;
+                let than = if is_over { format!("the limit is {}", request.limit) } else { String::from("tetrahedra would be fewer, though each fills a sixth of that") };
+                let why = format!("hexahedra would take about {:.1e} elements, and {}", planned.estimate, than);
+                if (is_over || planned.estimate > FEW) && fill_with_fewer(geometry, request, &mut filled, planned.estimate, &why) {
+                    continue;
+                }
                 // Those that a user asked for may take all that there is.
                 if filled.iter().all(|own| own.filling != Filling::Mostly || own.last == Filling::Tets) {
                     request.on_the_way = (MORE * planned.on_the_way).max(FEW) as usize;
@@ -129,7 +135,8 @@ pub fn fill(geometry: &dyn Geometry, request: &mut Request, is_auto: bool) -> Re
                 break;
             }
             Err(fault) if fault.reason == TOO_MANY => {
-                if !fill_without_rows(geometry, request, &mut filled, &fault.to_string()) {
+                let why = fault.to_string();
+                if !fill_without_rows(geometry, request, &mut filled, &why) && !fill_with_fewer(geometry, request, &mut filled, f64::INFINITY, &why) {
                     return Err(fault);
                 }
             }
@@ -144,10 +151,38 @@ pub fn fill(geometry: &dyn Geometry, request: &mut Request, is_auto: bool) -> Re
 }
 
 /// Gives tetrahedra to the bodies that got hexahedra in rows by our own choice, since these need many more tetrahedra on the way. Without such a body it returns false.
-pub fn fill_without_rows(geometry: &dyn Geometry, request: &mut Request, filled: &mut [Filled], why: &str) -> bool {
+fn fill_without_rows(geometry: &dyn Geometry, request: &mut Request, filled: &mut [Filled], why: &str) -> bool {
     let bodies: Vec<Id<Body>> = filled.iter().filter(|own| own.filling == Filling::Mostly && own.last == Filling::Tets).map(|own| own.body).collect();
     lower(geometry, request, filled, &bodies, why);
     !bodies.is_empty()
+}
+
+/// Gives tetrahedra to the bodies that are swept by our own choice, if the mesh is expected to have fewer elements than `most` and to keep the limit then. Roundings that are tiny beside a
+/// solid make the rows of a sweep narrow all the way through it, while tetrahedra grow. In thin walls it is the other way round, and nothing changes. Without such a body, or if that doesn't
+/// help, it returns false.
+fn fill_with_fewer(geometry: &dyn Geometry, request: &mut Request, filled: &mut Vec<Filled>, most: f64, why: &str) -> bool {
+    let (mut other, mut fewer) = (request.clone(), filled.clone());
+    for own in fewer.iter_mut().filter(|own| own.filling == Filling::HexesAndWedges && own.last == Filling::Tets) {
+        (own.filling, own.why) = (Filling::Tets, String::from(why));
+    }
+    if fewer == *filled {
+        return false;
+    }
+    lower(geometry, &mut other, &mut fewer, &[], "");
+    let is_enough = plan(geometry, &other).is_ok_and(|planned| planned.estimate <= most.min(request.limit as f64));
+    if is_enough {
+        (*request, *filled) = (other, fewer);
+    }
+    is_enough
+}
+
+/// Gives something else to the bodies whose filling is in the way of a mesh, and returns false if there is nothing else for them. `fault` says what `trouble` was, if it has a name. Rows that take too
+/// many tetrahedra give way to tetrahedra alone, and sweeps don't: these tell beforehand what they take.
+pub fn fill_again(geometry: &dyn Geometry, request: &mut Request, filled: &mut Vec<Filled>, fault: Option<&Fault>, trouble: &str) -> bool {
+    match fault {
+        Some(fault) if fault.reason == TOO_MANY => fill_without_rows(geometry, request, filled, &format!("hexahedra in rows would take too much here: {}", trouble)),
+        _ => fill_otherwise(geometry, request, filled, fault.map(|fault| &fault.subject), trouble),
+    }
 }
 
 /// Gives the next best to the bodies that `subject` is about, or to all if it is about none for which we have something else. If there is none, it returns false.

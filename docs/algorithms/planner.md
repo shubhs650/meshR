@@ -64,6 +64,9 @@ with rows and 18,070 without, and with a radius of 0.5 it needs 268,703 and 41,9
 
 A job that asks for `hex8 tet4` gets its rows at any cost up to `limit`.
 
+**Sweeps can, too.** Narrow rows run all the way through a solid that is swept, and so tiny roundings on a large one ask for many more hexahedra than its size does. A hexahedron fills as much as five or six tetrahedra, so where more of them are expected than of tetrahedra, and more than 50,000,
+or where only tetrahedra are expected to stay below `limit`, tetrahedra fill what we had chosen hexahedra for. The reason names the number. The box with a radius of 1 would get 176,484 hexahedra or 83,861 tetrahedra. In thin walls tetrahedra take more, so nothing changes there.
+
 **It cuts solids by itself**, as `cut corners` would, if that lets it use hexahedra: in second order only a solid whose pieces can all be swept, and in first order also others, since rows of hexahedra can fill the rest there
 (`cut corners partly`). It stays whole, with the reason in the output, if
 

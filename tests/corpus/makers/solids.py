@@ -307,7 +307,7 @@ def turned_shapes():
     solid("ball_almost_whole", "a sphere that lost a slice of a thousandth", turned([[(0, -9.99), (math.sqrt(100 - 9.99 ** 2), -9.99), ("arc", (0, 0), 1), (0, 10)]]))
     solid("ball_offset_cavity", "a cavity that comes close to the outside", turned([half(10), half(5, 4.9)]))
     solid("napkin_ring", "a sphere with a wide hole through it", turned([[(8, -6), ("arc", (0, 0), 1), (8, 6)]]), hex="turned")
-    solid("cone", "with its tip", turned([[(0, 0), (10, 0), (0, 20)]]), sizes=("1/5", "1/10", "1/30"), hex="no")
+    solid("cone", "with its tip", turned([[(0, 0), (10, 0), (0, 20)]]), sizes=("1/5", "1/10", "1/30"), hex="blocks")
     solid("cone_needle", "a cone with a half angle of one degree", turned([[(0, 0), (1, 0), (0, 1 / math.tan(math.radians(1)))]]))
     solid("cone_flat", "a cone with a half angle of 88 degrees", turned([[(0, 0), (50, 0), (0, 50 * math.tan(math.radians(2)))]]))
     solid("cone_double", "two cones on each other", turned([[(0, -10), (8, 0), (0, 10)]]))

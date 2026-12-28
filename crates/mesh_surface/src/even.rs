@@ -27,6 +27,8 @@ struct Net<'a> {
     normals: HashMap<u32, Vector>,
     /// The direction of an edge at the first of two nodes, towards the second one
     along: BTreeMap<[u32; 2], Vector>,
+    /// The nodes at the tips of cones, where the face has no normal
+    tips: Vec<u32>,
 }
 
 impl Net<'_> {
@@ -44,7 +46,8 @@ impl Net<'_> {
         let sine = (0..count).map(|k| {
             let (at, next, last) = (nodes[k], nodes[(k + 1) % count], nodes[(k + count - 1) % count]);
             let (a, b) = (self.way(at, next), self.way(at, last));
-            dot(cross(a, b), self.normals[&at]) / (length(a) * length(b)).max(f64::MIN_POSITIVE) / most
+            let up = if self.tips.contains(&at) { unit(add(self.normals[&next], self.normals[&last])).unwrap_or([0.0; 3]) } else { self.normals[&at] };
+            dot(cross(a, b), up) / (length(a) * length(b)).max(f64::MIN_POSITIVE) / most
         }).fold(1.0, f64::min);
         // What is turned over stays the worst.
         if sine > 0.0 { sine * (LONG * short / long).min(1.0) } else { sine }
@@ -60,8 +63,10 @@ impl<'a> Net<'a> {
         let nodes: BTreeSet<u32> = cells.iter().flatten().copied().collect();
         let points: HashMap<u32, Vector> = nodes.iter().map(|&node| (node, skin.position(node))).collect();
         let normals = points.iter().map(|(&node, &point)| (node, normal(point))).collect();
-        let mut net = Net { cells, points, normals, along: BTreeMap::new() };
-        let edges: BTreeSet<Id<Edge>> = geometry.topology().faces[face].loops.iter().flat_map(|ring| &ring.edges).map(|step| step.edge).collect();
+        let topology = geometry.topology();
+        let is_tip = |node: &u32| matches!(skin.spots[*node as usize], Spot::Vertex(vertex) if topology.faces[face].points.contains(&vertex));
+        let mut net = Net { cells, points, normals, along: BTreeMap::new(), tips: nodes.iter().copied().filter(is_tip).collect() };
+        let edges: BTreeSet<Id<Edge>> = topology.faces[face].loops.iter().flat_map(|ring| &ring.edges).map(|step| step.edge).collect();
         for edge in edges {
             for &[a, b] in &by_edge[edge.index()] {
                 for [from, to] in [[a, b], [b, a]] {

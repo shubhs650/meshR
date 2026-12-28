@@ -3,11 +3,11 @@
 use std::f64::consts::PI;
 
 use geom_api::BodyKind;
-use geom_api::vector::{Vector, distance};
+use geom_api::vector::{Vector, add, distance};
 use geom_model::{DraftBody, Model};
 use geom_shape::{Basic, Kind, Place, Surface};
 
-use crate::{Maker, Side, Step, X, Z, cylinder, plane, reversed, scaled};
+use crate::{Maker, Side, Step, X, Y, Z, ball, cylinder, plane, reversed, scaled};
 
 /// What a sweep of a solid should be like
 pub struct SweepSample {
@@ -190,6 +190,61 @@ pub fn head_solid(inner: f64, wall: f64, crown: f64, knuckle: f64, skirt: f64) -
     inwards.extend(maker.lathe("inside", &second, false));
     maker.body("head", BodyKind::Solid, &inwards);
     maker.finished("head")
+}
+
+/// A block with all twelve edges and all eight corners rounded
+pub fn rounded_box(size: Vector, radius: f64) -> Maker {
+    let mut maker = Maker::default();
+    let inner = |k: usize, up: bool| if up { size[k] - radius } else { radius };
+    let axes = [X, Y, Z];
+    let far = |k: usize, up: bool| if up { axes[k] } else { scaled(axes[k], -1.0) };
+    let centre = |at: [bool; 3]| [inner(0, at[0]), inner(1, at[1]), inner(2, at[2])];
+    // Where the ball around a corner's centre touches the side across an axis
+    let touch = |at: [bool; 3], k: usize| add(centre(at), scaled(far(k, at[k]), radius));
+    for k in 0..3 {
+        let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+        for up in [false, true] {
+            let corners: Vec<Vector> = [(false, false), (true, false), (true, true), (false, true)].map(|(a, b)| {
+                let mut at = [up; 3];
+                (at[i], at[j]) = (a, b);
+                touch(at, k)
+            }).to_vec();
+            let corners: Vec<Vector> = if up { corners } else { corners.into_iter().rev().collect() };
+            maker.flat(&format!("flat {} {}", k, up), &corners, Vec::new());
+        }
+        // The four edges along this axis
+        for (a, b) in [(false, false), (true, false), (true, true), (false, true)] {
+            let at = |up: bool| {
+                let mut at = [up; 3];
+                (at[i], at[j]) = (a, b);
+                at
+            };
+            let [low, high] = [at(false), at(true)];
+            // Around the axis by the right hand
+            let (from, to) = if a == b { (i, j) } else { (j, i) };
+            let arcs = [low, high].map(|at| maker.arc(centre(at), axes[k], touch(at, from), touch(at, to)));
+            let sides = [from, to].map(|side| maker.line(touch(low, side), touch(high, side)));
+            let ring = vec![arcs[0], sides[1], (arcs[1].0, !arcs[1].1), (sides[0].0, !sides[0].1)];
+            maker.face(&format!("fillet {} {} {}", k, a, b), cylinder(centre(low), axes[k], radius), vec![ring]);
+        }
+    }
+    for number in 0..8 {
+        let at = [number & 1 == 1, number & 2 == 2, number & 4 == 4];
+        // Counterclockwise as seen from outside, if an even number of ways goes down
+        let is_even = at.iter().filter(|up| !**up).count() % 2 == 0;
+        let ring: Vec<Step> = (0..3).map(|k| {
+            let axis = (k + 2) % 3;
+            let (from, to) = (touch(at, k), touch(at, (k + 1) % 3));
+            let z = if is_even == at[axis] { axes[axis] } else { scaled(axes[axis], -1.0) };
+            let z = if is_even { z } else { scaled(z, 1.0) };
+            maker.arc(centre(at), z, from, to)
+        }).collect();
+        let ring = if is_even { ring } else { reversed(&ring) };
+        let across = add(far(0, at[0]), far(1, !at[1]));
+        maker.face(&format!("corner {}", number), ball(centre(at), scaled(across, 0.5f64.sqrt()), radius), vec![ring]);
+    }
+    maker.body("rounded", BodyKind::Solid, &[]);
+    maker
 }
 
 fn sample(name: &'static str, maker: Maker, caps: usize, rims: &[[usize; 2]], is_mapped: bool) -> SweepSample {

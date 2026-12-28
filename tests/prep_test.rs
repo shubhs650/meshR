@@ -9,7 +9,7 @@ use fault::Subject;
 use geom_api::vector::{Vector, add};
 use geom_api::{BodyKind, Geometry};
 use geom_shape::{Basic, Kind as Form, Place, Surface};
-use model_samples::{Maker, Side, Step, X, Y, Z, ball, check, cylinder, fits, is_close, plane, reversed, scaled, state, volume, work};
+use model_samples::{Maker, Side, Step, X, Y, Z, ball, check, cylinder, fits, is_close, plane, reversed, rounded_box, scaled, state, volume, work};
 use prep::{Kind, Work};
 
 /// The side of a cylinder along z between two circles, with the normal away from the axis
@@ -322,61 +322,6 @@ fn outline(corner: &str) -> Vec<Side> {
     sides
 }
 
-/// A block with all twelve edges and all eight corners rounded
-fn rounded(size: Vector, radius: f64) -> Maker {
-    let mut maker = Maker::default();
-    let inner = |k: usize, up: bool| if up { size[k] - radius } else { radius };
-    let axes = [X, Y, Z];
-    let far = |k: usize, up: bool| if up { axes[k] } else { scaled(axes[k], -1.0) };
-    let centre = |at: [bool; 3]| [inner(0, at[0]), inner(1, at[1]), inner(2, at[2])];
-    // Where the ball around a corner's centre touches the side across an axis
-    let touch = |at: [bool; 3], k: usize| add(centre(at), scaled(far(k, at[k]), radius));
-    for k in 0..3 {
-        let (i, j) = ((k + 1) % 3, (k + 2) % 3);
-        for up in [false, true] {
-            let corners: Vec<Vector> = [(false, false), (true, false), (true, true), (false, true)].map(|(a, b)| {
-                let mut at = [up; 3];
-                (at[i], at[j]) = (a, b);
-                touch(at, k)
-            }).to_vec();
-            let corners: Vec<Vector> = if up { corners } else { corners.into_iter().rev().collect() };
-            maker.flat(&format!("flat {} {}", k, up), &corners, Vec::new());
-        }
-        // The four edges along this axis
-        for (a, b) in [(false, false), (true, false), (true, true), (false, true)] {
-            let at = |up: bool| {
-                let mut at = [up; 3];
-                (at[i], at[j]) = (a, b);
-                at
-            };
-            let [low, high] = [at(false), at(true)];
-            // Around the axis by the right hand
-            let (from, to) = if a == b { (i, j) } else { (j, i) };
-            let arcs = [low, high].map(|at| maker.arc(centre(at), axes[k], touch(at, from), touch(at, to)));
-            let sides = [from, to].map(|side| maker.line(touch(low, side), touch(high, side)));
-            let ring = vec![arcs[0], sides[1], (arcs[1].0, !arcs[1].1), (sides[0].0, !sides[0].1)];
-            maker.face(&format!("fillet {} {} {}", k, a, b), cylinder(centre(low), axes[k], radius), vec![ring]);
-        }
-    }
-    for number in 0..8 {
-        let at = [number & 1 == 1, number & 2 == 2, number & 4 == 4];
-        // Counterclockwise as seen from outside, if an even number of ways goes down
-        let is_even = at.iter().filter(|up| !**up).count() % 2 == 0;
-        let ring: Vec<Step> = (0..3).map(|k| {
-            let axis = (k + 2) % 3;
-            let (from, to) = (touch(at, k), touch(at, (k + 1) % 3));
-            let z = if is_even == at[axis] { axes[axis] } else { scaled(axes[axis], -1.0) };
-            let z = if is_even { z } else { scaled(z, 1.0) };
-            maker.arc(centre(at), z, from, to)
-        }).collect();
-        let ring = if is_even { ring } else { reversed(&ring) };
-        let across = add(far(0, at[0]), far(1, !at[1]));
-        maker.face(&format!("corner {}", number), ball(centre(at), scaled(across, 0.5f64.sqrt()), radius), vec![ring]);
-    }
-    maker.body("rounded", BodyKind::Solid, &[]);
-    maker
-}
-
 fn fillets() {
     let square = 4.0;
     for (corner, truth, left, name, height) in [
@@ -429,7 +374,7 @@ fn fillets() {
 
     // In the thin block, the upright fillets are shorter than they are wide, and in the last one they are as long.
     for (a, b, c, r) in [(3.0, 2.0, 1.0, 0.2), (3.0, 2.0, 0.5, 0.2), (3.0, 2.0, 1.0 + 8.0 * (PI / 32.0).sin(), 0.5)] {
-        let mut work = model_samples::work(rounded([a, b, c], r));
+        let mut work = model_samples::work(rounded_box([a, b, c], r));
         let (x, y, z) = (a - 2.0 * r, b - 2.0 * r, c - 2.0 * r);
         let truth = x * y * z + 2.0 * r * (x * y + y * z + z * x) + PI * r * r * (x + y + z) + 4.0 / 3.0 * PI * r * r * r;
         is_close("a rounded block", volume(work.model()), truth);

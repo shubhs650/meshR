@@ -26,7 +26,7 @@ const fn part(file: &'static str, size: u32, pieces: usize, elements: [usize; 2]
     Part { file, size, pieces, elements, worst }
 }
 
-const PARTS: [Part; 13] = [
+const PARTS: [Part; 14] = [
     // 20 times 20 cubes, with tunnels in all three directions. Layers cut it, where a search from corner to corner found no end.
     part("polyhedra/sponge_2", 12, 60, [400, 400], [0.999, 0.999]),
     // Five ridges that turn by 54 degrees: layers follow the ridges, and the ends are no discs.
@@ -48,12 +48,15 @@ const PARTS: [Part; 13] = [
     part("freeform/twist_whole", 10, 1, [157, 191], [0.63, 0.63]),
     part("turned/bearing_ring", 10, 2, [1782, 2178], [0.60, 0.60]),
     part("prisms/washer_eccentric_200", 10, 1, [117, 143], [0.56, 0.56]),
+    // It has two faces, which meet at its only edge. An edge around its top makes three of them, and a layer goes around it.
+    part("turned/ball_half", 10, 1, [270, 330], [0.44, 0.48]),
 ];
 
 /// Parts that can't be cut into sweeps, with what the reason says
-const REFUSED: [(&str, u32, &str, &str); 3] = [
+const REFUSED: [(&str, u32, &str, &str); 4] = [
     ("pierced/rod_cross_hole", 10, "no-cuts-found", "2 cuts at inner corners leave a piece"),
-    ("turned/ball_half", 10, "no-cuts-found", "the source and the target touch"),
+    ("polyhedra/tetrahedron", 10, "no-cuts-found", "the source and the target touch"),
+    ("turned/cone_needle", 10, "no-cuts-found", "degrees across a tip here"),
     ("polyhedra/octahedron", 10, "no-cuts-found", "between two others"),
 ];
 

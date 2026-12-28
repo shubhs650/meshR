@@ -15,12 +15,16 @@ use crate::view::{Angles, Ring, View};
 /// A body isn't a stack of equal layers in any direction.
 pub const NOT_SWEPT: Reason = Reason("not-sweepable");
 
-/// What counts as smooth, in degrees off a straight way
-const SMOOTH: [f64; 3] = [25.0, 50.0, 75.0];
+/// What counts as smooth, in degrees off a straight way. With the first one, each face may be an end of its own.
+const SMOOTH: [f64; 4] = [0.0, 25.0, 50.0, 75.0];
 
 /// The angles that an element can have between a band and an end
 const LEAST: f64 = 20.0;
-const MOST: f64 = 160.0;
+const MOST: f64 = 200.0;
+/// The least angle across the tip of a cone that an end has. With 40 degrees, elements in fine meshes turn over there.
+const TIP: f64 = 45.0;
+/// Beyond this one, there is a layer around the body, and the elements in it and under it share the angle.
+const FLAT: f64 = 160.0;
 
 /// How far a side may turn on its way, in degrees. The layers above and below share the angle.
 const BENT: f64 = 70.0;
@@ -63,6 +67,8 @@ pub struct Sweep {
     pub rims: Vec<Rim>,
     /// How badly its elements will be shaped: up to 1 is good enough
     pub strain: f64,
+    /// Whether a layer goes around it, since elements would get two sides on a smooth surface
+    pub is_wrapped: bool,
 }
 
 /// Source and target
@@ -81,6 +87,7 @@ struct Stuck {
 /// are, how close to right angles its corners are, and how large the source is
 struct Worth {
     strain: f64,
+    is_wrapped: bool,
     is_mapped: bool,
     uneven: usize,
     /// In degrees off a right angle, at most
@@ -93,6 +100,9 @@ impl Worth {
         let [own, others] = [self.strain, other.strain].map(|strain| strain.max(1.0));
         if own != others {
             return own < others;
+        }
+        if self.is_wrapped != other.is_wrapped {
+            return other.is_wrapped;
         }
         if self.is_mapped != other.is_mapped {
             return self.is_mapped;
@@ -125,6 +135,7 @@ pub fn sweep(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<Sweep
         match Attempt::new(&view, source, target).run() {
             Ok(mut sweep) => {
                 let slant = slant(&view, source).max(slant(&view, target));
+                sweep.is_wrapped = is_smooth(&view, source) || is_smooth(&view, target);
                 match strain(&view, &sweep, slant, size) {
                     Ok(strain) => sweep.strain = strain,
                     Err((edge, by)) => {
@@ -136,6 +147,7 @@ pub fn sweep(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<Sweep
                 let steps = || sweep.rims.iter().map(|rim| rim.steps.len());
                 let worth = Worth {
                     strain: sweep.strain,
+                    is_wrapped: sweep.is_wrapped,
                     is_mapped: source.iter().all(|&face| mesh_surface::outline(geometry, face).is_some()),
                     uneven: steps().max().unwrap_or(0) - steps().min().unwrap_or(0),
                     slant,
@@ -186,6 +198,7 @@ fn ends(view: &View) -> Vec<Ends> {
     for turn in SMOOTH {
         add(view.smooth_groups(turn));
     }
+    add(view.facing_groups());
     if view.shells.len() == 2 {
         add(view.shells.iter().cloned().map(|mut shell| {
             shell.sort_unstable();
@@ -240,6 +253,14 @@ fn is_corner(angles: Angles) -> bool {
     angles.least >= LEAST && angles.most <= MOST
 }
 
+/// Whether a side goes on smoothly from some faces
+fn is_smooth(view: &View, faces: &[Id<Face>]) -> bool {
+    faces.iter().any(|&face| (0..view.geometry.topology().faces[face].loops.len()).flat_map(|ring| view.ring(face, ring)).any(|step| {
+        let is_inside = view.across(step.edge, face).is_none_or(|other| faces.contains(&other));
+        !is_inside && view.beside(step.edge).is_some_and(|beside| beside.angles.most > FLAT)
+    }))
+}
+
 /// By how many degrees the corners around some faces are off right ones, at most
 fn slant(view: &View, faces: &[Id<Face>]) -> f64 {
     let mut most = 0.0f64;
@@ -247,7 +268,8 @@ fn slant(view: &View, faces: &[Id<Face>]) -> f64 {
         for step in (0..view.geometry.topology().faces[face].loops.len()).flat_map(|ring| view.ring(face, ring)) {
             if let (Some(beside), Some(other)) = (view.beside(step.edge), view.across(step.edge, face)) {
                 if !faces.contains(&other) {
-                    most = most.max((beside.angles.least - 90.0).abs()).max((beside.angles.most - 90.0).abs());
+                    let half = |angle: f64| if angle > FLAT { angle / 2.0 } else { angle };
+                    most = most.max((half(beside.angles.least) - 90.0).abs()).max((half(beside.angles.most) - 90.0).abs());
                 }
             }
         }
@@ -311,6 +333,7 @@ impl<'v, 'g> Attempt<'v, 'g> {
     }
 
     fn run(mut self) -> Result<Sweep, Stuck> {
+        self.check_tips()?;
         self.find_bands()?;
         self.pair_ends()?;
         let bands = std::mem::take(&mut self.bands);
@@ -321,6 +344,7 @@ impl<'v, 'g> Attempt<'v, 'g> {
             pairs: self.pairs.into_values().collect(),
             rungs: self.rungs,
             strain: 0.0,
+            is_wrapped: false,
         })
     }
 
@@ -353,6 +377,17 @@ impl<'v, 'g> Attempt<'v, 'g> {
         let wrong = if angles.least < LEAST { angles.least } else { angles.most };
         let detail = format!("there are {:.0} degrees between an end and a side, and elements there need {} to {}", wrong, LEAST, MOST);
         Err(self.stuck(Subject::Edge(edge.number()), detail))
+    }
+
+    /// The elements around the tip of a cone have its angle.
+    fn check_tips(&self) -> Result<(), Stuck> {
+        for &face in self.source.iter().chain(self.target) {
+            if let Some(angle) = self.view.across_tip(face).filter(|&angle| angle < TIP) {
+                let detail = format!("there are {:.0} degrees across a tip here, and elements there need {}", angle, TIP);
+                return Err(self.stuck(Subject::Face(face.number()), detail));
+            }
+        }
+        Ok(())
     }
 
     /// Follows bands from the source to the target. Holes may need different numbers of steps.

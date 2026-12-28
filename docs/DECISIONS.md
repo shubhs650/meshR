@@ -199,3 +199,12 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 117. **Walls that aren't round are cut around as a prism.** The steps for overlaps know what two solids have in common, so one that goes on along the walls does all of the work. Cutting along each wall in turn would need lines that end at the next one, which
      the cutter doesn't have.
 118. **A solid gets a vertex before it gets another cut.** Vertices across from others cost nothing and change no shape. They come only where a side goes straight on, since a corner without a partner is a step, and rows of elements would fold there.
+119. **The layer goes around the whole solid, and not only along the smooth edge.** A layer that ends somewhere has to come out at a side of the solid and divide the cells there, which the solid beside it would have to follow. One that is closed changes nothing on the surface.
+     It costs elements, up to twice as many in a small body.
+120. **A round end is parted from its side by an edge, not by a cut.** A ball cut into pieces has faces inside that all have to be meshed, with corners where three round pieces meet. An edge that isn't there in the drawing changes no shape, and one sweep fills the ball.
+121. **Sides under the layer bend half as much as the surface.** With the whole bend, elements under a smooth edge have no angle there again. Straight ones are safe too, but worse on balls.
+122. **The corpus's bound for the volume stays as it was derived, though a ball in quadrilaterals can't always meet it.** A quadrilateral with eight nodes has no term for bending both ways at once. With sides that turn by t it takes t^4 / 48 off a ball's volume, and the corpus allows t^4 / 60. One job
+     is over that by a fifth and counts as failed: the box that is round all over, in second order with wedges.
+123. **The planner takes tetrahedra where a sweep would need even more hexahedra.** Swept rows are as narrow as the tiniest rounding all the way through a solid. The count of elements is a crude price, since a hexahedron does more than a tetrahedron, but it only decides above 50,000. Who asks for hexahedra gets
+     them. A finer price, by nodes or by the solver's work, waits for a case where it matters.
+124. **A tip of a cone with less than 45 degrees across isn't swept.** Elements at the tip share its angle, and in our trials they turned over there with 40. The cone is refused while cuts are looked for, so the planner fills it with something else at once.

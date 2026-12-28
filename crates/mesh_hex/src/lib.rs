@@ -10,6 +10,7 @@ mod strain;
 mod sweep;
 mod turn;
 mod view;
+mod wrap;
 
 pub use counts::{COUNTS_DISAGREE, VERTICES_DISAGREE};
 pub use layers::ENDS_DISAGREE;
@@ -140,6 +141,9 @@ pub fn mesh(
     let own = bent.as_ref().map(|bent| &bent.0);
     let mut filled = layers::fill(geometry, &mut faces, sweeps, own)?;
     let mut skin = faces.skin;
+    for sweep in sweeps.iter().filter(|sweep| sweep.is_wrapped) {
+        wrap::wrap(&mut skin, &mut filled, sweep.body, own)?;
+    }
     relax::relax(&mut skin, &mut filled, own)?;
 
     let topology = geometry.topology();

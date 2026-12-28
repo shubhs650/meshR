@@ -143,8 +143,14 @@ impl Spread {
         }
     }
 
-    /// The affine function that takes the known nodes to some places best. If they lie in a plane, what is off it stays as far off it as things grow in it.
-    pub fn moved(&self, places: &[Vector]) -> impl Fn(Vector) -> Vector + use<> {
+    /// The middle of the known nodes and the normal of the plane that they are in, if they are in one
+    pub fn plane(&self) -> Option<(Vector, Vector)> {
+        Some((self.middle, self.normal?))
+    }
+
+    /// The affine function that takes the known nodes to some places best. If they lie in a plane, what is off it stays as far off it as things grow in it,
+    /// or `part` times as far.
+    pub fn moved(&self, places: &[Vector], part: f64) -> impl Fn(Vector) -> Vector + use<> {
         let affine = self.affine(places);
         let (middle, normal) = (self.middle, self.normal);
         let off = normal.map_or([0.0; 3], |normal| {
@@ -156,7 +162,7 @@ impl Spread {
             let size = length(across);
             if size > 0.0 { scale(across, 1.0 / size.sqrt()) } else { [0.0; 3] }
         });
-        move |place| add(affine(place), scale(off, normal.map_or(0.0, |normal| dot(normal, sub(place, middle)))))
+        move |place| add(affine(place), scale(off, normal.map_or(0.0, |normal| part * dot(normal, sub(place, middle)))))
     }
 
     /// Fills in the values at all nodes that aren't known. `noise` is what doesn't count beside them. The first three are lengths, and they change no

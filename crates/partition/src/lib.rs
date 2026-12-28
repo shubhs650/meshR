@@ -9,6 +9,7 @@ mod layers;
 mod lines;
 mod overlap;
 mod pieces;
+mod rims;
 mod steps;
 
 use fault::Reason;

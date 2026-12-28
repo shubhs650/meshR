@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use arena::Id;
 use fault::{Fault, INTERNAL, Subject};
-use geom_api::vector::{Vector, add, distance, sub};
-use geom_api::{CurvePoint, Edge, Face, Geometry, SurfacePoint};
+use geom_api::vector::{Vector, add, cross, distance, dot, scale, sub, unit};
+use geom_api::{CurvePoint, Edge, Face, Geometry, SurfacePoint, Vertex};
 use mesh_core::Frame;
 use mesh_surface::{Outline, Side};
 use size_field::Sizes;
@@ -135,12 +135,15 @@ fn first_method(geometry: &dyn Geometry, face: Id<Face>) -> Method {
     }
 }
 
-/// The sources that lead others, and how they are meshed. The largest face of each group leads, unless some body uses one as a band.
+/// The sources that lead others, and how they are meshed. The largest face of each group leads, unless some body uses one as a band. A face with the tip of a
+/// cone comes before those without, since the cells have to have a node there.
 fn leaders(geometry: &dyn Geometry, sweeps: &[Sweep], links: &Links) -> BTreeMap<Id<Face>, Method> {
     let bands: BTreeSet<Id<Face>> = sweeps.iter().flat_map(|sweep| &sweep.rims).flat_map(|rim| rim.steps.iter().flatten()).map(|band| band.face).collect();
     links.groups.iter().filter(|group| !group.iter().any(|face| bands.contains(face))).map(|group| {
         let area = |face: Id<Face>| geometry.area(face).value;
-        let leader = group.iter().copied().fold(group[0], |best, face| if area(face) > area(best) * (1.0 + 1e-9) { face } else { best });
+        let tips = |face: Id<Face>| geometry.topology().faces[face].points.len();
+        let is_above = |face: Id<Face>, best: Id<Face>| if tips(face) == tips(best) { area(face) > area(best) * (1.0 + 1e-9) } else { tips(face) > tips(best) };
+        let leader = group.iter().copied().fold(group[0], |best, face| if is_above(face, best) { face } else { best });
         (leader, first_method(geometry, leader))
     }).collect()
 }
@@ -162,8 +165,11 @@ fn counts_for(
         for ring in &topology.faces[face].loops {
             let edges = ring.edges.len();
             let (multiple, least) = match method {
-                // The whole loop needs a multiple of 4, and at least 8.
-                Method::Disc => (if edges % 4 == 0 { 1 } else if edges % 2 == 0 { 2 } else { 4 }, 8usize.div_ceil(edges)),
+                // The whole loop needs a multiple of 4, or of 8 around a tip, and at least 8.
+                Method::Disc => {
+                    let whole = if topology.faces[face].points.is_empty() { 4 } else { 8 };
+                    ((1..=whole).find(|multiple| multiple * edges % whole == 0).unwrap_or(whole), 8usize.div_ceil(edges))
+                }
                 // With half of the segments, a loop still needs three.
                 Method::Free if !has_wedges => (2, 2 * 3usize.div_ceil(edges)),
                 _ => continue,
@@ -184,6 +190,8 @@ const ON_DISC: f64 = 0.14;
 const TOO_MANY: f64 = 5.0;
 /// So does one with a segment along its loop that is this many times as long as another one. The net has the same differences inside.
 const TOO_UNEVEN: f64 = 4.0;
+/// Two ends that bulge to opposite sides are like each other in a mirror if both are deeper than this part of the root of their area.
+const DEEP: f64 = 0.1;
 /// A cell may be worth this part of the one across from it before its nodes are moved.
 const KEPT: f64 = 0.8;
 
@@ -224,7 +232,14 @@ pub fn estimate(
         leader_of.extend(leader.into_iter().flat_map(|leader| group.iter().map(move |&face| (face, leader))));
     }
     let on_cap = |[from, to]: [Id<Face>; 2]| leader_of.get(&from).map_or_else(|| on_face(from).max(on_face(to)), |&leader| on_face(leader));
-    Ok(sweeps.iter().zip(&counts.layers).map(|(sweep, &layers)| layers as f64 * sweep.caps.iter().map(|&cap| on_cap(cap)).sum::<f64>()).sum())
+    Ok(sweeps.iter().zip(&counts.layers).map(|(sweep, &layers)| {
+        let on_caps = sweep.caps.iter().map(|&cap| on_cap(cap)).sum::<f64>();
+        // A layer around it has as many elements as there are cells on its faces.
+        let around = || sweep.rims.iter().filter_map(|rim| rim.steps.first()).flatten().map(|band| match &band.outline {
+            Outline::Corners([low, ..]) | Outline::Rings([low, _]) => long(low),
+        }).sum::<f64>();
+        layers as f64 * on_caps + if sweep.is_wrapped { 2.0 * on_caps + layers as f64 * around() } else { 0.0 }
+    }).sum())
 }
 
 /// How many cells a net on a disc has, unless that is far more than the face wants, or they would be too uneven. `side` is what goes around it.
@@ -293,6 +308,20 @@ pub fn mesh(
         }
         return Ok(faces);
     }
+}
+
+/// The direction that the ways into a face from its edges have in common
+fn inwards(geometry: &dyn Geometry, face: Id<Face>) -> Vector {
+    const PLACES: usize = 24;
+    let steps = geometry.topology().faces[face].loops.iter().flat_map(|ring| &ring.edges);
+    steps.fold([0.0; 3], |sum, step| {
+        let range = geometry.edge_range(step.edge);
+        (0..PLACES).fold(sum, |sum, k| {
+            let on = geometry.on_edge(step.edge, range.low + (range.high - range.low) * (k as f64 + 0.5) / PLACES as f64);
+            let normal = geometry.on_face(face, geometry.project_to_face(face, on.point).uv).normal;
+            add(sum, scale(cross(normal, on.first), if step.is_forward { range.high - range.low } else { range.low - range.high }))
+        })
+    })
 }
 
 /// Puts nodes on all vertices and edges.
@@ -400,6 +429,10 @@ impl Faces {
         Ok(())
     }
 
+    fn on_vertex(&self, vertex: Id<Vertex>) -> u32 {
+        self.skin.spots.iter().position(|spot| *spot == Spot::Vertex(vertex)).expect("all vertices have nodes") as u32
+    }
+
     /// Meshes a face that can't be mapped.
     fn fill(&mut self, geometry: &dyn Geometry, sizes: &dyn Sizes, face: Id<Face>, by_edge: &[Vec<[u32; 2]>], has_wedges: bool) -> Result<(), Fault> {
         let (quads, triangles) = (self.skin.quads.len(), self.skin.triangles.len());
@@ -432,10 +465,10 @@ impl Faces {
             }
             // The tip of a cone within the face is a vertex on no edge.
             for &vertex in &geometry.topology().faces[face].points {
-                let node = self.skin.spots.iter().position(|spot| *spot == Spot::Vertex(vertex)).expect("all vertices have nodes");
-                coarse.nodes.push(self.skin.nodes[node]);
-                coarse.spots.push(self.skin.spots[node]);
-                numbers.push(node as u32);
+                let node = self.on_vertex(vertex);
+                coarse.nodes.push(self.skin.nodes[node as usize]);
+                coarse.spots.push(self.skin.spots[node as usize]);
+                numbers.push(node);
             }
             mesh_surface::mesh_with_quads(geometry, &Twice(sizes), &mut coarse, face, &segments)?;
             for node in numbers.len()..coarse.nodes.len() {
@@ -492,7 +525,11 @@ impl Faces {
     fn carry(
         &mut self, geometry: &dyn Geometry, sweep: &Sweep, is_source: bool, [from, to]: [Id<Face>; 2], by_edge: &[Vec<[u32; 2]>],
     ) -> Result<(), Fault> {
-        let opposite = self.opposite(geometry, sweep, is_source, from);
+        let mut opposite = self.opposite(geometry, sweep, is_source, from);
+        // The tips of two cones are across from each other.
+        if let [[one], [other]] = [from, to].map(|face| &geometry.topology().faces[face].points[..]) {
+            opposite.insert(self.on_vertex(*one), self.on_vertex(*other));
+        }
         let cells = self.cells[from.index()].clone();
         let mut numbers: BTreeMap<u32, usize> = BTreeMap::new();
         let mut nodes: Vec<u32> = Vec::new();
@@ -516,14 +553,25 @@ impl Faces {
         };
         let height = known.iter().map(|&(k, target)| distance(places[k], target)).sum::<f64>() / known.len().max(1) as f64;
         let ends: Vec<[f64; 3]> = targets.iter().map(|target| target.unwrap_or([0.0; 3])).collect();
-        let affine = spread.moved(&ends);
+        // A loop in a plane doesn't tell on which side of it the other face is.
+        let part = spread.plane().and_then(|(middle, normal)| {
+            let own = places.iter().map(|&place| dot(normal, sub(place, middle))).fold(0.0f64, |most, off| if off.abs() > most.abs() { off } else { most });
+            let straight = spread.moved(&ends, 1.0);
+            let start = straight(middle);
+            let way = unit(sub(straight(add(middle, normal)), start))?;
+            let far = geometry.area(to).value.sqrt();
+            let to_side = if dot(way, inwards(geometry, to)) > 0.0 { far } else { -far };
+            let other = dot(way, sub(near(add(start, scale(way, to_side))), start));
+            (other * own < 0.0 && other.abs().min(own.abs()) > DEEP * far).then_some(other / own)
+        });
+        let affine = spread.moved(&ends, part.unwrap_or(1.0));
         let placed = |is_plain: bool| -> Vec<Vector> {
             let first: Vec<Vector> = places.iter().map(|&place| near(if is_plain { place } else { affine(place) })).collect();
             let mut rest: Vec<[f64; 3]> = targets.iter().zip(&first).map(|(target, &first)| target.map_or([0.0; 3], |target| sub(target, first))).collect();
             spread.over(&mut rest, 1e-9 * height);
             first.iter().zip(rest).map(|(&first, rest)| add(first, rest)).collect()
         };
-        let is_plain = known.is_empty() || off(&|place| place) <= off(&affine) + 0.05 * height;
+        let is_plain = known.is_empty() || part.is_none() && off(&|place| place) <= off(&affine) + 0.05 * height;
         let mut own: Vec<u32> = Vec::with_capacity(nodes.len());
         for (k, place) in placed(is_plain).into_iter().enumerate() {
             own.push(match opposite.get(&nodes[k]) {

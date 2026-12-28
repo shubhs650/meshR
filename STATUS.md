@@ -38,9 +38,9 @@ what is known of the shape, from the Abaqus file and without the engine or meshc
 | Run | Result |
 |---|---|
 | `run.py` | 3,879 results on 472 files, all right: 3,499 meshes and 380 refusals. The last 4 files ran by themselves. An hour on two processes |
-| `run.py --auto --as drawn`: every choice left to the planner | 1,334 results on 336 files, all right: 1,300 meshes and 34 refusals. 20 minutes, with the families rounded, pierced and vessels on two processes after the others |
-| `run.py --hex --as drawn`: as hexahedra | 465 results: 393 meshes and 6 refusals that are right, and 66 refusals of 22 solids that the engine can't cut yet, 4 of them boxes with round edges. None wrong |
-| `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 332 results: 320 meshes and 9 refusals that are right. The other 3 are boxes with tiny roundings: one gets 7 times the elements that were expected, one would need more than 5 million, and one takes over 300 s |
+| `run.py --auto --as drawn`: every choice left to the planner | 1,334 results on 336 files, all right: 1,300 meshes and 34 refusals. 19 minutes on two processes |
+| `run.py --hex --as drawn`: as hexahedra | 465 results: 422 meshes and 3 refusals that are right, 39 refusals of 13 solids that the engine can't cut yet, and 1 mesh that is judged wrong: `rounded_box_full` in second order with wedges is 0.15% off in volume, where 0.13% is allowed. 4 minutes |
+| `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 336 results: 326 meshes and 9 refusals that are right. The other one, `rounded_box_fine`, would need 1.7e8 elements, since its roundings are a four hundredth of its size. 4 minutes |
 
 It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` is empty. New in this phase are 19 files of bodies that touch, by a face, a part of one, an edge or nearly.
 
@@ -87,6 +87,7 @@ a native file whose coordinates are too large for its cuts, and one STEP file ke
 | C3D10 with middle nodes on the true surface | done. In 37 of 210 files some stay beside it, and the report says how many and how far |
 | Checker | tetrahedra, hexahedra, wedges, pyramids, shells, 2D elements and beams, alone and in one file, ties, links, springs and masses, joints, bodies that share faces, CAD edges and vertices, and whether an Abaqus file holds the same mesh |
 | Hexahedra and wedges of both orders: swept, mapped and revolved bodies, layers through walls, one count of segments over the whole model | done, for bodies that are or can be cut into stacks of layers |
+| Hexahedra in balls, capsules, cones and solids with round edges, by a layer all around them ([wrap.md](docs/algorithms/wrap.md)) | done, for tips from 45 to 140 degrees across. Round pits aren't |
 | Cuts by planes, cylinders and existing faces, and automatic cuts for shells, heads, nozzles, pads, skirts and flanges | done, with the ranges in [recipes.md](docs/algorithms/recipes.md) |
 | Quadrilaterals: mapped, mostly quadrilaterals, or those alone | done |
 | Mid-surfaces of thin solids with thickness, offset and joints | done, with the limits below |
@@ -235,7 +236,7 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 
 ## Next three actions
 
-1. Balls, capsules and rounded corners as hexahedra: solids whose vertices all have three edges can be cut from their middle.
+1. Rods with holes across them and tubes that meet with equal widths, which are among the 13 solids of the corpus that have no cuts yet.
 2. Faces of a side in several steps beside others in one, which is the next thing that keeps pieces from being swept.
 3. More real vessel files that weren't made by our own scripts.
 
