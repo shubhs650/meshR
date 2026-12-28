@@ -20,6 +20,7 @@ import solids
 import special
 import thin
 import vessels
+import walls
 
 
 def main():
@@ -37,6 +38,7 @@ def main():
     vessels.all_vessels()
     special.all_special()
     joined.all_joined()
+    walls.all_walls()
     files, lines = {}, []
     for one in case.CASES:
         path = f"parts/{one.family}/{one.name}.step"

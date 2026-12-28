@@ -1,7 +1,8 @@
 //! Looks for cuts until each solid can be swept
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use arena::Id;
 use assembly::tolerance_of;
@@ -393,8 +394,47 @@ struct Judged {
     draft: Draft,
     /// None if a solid can't be swept, or how badly its elements would be shaped
     strain: Vec<Option<f64>>,
+    known: Vec<Known>,
+    /// The number of `known` among all that there were
+    state: usize,
     rest: Rest,
 }
+
+/// A solid by its name, volume, area and the ends of its edges
+type Known = (String, u64, u64, Vec<[u64; 3]>);
+
+/// Something that is done to a solid, whoever judges what comes out
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Step {
+    /// One of the search's `starts`
+    Start(usize),
+    /// The number of the direction, and whether lines are led on
+    Layers(usize, bool),
+    Rims,
+}
+
+/// What comes out of a step: no model if it isn't possible, or one for each way to do it
+#[derive(Default)]
+struct Outcome {
+    drafts: Vec<Draft>,
+    /// Whether layers led a line on to a sloped side
+    has_led: bool,
+}
+
+/// What came out of steps. The search takes many of them again: with another judge, or because several ways to go on begin alike.
+#[derive(Default)]
+struct Made {
+    /// The numbers of the states that there were
+    states: BTreeMap<Vec<Known>, usize>,
+    /// By the state, the solid and the step
+    outcomes: BTreeMap<(usize, usize, Step), Rc<Outcome>>,
+    faces: usize,
+    /// Which of the `starts` can't cut a solid, whatever is beside it
+    failed: BTreeSet<(Known, usize)>,
+}
+
+/// The most faces of all drafts that are kept, which take about a kilobyte each
+const KEPT: usize = 100_000;
 
 /// What the search needs at each step
 struct Search<'a> {
@@ -403,8 +443,9 @@ struct Search<'a> {
     is_mine: &'a dyn Fn(&str) -> bool,
     judge: Judge<'a>,
     lacking: Lacking<'a>,
-    /// What was said of solids, by their name, volume, area and the ends of their edges, since most stay the same after a cut
-    known: RefCell<BTreeMap<(String, u64, u64, Vec<[u64; 3]>), Option<f64>>>,
+    /// What was said of solids, since most stay the same after a cut
+    known: RefCell<BTreeMap<Known, Option<f64>>>,
+    made: RefCell<Made>,
     /// What is left of the work
     left: Cell<usize>,
     /// The same for edges around round ends, which have as much work of their own
@@ -431,7 +472,7 @@ impl Search<'_> {
             return None;
         }
         let model = finished.model;
-        let mut all = Judged { draft, strain: Vec::new(), rest: Rest { volume: 0.0, stuck: 0.0, corners: 0, area: 0.0 } };
+        let mut all = Judged { draft, strain: Vec::new(), known: Vec::new(), state: 0, rest: Rest { volume: 0.0, stuck: 0.0, corners: 0, area: 0.0 } };
         let topology = model.topology();
         all.rest.area = topology.faces.ids().map(|face| model.area(face).value).sum();
         for body in topology.bodies.ids() {
@@ -439,6 +480,7 @@ impl Search<'_> {
             let own = &topology.bodies[body];
             if own.kind != BodyKind::Solid || !(self.is_mine)(&own.name) {
                 all.strain.push(Some(0.0));
+                all.known.push(Known::default());
                 continue;
             }
             let sides: Vec<(usize, bool)> = all.draft.bodies[body.index()].shells.iter().flatten().copied().collect();
@@ -451,7 +493,8 @@ impl Search<'_> {
             let key = (own.name.clone(), volume.to_bits(), area.to_bits(), ends);
             let known = self.known.borrow().get(&key).copied();
             let strain = known.unwrap_or_else(|| (self.judge)(&model, body).ok());
-            self.known.borrow_mut().insert(key, strain);
+            self.known.borrow_mut().insert(key.clone(), strain);
+            all.known.push(key);
             if strain.is_none_or(|strain| strain > 1.0) {
                 // Up to twice for what is worst
                 all.rest.volume += volume * strain.map_or(1.0, |strain| 2.0 - 1.0 / strain);
@@ -462,14 +505,37 @@ impl Search<'_> {
             }
             all.strain.push(strain);
         }
+        let made = &mut *self.made.borrow_mut();
+        let next = made.states.len();
+        all.state = *made.states.entry(all.known.clone()).or_insert(next);
         Some(all)
+    }
+
+    /// What comes out of a step, which is only done if nobody did it before
+    fn done(&self, now: &Judged, body: usize, step: Step, make: impl FnOnce() -> Outcome) -> Rc<Outcome> {
+        let key = (now.state, body, step);
+        if let Some(known) = self.made.borrow().outcomes.get(&key) {
+            return known.clone();
+        }
+        let outcome = Rc::new(make());
+        let made = &mut *self.made.borrow_mut();
+        let faces: usize = outcome.drafts.iter().map(|draft| draft.faces.len()).sum();
+        // What came out of a step that ran out of work isn't all.
+        let is_all = step != Step::Rims || self.left_for_rims.get() > 0;
+        if is_all && made.faces + faces <= KEPT {
+            made.faces += faces;
+            made.outcomes.insert(key, outcome.clone());
+        }
+        outcome
     }
 
     /// The cuts of a solid that help, or all that are possible if it can't be swept, since it may need several before that shows. The best `most` come
     /// first, each with what it was.
     fn cuts(&self, now: &Judged, body: usize, starts: &[Start], most: usize) -> Vec<(Judged, String)> {
         let mut best: Vec<(Judged, String)> = Vec::new();
-        for start in starts {
+        // Others are made for one step, and their numbers mean nothing after it.
+        let is_own = starts.as_ptr() == self.starts.as_ptr();
+        for (number, start) in starts.iter().enumerate() {
             let cutter = Cutter::new(&now.draft, body, &start.surface);
             // A path is no further from its points than half the way between two of them.
             let is_far = |from: &Path, at: Vector| {
@@ -503,15 +569,28 @@ impl Search<'_> {
             if self.left.get() == 0 {
                 break;
             }
-            let mut draft = now.draft.clone();
-            let done = match &start.ring {
-                Some(ring) => cut_around(&mut draft, body, ring, self.tolerance),
-                None => cut(&mut draft, body, &Cut { surface: start.surface.clone(), edges, vertices, towards }),
+            let make = || {
+                let mut draft = now.draft.clone();
+                let done = match &start.ring {
+                    Some(ring) => cut_around(&mut draft, body, ring, self.tolerance),
+                    None => cut(&mut draft, body, &Cut { surface: start.surface.clone(), edges, vertices, towards }),
+                };
+                Outcome { drafts: done.ok().map(|_| draft).into_iter().collect(), has_led: false }
             };
-            if done.is_err() {
-                continue;
-            }
-            let Some(next) = self.judged(draft) else { continue };
+            let made = if is_own {
+                let same = (now.known[body].clone(), number);
+                if self.made.borrow().failed.contains(&same) {
+                    continue;
+                }
+                let made = self.done(now, body, Step::Start(number), make);
+                if made.drafts.is_empty() {
+                    self.made.borrow_mut().failed.insert(same);
+                }
+                made
+            } else {
+                Rc::new(make())
+            };
+            let Some(next) = made.drafts.first().and_then(|draft| self.judged(draft.clone())) else { continue };
             if now.strain[body].is_some() && !next.rest.is_less(&now.rest) {
                 continue;
             }
@@ -624,7 +703,8 @@ impl Search<'_> {
                 self.left_for_rims.set(self.left_for_rims.get().saturating_sub(faces));
                 self.left_for_rims.get() > 0
             };
-            let ways = rimmed(&from.draft, body, &may_try).into_iter().filter_map(|draft| self.judged(draft));
+            let made = self.done(from, body, Step::Rims, || Outcome { drafts: rimmed(&from.draft, body, &may_try), has_led: false });
+            let ways = made.drafts.iter().filter_map(|draft| self.judged(draft.clone()));
             if let Some(next) = ways.filter(|next| next.strain[body].is_some()).reduce(|best, next| if next.rest.is_less(&best.rest) { next } else { best }) {
                 best = Some(next);
             }
@@ -652,20 +732,23 @@ impl Search<'_> {
     /// A solid cut into layers along each direction in which that helps, with what was done. The one that leaves the least to do comes first.
     fn layers(&self, now: &Judged, body: usize, tolerance: f64) -> Vec<(Judged, String)> {
         let mut found: Vec<(Judged, String)> = Vec::new();
-        for way in directions(&now.draft, body).into_iter().take(WAYS) {
+        for (number, way) in directions(&now.draft, body).into_iter().take(WAYS).enumerate() {
             // Lines that end at a sloped side are led on to it, as beside a countersunk hole. Beside a lug on a round shell that spoils the sides, so both are tried.
-            let mut leads_on = Lead::Always;
             let mut best: Option<Judged> = None;
-            loop {
-                let mut draft = now.draft.clone();
-                let next = layers(&mut draft, body, way, tolerance, &mut leads_on).ok().and_then(|_| self.judged(draft));
+            for leads_on in [true, false] {
+                let made = self.done(now, body, Step::Layers(number, leads_on), || {
+                    let mut draft = now.draft.clone();
+                    let mut lead = if leads_on { Lead::Always } else { Lead::Never };
+                    let is_done = layers(&mut draft, body, way, tolerance, &mut lead).is_ok();
+                    Outcome { drafts: is_done.then_some(draft).into_iter().collect(), has_led: lead == Lead::Did }
+                });
+                let next = made.drafts.first().and_then(|draft| self.judged(draft.clone()));
                 if let Some(next) = next.filter(|next| next.rest.is_less(best.as_ref().map_or(&now.rest, |best| &best.rest))) {
                     best = Some(next);
                 }
-                if leads_on != Lead::Did {
+                if !made.has_led {
                     break;
                 }
-                leads_on = Lead::Never;
             }
             if let Some(best) = best {
                 let place = found.iter().position(|other| best.rest.is_less(&other.0.rest)).unwrap_or(found.len());
@@ -720,19 +803,111 @@ impl Search<'_> {
         }
         (now, done)
     }
+
+    /// Looks for cuts of some solids in all ways that there are. Gives what was left before, and the best end with its cuts.
+    fn run(&self, draft: &Draft, bodies: &[usize], is_partly: bool) -> Result<(Rest, Judged, Vec<String>), Fault> {
+        let most = self.left.get();
+        // All tries are measured roughly, and what comes out exactly.
+        let first = || {
+            let judged = self.judged(Draft { rough: Some(Vec::new()), ..draft.clone() });
+            judged.ok_or_else(|| Fault::new(NO_CUTS, Subject::Request, String::from("the model isn't closed")))
+        };
+        let mut start = first()?;
+        let before = start.rest;
+        let mut has_all: Vec<String> = Vec::new();
+        // Nothing has to be cut if vertices are enough.
+        let is_done = |next: &(Judged, String)| next.0.rest.volume == 0.0;
+        if let Some((next, what)) = self.matched(&start).filter(is_done).or_else(|| self.rimmed(&start).filter(is_done)) {
+            start = next;
+            has_all.push(what);
+        }
+        let is_better = |one: &Judged, other: &Judged| is_better(one, other, is_partly);
+        let open = Search::open(&start, &[]);
+        let faces: usize = open.map_or(0, |body| start.draft.bodies[body].shells.iter().map(Vec::len).sum());
+        let mut best: Option<(Judged, Vec<String>)> = None;
+        if faces * self.starts.len() * LONG > most {
+            best = Some(self.layered(first()?, Vec::new(), self.tolerance)).filter(|end| end.0.rest.volume == 0.0);
+        }
+        let choices = open.filter(|_| best.is_none()).map_or(Vec::new(), |body| self.cuts(&start, body, &self.starts, TRIES));
+        for (next, what) in choices {
+            let end = self.go_on(next, vec![what], &self.starts, false);
+            if best.as_ref().is_none_or(|best| is_better(&end.0, &best.0)) {
+                best = Some(end);
+            }
+            if best.as_ref().is_some_and(|best| best.0.rest.volume == 0.0) {
+                break;
+            }
+        }
+        let (mut now, mut done) = best.unwrap_or((start, has_all));
+        if now.rest.volume > 0.0 {
+            // Layers of the whole or of what is left, with more cuts if they need them
+            let whole = self.layered(first()?, Vec::new(), self.tolerance);
+            let rest = now.rest;
+            let parts = self.layered(now, done, self.tolerance);
+            let (one, other) = if is_better(&whole.0, &parts.0) { (whole, parts) } else { (parts, whole) };
+            self.left.set(most);
+            (now, done) = if one.0.rest.stuck > 0.0 && one.0.rest.is_less(&rest) { self.go_on(one.0, one.1, &self.starts, false) } else { one };
+            if now.rest.stuck > 0.0 && is_better(&other.0, &now) {
+                (now, done) = other;
+            }
+        }
+        if now.rest.stuck > 0.0 {
+            // Features that cross are parted first, and then the pieces are cut like the whole was.
+            let planes = bodies.iter().flat_map(|&body| between(draft, body));
+            let planes: Vec<Start> = planes.map(|(surface, what)| Start { surface, paths: Vec::new(), towards: None, what, ring: None }).collect();
+            if !planes.is_empty() {
+                self.left.set(most);
+                let (apart, cuts) = self.go_on(first()?, Vec::new(), &planes, false);
+                let (apart, cuts) = self.layered(apart, cuts, self.tolerance);
+                let end = self.go_on(apart, cuts, &self.starts, false);
+                if is_better(&end.0, &now) {
+                    (now, done) = end;
+                }
+            }
+        }
+        if now.rest.stuck > 0.0 {
+            // The layers that leave the least to do aren't always those that can be gone on from.
+            let start = first()?;
+            let stuck = start.strain.iter().position(|strain| strain.is_none());
+            self.left.set(most);
+            for (next, what) in stuck.map_or(Vec::new(), |body| self.layers(&start, body, self.tolerance)).into_iter().skip(1) {
+                let (next, cuts) = self.layered(next, vec![what], self.tolerance);
+                let end = self.go_on(next, cuts, &self.starts, false);
+                if is_better(&end.0, &now) {
+                    (now, done) = end;
+                }
+                if now.rest.stuck == 0.0 {
+                    break;
+                }
+            }
+        }
+        if now.rest.stuck > 0.0 {
+            self.left.set(most);
+            (now, done) = self.go_on(now, done, &self.starts, true);
+        }
+        Ok((before, now, done))
+    }
+}
+
+/// Of two ends of a search, one where all can be swept is better than one that leaves a small piece, unless what is left may be filled otherwise.
+fn is_better(one: &Judged, other: &Judged, is_partly: bool) -> bool {
+    let [is_whole, others] = [one, other].map(|end| end.rest.stuck == 0.0);
+    if is_partly || is_whole == others { one.rest.is_less(&other.rest) } else { is_whole }
 }
 
 /// Cuts solids until each one can be swept, by one step of the work, and says what it did. Solids whose names begin with that of one of `bodies` are
 /// its pieces. What can be swept already stays as it is.
 pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<String>, Fault> {
-    cut_corners(work, bodies, judge, &|_, _| Vec::new(), WORK, false)
+    cut_corners(work, bodies, &[judge], &|_, _| Vec::new(), WORK, false)
 }
 
-/// The same, also with vertices that solids lack, and with a limit of its own for the work, usually `WORK`. With `is_partly` it goes as far as it can, with the cuts that leave the least that can't be swept, and does nothing if
-/// they let hardly anything be swept that couldn't be before.
-pub fn cut_corners(work: &mut Work, bodies: &[usize], judge: Judge, lacking: Lacking, most: usize, is_partly: bool) -> Result<Vec<String>, Fault> {
-    let is_simple = |work: &Work| bodies.iter().all(|&body| judge(work.model(), Id::new(body)).is_ok_and(|strain| strain <= 1.0));
-    if is_simple(work) {
+/// The same, also with vertices that solids lack, and with a limit of its own for the work, usually `WORK`. Each of `judges` takes more solids than the one before, and only has a say if that one leaves some.
+/// With `is_partly` it goes as far as it can, with the cuts that leave the least that can't be swept, and does nothing if they let hardly anything be swept that couldn't be before.
+pub fn cut_corners(work: &mut Work, bodies: &[usize], judges: &[Judge], lacking: Lacking, most: usize, is_partly: bool) -> Result<Vec<String>, Fault> {
+    let judge = *judges.last().expect("someone has to judge");
+    let is_simple = |work: &Work, judge: Judge| bodies.iter().all(|&body| judge(work.model(), Id::new(body)).is_ok_and(|strain| strain <= 1.0));
+    // Only the first judge is asked here. Another one may be content with steps on a side that are gone once its faces are one.
+    if is_simple(work, judges[0]) {
         return Ok(Vec::new());
     }
     // Files often have edges on surfaces and vertices on curves that go straight on there. Nothing is across from them.
@@ -746,95 +921,32 @@ pub fn cut_corners(work: &mut Work, bodies: &[usize], judge: Judge, lacking: Lac
     work.merge_edges_where(SMOOTH, &is_free);
     // Two arcs of one circle may be curves that are only near it, and turn more than that where they meet. Corners between straight edges stay.
     work.merge_edges_where(EVEN, &|draft, edges| is_free(draft, edges) && edges.iter().all(|&edge| !matches!(draft.edges[edge].path.curve(), Curve::Line { .. } | Curve::Straight(_))));
-    if is_simple(work) {
+    if is_simple(work, judge) {
         return Ok(Vec::new());
     }
     let draft = work.model().draft();
     let names: Vec<String> = bodies.iter().map(|&body| draft.bodies[body].name.clone()).collect();
     let is_mine = |name: &str| names.iter().any(|own| name.strip_prefix(own.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
     let tolerance = tolerance_of(work.model());
-    let search = Search { starts: starts(&draft, bodies), is_mine: &is_mine, judge, lacking, known: RefCell::default(), left: Cell::new(most), left_for_rims: Cell::new(most), tolerance };
-    // All tries are measured roughly, and what comes out exactly.
-    let first = || {
-        let judged = search.judged(Draft { rough: Some(Vec::new()), ..draft.clone() });
-        judged.ok_or_else(|| Fault::new(NO_CUTS, Subject::Request, String::from("the model isn't closed")))
-    };
-    let mut start = first()?;
-    let before = start.rest;
-    let mut has_all: Vec<String> = Vec::new();
-    // Nothing has to be cut if vertices are enough.
-    let is_done = |next: &(Judged, String)| next.0.rest.volume == 0.0;
-    if let Some((next, what)) = search.matched(&start).filter(is_done).or_else(|| search.rimmed(&start).filter(is_done)) {
-        start = next;
-        has_all.push(what);
-    }
-    // Of two ends of the search, one where all can be swept is better than one that leaves a small piece, unless what is left may be filled otherwise.
-    let is_better = |one: &Judged, other: &Judged| {
-        let [is_whole, others] = [one, other].map(|end| end.rest.stuck == 0.0);
-        if is_partly || is_whole == others { one.rest.is_less(&other.rest) } else { is_whole }
-    };
-    let open = Search::open(&start, &[]);
-    let faces: usize = open.map_or(0, |body| start.draft.bodies[body].shells.iter().map(Vec::len).sum());
-    let mut best: Option<(Judged, Vec<String>)> = None;
-    if faces * search.starts.len() * LONG > most {
-        best = Some(search.layered(first()?, Vec::new(), tolerance)).filter(|end| end.0.rest.volume == 0.0);
-    }
-    let choices = open.filter(|_| best.is_none()).map_or(Vec::new(), |body| search.cuts(&start, body, &search.starts, TRIES));
-    for (next, what) in choices {
-        let end = search.go_on(next, vec![what], &search.starts, false);
-        if best.as_ref().is_none_or(|best| is_better(&end.0, &best.0)) {
-            best = Some(end);
-        }
-        if best.as_ref().is_some_and(|best| best.0.rest.volume == 0.0) {
+    let mut search = Search { starts: starts(&draft, bodies), is_mine: &is_mine, judge: judges[0], lacking, known: RefCell::default(), made: RefCell::default(), left: Cell::new(most), left_for_rims: Cell::new(most), tolerance };
+    let (mut before, mut now, mut done) = search.run(&draft, bodies, is_partly)?;
+    for &judge in &judges[1..] {
+        if now.rest.stuck == 0.0 {
             break;
         }
-    }
-    let (mut now, mut done) = best.unwrap_or((start, has_all));
-    if now.rest.volume > 0.0 {
-        // Layers of the whole or of what is left, with more cuts if they need them
-        let whole = search.layered(first()?, Vec::new(), tolerance);
-        let rest = now.rest;
-        let parts = search.layered(now, done, tolerance);
-        let (one, other) = if is_better(&whole.0, &parts.0) { (whole, parts) } else { (parts, whole) };
-        search.left.set(most);
-        (now, done) = if one.0.rest.stuck > 0.0 && one.0.rest.is_less(&rest) { search.go_on(one.0, one.1, &search.starts, false) } else { one };
-        if now.rest.stuck > 0.0 && is_better(&other.0, &now) {
-            (now, done) = other;
+        search = Search { judge, known: RefCell::default(), left: Cell::new(most), left_for_rims: Cell::new(most), ..search };
+        // First from where the last one ended, and then all over again
+        if let Some(start) = search.judged(now.draft.clone()) {
+            (now, done) = search.go_on(start, done, &search.starts, false);
         }
-    }
-    if now.rest.stuck > 0.0 {
-        // Features that cross are parted first, and then the pieces are cut like the whole was.
-        let planes = bodies.iter().flat_map(|&body| between(&draft, body));
-        let planes: Vec<Start> = planes.map(|(surface, what)| Start { surface, paths: Vec::new(), towards: None, what, ring: None }).collect();
-        if !planes.is_empty() {
-            search.left.set(most);
-            let (apart, cuts) = search.go_on(first()?, Vec::new(), &planes, false);
-            let (apart, cuts) = search.layered(apart, cuts, tolerance);
-            let end = search.go_on(apart, cuts, &search.starts, false);
-            if is_better(&end.0, &now) {
-                (now, done) = end;
+        search.left.set(most);
+        if now.rest.stuck > 0.0 {
+            let (own, end, cuts) = search.run(&draft, bodies, is_partly)?;
+            before = own;
+            if is_better(&end, &now, is_partly) {
+                (now, done) = (end, cuts);
             }
         }
-    }
-    if now.rest.stuck > 0.0 {
-        // The layers that leave the least to do aren't always those that can be gone on from.
-        let start = first()?;
-        let stuck = start.strain.iter().position(|strain| strain.is_none());
-        search.left.set(most);
-        for (next, what) in stuck.map_or(Vec::new(), |body| search.layers(&start, body, tolerance)).into_iter().skip(1) {
-            let (next, cuts) = search.layered(next, vec![what], tolerance);
-            let end = search.go_on(next, cuts, &search.starts, false);
-            if is_better(&end.0, &now) {
-                (now, done) = end;
-            }
-            if now.rest.stuck == 0.0 {
-                break;
-            }
-        }
-    }
-    if now.rest.stuck > 0.0 {
-        search.left.set(most);
-        (now, done) = search.go_on(now, done, &search.starts, true);
     }
     if now.rest.stuck > 0.0 && !is_partly {
         let body = now.strain.iter().position(|strain| strain.is_none()).expect("one can't be swept");

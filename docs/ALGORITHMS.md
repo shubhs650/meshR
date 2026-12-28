@@ -22,6 +22,7 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Centrelines and sections of members | [centreline.md](algorithms/centreline.md) | `crates/idealise` | our own; Gottschalk, Lin and Manocha 1996 |
 | Check of shells, 2D elements and beams | [shell-check.md](algorithms/shell-check.md) | `crates/meshcheck/src/thin.rs` | Farin's book; Johnen, Remacle and Geuzaine 2013 |
 | Which bodies can be swept, counts that fit, and hexahedra in layers | [sweep.md](algorithms/sweep.md) | `crates/mesh_hex`, `crates/mesh_surface/src/{mapped,way,even}.rs` | White and Tautges 2000; Mitchell 2000; Roca and Sarrate 2010; Garanzha et al. 2021 |
+| Sides with steps at any height as one net, and how good its elements will be | [walls.md](algorithms/walls.md) | `crates/mesh_hex/src/{wall,counts,columns,rough}.rs` | Tamassia 1987; Ruiz-Gironés and Sarrate 2010; White et al. 2004; Mitchell 2021 |
 | Cutting solids, and where to cut them | [cut.md](algorithms/cut.md) | `crates/partition`, `crates/virtual_topo/src/cells.rs` | Barnhill and Kersey 1990; Lu, Gadh and Tautges 2001 |
 | Cutting solids into layers | [layers.md](algorithms/layers.md) | `crates/partition/src/layers.rs`, `crates/assembly/src/overlay.rs` | Blacker 1996; White, Saigal and Owen 2004 |
 | What that makes of vessel parts, and in which ranges | [recipes.md](algorithms/recipes.md) | `tests/recipes_test.rs` | our own |

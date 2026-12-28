@@ -20,7 +20,7 @@ use mesh_tet::Volume;
 use meshcheck::Solid;
 use model_samples::{Side, alone, bar, boxed, changed, holed, hollowed, place, together, touching, whole_ball};
 use optimise::{Goals, optimise};
-use pipeline::{Filling, Order, Request};
+use pipeline::{Filling, Order, Request, Steps};
 use prep::Work;
 use size_field::{Sizes, Uniform};
 use skin::{Quad, Skin, Triangle};
@@ -206,7 +206,7 @@ fn mixed(tally: &mut Tally) {
         let [low, high] = model.bounds();
         let size = 0.07 * distance(low, high);
         for one in 0..bodies {
-            let is_swept = pipeline::strain(&model, body(one), size).is_ok_and(|strain| strain < 2.0);
+            let is_swept = pipeline::strain(&model, body(one), size, Steps::Even).is_ok_and(|strain| strain < 2.0);
             if !is_swept && one > 0 {
                 continue;
             }

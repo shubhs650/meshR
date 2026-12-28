@@ -11,13 +11,13 @@ use crate::sweep::{Pair, Rim, Sweep};
 use crate::view::View;
 
 /// The strain is 1 if layers lean by this, as the tangent of an angle: 20 degrees,
-const LEAN: f64 = 0.36;
+pub(crate) const LEAN: f64 = 0.36;
 /// or if the ends or the layers are off a right angle with the sides by this many degrees,
-const SLANT: f64 = 50.0;
+pub(crate) const SLANT: f64 = 50.0;
 /// or if the body is this many times as thick at one place as at another,
-const UNEVEN: f64 = 5.0;
+pub(crate) const UNEVEN: f64 = 5.0;
 /// or if two of its sides are this many times as far apart at one end as at the other.
-const PINCH: f64 = 2.2;
+pub(crate) const PINCH: f64 = 2.2;
 
 /// How badly the elements of a sweep will be shaped, with elements of about some size: up to 1 is good enough. `slant` is by how many degrees the
 /// ends are off a right angle with the sides. An error is an edge where the elements would have to be on the wrong side of a face, and by how many
@@ -36,18 +36,24 @@ pub fn strain(view: &View, sweep: &Sweep, slant: f64, size: f64) -> Result<f64, 
     let all = ways.iter().copied().chain(climbs.iter().flat_map(|climb| climb.places().map(|place| long(&climb.rail(place)))));
     let [least, most] = all.fold([f64::INFINITY, 0.0f64], |[least, most], way| [least.min(way), most.max(way)]);
     let (tilt, narrow) = between_ends(view, &climbs, &rails, &rims, size);
-    let mut slant = slant.max(tilt);
-    // A way that is short for how wide the body is goes straight.
-    if ways[ways.len() - 1] < area.sqrt() {
-        let (own, edge) = skew(view, sweep);
-        if let Some(edge) = edge.filter(|_| own >= 90.0) {
-            return Err((edge, own));
-        }
-        // The layer around it and what is inside share the angle.
-        slant = slant.max(if sweep.is_wrapped { own / 2.0 } else { own });
-    }
+    let slant = slant.max(tilt).max(slant_inside(view, sweep)?);
     let pinch = pinch(&climbs).max(narrow);
     Ok((lean(geometry, &rims, size) / LEAN).max(slant / SLANT).max((most / least - 1.0) / (UNEVEN - 1.0)).max((pinch - 1.0) / (PINCH - 1.0)))
+}
+
+/// By how many degrees the ways through a body are off right angles with its ends, at edges inside of these. An error is as for `strain`.
+pub fn slant_inside(view: &View, sweep: &Sweep) -> Result<f64, (Id<Edge>, f64)> {
+    let area = sweep.caps.iter().flatten().map(|&face| view.geometry.area(face).value).sum::<f64>() / 2.0;
+    // A way that is short for how wide the body is goes straight.
+    if view.geometry.volume(sweep.body).value / area >= area.sqrt() {
+        return Ok(0.0);
+    }
+    let (own, edge) = skew(view, sweep);
+    match edge.filter(|_| own >= 90.0) {
+        Some(edge) => Err((edge, own)),
+        // The layer around it and what is inside share the angle.
+        None => Ok(if sweep.is_wrapped { own / 2.0 } else { own }),
+    }
 }
 
 /// How many times as far apart two rims are at one end of the sweep as at the other, at most, where they are the closest to each other. What is less

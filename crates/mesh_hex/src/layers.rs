@@ -24,19 +24,19 @@ pub struct Brick {
 }
 
 /// The cells of a face by their sides
-struct Net<'a> {
+pub struct Net<'a> {
     cells: &'a [Cell],
-    beside: HashMap<[u32; 2], [usize; 2]>,
+    pub beside: HashMap<[u32; 2], [usize; 2]>,
 }
 
 const NONE: usize = usize::MAX;
 
-fn side(a: u32, b: u32) -> [u32; 2] {
+pub fn side(a: u32, b: u32) -> [u32; 2] {
     [a.min(b), a.max(b)]
 }
 
 impl<'a> Net<'a> {
-    fn new(cells: &'a [Cell]) -> Net<'a> {
+    pub fn new(cells: &'a [Cell]) -> Net<'a> {
         let mut beside = HashMap::new();
         for (number, cell) in cells.iter().enumerate() {
             for k in 0..cell.len() {
@@ -48,14 +48,14 @@ impl<'a> Net<'a> {
     }
 
     /// The cell on the other side of a side
-    fn next(&self, a: u32, b: u32, from: usize) -> Option<usize> {
+    pub fn next(&self, a: u32, b: u32, from: usize) -> Option<usize> {
         let [one, other] = *self.beside.get(&side(a, b))?;
         let next = if one == from { other } else { one };
         (next != NONE).then_some(next)
     }
 
     /// The nodes of a cell from one of its sides on, away from that side: for `a`, `b` those next to them, in the same order
-    fn beyond(&self, cell: usize, a: u32, b: u32) -> Option<Vec<u32>> {
+    pub fn beyond(&self, cell: usize, a: u32, b: u32) -> Option<Vec<u32>> {
         let nodes = &self.cells[cell];
         let count = nodes.len();
         let at = nodes.iter().position(|&node| node == a)?;
@@ -168,7 +168,7 @@ fn fill_one(
     let mut above: BTreeMap<u32, u32> = BTreeMap::new();
     let mut cells: Vec<Cell> = Vec::new();
     for &[from, to] in &sweep.caps {
-        let mut known = faces.opposite(geometry, sweep, true, from);
+        let mut known = faces.opposite(geometry, (number, sweep), true, from);
         if known.is_empty() {
             // Closed surfaces with no edge: one of them got its cells from the other.
             for (cell, own) in faces.cells[from.index()].iter().zip(&faces.cells[to.index()]) {
@@ -202,6 +202,7 @@ fn fill_one(
 
     let mut columns: Vec<Vec<u32>> = nodes.iter().map(|&node| vec![node]).collect();
     climb(faces, sweep, &nodes, &mut columns)?;
+    faces.columns[number].iter().for_each(|(&node, column)| columns[place(node)].clone_from(column));
     let is_rim: Vec<bool> = columns.iter().map(|column| column.len() > 1).collect();
     for (column, node) in columns.iter().zip(&nodes) {
         if column.len() > 1 && (column.len() != layers + 1 || column[layers] != above[node]) {
@@ -295,7 +296,7 @@ impl Fill<'_> {
         let layers = self.layers;
         // For each half layer, the parts and what nodes are off. Full layers have even numbers.
         let even: Vec<f64> = (0..=2 * layers).map(|k| k as f64 / (2 * layers) as f64).collect();
-        let parts = if self.sweep.rims.is_empty() { self.wall_parts(faces) } else { even };
+        let parts = if self.sweep.is_closed() { self.wall_parts(faces) } else { even };
         let mut offs: Vec<Vec<Off>> = Vec::with_capacity(2 * layers + 1);
         for half in 0..=2 * layers {
             let mut own = vec![[0.0, 0.0, 0.0, parts[half]]; count];
@@ -347,7 +348,7 @@ impl Fill<'_> {
 
     /// The parts of the way through a wall without a rim, in half layers
     fn wall_parts(&self, faces: &Faces) -> Vec<f64> {
-        let rows = faces.counts.rows(self.number, 0, 0);
+        let rows = faces.counts.rows(self.number, self.sweep.caps[0][0]);
         (0..=2 * self.layers).map(|half| (rows[half / 2] + rows[half.div_ceil(2)]) / 2.0).collect()
     }
 

@@ -6,11 +6,13 @@ use std::rc::Rc;
 use arena::Id;
 use fault::{Fault, NOT_SUPPORTED, Reason, Subject};
 use geom_api::{Body, Edge, EdgeUse, Face, Geometry, place_of};
-use mesh_surface::Outline;
+use mesh_surface::{Outline, Side};
 
-use crate::strain::strain;
+use crate::rough::strain_of_walls;
+use crate::strain::{SLANT, slant_inside, strain};
 use crate::turn::{Missing, Turn, beside};
 use crate::view::{Angles, Ring, View};
+use crate::wall::{Quarters, Wall, walls};
 
 /// A body isn't a stack of equal layers in any direction.
 pub const NOT_SWEPT: Reason = Reason("not-sweepable");
@@ -27,7 +29,7 @@ const TIP: f64 = 45.0;
 const FLAT: f64 = 160.0;
 
 /// How far a side may turn on its way, in degrees. The layers above and below share the angle.
-const BENT: f64 = 70.0;
+pub(crate) const BENT: f64 = 70.0;
 
 /// Beyond this, an edge is an inner corner.
 const INNER: f64 = 205.0;
@@ -63,12 +65,35 @@ pub struct Sweep {
     pub pairs: Vec<Pair>,
     /// Edges across from each other on bands
     pub rungs: Vec<Pair>,
-    /// None if source and target are closed
+    /// None if source and target are closed, or if there are walls
     pub rims: Vec<Rim>,
+    /// All sides, if their steps aren't the same all around. The pairs may lack edges at these then.
+    pub walls: Vec<Wall>,
     /// How badly its elements will be shaped: up to 1 is good enough
     pub strain: f64,
     /// Whether a layer goes around it, since elements would get two sides on a smooth surface
     pub is_wrapped: bool,
+}
+
+impl Sweep {
+    /// The faces between the source and the target
+    pub fn bands(&self) -> impl Iterator<Item = &Band> {
+        self.rims.iter().flat_map(|rim| rim.steps.iter().flatten()).chain(self.walls.iter().flat_map(|wall| &wall.bands))
+    }
+
+    /// Whether nothing is between source and target but the wall that has them on its two sides
+    pub fn is_closed(&self) -> bool {
+        self.rims.is_empty() && self.walls.is_empty()
+    }
+}
+
+/// Which sides a sweep may have
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Steps {
+    /// Only those whose steps are the same all around
+    Even,
+    /// Any that are a net of rows and columns. Even ones come first.
+    Any,
 }
 
 /// Source and target
@@ -119,7 +144,7 @@ impl Worth {
 }
 
 /// The best way to sweep a body into elements of about some size
-pub fn sweep(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<Sweep, Fault> {
+pub fn sweep(geometry: &dyn Geometry, body: Id<Body>, size: f64, steps: Steps) -> Result<Sweep, Fault> {
     let name = &geometry.topology().bodies[body].name;
     let Some(view) = View::new(geometry, body) else {
         let detail = format!("{} has an edge that isn't between two different faces, and can't be swept", name);
@@ -133,28 +158,14 @@ pub fn sweep(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<Sweep
     let mut furthest: Option<Stuck> = None;
     for [source, target] in &ends {
         match Attempt::new(&view, source, target).run() {
-            Ok(mut sweep) => {
-                let slant = slant(&view, source).max(slant(&view, target));
-                sweep.is_wrapped = is_smooth(&view, source) || is_smooth(&view, target);
-                match strain(&view, &sweep, slant, size) {
-                    Ok(strain) => sweep.strain = strain,
-                    Err((edge, by)) => {
-                        let detail = format!("the way from here to the edge across leaves the body: it is {:.0} degrees off the way straight in", by);
-                        furthest = Some(Stuck { done: usize::MAX, fault: Fault::new(NOT_SWEPT, Subject::Edge(edge.number()), detail), missing: Vec::new() });
-                        continue;
+            Ok(sweep) => {
+                match judged(&view, sweep, [source, target], size) {
+                    Ok((worth, sweep)) => {
+                        if best.as_ref().is_none_or(|last| worth.is_above(&last.0)) {
+                            best = Some((worth, sweep));
+                        }
                     }
-                }
-                let steps = || sweep.rims.iter().map(|rim| rim.steps.len());
-                let worth = Worth {
-                    strain: sweep.strain,
-                    is_wrapped: sweep.is_wrapped,
-                    is_mapped: source.iter().all(|&face| mesh_surface::outline(geometry, face).is_some()),
-                    uneven: steps().max().unwrap_or(0) - steps().min().unwrap_or(0),
-                    slant,
-                    area: source.iter().map(|&face| geometry.area(face).value).sum(),
-                };
-                if best.as_ref().is_none_or(|last| worth.is_above(&last.0)) {
-                    best = Some((worth, sweep));
+                    Err(stuck) => furthest = Some(stuck),
                 }
             }
             Err(stuck) => {
@@ -164,10 +175,55 @@ pub fn sweep(geometry: &dyn Geometry, body: Id<Body>, size: f64) -> Result<Sweep
             }
         }
     }
+    if best.is_none() && steps == Steps::Any {
+        let quarters = Quarters::new(&view);
+        for [source, target] in &ends {
+            let Some(walls) = walls(&view, &quarters, source, target) else { continue };
+            // Vertices that are only nearly across from each other may ask for numbers that don't fit all around, or for layers that lean.
+            for is_paired in [true, false] {
+                let found = Attempt::new(&view, source, target).run_with_walls(walls.clone(), is_paired);
+                let Some((worth, sweep)) = found.and_then(|sweep| judged(&view, sweep, [source, target], size).ok()) else { continue };
+                let is_good = worth.strain <= 1.0;
+                if best.as_ref().is_none_or(|last| worth.is_above(&last.0)) {
+                    best = Some((worth, sweep));
+                }
+                if is_good {
+                    break;
+                }
+            }
+        }
+    }
     if let Some((_, sweep)) = best {
         return Ok(sweep);
     }
     Err(refusal(&view, furthest))
+}
+
+/// How good a way to sweep is, which is noted in it too
+fn judged(view: &View, mut sweep: Sweep, [source, target]: [&[Id<Face>]; 2], size: f64) -> Result<(Worth, Sweep), Stuck> {
+    let slant = slant(view, source).max(slant(view, target));
+    sweep.is_wrapped = is_smooth(view, source) || is_smooth(view, target);
+    let stuck = |fault: Fault| Stuck { done: usize::MAX, fault, missing: Vec::new() };
+    let leaves = |(edge, by): (Id<Edge>, f64)| {
+        let detail = format!("the way from here to the edge across leaves the body: it is {:.0} degrees off the way straight in", by);
+        stuck(Fault::new(NOT_SWEPT, Subject::Edge(edge.number()), detail))
+    };
+    sweep.strain = if sweep.walls.is_empty() {
+        strain(view, &sweep, slant, size).map_err(leaves)?
+    } else {
+        let inside = slant_inside(view, &sweep).map_err(leaves)?;
+        strain_of_walls(view, &sweep, size).map_err(stuck)?.max(slant.max(inside) / SLANT)
+    };
+    let steps = || sweep.rims.iter().map(|rim| rim.steps.len());
+    let worth = Worth {
+        strain: sweep.strain,
+        is_wrapped: sweep.is_wrapped,
+        is_mapped: source.iter().all(|&face| mesh_surface::outline(view.geometry, face).is_some()),
+        uneven: steps().max().unwrap_or(0) - steps().min().unwrap_or(0),
+        slant,
+        area: source.iter().map(|&face| view.geometry.area(face).value).sum(),
+    };
+    Ok((worth, sweep))
 }
 
 /// The groups of faces that may be source and target
@@ -249,7 +305,7 @@ fn may_end(view: &View, faces: &[Id<Face>]) -> bool {
 }
 
 /// Whether elements fit into the angle between an end and a side
-fn is_corner(angles: Angles) -> bool {
+pub(crate) fn is_corner(angles: Angles) -> bool {
     angles.least >= LEAST && angles.most <= MOST
 }
 
@@ -341,11 +397,63 @@ impl<'v, 'g> Attempt<'v, 'g> {
             body: self.view.body,
             caps: self.source.iter().map(|face| [*face, self.partners[face]]).collect(),
             rims: self.rims(bands),
+            walls: Vec::new(),
             pairs: self.pairs.into_values().collect(),
             rungs: self.rungs,
             strain: 0.0,
             is_wrapped: false,
         })
+    }
+
+    /// The same with sides whose steps may be different ones all around. `is_paired` is whether edges one after the other belong to those across from them if the
+    /// vertices between them are about across from each other.
+    fn run_with_walls(mut self, walls: Vec<Wall>, is_paired: bool) -> Option<Sweep> {
+        self.check_tips().ok()?;
+        for band in walls.iter().flat_map(|wall| &wall.bands) {
+            match &band.outline {
+                Outline::Corners([low, right, high, left]) => {
+                    let up = self.paired([low, high], is_paired);
+                    self.above.extend(up.iter().map(|pair| (pair.edges[0], *pair)));
+                    self.rungs.extend(up);
+                    let across = self.paired([right, left], is_paired);
+                    self.rungs.extend(across);
+                }
+                Outline::Rings([low, high]) => {
+                    let up = self.view.turned(band.face, low, high).ok()?;
+                    self.above.extend(up.iter().map(|pair| (pair.edges[0], *pair)));
+                    self.rungs.extend(up);
+                }
+            }
+        }
+        let tops: BTreeSet<Id<Edge>> = self.border(self.target, |face| !self.target.contains(&face)).into_iter().map(|own| own.1.edge).collect();
+        let lows: Vec<Id<Edge>> = walls.iter().flat_map(|wall| &wall.low).map(|step| step.0).collect();
+        let pairs: Vec<Pair> = lows.iter().filter_map(|&edge| self.top(edge)).filter(|pair| tops.contains(&pair.edges[1])).collect();
+        if pairs.len() == lows.len() {
+            self.pair_ends().ok()?;
+        } else if let (&[from], &[to]) = (self.source, self.target) {
+            // All loops of both are at walls.
+            self.partners.insert(from, to);
+            self.pairs = pairs.into_iter().map(|pair| (pair.edges[0], pair)).collect();
+        } else {
+            return None;
+        }
+        Some(Sweep {
+            body: self.view.body,
+            caps: self.source.iter().map(|face| [*face, self.partners[face]]).collect(),
+            rims: Vec::new(),
+            walls,
+            pairs: self.pairs.into_values().collect(),
+            rungs: self.rungs,
+            strain: 0.0,
+            is_wrapped: false,
+        })
+    }
+
+    /// The edges of two opposite sides of a face, if all vertices between them are across from each other. If not, there are none. `with_more` is whether sides of
+    /// more than one edge are paired at all.
+    fn paired(&self, [one, other]: [&Side; 2], with_more: bool) -> Vec<Pair> {
+        let is_even = one.len() == other.len() && (one.len() == 1 || with_more && beside(self.view, [one, other]).is_some_and(|missing| missing.is_empty()));
+        if is_even { one.iter().zip(other.iter().rev()).map(|(a, b)| Pair { edges: [a.0, b.0], turn: Turn::plain(a.1 != b.1) }).collect() } else { Vec::new() }
     }
 
     fn rings(&self, face: Id<Face>) -> usize {

@@ -1309,22 +1309,40 @@ fn own_cuts() -> usize {
         assert!(after < before / 3.0, "{:?}: {} of the volume without the cuts, and {} with them", order, after, before);
         assert!(job::another(&again, &ready, &Ok(second)).is_none(), "it wasn't cut");
     }
-    // Pieces of this one can't be meshed with rows, and so it gets another try without its cuts.
-    let wye = job("size 1/20\nsmallest 1/400\nturn 30\nelements auto first-order");
-    let (ready, (first, _, changed)) = made("combined/wye_equal", &wye);
-    assert!(ready.cut.len() == 1 && changed.iter().any(|own| own.filling == Filling::Tets), "the pieces of the wye have rows now: take another part for this test");
-    let share_before = share(&first);
-    let mut elsewhere = changed.clone();
+    // Cuts are taken back if more than a third of the solid ends with tetrahedra alone after them, and not for less.
+    let drilled = job("size 1/12\nelements auto first-order");
+    let (ready, (all, filled, _)) = made("features/counterbore", &drilled);
+    let volume = |own: &planner::Filled| all.accepted.measures.iter().find(|one| one.kind == meshcheck::Kind::Body && one.entity == own.body.number()).expect("it has a volume").of_geometry;
+    let mut lost: Vec<planner::Filled> = filled.clone();
+    lost.iter_mut().for_each(|own| own.filling = Filling::Tets);
+    lost.sort_by(|one, other| volume(one).total_cmp(&volume(other)));
+    let whole: f64 = lost.iter().map(volume).sum();
+    let part = |some: &[planner::Filled]| some.iter().map(volume).sum::<f64>() / whole;
+    let few = (0..lost.len()).rev().find(|&count| part(&lost[..count]) < 1.0 / 3.0).expect("no piece at all is little");
+    assert!(few > 0 && few < lost.len(), "{} of {} pieces", few, lost.len());
+    let mut elsewhere = lost.clone();
     elsewhere.iter_mut().for_each(|own| own.name = String::from("another/1"));
-    let (again, what) = job::another(&wye, &ready, &Ok((first, Vec::new(), changed))).expect("it was cut");
-    assert!(again.whole == ready.cut && what.starts_with("another try without the cuts through "), "{}", what);
+    let (little, much) = (lost[..few].to_vec(), lost[..few + 1].to_vec());
+    let first = much[0].to_string();
+    let meshed = Ok((all, filled.clone(), little));
+    assert!(job::another(&drilled, &ready, &meshed).is_none(), "only little of it was lost");
+    let Ok((all, ..)) = meshed else { unreachable!() };
+    let meshed = Ok((all, filled.clone(), elsewhere));
+    assert!(job::another(&drilled, &ready, &meshed).is_none(), "it has nothing to do with another body");
+    let Ok((all, ..)) = meshed else { unreachable!() };
+    let (again, what) = job::another(&drilled, &ready, &Ok((all, filled, much))).expect("much of it was lost");
+    assert!(again.whole == ready.cut && what == format!("another try without the cuts through {}, since they lead to this: {}", ready.cut[0], first), "{}", what);
+    // Two pieces of this one can't be meshed with rows. More of it has hexahedra with the cuts than without, but one of the elements is far too narrow, and so it gets another try without them.
+    let wye = job("size 1/20\nsmallest 1/400\nturn 30\nelements auto first-order");
+    let (ready, (first, filled, changed)) = made("combined/wye_equal", &wye);
+    assert!(ready.cut.len() == 1 && changed.iter().any(|own| own.filling == Filling::Tets), "the pieces of the wye have rows now: take another part for this test");
+    let (again, what) = job::another(&wye, &ready, &Ok((first, filled, changed))).expect("it was cut");
+    assert!(again.whole == ready.cut && what.starts_with("another try without the cuts through ") && what.contains(" has an angle of "), "{}", what);
     let (ready_again, (second, _, changed)) = made("combined/wye_equal", &again);
-    assert!(ready_again.cut.is_empty() && changed.is_empty() && share(&second) > share_before);
+    assert!(ready_again.cut.is_empty() && changed.is_empty() && share(&second) > 0.5, "{}", share(&second));
     let elements = [&cut, &uncut, &same, &second].iter().map(|checked| checked.made.mesh.element_count()).sum();
     let second = Ok((second, Vec::new(), changed));
     assert!(job::another(&again, &ready_again, &second).is_none(), "all went well");
-    let Ok((second, _, _)) = second else { unreachable!() };
-    assert!(job::another(&wye, &ready, &Ok((second, Vec::new(), elsewhere))).is_none(), "it has nothing to do with another body");
     // Without any mesh nobody knows which cut it was, so all are taken back.
     let trouble = Err(Trouble::Fault(fault::Fault::new(NOT_SUPPORTED, Subject::Request, String::from("a reason"))));
     assert!(job::another(&wye, &ready, &trouble).is_some_and(|(all, _)| all.whole == ready.cut) && job::another(&again, &ready_again, &trouble).is_none());

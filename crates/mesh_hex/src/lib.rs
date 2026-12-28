@@ -1,21 +1,25 @@
 //! Fills solids with hexahedra by sweeping. `docs/algorithms/sweep.md` describes the method and its limits.
 
 mod arc;
+mod columns;
 mod counts;
 mod faces;
 mod layers;
 mod relax;
+mod rough;
 mod spread;
 mod strain;
 mod sweep;
 mod turn;
 mod view;
+mod wall;
 mod wrap;
 
 pub use counts::{COUNTS_DISAGREE, VERTICES_DISAGREE};
 pub use layers::ENDS_DISAGREE;
-pub use sweep::{Band, NOT_SWEPT, Pair, Rim, Sweep, missing, sweep};
+pub use sweep::{Band, NOT_SWEPT, Pair, Rim, Steps, Sweep, missing, sweep};
 pub use turn::{Missing, Turn};
+pub use wall::{Rise, Wall};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -63,7 +67,7 @@ pub const CORNERS_DISAGREE: Reason = Reason("corners-disagree");
 
 /// Finds a way to sweep each body into elements of about some size, or says which one has none, or which two don't fit together.
 pub fn sweeps(geometry: &dyn Geometry, size: f64) -> Result<Vec<Sweep>, Fault> {
-    let sweeps = geometry.topology().bodies.ids().map(|body| sweep(geometry, body, size)).collect::<Result<Vec<Sweep>, Fault>>()?;
+    let sweeps = geometry.topology().bodies.ids().map(|body| sweep(geometry, body, size, Steps::Any)).collect::<Result<Vec<Sweep>, Fault>>()?;
     fit_together(geometry, &sweeps)?;
     Ok(sweeps)
 }
@@ -73,7 +77,7 @@ pub fn sweeps(geometry: &dyn Geometry, size: f64) -> Result<Vec<Sweep>, Fault> {
 pub fn fit_together(geometry: &dyn Geometry, sweeps: &[Sweep]) -> Result<(), Fault> {
     let mut known: BTreeMap<Id<Face>, (BTreeSet<Vec<Id<Edge>>>, Id<Body>)> = BTreeMap::new();
     for sweep in sweeps {
-        for band in sweep.rims.iter().flat_map(|rim| rim.steps.iter().flatten()) {
+        for band in sweep.bands() {
             let Outline::Corners(sides) = &band.outline else { continue };
             let sides: BTreeSet<Vec<Id<Edge>>> = sides.iter().map(|side| {
                 let mut edges: Vec<Id<Edge>> = side.iter().map(|step| step.0).collect();
@@ -94,7 +98,7 @@ pub fn fit_together(geometry: &dyn Geometry, sweeps: &[Sweep]) -> Result<(), Fau
 /// The faces and edges whose numbers of cells don't depend on how narrow they are, for the sizes: those between the ends of sweeps, and ends that get
 /// a net.
 pub fn layered(geometry: &dyn Geometry, sweeps: &[Sweep]) -> (Vec<Id<Face>>, Vec<Id<Edge>>) {
-    let bands = || sweeps.iter().flat_map(|sweep| &sweep.rims).flat_map(|rim| rim.steps.iter().flatten());
+    let bands = || sweeps.iter().flat_map(Sweep::bands);
     let mut faces: Vec<Id<Face>> = bands().map(|band| band.face).collect();
     let mut edges: Vec<Id<Edge>> = bands().filter_map(|band| match &band.outline {
         Outline::Corners([_, right, _, left]) => Some(right.iter().chain(left).map(|step| step.0).collect::<Vec<Id<Edge>>>()),
@@ -116,7 +120,7 @@ pub fn layered(geometry: &dyn Geometry, sweeps: &[Sweep]) -> (Vec<Id<Face>>, Vec
 /// the layers between the ends would fold in its place.
 fn alike(skin: &Skin, sweeps: &[Sweep], truth: &Middles, bent: Bent) -> Bent {
     let (mut middles, mut given, evenness) = bent;
-    let around: BTreeSet<Id<Face>> = sweeps.iter().flat_map(|sweep| &sweep.rims).flat_map(|rim| rim.steps.iter().flatten()).map(|band| band.face).collect();
+    let around: BTreeSet<Id<Face>> = sweeps.iter().flat_map(Sweep::bands).map(|band| band.face).collect();
     let side = |a: u32, b: u32| [a.min(b), a.max(b)];
     let mut across: BTreeMap<[u32; 2], Vec<[u32; 2]>> = BTreeMap::new();
     for quad in skin.quads.iter().filter(|quad| around.contains(&quad.face)) {

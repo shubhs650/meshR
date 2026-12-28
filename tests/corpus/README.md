@@ -36,6 +36,7 @@ python3 tests/corpus/make.py --check                 whether the files are what 
 | features | holes, pockets, bosses, fillets, chamfers and split faces to remove, and boxes to sew |
 | assemblies | bodies within, beside and through each other, and instances |
 | joined | solids that touch and share faces, are tied or become one, also hexahedra beside tetrahedra, and shells and beams that are linked to what they stand on |
+| walls | prisms and tubes whose sides are divided into faces that end at different heights: steps, windmills, rectangles by chance |
 | dialects | one part written in 24 ways: units, versions, swept and turned surfaces, comments, line ends, flags, order |
 | scales | two parts from a micrometre to a kilometre, and up to 10^7 of their size away from the origin |
 | settings | one part with every statement of the job file |

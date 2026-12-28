@@ -220,3 +220,10 @@ Newest last. Each says what was chosen, why, and what would make us think again.
 131. **The nodes of a shell's edge trade followers where each would hold one row of a solid's nodes.** Such a wall slides along itself, since a shell doesn't resist turning around its normal. Making the shell's nodes
      meet the rows would hold as well, but the two meshes would no longer be free of each other. Letting each node hold two whole rows is stiffer, and leaves nodes without followers. The checker had an exception
      for shells that let such links pass, and it has a rule against them now. Meshes made before this with a shell that ends on hexahedra may have such links, and `check` finds them.
+132. **Sides with steps are a second choice.** A solid that can be swept in rings of steps still is, and the search for cuts looks for such pieces first. Their layers are flat, and models that had cuts before keep the same ones, byte for byte. Only what is left goes to the sweep with
+     steps at any height, whose layers may lean.
+133. **The corners of all sides are chosen at once, by a flow.** To take each corner by its own angle fails where a side leans or edges meet askew, since one wrong corner leaves no net at all. The flow finds the choice nearest to the angles among those that make a net.
+134. **A few pieces with tetrahedra don't undo the cuts of a solid.** One small piece did, and the solid lost all of its hexahedra. The limit of a third of its volume is a choice: below it most of the solid is still in rows, and above it the cuts mostly leave faces that tetrahedra
+     have to follow for nothing.
+135. **The search keeps what came out of its steps, and not only what was said of them.** It takes the same steps for each judge, and over half of its time went into cuts that failed before. A cut that failed counts for the same solid whatever its neighbours look like by then. Another
+     neighbour could make it work in rare cases, and then the search misses it.
