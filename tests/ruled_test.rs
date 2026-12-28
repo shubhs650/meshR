@@ -45,7 +45,7 @@ fn is_between(what: &str, [from, to]: [&Path; 2], off: &dyn Fn(Vector) -> f64) {
         let u = range.low + (range.high - range.low) * (k as f64 + 0.37) / 200.0;
         let [a, b] = [0.0, 1.0].map(|v| surface.at([u, v]));
         let way = sub(b.point, a.point);
-        for v in [-0.25, 0.3, 0.5, 1.25] {
+        for v in [-0.05, 0.3, 0.5, 1.05] {
             let at = surface.at([u, v]).point;
             assert!(distance(at, add(a.point, scale(way, v))) < 1e-9, "{}: the line at {} is bent", what, u);
             assert!(off(at) < 1e-4, "{}: {:?} is off by {:e}", what, at, off(at));
@@ -57,13 +57,13 @@ fn is_between(what: &str, [from, to]: [&Path; 2], off: &dyn Fn(Vector) -> f64) {
         }
     }
     if !closes {
-        // The lines at both ends lead from end to end, and the surface goes on for a quarter of its width.
+        // The lines at both ends lead from end to end, and the surface goes on for a twentieth of the first edge.
         for (own, across, end) in [(from.range().low, to.range().low, range.low), (from.range().high, to.range().high, range.high)] {
             let ends = [from.point(own), to.point(across)];
             let places = ends.map(|end| surface.project(end).uv);
             assert!((places[0][0] - places[1][0]).abs() < 1e-6, "{}: the ends {:?} are at {:?}", what, ends, places);
             let past = (end - places[0][0]).abs();
-            assert!((past - 0.25 * distance(ends[0], ends[1])).abs() < 0.1 * past, "{}: it goes on by {}", what, past);
+            assert!((past - 0.05 * (range.high - range.low) / 1.1).abs() < 0.1 * past, "{}: it goes on by {}", what, past);
         }
     }
 }
@@ -85,9 +85,14 @@ fn surfaces() {
     none("a circle and an arc", &inner, &part(1.3, 0.2, 1.7));
     // For each step on the short one, the long one would have to go 50 times as far.
     none("a long arc and a short one", &part(1.0, 0.0, 1.5), &part(1.2, 0.7, 0.725));
-    // Past the inner one by a quarter of the width, the lines all go through the middle, and come out on the other side.
-    none("two circles with too little room within", &ring(0.0, Z, X, [0.1, 0.1]), &inner);
-    is_between("two circles with room within", [&ring(0.0, Z, X, [0.3, 0.3]), &inner], &flat);
+    // Past the inner one by a twentieth of the width, the lines all go through the middle, and come out on the other side.
+    none("two circles with too little room within", &ring(0.0, Z, X, [0.04, 0.04]), &inner);
+    is_between("two circles with room within", [&ring(0.0, Z, X, [0.1, 0.1]), &inner], &flat);
+    // Two sides of a square in another one: the lines at the corners lean by 45 degrees. Seen from a side, one that leans by 72 degrees isn't across.
+    let side = |half: f64, by: f64| Path::new(Curve::Line { start: [-half + by, half, 0.0], direction: [2.0 * half, 0.0, 0.0] }, [0.0, 1.0], false);
+    is_between("sides of two squares", [&side(1.0, 0.0), &side(0.6, 0.0)], &flat);
+    is_between("a side of a square and a corner of another", [&side(1.0, 0.0), &side(0.1, 0.0)], &flat);
+    none("sides that are far beside each other", &side(1.0, 0.0), &side(0.6, 0.85));
     none("circles that are square to each other", &inner, &ring(0.0, Y, X, [1.4, 1.4]));
 }
 

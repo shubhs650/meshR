@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use arena::Id;
 use fault::{Fault, INTERNAL, Subject};
-use geom_api::vector::{Vector, add, cross, distance, dot, scale, sub, unit};
-use geom_api::{CurvePoint, Edge, Face, Geometry, SurfacePoint, Vertex};
+use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
+use geom_api::{CurvePoint, Edge, EdgeUse, Face, Geometry, SurfacePoint, Vertex};
 use mesh_core::Frame;
 use mesh_surface::{Outline, Side};
 use size_field::Sizes;
@@ -21,6 +21,9 @@ use crate::turn::{Strand, Turn, turned};
 
 /// Opposite sides of a source are only paired if none is longer than the other by more than this factor.
 const ALIKE: f64 = 2.0;
+
+/// Cells with a wider angle than this are flat, in degrees.
+const FLAT: f64 = 150.0;
 
 /// Three or four nodes, which turn counterclockwise as seen with the face's normal towards the eye
 pub type Cell = Vec<u32>;
@@ -147,18 +150,82 @@ fn first_method(geometry: &dyn Geometry, face: Id<Face>, may_differ: bool) -> Me
     }
 }
 
+/// The angles that a face has at the vertices of its loops, in degrees
+fn corners(geometry: &dyn Geometry, face: Id<Face>) -> BTreeMap<Id<Vertex>, f64> {
+    let topology = geometry.topology();
+    let mut corners = BTreeMap::new();
+    for ring in &topology.faces[face].loops {
+        for (k, step) in ring.edges.iter().enumerate() {
+            let last = ring.edges[(k + ring.edges.len() - 1) % ring.edges.len()];
+            let end = |step: EdgeUse, is_start: bool| {
+                let range = geometry.edge_range(step.edge);
+                let on = geometry.on_edge(step.edge, if step.is_forward == is_start { range.low } else { range.high });
+                (on.point, scale(on.first, if step.is_forward { 1.0 } else { -1.0 }))
+            };
+            let Some(ends) = topology.edges[step.edge].ends else { continue };
+            let ((_, before), (at, after)) = (end(last, false), end(*step, true));
+            let normal = geometry.on_face(face, geometry.project_to_face(face, at).uv).normal;
+            let turn = (dot(cross(before, after), normal) / length(normal)).atan2(dot(before, after));
+            corners.insert(ends[if step.is_forward { 0 } else { 1 }], 180.0 - turn.to_degrees());
+        }
+    }
+    corners
+}
+
+/// The widest angle that a cell gets at a corner if a face leads its group. As many cells meet at a corner as fit there on the leading face, and the others get the same ones, though
+/// their boundary may turn there where the leader's goes straight on, or the other way around.
+fn widest(geometry: &dyn Geometry, sweeps: &[Sweep], links: &Links, leader: Id<Face>) -> f64 {
+    let mut most = 0.0f64;
+    let mut seen = BTreeSet::from([leader]);
+    let first: BTreeMap<Id<Vertex>, f64> = corners(geometry, leader).into_iter().map(|(vertex, angle)| (vertex, (angle / 90.0).round().max(1.0))).collect();
+    let mut queue = vec![(leader, first)];
+    while let Some((face, counts)) = queue.pop() {
+        for (vertex, angle) in corners(geometry, face) {
+            most = most.max(counts.get(&vertex).map_or(0.0, |count| angle / count));
+        }
+        for &(to, sweep, is_source) in &links.near[face.index()] {
+            if !seen.insert(to) {
+                continue;
+            }
+            let mut across = BTreeMap::new();
+            for pair in &sweeps[sweep].pairs {
+                let pair = if is_source { *pair } else { pair.back() };
+                let [Some(own), Some(other)] = pair.edges.map(|edge| geometry.topology().edges[edge].ends) else { continue };
+                for end in 0..2 {
+                    if let Some(&count) = counts.get(&own[end]) {
+                        across.insert(other[pair.turn.of(end as f64).round() as usize % 2], count);
+                    }
+                }
+            }
+            queue.push((to, across));
+        }
+    }
+    most
+}
+
 /// The sources that lead others, and how they are meshed. The largest face of each group leads, unless some body uses one as a band. A face with the tip of a
-/// cone comes before those without, since the cells have to have a node there.
+/// cone comes before those without, since the cells have to have a node there. If the leader isn't mapped and some cell would get flat at a corner, the largest face leads
+/// after which that isn't so.
 fn leaders(geometry: &dyn Geometry, sweeps: &[Sweep], links: &Links) -> BTreeMap<Id<Face>, Method> {
     let bands: BTreeSet<Id<Face>> = sweeps.iter().flat_map(Sweep::bands).map(|band| band.face).collect();
     links.groups.iter().filter(|group| !group.iter().any(|face| bands.contains(face))).map(|group| {
         let area = |face: Id<Face>| geometry.area(face).value;
         let tips = |face: Id<Face>| geometry.topology().faces[face].points.len();
         let is_above = |face: Id<Face>, best: Id<Face>| if tips(face) == tips(best) { area(face) > area(best) * (1.0 + 1e-9) } else { tips(face) > tips(best) };
-        let leader = group.iter().copied().fold(group[0], |best, face| if is_above(face, best) { face } else { best });
+        let first = |faces: &[Id<Face>]| faces.iter().copied().reduce(|best, face| if is_above(face, best) { face } else { best });
+        let mut leader = first(group).expect("a group has faces");
         // Cuts that end at the sides of a body leave vertices there that nothing is across from.
         let has_walls = group.iter().flat_map(|face| &links.near[face.index()]).any(|near| !sweeps[near.1].walls.is_empty());
-        (leader, first_method(geometry, leader, has_walls))
+        let mut method = first_method(geometry, leader, has_walls);
+        let is_flat = |face: Id<Face>| widest(geometry, sweeps, links, face) > FLAT;
+        if matches!(method, Method::Free) && is_flat(leader) {
+            let others: Vec<Id<Face>> = group.iter().copied().filter(|&face| tips(face) == tips(leader) && !is_flat(face)).collect();
+            if let Some(other) = first(&others) {
+                leader = other;
+                method = first_method(geometry, leader, has_walls);
+            }
+        }
+        (leader, method)
     }).collect()
 }
 

@@ -30,7 +30,7 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Check of mixed solids, pyramids, ties, links, springs and masses | [joined-check.md](algorithms/joined-check.md) | `crates/meshcheck/src/{joined,ties,around}.rs` | our own argument |
 | Bodies that touch: common faces, ties, one solid of several | [touching.md](algorithms/touching.md) | `crates/assembly/src/{contact,overlay,steps}.rs`, `crates/pipeline/src/clash.rs` | our own; de Berg et al. 2000; Jacobson, Kavan and Sorkine-Hornung 2013; Van Oosterom and Strackee 1983 |
 | Cuts around walls that aren't round | [cut-around.md](algorithms/cut-around.md) | `crates/partition/src/around.rs` | our own |
-| Cuts along straight lines across a wall | [cut-from.md](algorithms/cut-from.md) | `crates/partition/src/ruled.rs` | our own; Sun, Tierney, Armstrong and Robinson 2018; Wallner's notes on ruled surfaces |
+| Cuts along straight lines across a wall | [cut-from.md](algorithms/cut-from.md) | `crates/partition/src/{ruled,strip}.rs` | our own; Sun, Tierney, Armstrong and Robinson 2018; Wallner's notes on ruled surfaces |
 | Vertices that a solid lacks across from others | [across.md](algorithms/across.md) | `crates/mesh_hex/src/{sweep,turn}.rs`, `crates/partition/src/decompose.rs` | our own; Mitchell 2000 |
 | A layer around round ends and round edges | [wrap.md](algorithms/wrap.md) | `crates/mesh_hex/src/wrap.rs`, `crates/partition/src/rims.rs` | Mitchell and Tautges 1995; Merkley, Ernst, Shepherd and Borden 2008 |
 | Solids in the same place: one loses the common part, or each has its own mesh | [overlap.md](algorithms/overlap.md) | `crates/partition/src/overlap.rs`, `crates/mesh_mixed/src/overlaps.rs` | Laidlaw, Trumbore and Hughes 1986 |

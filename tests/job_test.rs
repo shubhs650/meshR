@@ -778,7 +778,7 @@ fn cuts() -> usize {
         job::offers(&job(lines), &text)
     };
     let tee = offered("combined/tee_equal", "size 1/12\nelements hex20");
-    assert!(tee.len() == 2 && tee[0].contains("`cut corners`") && tee[0].contains("3 pieces") && tee[1].contains("`elements tet10`"), "{:?}", tee);
+    assert!(tee.len() == 2 && tee[0].contains("`cut corners`") && tee[0].contains("2 pieces") && tee[1].contains("`elements tet10`"), "{:?}", tee);
     let half = offered("turned/ball_half", "size 1/10\ncut corners\nelements hex8");
     assert!(half.len() == 2 && half[0].contains("`elements hex8 tet4`") && half[1].contains("`elements tet4`"), "{:?}", half);
     // Rows need no cuts, and second order has none.
@@ -1253,6 +1253,11 @@ fn across_a_wall() {
     // Edge 5 is at the end of the pipe, and goes around another axis.
     let fault = prepare(&job("size 1/20\ncut from edge 1 to edge 5\nelements hex20"), &text).err().expect("they aren't across from each other");
     assert!(fault.reason == partition::CUT_UNCLEAR && fault.place.is_some() && fault.detail.contains("line 4 of the job"), "{}", fault);
+    // An edge of another solid isn't left out without a word: the end of the pipe, which the plane cuts off.
+    let apart = |lines: &str| prepare(&job(&format!("size 1/20\ncut plane 0 0 90 0 0 1\n{}\nelements hex20", lines)), &text);
+    apart("cut from edge 1 to edge 22").unwrap_or_else(|fault| panic!("{}", fault));
+    let fault = apart("cut from edges 1 5 to edge 22").err().expect("edge 5 has nothing across from it in its solid");
+    assert!(fault.reason == partition::NOTHING_TO_CUT && fault.subject == Subject::Edge(5), "{}", fault);
 }
 
 fn own_cuts() -> usize {

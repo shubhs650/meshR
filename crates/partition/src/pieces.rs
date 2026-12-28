@@ -11,6 +11,24 @@ use virtual_topo::{Region, Ring, cells, divide_face, split_edge, split_ring};
 use crate::lines::{Cutter, Line, Meeting, On, middle};
 use crate::{CUT_UNCLEAR, Cut, NOT_PARTED, NOTHING_TO_CUT};
 
+/// Puts vertices on an edge, one at each point, which parts it. A ring, whose own vertex nobody needs, starts at the first of them.
+pub(crate) fn part_edge(draft: &mut Draft, edge: usize, is_ring: bool, points: &[Vector]) -> Result<Vec<usize>, Fault> {
+    let mut vertices = vec![0; points.len()];
+    let place = |draft: &Draft, k: usize| draft.edges[edge].path.project(points[k]).t;
+    if is_ring {
+        let t = place(draft, 0);
+        vertices[0] = split_ring(draft, edge, t, None)?;
+    }
+    // From the end to the start, so that what is left keeps its number
+    let mut places: Vec<(f64, usize)> = (usize::from(is_ring)..points.len()).map(|k| (place(draft, k), k)).collect();
+    places.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (_, k) in places {
+        let t = place(draft, k);
+        vertices[k] = split_edge(draft, edge, t, None)?.1;
+    }
+    Ok(vertices)
+}
+
 /// Adds vertices and edges for some lines, and cuts the edges at their ends. Gives the edge of each line.
 pub(crate) fn draw(draft: &mut Draft, meeting: &Meeting, lines: &[usize], rings: &BTreeSet<usize>, names: &str) -> Result<BTreeMap<usize, usize>, Fault> {
     let ends: BTreeSet<usize> = lines.iter().filter_map(|&line| meeting.lines[line].ends).flatten().collect();
@@ -28,20 +46,9 @@ pub(crate) fn draw(draft: &mut Draft, meeting: &Meeting, lines: &[usize], rings:
             }
         }
     }
-    for (edge, mut spots) in on_edges {
-        if rings.contains(&edge) {
-            let first = spots.remove(0);
-            let t = draft.edges[edge].path.project(meeting.spots[first].at).t;
-            vertices.insert(first, split_ring(draft, edge, t, None)?);
-        }
-        // From the end to the start, so that what is left keeps its number
-        let place = |draft: &Draft, spot: usize| draft.edges[edge].path.project(meeting.spots[spot].at).t;
-        let mut places: Vec<(f64, usize)> = spots.iter().map(|&spot| (place(draft, spot), spot)).collect();
-        places.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for (_, spot) in places {
-            let t = place(draft, spot);
-            vertices.insert(spot, split_edge(draft, edge, t, None)?.1);
-        }
+    for (edge, spots) in on_edges {
+        let points: Vec<Vector> = spots.iter().map(|&spot| meeting.spots[spot].at).collect();
+        vertices.extend(spots.into_iter().zip(part_edge(draft, edge, rings.contains(&edge), &points)?));
     }
     let mut edges = BTreeMap::new();
     for &number in lines {
@@ -137,6 +144,24 @@ fn new_faces(cutter: &Cutter, meeting: &Meeting, cut: &Cut) -> Result<(Surface, 
         }
     }
     Ok((surface, found))
+}
+
+/// What becomes a new face between two pieces
+pub(crate) struct Panel {
+    pub surface: Surface,
+    pub loops: Vec<Ring>,
+}
+
+impl Panel {
+    /// Adds the face to a draft, and gives its number. `count` faces were there before it by the same cut.
+    pub(crate) fn add(self, draft: &mut Draft, body: usize, names: &str, count: usize) -> usize {
+        let label = if count == 0 { String::from(names) } else { format!("{}+{}", names, count) };
+        let Panel { surface, loops } = self;
+        draft.faces.push(DraftFace {
+            name: label.clone(), source: Subject::Body(body as u32), label, surface, loops, inner: Vec::new(), from: Vec::new(), known: None,
+        });
+        draft.faces.len() - 1
+    }
 }
 
 /// Sets of numbers that belong together
@@ -278,14 +303,15 @@ pub fn cut(draft: &mut Draft, body: usize, cut: &Cut) -> Result<Vec<usize>, Faul
     let mut new = Vec::new();
     for rings in parts {
         let loops: Vec<Ring> = rings.into_iter().map(|ring| ring.into_iter().map(|(line, edge, is_forward)| (line.map_or(edge, |line| edges[&line]), is_forward)).collect()).collect();
-        let label = if new.is_empty() { names.clone() } else { format!("{}+{}", names, new.len()) };
-        new.push(draft.faces.len());
-        draft.faces.push(DraftFace {
-            name: label.clone(), source: Subject::Body(body as u32), label, surface: surface.clone(), loops, inner: Vec::new(), from: Vec::new(), known: None,
-        });
+        new.push(Panel { surface: surface.clone(), loops }.add(draft, body, &names, new.len()));
     }
+    part(draft, body, &sides, &new)
+}
 
-    let all = shells(draft, &sides, &new)?;
+/// Parts a solid at new faces, and gives the numbers of its pieces. `sides` are its old faces, divided where new ones end on them.
+pub(crate) fn part(draft: &mut Draft, body: usize, sides: &[(usize, bool)], new: &[usize]) -> Result<Vec<usize>, Fault> {
+    let name = draft.bodies[body].name.clone();
+    let all = shells(draft, sides, new)?;
     let is_new = |shell: &Vec<(usize, bool)>| shell.iter().any(|side| new.contains(&side.0));
     let first: BTreeSet<usize> = draft.bodies[body].shells[0].iter().map(|side| side.0).collect();
     let (pieces, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(is_new);
