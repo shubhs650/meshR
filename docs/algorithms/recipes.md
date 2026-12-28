@@ -15,6 +15,7 @@ for no more.
 | … beside the middle | the same | up to 0.75 from the axis to the pipe's outside |
 | … leaning | the same | up to 45 degrees |
 | … reaching inwards, or with a pad | the same | 0.03 to 0.3 inwards; pad 0.05 to 0.4 wide, 0.5 to 1.5 walls thick |
+| … nearly as wide as the shell | along straight lines from the edge outside to the one inside ([cut-from.md](cut-from.md)) | wall 0.005 to 0.1, bore up to 0.985 and pipe wall 0.8 to 1.5 times the shell's, as far as the outside stays within 0.985 of the shell's; leaning up to 45 degrees, or beside the axis by up to 0.2 of the reach |
 | Nozzle on a head, along the head's axis or square to its crown | the same | wall 0.005 to 0.1, bore 0.03 up to 0.6 of the crown, the pipe's outside within 0.9 of the crown |
 | Weld neck flange with bolt holes | the plate from the hub; the plate is swept along the holes | bore 0.2 to 0.75, 4 to 24 holes, plate 0.06 to 0.3 thick, hub 0.05 to 0.4 high, raised face 0.01 to 0.04 |
 | Flat or blind flange | at the raised face, if it has one | the same, without a hub |
@@ -28,6 +29,7 @@ checker, which for `hex20` includes a positive Jacobian in the whole of every el
 |---|---|---|---|
 | 12 of each kind, seed 13 | 84 | 168 of 168 | 0.33 |
 | 12 of each kind but one, seed 2 | 72 | 144 of 144 | 0.33 |
+| wide necks on a shell, 40 each with seeds 2 and 3, on 2026-12-28 | 80 | 160 of 160 | 0.18 |
 
 ## Outside of the ranges
 
@@ -35,6 +37,7 @@ What is outside isn't refused for being outside, because most of it works. It is
 refusal with a place. The test draws such parts as well: walls up to 5, lengths from 0.005 to 100, knuckles down to 0.01, pipes up to 0.98 beside the
 axis or leaning by 70 degrees, holes that nearly touch, and skirts so thick that they reach the crown.
 
+- **Wide pipes with a much thinner wall than the shell's** can be refused. At a bore of 0.985 and 0.63 of the shell's wall, the strip from the edge outside to the one inside meets the pipe's sides with 17 degrees, and a sweep needs 20.
 - **Nearly tangential pipes** are refused, since the wall between pipe and shell gets as sharp as a knife.
 - **Skirts that reach the crown** and a few very thick heads give folded elements with `hex8`. Only the checker notices that, so the refusal comes late, but
   it comes.

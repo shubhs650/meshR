@@ -37,6 +37,7 @@ the first edge.
 ## What it can't do
 
 - **Equal bores with different walls, and equal outsides.** Of a pipe and a nozzle with the same bore, the inner edge has two corners, and the outer one, around a thicker or thinner wall, has none. One line would have to become two edges there. With equal bores the solid is refused, as before. With equal outsides it is cut otherwise, and some elements are thin (0.011 as the least scaled Jacobian).
+- **A wide nozzle with a much thinner wall than the pipe's.** The strip then lies flat in the nozzle's wall at its sides, with less than the 20 degrees that a sweep needs: 17 at a bore of 0.985 of the pipe's and 0.63 of its wall.
 - **A nozzle whose end inside lies half in the wall.** It is refused as before. Nozzles that protrude farther work.
 - **Pads.** The edge of a pad is across from no edge. The cuts of [cut.md](cut.md) serve there, for nozzles that aren't as wide.
 - **Leaning branches keep a sharp corner.** Where a branch leans by 45 degrees, the material has 45 degrees at one place. Both pieces share it, and the least scaled Jacobian is 0.24 to 0.3.
