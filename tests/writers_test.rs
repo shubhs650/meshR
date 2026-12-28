@@ -577,7 +577,8 @@ fn joints() -> [usize; 2] {
         check("a shell on a solid", &wall(is_second_order), Solver::CalculiX, &["*ELEMENT, TYPE=B31, ELSET=E_LINK_0\n", "MATERIAL=MESHR_LINK, SECTION=RECT\n", "*EQUATION\n2\n"]);
     }
     // Here the stiff beams lie along x, and need another direction for their section.
-    let far = Continued { flat: Some(Shape::Quad4), line: None, is_second_order: false, start: 0.6, long: 1.0, cells: [2, 2, 2] }.mesh();
+    // With as many nodes as the solid has rows, the shell could go around them.
+    let far = Continued { flat: Some(Shape::Quad4), line: None, is_second_order: false, start: 0.6, long: 1.0, cells: [2, 3, 2] }.mesh();
     check("a shell in front of a solid", &far, Solver::CalculiX, &["SECTION=RECT\n0.25,0.25\n0.0,1.0,0.0\n"]);
     // All faces of a pyramid as a surface
     let unit = 1i64 << 30;
