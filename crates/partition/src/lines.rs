@@ -260,7 +260,9 @@ impl<'a> Cutter<'a> {
             // The pieces turn little, so the way along them is about the straight one.
             let long = 1.05 * distance(a.1, b.1);
             let is_through = (a.2 < 0.0) != (b.2 < 0.0);
-            if !is_through && a.2.abs() + b.2.abs() >= long {
+            // Beside the end of a surface, or behind the tip of a cone, the side changes without a way through.
+            let far = a.2.abs() + b.2.abs();
+            if far > long + 2.0 * self.near || !is_through && far >= long {
                 continue;
             }
             if is_through && long <= PLAIN * whole {

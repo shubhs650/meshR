@@ -46,7 +46,8 @@ within it. Across a knot where a spline's parameter suddenly runs faster, the ru
 - Closed edges with no vertex are turned against each other so that the ways between them on the band are the shortest, and the rings between them keep
   their shape. The second counts a hundred times as much, both squared, since a loop with ridges fits another in several turns and only one of them
   leads along the ridges. If vertices are there and are off by more than 0.35 of the way between them, they aren't across from each other.
-  Ways are straight in the surface's parameters if it closes. On a ball a pole may lie between the two loops, since the reader puts the poles away from all edges, and such ways would bend around it. If no parameter runs along both loops, the ball
+  Ways are straight in the surface's parameters if it closes, and else in space and then on the surface. A bent face with a side that turns by more than 120 degrees between two corners, like a strip around half a pipe, counts as one that closes: in space, the middle between its two ends is as near to one as to the
+  other (`Way::goes_back`). On a ball a pole may lie between the two loops, since the reader puts the poles away from all edges, and such ways would bend around it. If no parameter runs along both loops, the ball
   is seen from the axis through their middles instead (`Ball` in `crates/mesh_surface/src/way.rs`).
 - A face that gets a net is asked in its inside too, at three rows in each direction, since a hill may be there that no edge knows of. A row counts only as
   much as it bends itself: a round hole needs no more segments along its axis.

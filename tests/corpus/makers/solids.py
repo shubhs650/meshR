@@ -438,6 +438,12 @@ def pierced_walls():
     for lean in (30, 55):
         tee(f"nozzle_leaning_{lean}", f"a nozzle that leans by {lean} degrees along the pipe", 50, 5, 15, 3, 130, long=300, lean=lean)
     tee("nozzle_aside", "a nozzle half way beside the axis", 50, 5, 12, 3, 80, aside=22)
+    # Nearly as wide as the pipe, so the pipe has hardly any room beside them
+    tee("nozzle_0_98", "a nozzle that is 1 narrower than its pipe on each side", 50, 5, 49, 4.9, 110, long=220)
+    tee("nozzle_leaning_0_9", "a wide nozzle that leans by 30 degrees", 50, 5, 45, 4.5, 170, long=320, lean=30)
+    tee("nozzle_leaning_0_95", "a wide nozzle that leans by 45 degrees", 50, 5, 47.5, 4.75, 220, long=420, lean=45)
+    tee("nozzle_aside_wide", "a wide nozzle beside the axis, which nearly touches the pipe's side", 50, 5, 35, 3.5, 100, aside=8)
+    tee("nozzle_thin_0_95", "a wide nozzle, with walls of a fortieth of the radius", 100, 2.5, 95, 2.4, 190)
     tee("nozzle_tangential", "a nozzle whose outside nearly touches the pipe's side", 50, 5, 12.4, 5.1, 80, aside=37.5)
     tee("nozzle_thin_wall", "walls of a hundredth of the radius", 100, 1, 30, 0.8, 150, long=300, sizes=("1/12",))
     tee("nozzle_thick_wall", "a wall of half the radius", 50, 25, 20, 10, 100)

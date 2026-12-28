@@ -9,6 +9,8 @@ use virtual_topo::Deviation;
 
 use crate::around;
 use crate::decompose::{INNER, angle_at};
+use crate::lines::{Cutter, middle};
+use crate::ruled::{EXACT, ruled};
 use crate::{CUT_UNCLEAR, Cut, NOTHING_TO_CUT, cut};
 
 pub(crate) fn sides(draft: &Draft, body: usize) -> Vec<(usize, bool)> {
@@ -105,6 +107,42 @@ pub fn cut_around(work: &mut Work, faces: &[usize], tolerance: f64) -> Result<()
         }
         let detail = format!("{}: no ring of faces that run in one direction has all of them, or it is round. `cut along` takes round ones", names.join(", "));
         Err(Fault::new(NOTHING_TO_CUT, subject.clone(), detail))
+    })?;
+    Ok(())
+}
+
+/// Cuts solids along straight lines that lead from edges to those across a wall. Each of the first ones goes with the nearest of the second ones.
+pub fn cut_from(work: &mut Work, from: &[usize], to: &[usize]) -> Result<(), Fault> {
+    work.apply("cut from edges to others", &mut |draft| {
+        for &edge in from {
+            let path = draft.edges[edge].path.clone();
+            let at = path.point(middle(&path));
+            let subject = Subject::Edge(edge as u32);
+            let name = draft.edges[edge].name.clone();
+            let away = |other: usize| draft.edges[other].path.project(at).distance;
+            let nearest = to.iter().copied().filter(|&other| other != edge).min_by(|&a, &b| away(a).total_cmp(&away(b)));
+            let Some(other) = nearest else {
+                return Err(Fault::new(NOTHING_TO_CUT, subject, format!("no other edge is given for {}", name)).at(at));
+            };
+            let has = |body: &usize| {
+                let own = sides(draft, *body);
+                [edge, other].iter().all(|&edge| own.iter().any(|side| draft.faces[side.0].loops.iter().flatten().any(|step| step.0 == edge)))
+            };
+            let Some(body) = (0..draft.bodies.len()).find(has) else {
+                let detail = format!("no solid has both {} and {}", name, draft.edges[other].name);
+                return Err(Fault::new(NOTHING_TO_CUT, subject, detail).at(at));
+            };
+            let size = {
+                let own = Cutter::new(draft, body, &draft.faces[sides(draft, body)[0].0].surface);
+                own.size
+            };
+            let Some(surface) = ruled(&path, &draft.edges[other].path, EXACT * size) else {
+                let detail = format!("{} isn't across from {} all along it", draft.edges[other].name, name);
+                return Err(Fault::new(CUT_UNCLEAR, subject, detail).at(at));
+            };
+            cut(draft, body, &Cut { edges: vec![edge], towards: vec![other], ..Cut::through(surface) })?;
+        }
+        Ok(Deviation::default())
     })?;
     Ok(())
 }

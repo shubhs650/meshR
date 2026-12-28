@@ -1,6 +1,7 @@
 //! Looks for cuts until each solid can be swept
 
 use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -20,6 +21,7 @@ use crate::between::between;
 use crate::layers::{Lead, directions, layers};
 use crate::lines::{Cutter, middle};
 use crate::rims::rimmed;
+use crate::ruled::{EXACT, across, ruled};
 use crate::{Cut, cut};
 
 /// No cuts were found that make all pieces simple.
@@ -52,6 +54,9 @@ const SMOOTH: f64 = 1.0;
 
 /// Cuts that don't let everything be swept have to free this part of what couldn't be.
 const WORTH: f64 = 0.05;
+
+/// Of two ways to cut a solid into pieces that can all be swept, the one with more pieces has to leave less than this part of the other one's volume with badly shaped elements.
+const GAIN: f64 = 0.5;
 
 /// How the names of vertices begin that were put across from others
 const ACROSS: &str = "across from a vertex, on ";
@@ -114,23 +119,52 @@ fn beside(draft: &Draft, face: usize, (edge, is_forward): (usize, bool), t: f64)
     Some((normal, if is_forward { inward } else { scale(inward, -1.0) }))
 }
 
-/// The greatest angle of material at an edge of a solid, at some places along it
-pub(crate) fn angle_at(draft: &Draft, sides: &[(usize, bool)], edge: usize) -> Option<(f64, [usize; 2])> {
+/// The material around a place on an edge, between the two faces that meet there
+pub(crate) struct Corner {
+    /// The direction from the edge into one of the faces, and the one square to that face into the material
+    own: Vector,
+    into: Vector,
+    /// How far it is through the material to the other face, in degrees
+    pub(crate) wide: f64,
+}
+
+/// The two faces at an edge of a solid, with whether their normals point out and how the edge runs
+type Pair = [(usize, bool, (usize, bool)); 2];
+
+fn pair_at(draft: &Draft, sides: &[(usize, bool)], edge: usize) -> Option<Pair> {
     let mut faces = Vec::new();
     for &(face, is_out) in sides {
         faces.extend(draft.faces[face].loops.iter().flatten().filter(|step| step.0 == edge).map(|&step| (face, is_out, step)));
     }
-    let [one, other] = faces[..] else { return None };
-    let path = &draft.edges[edge].path;
-    let range = path.range();
-    let most = (0..5).filter_map(|k| {
-        let t = range.low + (range.high - range.low) * (k as f64 + 0.5) / 5.0;
-        let ((normal, a), (_, b)) = (beside(draft, one.0, one.2, t)?, beside(draft, other.0, other.2, t)?);
-        let into = scale(normal, if one.1 { -1.0 } else { 1.0 });
-        let angle = dot(b, into).atan2(dot(b, a)).to_degrees();
-        Some(if angle < 0.0 { angle + 360.0 } else { angle })
-    }).fold(0.0, f64::max);
-    Some((most, [one.0, other.0]))
+    faces.try_into().ok()
+}
+
+impl Corner {
+    fn between(draft: &Draft, [one, other]: &Pair, t: f64) -> Option<Corner> {
+        let ((normal, own), (_, b)) = (beside(draft, one.0, one.2, t)?, beside(draft, other.0, other.2, t)?);
+        let mut corner = Corner { own, into: scale(normal, if one.1 { -1.0 } else { 1.0 }), wide: 0.0 };
+        corner.wide = corner.angle(b);
+        Some(corner)
+    }
+
+    pub(crate) fn at(draft: &Draft, sides: &[(usize, bool)], edge: usize, t: f64) -> Option<Corner> {
+        Corner::between(draft, &pair_at(draft, sides, edge)?, t)
+    }
+
+    /// How far it is from the first face to a direction, in degrees
+    pub(crate) fn angle(&self, way: Vector) -> f64 {
+        let angle = dot(way, self.into).atan2(dot(way, self.own)).to_degrees();
+        if angle < 0.0 { angle + 360.0 } else { angle }
+    }
+}
+
+/// The greatest angle of material at an edge of a solid, at some places along it
+pub(crate) fn angle_at(draft: &Draft, sides: &[(usize, bool)], edge: usize) -> Option<(f64, [usize; 2])> {
+    let faces = pair_at(draft, sides, edge)?;
+    let range = draft.edges[edge].path.range();
+    let places = (0..5).map(|k| range.low + (range.high - range.low) * (k as f64 + 0.5) / 5.0);
+    let most = places.filter_map(|t| Some(Corner::between(draft, &faces, t)?.wide)).fold(0.0, f64::max);
+    Some((most, faces.map(|face| face.0)))
 }
 
 /// The surface that goes through a circle or a line square to a plane
@@ -289,6 +323,8 @@ fn halves(draft: &Draft, sides: &[(usize, bool)], cutter: &Cutter) -> Vec<Start>
 /// All places to cut from in some solids
 fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
     let mut starts: Vec<Start> = Vec::new();
+    // They come last, since a plane through both edges leads farther than the strip between them, and has to be tried too.
+    let mut strips: Vec<Start> = Vec::new();
     for &body in bodies {
         let sides: Vec<(usize, bool)> = draft.bodies[body].shells.iter().flatten().copied().collect();
         // Any surface will do to learn about edges and sizes.
@@ -327,6 +363,12 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
                     None => format!("along {}", draft.faces[own].name),
                 };
                 found.push((square.unwrap_or_else(|| draft.faces[own].surface.clone()), what));
+            }
+            let is_plain = is_smooth || path.plain(1e-6 * path_size(path)).is_some();
+            let other = if is_plain { None } else { across(draft, &sides, edge, &cutter.edges()) };
+            if let Some((other, surface)) = other.and_then(|other| Some((other, ruled(path, &draft.edges[other].path, EXACT * cutter.size)?))) {
+                let what = format!("along straight lines from {} to {}", draft.edges[edge].name, draft.edges[other].name);
+                strips.push(Start { surface, paths: vec![path.clone()], towards: Some(draft.edges[other].path.clone()), what, ring: None });
             }
             if let Some(plane) = plane_of(path, normals) {
                 found.push((plane, format!("in the plane of {}", draft.edges[edge].name)));
@@ -385,6 +427,7 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
             }
         }
     }
+    starts.extend(strips);
     starts
 }
 
@@ -402,6 +445,17 @@ struct Judged {
 
 /// A solid by its name, volume, area and the ends of its edges
 type Known = (String, u64, u64, Vec<[u64; 3]>);
+
+impl Judged {
+    /// Whether some solid that wasn't there before has more strain than all that are gone. The worst elements count, however few there are.
+    fn is_worse(&self, before: &Judged) -> bool {
+        let worst = |own: &Judged, other: &Judged| {
+            let new = own.strain.iter().zip(&own.known).filter(|(_, known)| !other.known.contains(known));
+            new.map(|(strain, _)| strain.unwrap_or(f64::INFINITY)).fold(0.0, f64::max)
+        };
+        worst(self, before) > worst(before, self) * (1.0 + 1e-6)
+    }
+}
 
 /// Something that is done to a solid, whoever judges what comes out
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -591,7 +645,7 @@ impl Search<'_> {
                 Rc::new(make())
             };
             let Some(next) = made.drafts.first().and_then(|draft| self.judged(draft.clone())) else { continue };
-            if now.strain[body].is_some() && !next.rest.is_less(&now.rest) {
+            if now.strain[body].is_some() && !(next.rest.is_less(&now.rest) && !next.is_worse(now)) {
                 continue;
             }
             let place = best.iter().position(|other| next.rest.is_less(&other.0.rest)).unwrap_or(best.len());
@@ -822,6 +876,16 @@ impl Search<'_> {
             has_all.push(what);
         }
         let is_better = |one: &Judged, other: &Judged| is_better(one, other, is_partly);
+        // Where everything can be swept, each piece more makes the elements less regular. So more of them have to be worth it.
+        let is_worth = |one: &Judged, other: &Judged| {
+            let [own, others] = [one, other].map(|end| if end.rest.stuck == 0.0 { end.rest.volume } else { f64::INFINITY });
+            match one.strain.len().cmp(&other.strain.len()) {
+                _ if own.max(others) == f64::INFINITY => is_better(one, other),
+                Ordering::Less => own * GAIN <= others,
+                Ordering::Equal => is_better(one, other),
+                Ordering::Greater => own <= others * GAIN,
+            }
+        };
         let open = Search::open(&start, &[]);
         let faces: usize = open.map_or(0, |body| start.draft.bodies[body].shells.iter().map(Vec::len).sum());
         let mut best: Option<(Judged, Vec<String>)> = None;
@@ -831,7 +895,7 @@ impl Search<'_> {
         let choices = open.filter(|_| best.is_none()).map_or(Vec::new(), |body| self.cuts(&start, body, &self.starts, TRIES));
         for (next, what) in choices {
             let end = self.go_on(next, vec![what], &self.starts, false);
-            if best.as_ref().is_none_or(|best| is_better(&end.0, &best.0)) {
+            if best.as_ref().is_none_or(|best| is_worth(&end.0, &best.0)) {
                 best = Some(end);
             }
             if best.as_ref().is_some_and(|best| best.0.rest.volume == 0.0) {
@@ -844,7 +908,7 @@ impl Search<'_> {
             let whole = self.layered(first()?, Vec::new(), self.tolerance);
             let rest = now.rest;
             let parts = self.layered(now, done, self.tolerance);
-            let (one, other) = if is_better(&whole.0, &parts.0) { (whole, parts) } else { (parts, whole) };
+            let (one, other) = if is_worth(&whole.0, &parts.0) { (whole, parts) } else { (parts, whole) };
             self.left.set(most);
             (now, done) = if one.0.rest.stuck > 0.0 && one.0.rest.is_less(&rest) { self.go_on(one.0, one.1, &self.starts, false) } else { one };
             if now.rest.stuck > 0.0 && is_better(&other.0, &now) {

@@ -2,14 +2,14 @@
 
 Parts a solid along a surface, so that each piece can be swept. Used by `cut` and `cut-corners` in a job. Crate `partition`.
 
-**Input** a solid and a surface: a plane, a cylinder, or the surface of one of the solid's faces, which goes on into the material. **Output** two or
+**Input** a solid and a surface: a plane, a cylinder, the surface of one of the solid's faces, which goes on into the material, or one of straight lines between two edges ([cut-from.md](cut-from.md)). **Output** two or
 more solids that share the new faces. All other faces and edges keep their surfaces and curves. They are only divided.
 
 ## Method
 
 1. **Places on edges.** The distance to the surface changes along a curve by at most the way along it. So a piece of an edge between two places can't
    meet the surface if the distances at both ends add up to more than its length. Other pieces are halved until that holds or the sign changes.
-   Bisection then finds the place. An edge whose places are all on the surface lies in it.
+   Bisection then finds the place. If the sign changes although both distances are more than the length, the piece passes the end of a surface or the tip of a cone, and there is no place. An edge whose places are all on the surface lies in it.
 2. **Lines on faces.** Where a face crosses the surface, a line starts at each such place and follows both surfaces: a step along the cross
    product of the normals, and then Newton's method back onto both in the plane across the step. Steps get shorter where the line bends, and near
    places where it may end. It ends at another place on the face's loops.
@@ -43,6 +43,7 @@ corner and go on along one of its two faces, or square to a flat one [1]. The su
 - the plane, cylinder or cone that is square to one of them there, like the one around a nozzle's pipe,
 - the plane in which the edge lies, if it bends, as where a pipe meets another one at 90 degrees,
 - the cone to a circle around the same axis, so that a cut can end at the edge of a pad,
+- the surface of straight lines from an edge that isn't plain to the one across the wall ([cut-from.md](cut-from.md)),
 
 and, for a ring that has no end to start a sweep from, planes through its axis. A circle on the outside of a wall that was an inner corner before a cut is
 still a place to cut from, because the inside of the wall needs an edge across from it.
@@ -55,7 +56,10 @@ may need an edge around it ([wrap.md](wrap.md)).
 
 `partition::decompose` judges a solid by its strain ([sweep.md](sweep.md)): none if it can't be swept, and up to 1 if it is good enough. It takes the first
 solid that isn't, tries all surfaces, and keeps the cut that leaves the least: first the volume of what can't be swept or only badly, then the number of
-inner corners. For the first cut the three best are gone on from. Cuts of a solid that can be swept count only if they make it better.
+inner corners. For the first cut the three best are gone on from.
+
+**Few pieces.** Once a solid can be swept, though some of its elements would be bad, more cuts can make things worse. Two rules hold them back. A cut of such a solid counts only if it leaves less volume with bad elements, and no new piece has more strain than the solid had. Between two ways to cut everything into pieces that can be
+swept, the one with more pieces has to leave less than half (`GAIN`) of the other one's volume with bad elements. Without them, a branch that leans by 60 degrees and is 0.8 times as wide as its pipe came out in 9 thin pieces with a least scaled Jacobian of 0.12. Now there are 2, and it is 0.36.
 
 **Layers.** What single cuts can't solve is cut into layers with the same lines on both ends ([layers.md](layers.md)): the whole solid, and also the pieces
 that are left over. The better of the two is gone on from. Layers come before the search if its first cut alone would take a twentieth of all the work.

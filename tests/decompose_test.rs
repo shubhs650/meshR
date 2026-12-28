@@ -298,9 +298,37 @@ fn judges() {
     assert_eq!(sizes(&[&one_of_two, &across]), [0.5, 3.0]);
 }
 
+/// The sorted volumes of the pieces that the search ends with, if a judge says these strains for these volumes and refuses all others
+fn ends_with(boxes: &[[Vector; 2]], known: &[(f64, f64)]) -> Vec<f64> {
+    let judge = |model: &Model, body: Id<Body>| {
+        let size = model.volume(body).value.abs();
+        known.iter().find(|known| (size - known.0).abs() < 1e-6).map(|known| known.1).ok_or_else(|| stuck(body))
+    };
+    let mut work = Work::new(solid("steps", &|maker| maker.boxes("steps", boxes)), Vec::new());
+    cut_corners(&mut work, &[0], &[&judge], &|_, _| Vec::new(), WORK, false).unwrap_or_else(|fault| panic!("no cut for {:?}: {}", known, fault));
+    let model = work.model();
+    let mut sizes: Vec<f64> = model.topology().bodies.ids().map(|body| (1e6 * model.volume(body).value.abs()).round() / 1e6).collect();
+    sizes.sort_by(f64::total_cmp);
+    sizes
+}
+
+/// Two rules about solids that can be swept, though some elements are bad. A cut that leaves a small piece with worse ones doesn't help. And one piece more has to be worth it: it has
+/// to leave less than half of what is bad.
+fn few_pieces() {
+    let two = [[[0.0; 3], [3.0, 1.0, 1.0]], [[0.0; 3], [1.0, 1.0, 1.5]]];
+    assert_eq!(ends_with(&two, &[(3.5, 2.0), (0.5, 2.5), (3.0, 0.1)]), [3.5]);
+    assert_eq!(ends_with(&two, &[(3.5, 2.0), (0.5, 1.5), (3.0, 0.1)]), [0.5, 3.0]);
+    // Three steps with heights of 3.1, 2 and 0.8. One cut across the highest leaves 1.1 and 4.8, which can't be cut any further. Two cuts leave the three columns.
+    let three = [[[0.0; 3], [3.0, 1.0, 0.8]], [[0.0; 3], [2.0, 1.0, 2.0]], [[0.0; 3], [1.0, 1.0, 3.1]]];
+    let with = |high: f64, middle: f64| ends_with(&three, &[(1.1, 1.6), (4.8, 1.5), (3.1, high), (2.0, middle), (0.8, 0.1)]);
+    assert_eq!(with(0.1, 1.5), [0.8, 2.0, 3.1]);
+    assert_eq!(with(1.5, 0.1), [1.1, 4.8]);
+}
+
 fn main() {
     strains();
     judges();
+    few_pieces();
     vertices();
     neighbours();
     spoiling();

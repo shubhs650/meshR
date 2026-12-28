@@ -57,6 +57,8 @@ pub enum Step {
     /// The surfaces of faces go on into the material
     CutAlong(Selection),
     CutAround(Selection),
+    /// Along straight lines from edges to those across a wall
+    CutFrom { sides: [Selection; 2] },
     /// Cuts solids into layers square to a direction
     CutLayers { way: Vector, selection: Option<Selection> },
     /// Cuts at inner corners until everything can be swept, or as far as that goes
@@ -619,7 +621,7 @@ pub fn read(text: &str) -> Result<Job, Fault> {
                 step = Some(if is_beams { Step::Beams { selection } } else { Step::Shells { taper, selection } });
             }
             "cut" => {
-                let way = String::from(line.word("`plane`, `cylinder`, `along`, `around`, `layers` or `corners`")?);
+                let way = String::from(line.word("`plane`, `cylinder`, `along`, `around`, `from`, `layers` or `corners`")?);
                 step = Some(match way.as_str() {
                     "plane" => {
                         let (point, normal) = (line.vector("a point of the plane")?, line.direction("the plane's normal")?);
@@ -644,10 +646,17 @@ pub fn read(text: &str) -> Result<Job, Fault> {
                         }
                         Step::CutAround(selection)
                     }
+                    "from" => {
+                        let sides = line.two_sides("cut from")?;
+                        if sides.iter().any(|side| side.kind != Kind::Edge) {
+                            return Err(line.wrong(String::from("`cut from` needs edges on both sides of `to`")));
+                        }
+                        Step::CutFrom { sides }
+                    }
                     "layers" => Step::CutLayers { way: line.direction("the direction from layer to layer")?, selection: line.bodies("cut layers")? },
                     "corners" => Step::CutCorners { is_partly: line.has("partly"), selection: line.bodies("cut corners")? },
                     other => {
-                        let detail = format!("`{}` is where `plane`, `cylinder`, `along`, `around`, `layers` or `corners` should be", other);
+                        let detail = format!("`{}` is where `plane`, `cylinder`, `along`, `around`, `from`, `layers` or `corners` should be", other);
                         return Err(line.wrong(detail));
                     }
                 });

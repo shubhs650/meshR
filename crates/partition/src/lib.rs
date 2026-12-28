@@ -11,6 +11,7 @@ mod lines;
 mod overlap;
 mod pieces;
 mod rims;
+mod ruled;
 mod steps;
 
 use fault::Reason;
@@ -20,7 +21,8 @@ pub use decompose::{Judge, Lacking, NO_CUTS, WORK, cut_corners, decompose};
 pub use layers::cut_layers;
 pub use overlap::{NOTHING_OVERLAPS, OVERLAP_UNCLEAR, keep_overlaps, part_overlaps};
 pub use pieces::cut;
-pub use steps::{cut_along, cut_around, cut_through};
+pub use ruled::ruled;
+pub use steps::{cut_along, cut_around, cut_from, cut_through};
 
 /// The surface doesn't go through the solid.
 pub const NOTHING_TO_CUT: Reason = Reason("nothing-to-cut");

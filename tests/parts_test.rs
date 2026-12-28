@@ -29,7 +29,7 @@ const fn part(file: &'static str, size: u32, pieces: usize, elements: [usize; 2]
     Part { file, size, pieces, elements, worst }
 }
 
-const PARTS: [Part; 19] = [
+const PARTS: [Part; 20] = [
     // 20 times 20 cubes, with tunnels in all three directions. Layers cut it, where a search from corner to corner found no end.
     part("polyhedra/sponge_2", 12, 60, [400, 400], [0.999, 0.999]),
     // Five ridges that turn by 54 degrees: layers follow the ridges, and the ends are no discs.
@@ -40,6 +40,8 @@ const PARTS: [Part; 19] = [
     part("turned/pulley", 10, 4, [5976, 7304], [0.25, 0.12]),
     // Two equal pipes meet in halves of ellipses, whose planes are the only good cuts.
     part("combined/tee_equal", 12, 3, [221, 271], [0.46, 0.46]),
+    // The cut from the edge outside to the one inside is a strip that goes around half a pipe. Places across it were once looked for at its other end.
+    part("combined/tee_half", 20, 2, [219, 267], [0.54, 0.54]),
     // No edge says where to cut a ring. It takes a plane through its axis.
     part("turned/torus", 5, 2, [907, 1109], [0.76, 0.76]),
     part("turned/napkin_ring", 10, 2, [178, 218], [0.32, 0.32]),

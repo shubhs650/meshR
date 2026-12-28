@@ -91,6 +91,23 @@ fn shell_neck(dice: &mut Dice) -> (String, Model) {
     (format!("wall {}, {:?}", wall, neck), shell_with_neck([1.0, wall, 2.0 + 3.0 * outer], &neck))
 }
 
+/// A pipe that is nearly as wide as the shell, inside and outside, or beside the axis and nearly as far out as the shell
+fn wide_neck(dice: &mut Dice) -> (String, Model) {
+    let wall = dice.times(0.005, 0.1);
+    let most = 0.985;
+    let reach = dice.from(0.75, most);
+    let aside = if dice.is_one_in(4) { dice.from(0.0, 0.2) * reach } else { 0.0 };
+    let tilt = if aside == 0.0 && dice.is_one_in(2) { dice.from(0.0, 45.0) } else { 0.0 };
+    // `reach` is that of the bore within the shell's inside. The outside may reach as far within the shell's outside.
+    let bore = reach - aside;
+    let thin = (wall * dice.from(0.8, 1.5)).min(most * (1.0 + wall) - aside - bore);
+    let outer = bore + thin;
+    let slope = outer * tilt.to_radians().tan();
+    let out = levels(1.0 + wall, aside, outer)[0] + slope + dice.from(0.1, 1.0);
+    let neck = Neck { bore, wall: thin, out, aside, tilt, within: None, pad: None };
+    (format!("wall {}, {:?}", wall, neck), shell_with_neck([1.0, wall, 2.0 + 4.0 * outer / tilt.to_radians().cos()], &neck))
+}
+
 fn head_neck(dice: &mut Dice) -> (String, Model) {
     let part @ [inner, wall, crown, knuckle, _] = head(dice, [0.005, 0.1]);
     // How far the crown reaches from the axis
@@ -147,8 +164,8 @@ fn skirt(dice: &mut Dice) -> (String, Model) {
     (format!("head {:?}, skirt {} by {}, ring {:?}", part, thin, length, ring), head_with_skirt(part, [thin, length], ring))
 }
 
-const KINDS: [Kind; 7] = [
-    ("shell", tube), ("head", plain_head), ("neck on a shell", shell_neck), ("neck on a head", head_neck), ("weld neck flange", weld_neck),
+const KINDS: [Kind; 8] = [
+    ("shell", tube), ("head", plain_head), ("neck on a shell", shell_neck), ("wide neck on a shell", wide_neck), ("neck on a head", head_neck), ("weld neck flange", weld_neck),
     ("flat flange", flat_flange), ("skirt", skirt),
 ];
 
