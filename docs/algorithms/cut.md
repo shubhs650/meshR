@@ -9,7 +9,7 @@ more solids that share the new faces. All other faces and edges keep their surfa
 
 1. **Places on edges.** The distance to the surface changes along a curve by at most the way along it. So a piece of an edge between two places can't
    meet the surface if the distances at both ends add up to more than its length. Other pieces are halved until that holds or the sign changes.
-   Bisection then finds the place. An edge whose places are all on the surface lies in it.
+   Bisection then finds the place. If the sign changes although both distances are more than the length, the piece passes the end of a surface or the tip of a cone, and there is no place. An edge whose places are all on the surface lies in it.
 2. **Lines on faces.** Where a face crosses the surface, a line starts at each such place and follows both surfaces: a step along the cross
    product of the normals, and then Newton's method back onto both in the plane across the step. Steps get shorter where the line bends, and near
    places where it may end. It ends at another place on the face's loops.
@@ -43,7 +43,7 @@ corner and go on along one of its two faces, or square to a flat one [1]. The su
 - the plane, cylinder or cone that is square to one of them there, like the one around a nozzle's pipe,
 - the plane in which the edge lies, if it bends, as where a pipe meets another one at 90 degrees,
 - the cone to a circle around the same axis, so that a cut can end at the edge of a pad,
-- the surface of straight lines from an edge that isn't plain to the one across the wall ([cut-from.md](cut-from.md)), which is the only one of these that ends,
+- the surface of straight lines from an edge that isn't plain to the one across the wall ([cut-from.md](cut-from.md)),
 
 and, for a ring that has no end to start a sweep from, planes through its axis. A circle on the outside of a wall that was an inner corner before a cut is
 still a place to cut from, because the inside of the wall needs an edge across from it.

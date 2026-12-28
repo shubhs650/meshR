@@ -24,8 +24,8 @@ which in files come every few degrees and mean nothing. The nozzles that we trie
 
 How fast the second end moves changes with the bends of both curves, and these jump a little in files. That change is taken from lines a 64th of the edge away on both sides, so that the surface is smooth where the file isn't. Neighbouring pieces use the same value, so it only moves lines along the edges a little.
 
-The surface goes on past both edges by a quarter of its width, and at open ends along the edges too, so that it surely leaves the material. Then it ends. All other surfaces to cut along go on without end, and here that would be wrong: a nozzle's joint goes on as a cone of some kind and comes to the far side of the
-pipe. So a cut has a flag `ends`. Places beyond the end aren't on the surface, the distance to it is taken to the end there, and a line that is followed stops there.
+The surface goes on past both edges by a quarter of its width, and at open ends along the edges too, so that it surely leaves the material. There it ends, as every spline surface does, and unlike the planes, cylinders and cones that are cut along otherwise. A cut finds the places on edges by the side of the surface on which they are, and
+beside its end the side changes without a way through. The distances tell: a way that goes through the surface is at least as long as the distances of both of its ends together ([cut.md](cut.md), step 1). Before that rule, lines were looked for on the far side of a pipe as well, and in a row of three nozzles each cut took 5 to 9 s, where it takes 0.2 s now.
 
 The surface is refused if its normals on both sides of the wall point in opposite directions somewhere, since its lines cross then.
 
