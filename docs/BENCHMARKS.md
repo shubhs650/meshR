@@ -134,11 +134,12 @@ A later gate needs new ones.
 | Blocks, rings, balls and elbows bent from lattices, with 104 kinds of damage | the checker | `tools/rt test bricks_test` |
 | Patch tests, cylinder and sphere under pressure | C3D8, C3D20R, C3D6, C3D15 in CalculiX | `tools/rt outside` |
 | 23 bodies made by code | what can be swept, in several sizes, places and orders | `tools/rt test sweep_test` |
+| Solids whose sides have steps, holes or terraces, most with elements worked out by hand | walls of many faces as one net | `tools/rt test walls_test`, `tests/corpus/run.py --only walls/` |
 | Random shells, heads, nozzles, flanges and skirts within and outside of the ranges of `recipes.md` | recipes | `tools/rt test recipes_test` |
 | Shapes of the corpus that each showed a fault, 16 to mesh and 14 to refuse | that it doesn't come back | `tools/rt test parts_test` |
 | The 36 vessel parts, cut and filled | the way from a file to a checked mesh | `tests/outside/mesh_files.py --hex --held-out` |
 | A closed vessel and a tapered shell as hexahedra under pressure | forces against membrane theory | `tests/outside/solve_files.py` |
-| 155 solids of the corpus | shapes of all kinds | `tests/corpus/run.py --hex` |
+| 178 solids of the corpus | shapes of all kinds | `tests/corpus/run.py --hex` |
 | Shapes made by code, and all solids of the corpus, with hexahedra in rows | that they fit with the wedges, pyramids and tetrahedra between them | `tools/rt test combine_test`, `tests/corpus/run.py --mostly` |
 
 **Mixed models and assemblies**, added in phase 5:
@@ -193,9 +194,9 @@ Nobody chose these files, so there is no list of what has to come out. A mesh is
 
 ## 10. The synthetic corpus
 
-`tests/corpus` holds 478 STEP files of our own with 1,399 jobs: shapes whose volume, area and connections are known by calculation, features to
+`tests/corpus` holds 497 STEP files of our own with 1,473 jobs: shapes whose volume, area and connections are known by calculation, features to
 remove, ways to write a file, and broken files. Unlike the sets above it is committed. `python3 tests/corpus/run.py` judges each result by what is known of
 the shape, and each file also turned, moved and with its entities in another order. `tests/corpus/README.md` has the families and what a mesh is judged by.
 
-It is for finding what fails, so it isn't part of `tools/rt gate`. `tests/corpus/open.json` lists the failures that are known, by the bug behind each. 159 of
+It is for finding what fails, so it isn't part of `tools/rt gate`. `tests/corpus/open.json` lists the failures that are known, by the bug behind each. 178 of
 its solids say how hexahedra could fill them, and `run.py --hex` asks for that.
