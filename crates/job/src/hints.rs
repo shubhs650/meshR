@@ -60,7 +60,7 @@ pub fn offers(job: &Job, geometry: &[u8]) -> Vec<String> {
     }
     let planned = |job: &Job| {
         let prepared = prepare(job, geometry).ok()?;
-        let plan = plan(prepared.model(), &ready(job, &prepared).ok()?.request).ok()?;
+        let plan = ready(job, &prepared).ok()?.plan(prepared.model()).ok()?;
         Some((prepared.model().topology().bodies.len(), plan.estimate))
     };
     let mut offers = Vec::new();

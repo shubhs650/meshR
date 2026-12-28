@@ -25,7 +25,7 @@ use geom_api::vector::distance;
 use geom_model::Model;
 use geom_shape::{Basic, Place, Surface};
 use mesh_core::{Entity, Group, Mesh};
-use pipeline::{Request, Tied};
+use pipeline::{Plan, Request, Tied};
 use planner::Filled;
 use prep::Work;
 use section::Section;
@@ -281,13 +281,13 @@ pub fn prepare(job: &Job, geometry: &[u8]) -> Result<Prepared, Fault> {
     crew::begin("the steps of the job");
     for (line, step) in &job.steps {
         let done = match step {
-            Step::Auto { within, selection } => auto::choose(&mut prepared, *line, *within, selection.as_ref(), &job.failed),
+            Step::Auto { within, selection } => auto::choose(job, &mut prepared, *line, *within, selection.as_ref()).map(|()| Vec::new()),
             _ => act(&mut prepared.work, step, job.size).map(|(what, left)| vec![Done { line: *line, what, left }]),
         };
         prepared.done.extend(done.map_err(|fault| Fault { detail: format!("line {} of the job: {}", line, fault.detail), ..fault })?);
     }
     if job.is_auto {
-        auto::cut(job, &mut prepared)?;
+        auto::cut(job, &mut prepared, &[])?;
     }
     Ok(prepared)
 }
@@ -343,6 +343,15 @@ pub struct Ready {
     pub request: Request,
     /// What the planner chose to fill solids with, if the job leaves that to it
     pub filled: Vec<Filled>,
+    /// If the planner made one
+    plan: Option<Plan>,
+}
+
+impl Ready {
+    /// What would come of it
+    pub fn plan(&self, model: &Model) -> Result<Plan, Fault> {
+        self.plan.clone().map_or_else(|| pipeline::plan(model, &self.request), Ok)
+    }
 }
 
 /// The same, once nothing touches of which one doesn't know whether it is joined, with the planner's choices
@@ -352,8 +361,8 @@ pub fn ready(job: &Job, prepared: &Prepared) -> Result<Ready, Fault> {
     joints::check_ends(prepared, &request)?;
     joints::check_touched(prepared, &request)?;
     let has_choice = job.is_auto || request.filling == pipeline::Filling::Mostly || request.fillings.iter().any(|own| own.1 == pipeline::Filling::Mostly);
-    let filled = if has_choice { planner::fill(prepared.model(), &mut request, job.is_auto)? } else { Vec::new() };
-    Ok(Ready { request, filled })
+    let (filled, plan) = if has_choice { planner::fill(prepared.model(), &mut request, job.is_auto)? } else { (Vec::new(), None) };
+    Ok(Ready { request, filled, plan })
 }
 
 /// Whether `elements` has a shape for every body. Another one in its place would be a surprise.
@@ -450,7 +459,7 @@ pub fn mesh(job: &Job, prepared: &Prepared) -> Result<Checked, Trouble> {
 /// The same, with what the planner chose to fill solids with, and those of its choices that had to change because the first one couldn't be meshed
 pub fn mesh_and_tell(job: &Job, prepared: &Prepared) -> Result<(Checked, Vec<Filled>, Vec<Filled>), Trouble> {
     let model = prepared.model();
-    let Ready { mut request, mut filled } = ready(job, prepared).map_err(Trouble::Fault)?;
+    let Ready { mut request, mut filled, .. } = ready(job, prepared).map_err(Trouble::Fault)?;
     let first = filled.clone();
     loop {
         let trouble = match mesh_checked(model, &request) {

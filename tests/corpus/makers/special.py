@@ -201,6 +201,12 @@ def overlaps():
     lapped("sleeve", "a tube that is pressed into another one", [first, second], 35 * ring(11.8, 12), {"area": first.area + left, "euler": 0},
            {"area": first.area + left - 2 * (tau * 12 * 35 + ring(11.8, 12)), "euler": 0})
 
+    # The planner would make a beam of the bar, and that would go through the block.
+    block, bar = box((40, 40, 20), (-20, -20, 0)), moved(prism([circle((0, 0), 3)], 200.0), by=(0, 0, -90))
+    both, ring, side = block.area + bar.area, math.pi * 9, tau * 3 * 20
+    lapped("long_bar", "a long round bar through a block", [block, bar], 20 * ring, {"area": both - 2 * ring + side, "euler": 2}, {"area": both - 2 * ring - side},
+           meshed("size 1/10", "overlap keep", "auto", "elements auto", common=20 * ring))
+
 
 def rewritten(shape, how):
     """The same shape with its surfaces or curves in another form"""

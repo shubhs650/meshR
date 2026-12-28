@@ -218,7 +218,9 @@ fn fillings() {
     let follows = |request: &Request, filled: &[Filled]| filled.iter().all(|own| request.filling_of(own.body) == own.filling);
     let start = |order: Order| {
         let mut request = request(order);
-        let filled = fill(work.model(), &mut request, true).unwrap_or_else(|fault| panic!("{}", fault));
+        let (filled, planned) = fill(work.model(), &mut request, true).unwrap_or_else(|fault| panic!("{}", fault));
+        // The plan is that of the request with all choices in it.
+        assert_eq!(planned.expect("it can be meshed").estimate, pipeline::plan(work.model(), &request).unwrap().estimate);
         assert_eq!(what(&filled), [HexesAndWedges; 3], "{:?}: {:?}", order, filled);
         assert!(follows(&request, &filled) && filled.iter().all(|own| own.why.contains("is swept from")), "{:?}", filled);
         (request, filled)
@@ -250,27 +252,27 @@ fn fillings() {
     let first = work.model().topology().bodies.ids().next().unwrap();
     let wish = |filling: Filling, own: Filling, order: Order| Request { filling, fillings: vec![(first, own)], ..self::request(order) };
     let mut own = wish(Tets, Tets, Order::Second);
-    let filled = fill(work.model(), &mut own, true).unwrap();
+    let (filled, _) = fill(work.model(), &mut own, true).unwrap();
     assert_eq!(what(&filled), [Tets, HexesAndWedges], "{:?}", filled);
     assert_eq!(own.filling_of(first), Tets);
     // Where rows were asked for, bodies are swept if that goes, never have tetrahedra alone, and nobody chooses for the others.
     let mut own = wish(Tets, Mostly, Order::First);
-    let mut filled = fill(work.model(), &mut own, false).unwrap();
+    let (mut filled, _) = fill(work.model(), &mut own, false).unwrap();
     assert!(what(&filled) == [HexesAndWedges] && filled[0].body == first, "{:?}", filled);
     assert!(fill_otherwise(work.model(), &mut own, &mut filled, None, "a trial"));
     assert_eq!([what(&filled)[0], own.filling_of(first)], [Mostly; 2]);
     assert!(!fill_otherwise(work.model(), &mut own, &mut filled, None, "another trial"), "tetrahedra were not asked for");
     let mut own = wish(Mostly, Tets, Order::First);
-    assert_eq!(what(&fill(work.model(), &mut own, false).unwrap()), [HexesAndWedges; 2]);
+    assert_eq!(what(&fill(work.model(), &mut own, false).unwrap().0), [HexesAndWedges; 2]);
     // A ball isn't a stack of layers.
     let ball = Work::new(model_samples::whole_ball("ball", [0.0; 3], 1.0), Vec::new());
     for (order, expected) in [(Order::First, Mostly), (Order::Second, Tets)] {
-        let filled = fill(ball.model(), &mut self::request(order), true).unwrap();
+        let (filled, _) = fill(ball.model(), &mut self::request(order), true).unwrap();
         assert!(what(&filled) == [expected] && filled[0].why.contains("can't be swept: not-sweepable"), "{:?}", filled);
     }
     // Rows that turn out to need too many tetrahedra on the way give way to tetrahedra alone, and only they do.
     let mut own = self::request(Order::First);
-    let mut filled = fill(ball.model(), &mut own, true).unwrap();
+    let (mut filled, _) = fill(ball.model(), &mut own, true).unwrap();
     own.on_the_way = 10;
     let Err(fault) = pipeline::mesh(ball.model(), &own) else { panic!("ten tetrahedra don't fill a ball") };
     assert!(fault.reason == fault::TOO_MANY && fill_again(ball.model(), &mut own, &mut filled, Some(&fault), &fault.to_string()), "{}", fault);
@@ -281,7 +283,7 @@ fn fillings() {
     assert!(fill_again(work.model(), &mut own, &mut swept, None, "a trial") && what(&swept) == [Mostly; 3], "{:?}", swept);
     // A ring whose outside has its edges higher than its inside can be swept, but its elements would lean by atan(1.2 / 0.2), and 50 degrees are the limit.
     let ring = alone("ring", &|maker: &mut Maker| maker.hoop("ring", &[[1.0, 0.0], [1.2, 0.0], [1.2, 1.6], [1.2, 2.0], [1.0, 2.0], [1.0, 0.4]]));
-    let filled = fill(&ring, &mut self::request(Order::Second), true).unwrap();
+    let (filled, _) = fill(&ring, &mut self::request(Order::Second), true).unwrap();
     assert!(what(&filled) == [Tets] && filled[0].why.contains("would lean too much, 1.6 times"), "{:?}", filled);
     // Nor is it the planner's choice if there are too many.
     let mut small = Request { limit: 10, ..self::request(Order::Second) };

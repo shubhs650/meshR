@@ -13,7 +13,7 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
 | Tetrahedra, C3D4 | 597, 75% | 636, 80% | 762, 95% | 167, 84% | 196, 98% |
 | Tetrahedra, C3D10 | not run at first | 631, 79% | 757, 95% | 167, 84% | 194, 97% |
 | Hexahedra alone, C3D8, cut without help | not run at first | about 350, 44% | not run | 88, 44% | not run |
-| Every choice left to the planner, second order | not run at first | 639, 80%, of which 144 have hexahedra | 739, 92%, of which 192 have hexahedra | 166, 83%, of which 32 have hexahedra | not run |
+| Every choice left to the planner, second order | not run at first | 639, 80%, of which 144 have hexahedra | PLANNER | 166, 83%, of which 32 have hexahedra | not run |
 
 - For the column with overlaps, the 185 models that had failed for any reason ran again, and 147 mesh: 42 with `overlap cut`, 22 with `overlap keep`, 52 with `overlap keep touching` and 31 without such a line. The other 615 ran with the code before
   that. 38 are refused: 9 `segments-too-long`, 8 `loops-cross`, 4 `too-many-elements`, 4 `no-section`, 4 `edge-off-curve`, 3 `skin-crosses` and 6 others. Gmsh's CAD kernel finds no volume in 12 of these.
@@ -35,13 +35,13 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
 
 ## The synthetic corpus
 
-`python3 tests/corpus/run.py` meshes 476 STEP files of our own by 1,390 jobs, and most files again turned, moved and shuffled. Each result is judged by
+`python3 tests/corpus/run.py` meshes 478 STEP files of our own by 1,399 jobs, and most files again turned, moved and shuffled. Each result is judged by
 what is known of the shape, from the Abaqus file and without the engine or meshcheck.
 
 | Run | Result |
 |---|---|
-| `run.py` | 3,903 results on 476 files, all right: 3,523 meshes and 380 refusals. The last 8 files ran by themselves. An hour on two processes |
-| `run.py --auto --as drawn`: every choice left to the planner | 1,350 results on 340 files, all right: 1,316 meshes and 34 refusals. The last 4 files ran by themselves. 19 minutes on two processes |
+| `run.py` | 3,930 results on 478 files, all right: 3,541 meshes and 389 refusals. The last 10 files ran by themselves. An hour on two processes |
+| `run.py --auto --as drawn`: every choice left to the planner | 1,356 results on 342 files, all right: 1,322 meshes and 34 refusals. The last 6 files ran by themselves, and the families with several bodies ran again after the last change of the planner. 19 minutes on two processes |
 | `run.py --hex --as drawn`: as hexahedra | 477 results: 443 meshes and 3 refusals that are right, 30 refusals of 10 solids that the engine can't cut yet, and 1 mesh that is judged wrong: `rounded_box_full` in second order with wedges is 0.15% off in volume, where 0.13% is allowed. 4 minutes |
 | `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 340 results: 330 meshes and 9 refusals that are right. The other one, `rounded_box_fine`, would need 1.7e8 elements, since its roundings are a four hundredth of its size. 4 minutes |
 

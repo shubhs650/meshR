@@ -76,6 +76,10 @@ def all_joined():
     rod = turned([[(0, 0), (2.5, 0), (2.5, 50), (0, 50)]])
     linked("post_on_block", "a round post on a block", [foot, rod], ["idealise beams bodies named thin"], ["tet10 line3", "tet4 line2", "hex20 line3"], [foot],
            beams={"lengths": {"CIRC": 50.0}, "parts": 1}, links=1)
+    # A block without one of its corners is no stack of layers in any direction, and has to be cut.
+    notched = moved(cells([(i, j, k) for i in range(2) for j in range(2) for k in range(2) if i + j + k < 3], [0, 20, 40], [0, 20, 40], [0, 10, 20]), by=(-20, -20, -20))
+    linked("post_on_notched", "a round post on a block without one of its corners", [notched, moved(rod, by=(-10, -10, 0))], ["idealise beams bodies named thin"], ["tet10 line3"], [notched],
+           beams={"lengths": {"CIRC": 50.0}, "parts": 1}, links=1)
     posts = [moved(box((3, 5, 40)), by=(x, -10, 0)) for x in (-15, 12)]
     linked("two_posts", "two posts on a block", [foot, *posts], ["idealise beams bodies named thin"], ["tet10 line3", "hex8 line2"], [foot],
            beams={"lengths": {"RECT": 80.0}, "parts": 2}, links=2)
