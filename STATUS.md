@@ -46,10 +46,10 @@ what is known of the shape, from the Abaqus file and without the engine or meshc
 
 | Run | Result |
 |---|---|
-| `run.py` | 4,152 results on 497 files, all right: 3,763 meshes and 389 refusals. The 19 files of `walls` ran by themselves after the last change. An hour on two processes |
-| `run.py --auto --as drawn`: every choice left to the planner | 1,432 results on 361 files, all right: 1,398 meshes and 34 refusals. The 208 files of the families that are cut, and of those with several bodies, ran again after the last change of the planner. 25 minutes on two processes |
-| `run.py --hex --as drawn`: as hexahedra | 534 results: 500 meshes and 3 refusals that are right, 30 refusals of 10 solids that the engine can't cut yet, and 1 mesh that is judged wrong: `rounded_box_full` in second order with wedges is 0.15% off in volume, where 0.13% is allowed. 4 minutes |
-| `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 361 results: 351 meshes and 9 refusals that are right. The other one, `rounded_box_fine`, would need 1.7e8 elements, since its roundings are a four hundredth of its size. 4 minutes |
+| `run.py` | 4,158 results on 498 files, all right: 3,769 meshes and 389 refusals. 16 minutes: 6 for most families on four processes, and 10 for `rounded`, `pierced` and `vessels` on two |
+| `run.py --auto --as drawn`: every choice left to the planner | 1,436 results on 362 files, all right: 1,402 meshes and 34 refusals. 15 minutes, with the processes as above |
+| `run.py --hex --as drawn`: as hexahedra | 537 results: 503 meshes and 3 refusals that are right, 30 refusals of 10 solids that the engine can't cut yet, and 1 mesh that is judged wrong: `rounded_box_full` in second order with wedges is 0.15% off in volume, where 0.13% is allowed. 4 minutes |
+| `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 362 results: 352 meshes and 9 refusals that are right. The other one, `rounded_box_fine`, would need 1.7e8 elements, since its roundings are a four hundredth of its size. 4 minutes |
 
 It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` is empty. New in this phase are 19 files of bodies that touch, by a face, a part of one, an edge or nearly.
 
