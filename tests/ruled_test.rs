@@ -1,4 +1,4 @@
-//! crates: arena fault geom_api geom_shape geom_model prep partition mesh_core survey pipeline checked meshcheck model_samples
+//! crates: arena fault geom_api geom_shape geom_model virtual_topo prep partition mesh_core mesh_surface survey pipeline checked meshcheck model_samples
 //! build: release
 //! Surfaces of straight lines between two edges, against the rule for the lines, and wide nozzles that are cut along them.
 
@@ -7,14 +7,16 @@ use std::f64::consts::{PI, TAU};
 use arena::Id;
 use checked::mesh_checked;
 use geom_api::vector::{Vector, add, distance, dot, length, scale, sub, unit};
-use geom_api::{Body, Geometry};
+use geom_api::{Body, BodyKind, Geometry};
 use geom_model::Model;
 use geom_shape::{Curve, Path, Surface};
-use model_samples::{Neck, X, Y, Z, fits, place, shell_with_neck, volume};
-use partition::{CUT_UNCLEAR, NOTHING_TO_CUT, cut_from, decompose, ruled};
+use mesh_surface::Way;
+use model_samples::{Neck, X, Y, Z, alone, fits, place, shell_with_neck, volume};
+use partition::{CUT_UNCLEAR, Cut, NOT_PARTED, NOTHING_TO_CUT, cut, cut_from, decompose, ruled};
 use pipeline::{Filling, Order, Request, Steps};
 use prep::Work;
 use survey::Wishes;
+use virtual_topo::Deviation;
 
 fn arc(centre: Vector, axis: Vector, start: Vector, radii: [f64; 2], range: [f64; 2]) -> Path {
     Path::new(Curve::Ellipse { place: place(centre, axis, start), radii }, range, range[1] - range[0] == TAU)
@@ -87,6 +89,46 @@ fn surfaces() {
     none("two circles with too little room within", &ring(0.0, Z, X, [0.1, 0.1]), &inner);
     is_between("two circles with room within", [&ring(0.0, Z, X, [0.3, 0.3]), &inner], &flat);
     none("circles that are square to each other", &inner, &ring(0.0, Y, X, [1.4, 1.4]));
+}
+
+/// Such a surface ends. The plane through the axis of a tube cuts it in halves, but a strip of it from the inside to the outside only cuts one side open, and one that ends within the wall is no cut
+/// at all.
+fn ends() {
+    let tube = alone("tube", &|maker| maker.hoop("tube", &[[1.0, 0.0], [1.5, 0.0], [1.5, 2.0], [1.0, 2.0]]));
+    // Not at an angle of 0, where the edges of the tube start
+    let line = |radius: f64| Path::new(Curve::Line { start: [radius * 0.8, radius * 0.6, -0.1], direction: [0.0, 0.0, 2.2] }, [0.0, 1.0], false);
+    for (from, to, should) in [(1.0, 1.5, NOT_PARTED), (1.0, 1.2, CUT_UNCLEAR), (0.2, 0.7, NOTHING_TO_CUT)] {
+        let surface = ruled(&line(from), &line(to), 1e-7).expect("lines side by side");
+        let mut work = Work::new(tube.clone(), Vec::new());
+        let done = work.apply("cut", &mut |draft| cut(draft, 0, &Cut::through(surface.clone())).map(|_| Deviation::default()));
+        let fault = done.err().unwrap_or_else(|| panic!("a strip from {} to {} cut a tube in two", from, to));
+        assert!(fault.reason == should, "a strip from {} to {}: {}", from, to, fault);
+    }
+}
+
+/// Half of a ring whose inner edge is lower than its outer one. In space, the middle between two places at its ends is as near to one end as to the other, but the way between them leads around.
+fn ways_around() {
+    let model = alone("strip", &|maker| {
+        let at = |angle: f64, radius: f64, height: f64| [radius * angle.cos(), radius * angle.sin(), height];
+        let rims = [(1.0, 0.0), (1.2, 0.6)].map(|(radius, height)| maker.arc([0.0, 0.0, height], Z, at(0.0, radius, height), at(PI, radius, height)));
+        let sides = [PI, 0.0].map(|angle| maker.line(at(angle, 1.0, 0.0), at(angle, 1.2, 0.6)));
+        let [low, high] = rims.map(|rim| maker.draft.edges[rim.0].path.clone());
+        let surface = ruled(&low, &high, 1e-7).expect("half a cone");
+        maker.face("strip", surface, vec![vec![rims[0], sides[0], (rims[1].0, !rims[1].1), (sides[1].0, !sides[1].1)]]);
+        maker.body("strip", BodyKind::Sheet, &[]);
+    });
+    let way = Way::new(&model, Id::new(0));
+    // All along the side, since only some places once went to the wrong end
+    for k in 0..=64 {
+        let part = k as f64 / 64.0;
+        let (radius, height) = (1.0 + 0.2 * part, 0.6 * part);
+        let start = way.start([radius, 0.0, height], [-0.2, 0.0, -0.6]);
+        let end = way.on([-radius, 0.0, height]);
+        let middle = way.at(&start, &end, 0.5).0;
+        assert!(distance(middle, [0.0, radius, height]) < 1e-3, "the middle of the way at {} is {:?}", part, middle);
+        let long = way.length(&start, &end) / radius;
+        assert!(long > 3.1 && long < PI + 1e-6, "the way at {} is {} times as long as its radius", part, long);
+    }
 }
 
 /// The edge between two faces that have these names
@@ -177,6 +219,8 @@ fn tees() {
 
 fn main() {
     surfaces();
+    ends();
+    ways_around();
     tees();
     println!("ruled: ok");
 }

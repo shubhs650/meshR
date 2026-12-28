@@ -17,8 +17,6 @@ pub const FLAT: f64 = 1e-3;
 /// Two surfaces, and how large and exact the solid is
 pub struct Follow<'a> {
     pub surfaces: [&'a Surface; 2],
-    /// Whether the first one ends where its parameters do. Others go on.
-    pub ends: bool,
     pub near: f64,
     pub size: f64,
     pub steps: usize,
@@ -29,13 +27,6 @@ pub struct Follow<'a> {
 pub struct Touch {
     pub at: Vector,
     pub way: Vector,
-}
-
-/// The parameters at the end of a surface that are nearest to some beyond it, or none if these are on it
-pub fn beyond(surface: &Surface, uv: [f64; 2]) -> Option<[f64; 2]> {
-    let range = surface.range();
-    let inside = [0, 1].map(|k| if range[k].period.is_some() { uv[k] } else { uv[k].clamp(range[k].low, range[k].high) });
-    (inside != uv).then_some(inside)
 }
 
 fn normal(surface: &Surface, at: Vector) -> (Vector, Vector) {
@@ -74,7 +65,7 @@ impl Follow<'_> {
                 return None;
             }
         }
-        let is_there = last < self.near && !(self.ends && beyond(self.surfaces[0], self.surfaces[0].project(at).uv).is_some());
+        let is_there = last < self.near;
         let way = way(self.surfaces, at)?;
         is_there.then_some(Touch { at, way: if dot(way, across) < 0.0 { scale(way, -1.0) } else { way } })
     }

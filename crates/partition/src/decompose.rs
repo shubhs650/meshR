@@ -86,8 +86,6 @@ struct Start {
     what: String,
     /// If it goes along walls that aren't round. The surface is only one of them then.
     ring: Option<Ring>,
-    /// Whether the surface ends where its parameters do
-    ends: bool,
 }
 
 /// How far a model is from a good one: the volume of the solids that can't be swept or only badly, that of those that can't at all, and how many
@@ -317,7 +315,7 @@ fn halves(draft: &Draft, sides: &[(usize, bool)], cutter: &Cutter) -> Vec<Start>
         });
         let Some(plane) = Place::along(place.origin, place.x, place.z).filter(|_| !is_known) else { continue };
         let what = format!("through the axis of {}", draft.faces[face].name);
-        halves.push(Start { surface: Surface::Basic(Basic { place: plane, kind: Kind::Plane }), paths: Vec::new(), towards: None, what, ring: None, ends: false });
+        halves.push(Start { surface: Surface::Basic(Basic { place: plane, kind: Kind::Plane }), paths: Vec::new(), towards: None, what, ring: None });
     }
     halves
 }
@@ -325,6 +323,8 @@ fn halves(draft: &Draft, sides: &[(usize, bool)], cutter: &Cutter) -> Vec<Start>
 /// All places to cut from in some solids
 fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
     let mut starts: Vec<Start> = Vec::new();
+    // They come last, since a plane through both edges leads farther than the strip between them, and has to be tried too.
+    let mut strips: Vec<Start> = Vec::new();
     for &body in bodies {
         let sides: Vec<(usize, bool)> = draft.bodies[body].shells.iter().flatten().copied().collect();
         // Any surface will do to learn about edges and sizes.
@@ -368,7 +368,7 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
             let other = if is_plain { None } else { across(draft, &sides, edge, &cutter.edges()) };
             if let Some((other, surface)) = other.and_then(|other| Some((other, ruled(path, &draft.edges[other].path, EXACT * cutter.size)?))) {
                 let what = format!("along straight lines from {} to {}", draft.edges[edge].name, draft.edges[other].name);
-                starts.push(Start { surface, paths: vec![path.clone()], towards: Some(draft.edges[other].path.clone()), what, ring: None, ends: true });
+                strips.push(Start { surface, paths: vec![path.clone()], towards: Some(draft.edges[other].path.clone()), what, ring: None });
             }
             if let Some(plane) = plane_of(path, normals) {
                 found.push((plane, format!("in the plane of {}", draft.edges[edge].name)));
@@ -380,11 +380,8 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
             }
             creases.extend(crease.filter(|_| !is_smooth));
             for (surface, what) in found {
-                // Those through the axis of another solid begin at no edge, and one that ends is only a part of another.
+                // Those through the axis of another solid begin at no edge.
                 let is_known = |start: &&mut Start| {
-                    if start.ends {
-                        return false;
-                    }
                     let Some(own) = start.paths.first() else { return false };
                     is_same(&surface, &start.surface, std::slice::from_ref(path), cutter.near) && is_same(&start.surface, &surface, std::slice::from_ref(own), cutter.near)
                 };
@@ -393,12 +390,12 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
                         has_known = true;
                         start.paths.push(path.clone());
                     }
-                    None => starts.push(Start { surface, paths: vec![path.clone()], towards: None, what, ring: None, ends: false }),
+                    None => starts.push(Start { surface, paths: vec![path.clone()], towards: None, what, ring: None }),
                 }
             }
         }
         for (surface, what) in beside_holes(draft, &sides, cutter.near) {
-            starts.push(Start { surface, paths: Vec::new(), towards: None, what, ring: None, ends: false });
+            starts.push(Start { surface, paths: Vec::new(), towards: None, what, ring: None });
         }
         if starts.len() == before && !has_known {
             starts.extend(halves(draft, &sides, &cutter));
@@ -409,7 +406,7 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
             }
             let face = ring.first();
             let what = format!("around the walls that {} is one of", draft.faces[face].name);
-            starts.push(Start { surface: draft.faces[face].surface.clone(), paths: Vec::new(), towards: None, what, ring: Some(ring), ends: false });
+            starts.push(Start { surface: draft.faces[face].surface.clone(), paths: Vec::new(), towards: None, what, ring: Some(ring) });
         }
         let rings: Vec<(usize, Circle)> = sides.iter().filter_map(|side| Some((side.0, Circle::within(draft, side.0)?))).collect();
         for (k, one) in creases.iter().enumerate() {
@@ -419,17 +416,18 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
                 let ways = other.ways.map(|way| turned(way, &one.circle.place, other.at, one.at));
                 if let Some(surface) = cone_between(one, &other.circle, &ways) {
                     let what = format!("on a cone from {} to {}", name, draft.edges[other.edge].name);
-                    starts.push(Start { surface, paths: vec![one.path.clone()], towards: Some(other.path.clone()), what, ring: None, ends: false });
+                    starts.push(Start { surface, paths: vec![one.path.clone()], towards: Some(other.path.clone()), what, ring: None });
                 }
             }
             for (face, ring) in &rings {
                 if let Some(surface) = cone_between(one, ring, &[]) {
                     let what = format!("on a cone from {} to the middle of {}", name, draft.faces[*face].name);
-                    starts.push(Start { surface, paths: vec![one.path.clone()], towards: None, what, ring: None, ends: false });
+                    starts.push(Start { surface, paths: vec![one.path.clone()], towards: None, what, ring: None });
                 }
             }
         }
     }
+    starts.extend(strips);
     starts
 }
 
@@ -592,7 +590,7 @@ impl Search<'_> {
         // Others are made for one step, and their numbers mean nothing after it.
         let is_own = starts.as_ptr() == self.starts.as_ptr();
         for (number, start) in starts.iter().enumerate() {
-            let cutter = Cutter::up_to(&now.draft, body, &start.surface, start.ends);
+            let cutter = Cutter::new(&now.draft, body, &start.surface);
             // A path is no further from its points than half the way between two of them.
             let is_far = |from: &Path, at: Vector| {
                 let points = from.points();
@@ -629,7 +627,7 @@ impl Search<'_> {
                 let mut draft = now.draft.clone();
                 let done = match &start.ring {
                     Some(ring) => cut_around(&mut draft, body, ring, self.tolerance),
-                    None => cut(&mut draft, body, &Cut { surface: start.surface.clone(), edges, vertices, towards, ends: start.ends }),
+                    None => cut(&mut draft, body, &Cut { surface: start.surface.clone(), edges, vertices, towards }),
                 };
                 Outcome { drafts: done.ok().map(|_| draft).into_iter().collect(), has_led: false }
             };
@@ -920,7 +918,7 @@ impl Search<'_> {
         if now.rest.stuck > 0.0 {
             // Features that cross are parted first, and then the pieces are cut like the whole was.
             let planes = bodies.iter().flat_map(|&body| between(draft, body));
-            let planes: Vec<Start> = planes.map(|(surface, what)| Start { surface, paths: Vec::new(), towards: None, what, ring: None, ends: false }).collect();
+            let planes: Vec<Start> = planes.map(|(surface, what)| Start { surface, paths: Vec::new(), towards: None, what, ring: None }).collect();
             if !planes.is_empty() {
                 self.left.set(most);
                 let (apart, cuts) = self.go_on(first()?, Vec::new(), &planes, false);

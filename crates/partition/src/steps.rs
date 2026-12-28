@@ -140,7 +140,7 @@ pub fn cut_from(work: &mut Work, from: &[usize], to: &[usize]) -> Result<(), Fau
                 let detail = format!("{} isn't across from {} all along it", draft.edges[other].name, name);
                 return Err(Fault::new(CUT_UNCLEAR, subject, detail).at(at));
             };
-            cut(draft, body, &Cut { edges: vec![edge], towards: vec![other], ends: true, ..Cut::through(surface) })?;
+            cut(draft, body, &Cut { edges: vec![edge], towards: vec![other], ..Cut::through(surface) })?;
         }
         Ok(Deviation::default())
     })?;

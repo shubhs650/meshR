@@ -40,14 +40,12 @@ pub struct Cut {
     pub vertices: Vec<usize>,
     /// If there are any, a part has to touch one of these edges too, so that it leads from the first ones to them.
     pub towards: Vec<usize>,
-    /// Whether the surface ends where its parameters do. Others go on.
-    pub ends: bool,
 }
 
 impl Cut {
     /// All through a solid
     pub fn through(surface: Surface) -> Cut {
-        Cut { surface, edges: Vec::new(), vertices: Vec::new(), towards: Vec::new(), ends: false }
+        Cut { surface, edges: Vec::new(), vertices: Vec::new(), towards: Vec::new() }
     }
 
     fn is_everywhere(&self) -> bool {
