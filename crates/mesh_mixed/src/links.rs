@@ -65,6 +65,12 @@ const FINE: [f64; 2] = [1.0, 1.0 / 3.0];
 /// The nodes of a joint should spread over this part of what is covered, or it would be a hinge.
 const SPREAD: f64 = 0.5;
 
+/// What follows a shell's node may be this many times as far from it on the average as it is spread, seen along the shell's normal. A shell doesn't resist turning around its normal.
+const LEVER: f64 = 1.5;
+
+/// What is this near to a shell's node, as a part of the way to the next one, is at the same place.
+const NOTHING: f64 = 1e-3;
+
 /// The most places along an edge that ask for a size
 const PLACES: f64 = 5000.0;
 
@@ -208,6 +214,8 @@ struct Ground {
     /// The nodes of each facet or shell element there
     facets: Vec<Vec<u32>>,
     corners: Vec<Vec<u32>>,
+    /// Whether they are nodes of shells, which don't turn against what they follow
+    has_shells: bool,
 }
 
 impl Ground {
@@ -243,6 +251,7 @@ fn middles_of_shells(mesh: &Mesh) -> BTreeMap<[u32; 2], u32> {
 fn ground(mesh: &Mesh, faces: &[u32], between: &BTreeMap<[u32; 2], u32>) -> Ground {
     let faces: BTreeSet<u32> = faces.iter().copied().collect();
     let mut ground = Ground::default();
+    let mut has_shells = false;
     let mut put = |nodes: Vec<u32>, corners: &[u32]| {
         ground.nodes.extend(nodes.iter().copied());
         ground.facets.push(nodes);
@@ -262,10 +271,11 @@ fn ground(mesh: &Mesh, faces: &[u32], between: &BTreeMap<[u32; 2], u32>) -> Grou
             if matches!(mesh.regions[block.region(element) as usize].entity, Entity::Face(face) if faces.contains(&face)) {
                 let nodes = block.nodes(element);
                 put(nodes.to_vec(), &nodes[..block.shape().corners()]);
+                has_shells = true;
             }
         }
     }
-    ground
+    Ground { has_shells, ..ground }
 }
 
 /// Lets the nodes near the ends of shells and beams follow those. Gives all that are held.
@@ -306,12 +316,17 @@ pub fn link(mesh: &mut Mesh, geometry: &dyn Geometry, wanted: &[Linked], section
     for (k, print) in prints.iter().enumerate() {
         fill(mesh, geometry, print, &grounds[k], &sides[k], &holders, &mut held);
         gather(mesh, &sides[k], &mut held);
+        if let (Print::Band { face, .. }, false) = (print, grounds[k].has_shells) {
+            steady(mesh, geometry, Id::new(*face as usize), &sides[k], &mut held);
+            // One that gave may have a single one left.
+            gather(mesh, &sides[k], &mut held);
+        }
         let subject = match wanted[k].end {
             Entity::Vertex(vertex) => Subject::Vertex(vertex),
             Entity::Edge(edge) => Subject::Edge(edge),
             _ => Subject::Request,
         };
-        if let Some(node) = loose(mesh, geometry, print, &sides[k], &held) {
+        if let Some(node) = loose(mesh, geometry, print, &sides[k], &held).or_else(|| if grounds[k].has_shells { None } else { sliding(mesh, geometry, print, &sides[k], &held) }) {
             let detail = String::from("what this end stands on has too few nodes there to hold it, because the elements are too large: a smaller size for those faces helps");
             return Err(Fault::new(LINK_TOO_COARSE, subject, detail).at(mesh.position(node)));
         }
@@ -339,6 +354,100 @@ fn loose(mesh: &Mesh, geometry: &dyn Geometry, print: &Print, sides: &[Vec<u32>]
     };
     let is_loose = |node: u32| !beside(&[node]).iter().any(|node| held.contains_key(node));
     sides.iter().find(|side| !is_firm(mesh, geometry, print, &beside(side), held)).map(|side| side[0]).or_else(|| at.keys().copied().find(|&node| is_loose(node)))
+}
+
+/// Whether what follows a shell's node keeps it from moving along the shell. The node can turn around the shell's normal, so if all that follows it is at one place beside it, seen
+/// along the normal, it goes around that place.
+fn is_steady(mesh: &Mesh, holder: u32, normal: Vector, near: f64, nodes: impl Iterator<Item = u32>) -> bool {
+    let at = mesh.position(holder);
+    let ways: Vec<Vector> = nodes.map(|node| sub(mesh.position(node), at)).map(|way| sub(way, scale(normal, dot(way, normal)))).collect();
+    // What follows alone can turn around the node.
+    if ways.len() < 2 {
+        return false;
+    }
+    let mean = length(scale(ways.iter().fold([0.0; 3], |sum, &way| add(sum, way)), 1.0 / ways.len() as f64));
+    let spread = ways.iter().enumerate().flat_map(|(k, &one)| ways[k + 1..].iter().map(move |&other| distance(one, other))).fold(0.0, f64::max);
+    mean <= NOTHING * near || mean <= LEVER * spread
+}
+
+/// The nodes of an end in their order along it, each with those on its sides
+fn along(sides: &[Vec<u32>]) -> (Vec<u32>, BTreeMap<u32, BTreeSet<u32>>) {
+    let mut order = Vec::new();
+    let mut beside: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+    for side in sides {
+        // The middle node comes last in a side.
+        for &node in side.iter().take(1).chain(side.iter().skip(2)).chain(side.iter().skip(1).take(1)) {
+            let own = beside.entry(node).or_insert_with(|| {
+                order.push(node);
+                BTreeSet::new()
+            });
+            own.extend(side.iter().copied().filter(|&other| other != node));
+        }
+    }
+    (order, beside)
+}
+
+/// Whether each node beside a holder, and the holder itself, still has something that follows it or the next one if nothing follows the holder
+fn can_do_without(beside: &BTreeMap<u32, BTreeSet<u32>>, held: &BTreeMap<u32, BTreeSet<u32>>, holder: u32) -> bool {
+    let has_some = |node: &u32| *node != holder && held.get(node).is_some_and(|nodes| !nodes.is_empty());
+    beside[&holder].iter().chain([&holder]).all(|node| has_some(node) || beside[node].iter().any(has_some))
+}
+
+/// Lets nodes of a shell's edge that could move along the shell trade what follows them. Where a wall stands on hexahedra, what follows a node is a straight row through the wall, a bit
+/// beside the node, and all nodes could go around their rows at once. So each one takes a node of the next row.
+fn steady(mesh: &Mesh, geometry: &dyn Geometry, face: Id<geom_api::Face>, sides: &[Vec<u32>], held: &mut BTreeMap<u32, BTreeSet<u32>>) {
+    let (order, beside) = along(sides);
+    let away = |a: u32, b: u32| distance(mesh.position(a), mesh.position(b));
+    let is_steady = |holder: u32, nodes: &BTreeSet<u32>, without: Option<u32>, with: Option<u32>| {
+        let normal = geometry.on_face(face, geometry.project_to_face(face, mesh.position(holder)).uv).normal;
+        let near = beside[&holder].iter().map(|&other| away(holder, other)).fold(f64::INFINITY, f64::min);
+        is_steady(mesh, holder, normal, near, nodes.iter().copied().filter(|&node| Some(node) != without).chain(with))
+    };
+    let mut done: BTreeSet<u32> = BTreeSet::new();
+    for &holder in &order {
+        done.insert(holder);
+        let Some(own) = held.get(&holder).filter(|own| !own.is_empty()).cloned() else { continue };
+        if is_steady(holder, &own, None, None) {
+            continue;
+        }
+        let near: BTreeSet<u32> = beside[&holder].iter().flat_map(|node| beside[node].iter().chain([node])).copied().filter(|&node| node != holder).collect();
+        let mut offers: Vec<(f64, u32, u32)> = near.iter().filter_map(|from| Some((*from, held.get(from)?))).filter(|(_, nodes)| nodes.len() > 1)
+            .flat_map(|(from, nodes)| nodes.iter().map(move |&node| (from, node))).map(|(from, node)| (away(holder, node), node, from)).collect();
+        offers.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        // One that isn't steady and comes later can still take from the next itself.
+        let may_give = |from: u32, node: u32| is_steady(from, &held[&from], Some(node), None) || !done.contains(&from) && !is_steady(from, &held[&from], None, None);
+        let found = offers.into_iter().find(|&(_, node, from)| is_steady(holder, &own, None, Some(node)) && may_give(from, node));
+        if let Some((_, node, from)) = found {
+            held.get_mut(&from).expect("it gives one of its own").remove(&node);
+            held.entry(holder).or_default().insert(node);
+            continue;
+        }
+        // At the end of an edge nothing may be left to take. That does no harm beside a node that holds.
+        if own.len() > 1 && beside[&holder].iter().any(|other| held.get(other).is_some_and(|nodes| is_steady(*other, nodes, None, None))) || !can_do_without(&beside, held, holder) {
+            continue;
+        }
+        let mut others: Vec<u32> = near.into_iter().filter(|other| held.get(other).is_some_and(|nodes| !nodes.is_empty())).collect();
+        others.sort_by(|&a, &b| away(a, holder).total_cmp(&away(b, holder)).then(a.cmp(&b)));
+        let all = |other: u32| held[&other].union(&own).copied().collect::<BTreeSet<u32>>();
+        if let Some(other) = others.into_iter().find(|&other| is_steady(other, &all(other), None, None)) {
+            held.remove(&holder);
+            held.entry(other).or_default().extend(own);
+        }
+    }
+}
+
+/// A node of a side of a shell's edge that can move along the shell, since neither its own nodes nor those of the next sides are held steadily
+fn sliding(mesh: &Mesh, geometry: &dyn Geometry, print: &Print, sides: &[Vec<u32>], held: &BTreeMap<u32, BTreeSet<u32>>) -> Option<u32> {
+    let Print::Band { face, .. } = print else { return None };
+    let face = Id::new(*face as usize);
+    let (order, beside) = along(sides);
+    let is_firm = |holder: u32| {
+        let normal = geometry.on_face(face, geometry.project_to_face(face, mesh.position(holder)).uv).normal;
+        let near = beside[&holder].iter().map(|&other| distance(mesh.position(holder), mesh.position(other))).fold(f64::INFINITY, f64::min);
+        held.get(&holder).is_some_and(|nodes| is_steady(mesh, holder, normal, near, nodes.iter().copied()))
+    };
+    let firm: BTreeSet<u32> = order.iter().copied().filter(|&holder| is_firm(holder)).collect();
+    sides.iter().find(|side| !side.iter().any(|node| firm.contains(node) || beside[node].iter().any(|other| firm.contains(other)))).map(|side| side[0])
 }
 
 /// Where few nodes are covered, those of the facet under the end follow it too, if they follow nothing else. If that isn't enough, so do those under its border.
@@ -377,6 +486,7 @@ fn gather(mesh: &Mesh, sides: &[Vec<u32>], held: &mut BTreeMap<u32, BTreeSet<u32
     let holders: BTreeSet<u32> = sides.iter().filter(|side| side.len() > 1).flatten().copied().collect();
     let count = |held: &BTreeMap<u32, BTreeSet<u32>>, node: u32| held.get(&node).map_or(0, |own| own.len());
     let away = |a: u32, b: u32| distance(mesh.position(a), mesh.position(b));
+    let around = along(sides).1;
     let beside = |node: u32| sides.iter().filter(|side| side.contains(&node)).flatten().copied().filter(|&other| other != node).collect::<Vec<u32>>();
     for &holder in &holders {
         if count(held, holder) != 1 {
@@ -384,7 +494,8 @@ fn gather(mesh: &Mesh, sides: &[Vec<u32>], held: &mut BTreeMap<u32, BTreeSet<u32
         }
         let nearest = |all: Vec<u32>| all.into_iter().min_by(|&a, &b| away(a, holder).total_cmp(&away(b, holder)).then(a.cmp(&b)));
         let near = beside(holder);
-        if let Some(next) = nearest(near.iter().copied().filter(|&node| count(held, node) > 0).collect()) {
+        let next = nearest(near.iter().copied().filter(|&node| count(held, node) > 0).collect());
+        if let Some(next) = next.filter(|_| can_do_without(&around, held, holder)) {
             let own = held.remove(&holder).unwrap_or_default();
             held.entry(next).or_default().extend(own);
             continue;

@@ -217,3 +217,6 @@ Newest last. Each says what was chosen, why, and what would make us think again.
      from the start.
 130. **Tries of edges around round ends have a limit of their own, as large as that for cuts.** All pairs of round faces were tried without a limit, and an ABC model with 342 faces took over five minutes, where it had taken 40 s. If both shared one limit, solids that need many cuts would lose some. The tries stop at a count and not
      at a time, so the result doesn't depend on the machine.
+131. **The nodes of a shell's edge trade followers where each would hold one row of a solid's nodes.** Such a wall slides along itself, since a shell doesn't resist turning around its normal. Making the shell's nodes
+     meet the rows would hold as well, but the two meshes would no longer be free of each other. Letting each node hold two whole rows is stiffer, and leaves nodes without followers. The checker had an exception
+     for shells that let such links pass, and it has a rule against them now. Meshes made before this with a shell that ends on hexahedra may have such links, and `check` finds them.

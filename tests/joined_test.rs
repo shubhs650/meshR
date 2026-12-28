@@ -481,6 +481,25 @@ fn broken_links() -> usize {
             set(mesh, link, row);
         }
     });
+    // The solid's rows are beside the wall's nodes, which can go around them.
+    let beside = |mesh: &mut Mesh| {
+        for node in (0..mesh.nodes().len() as u32).filter(|&node| mesh.position(node)[0] <= 0.0 && !mesh.links.iter().any(|link| link.node == node)).collect::<Vec<u32>>() {
+            let [x, y, z] = mesh.position(node);
+            let point = mesh.frame.snap([x, y - 0.1, z]).unwrap();
+            mesh.set_node(node, point);
+        }
+    };
+    let even = Continued { flat: Some(Shape::Quad4), line: None, is_second_order: false, start: 0.0, long: 1.0, cells: [2, 2, 3] }.mesh();
+    accepted("a wall whose nodes are at the rows that they hold", &even);
+    add("a wall whose nodes each hold one row beside them", "loose-link", &even, &beside);
+    let mut traded = even.clone();
+    beside(&mut traded);
+    let rows: Vec<Vec<u32>> = (0..3).map(|link| nodes(&traded, link)).collect();
+    for link in 0..3 {
+        // Each one's upper two, and the lowest of the next one's
+        set(&mut traded, link, rows[link][..2].iter().chain(&rows[(link + 1) % 3][2..]).copied().collect());
+    }
+    accepted("a wall whose nodes hold parts of two rows", &traded);
     add("a wall of which two of three nodes hold nothing", "solid-pierced", &wall, &|mesh| {
         // Those at one end and in the middle
         mesh.links = mesh.links.iter().filter(|link| mesh.position(link.node)[1] > 0.1).cloned().collect();

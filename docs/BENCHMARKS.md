@@ -145,7 +145,7 @@ A later gate needs new ones.
 
 | Set | What it tests | Run by |
 |---|---|---|
-| Files with bodies that share faces, ties, links, springs and pyramids, and 208 ways to break them | the checker | `tools/rt test joined_test` |
+| Files with bodies that share faces, ties, links, springs and pyramids, and 209 ways to break them | the checker | `tools/rt test joined_test` |
 | Patch tests of pyramids; bars of two shapes; tied blocks and pipes; beams and shells that go on from a solid; posts and plates on a block | each kind of joint in CalculiX | `tests/outside/solve_joined.py`, by `tools/rt outside` |
 | Blocks, rings, pads, balls and tubes that touch in whole, in part, at an edge, nearly and not at all | `share`, `tie`, `unite` | `tools/rt test assembly_test` |
 | Boxes at random places, pieces of pipes, and bulges, each meshed by itself | that every overlap is found and named, and that the checker excuses nothing else | `tools/rt test overlap_test` |

@@ -37,6 +37,9 @@ pub struct Sections<'a> {
 /// An edge is looked at in the middle of so many pieces.
 const PLACES: usize = 9;
 
+/// The most places at which an edge is looked at for all faces under it
+const MOST_PLACES: usize = 3000;
+
 /// What is covered may end this part of its width beside an edge that it is said to reach.
 const FLUSH: f64 = 0.05;
 
@@ -114,16 +117,24 @@ impl Floor<'_> {
     }
 }
 
-/// What the edge of a sheet covers, at several places: as wide as the wall is thick
-fn under_edge(draft: &Draft, edge: usize, face: usize, section: &Section) -> Vec<Print> {
+/// What the edge of a sheet covers, at so many places: as wide as the wall is thick
+fn under_edge(draft: &Draft, edge: usize, face: usize, section: &Section, places: usize) -> Vec<Print> {
     let &Section::Shell { thickness, offset } = section else { return Vec::new() };
     let (path, surface) = (&draft.edges[edge].path, &draft.faces[face].surface);
     let range = path.range();
-    (0..PLACES).map(|k| {
-        let at = path.point(range.low + (range.high - range.low) * (k as f64 + 0.5) / PLACES as f64);
+    (0..places).map(|k| {
+        let at = path.point(range.low + (range.high - range.low) * (k as f64 + 0.5) / places as f64);
         let normal = surface.at(surface.project(at).uv).normal;
         Print { at, around: [-0.5, 0.5].map(|side| add(at, scale(normal, (side - offset) * thickness))).to_vec() }
     }).collect()
+}
+
+/// The same once in each length of the wall's thickness, so that no face is missed that is wider than that along the edge. The mesh has elements of that size there, so the nodes of a
+/// narrower face are on the edges that it shares with others.
+fn all_under_edge(draft: &Draft, edge: usize, face: usize, section: &Section) -> Vec<Print> {
+    let &Section::Shell { thickness, .. } = section else { return Vec::new() };
+    let long: f64 = draft.edges[edge].path.points().windows(2).map(|pair| distance(pair[0], pair[1])).sum();
+    under_edge(draft, edge, face, section, ((long / thickness).ceil() as usize).clamp(PLACES, MOST_PLACES))
 }
 
 /// What the end of a wire covers
@@ -155,24 +166,24 @@ pub fn ends(
     let mut at_vertex: BTreeMap<usize, usize> = BTreeMap::new();
     draft.bodies.iter().flat_map(|body| &body.edges).flat_map(|&edge| draft.edges[edge].ends).for_each(|end| *at_vertex.entry(end).or_default() += 1);
 
-    let mut all: Vec<(usize, Subject, Vec<Print>)> = Vec::new();
+    let mut all: Vec<(usize, Subject, Vec<Print>, Option<(usize, Section)>)> = Vec::new();
     for (number, body) in draft.bodies.iter().enumerate() {
         if body.kind == BodyKind::Sheet {
             for &(face, _) in body.shells.iter().flatten() {
                 let Some(section) = (sections.of_face)(face) else { continue };
                 for &(edge, _) in draft.faces[face].loops.iter().flatten().filter(|step| uses[&step.0] == 1) {
-                    all.push((number, Subject::Edge(edge as u32), under_edge(draft, edge, face, &section)));
+                    all.push((number, Subject::Edge(edge as u32), under_edge(draft, edge, face, &section, PLACES), Some((face, section.clone()))));
                 }
             }
         }
         for &edge in &body.edges {
             let Some(section) = (sections.of_edge)(edge) else { continue };
             for end in draft.edges[edge].ends.into_iter().filter(|end| at_vertex[end] == 1) {
-                all.push((number, Subject::Vertex(end as u32), under_vertex(draft, edge, end, &section)));
+                all.push((number, Subject::Vertex(end as u32), under_vertex(draft, edge, end, &section), None));
             }
         }
     }
-    all.retain(|(body, end, prints)| !prints.is_empty() && is_end(*body, end));
+    all.retain(|(body, end, prints, _)| !prints.is_empty() && is_end(*body, end));
     if all.is_empty() {
         return Ok(Vec::new());
     }
@@ -199,7 +210,7 @@ pub fn ends(
     }
 
     let mut found = Vec::new();
-    for (body, end, prints) in all {
+    for (body, end, prints, wall) in all {
         let near: Vec<&Floor> = floors.iter().filter(|floor| floor.body != body && prints.iter().any(|print| !is_apart(&[print.at, print.at], &floor.bounds))).collect();
         let mut faces: BTreeSet<usize> = BTreeSet::new();
         let (mut away, mut missing, mut there) = (0.0f64, None, None);
@@ -224,10 +235,14 @@ pub fn ends(
         }
         // What it covers says which faces those are. A line along an edge would be on both sides of it.
         let mut covered: BTreeSet<usize> = BTreeSet::new();
-        for print in prints.iter().filter(|print| !print.around.is_empty()) {
+        let further = match (&end, &wall) {
+            (Subject::Edge(edge), Some((face, section))) => all_under_edge(draft, *edge as usize, *face, section),
+            _ => Vec::new(),
+        };
+        for print in prints.iter().chain(&further).filter(|print| !print.around.is_empty()) {
             let (middle, wide) = print.middle();
             for point in [middle].into_iter().chain(print.inside()) {
-                let under = near.iter().filter_map(|floor| {
+                let under = floors.iter().filter(|floor| floor.body != body && !is_apart(&[print.at, print.at], &floor.bounds)).filter_map(|floor| {
                     let on = draft.faces[floor.face].surface.project(point);
                     (on.distance <= floor.reach + 0.5 * wide && floor.region.has(on.uv)).then_some((on.distance, floor.face))
                 });
@@ -237,6 +252,7 @@ pub fn ends(
         if !covered.is_empty() {
             faces = covered;
         }
+        let near: Vec<&Floor> = floors.iter().filter(|floor| floor.body != body && (faces.contains(&floor.face) || near.iter().any(|known| known.face == floor.face))).collect();
         let is_flush = prints.iter().all(|print| {
             let wide = print.middle().1;
             !print.around.is_empty() && print.around.iter().all(|&point| near.iter().any(|floor| faces.contains(&floor.face) && floor.rim(point) <= away + FLUSH * wide))

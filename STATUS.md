@@ -217,7 +217,9 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 - Two walls that go on into each other, like the courses of a shell, need `unite` before `idealise`. The planner does that by itself.
 - A sheet that lies flat on a body, and a beam along a wall, can't be linked. A lug, a rib or a skirt on the side of a vessel makes the course that it touches solid too, unless one shell can stand for both. The other
   courses and the heads stay shells.
-- CalculiX needs 10 GB for `w09_on_table`, with 228,000 elements. The mesh of the column `w07` has 918,000 nodes, which is too many for it here, so its test solves a coarser one.
+- The mesh of the column `w07` has 207,000 nodes in second order, and its test still solves the coarser one that was chosen when there were 918,000. The table `w09` has 11,193 elements, where it had 228,000: the planner
+  fills its thick parts with hexahedra now.
+- Meshes made before PR 21 in which a shell ends on hexahedra may slide there: `docs/algorithms/links.md` says why. `meshr check` refuses them now.
 - Bodies that run into each other without a common face are noticed once their skins are filled, not before. So the refusal comes late.
 - `overlap cut` refuses pairs whose faces nearly coincide, like a thread drawn onto its bolt, and `overlap keep` doesn't join anything: contact or ties are up to the user.
 - A link holds the nodes of the solid under it stiffly, so stresses there aren't real. Beside a tie they are wrong by up to 54%. `docs/algorithms/writers.md` has the numbers.
