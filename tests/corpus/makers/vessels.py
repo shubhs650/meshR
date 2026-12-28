@@ -173,7 +173,9 @@ def combined():
         joined(name, about, *both, **more)
     tee("tee_equal", "two pipes of the same width: their edges cross where they are tangent", [(120, 0, 0)], hex="blocks")
     tee("cross_equal", "the same with a branch on both sides", [(120, 0, 0), (-120, 0, 0)], hex="blocks")
+    # The branch reaches 0.7 above the end of the pipe, which leaves a sliver there.
     tee("wye_equal", "a branch of the same width at 45 degrees", [(130, 0, 130)], hex="blocks")
+    joined("wye_equal_long", "the same where the pipe goes on beyond the branch", *([cylinder((0, 0, -120), (0, 0, 300), r), cylinder((0, 0, 0), (130, 0, 130), r)] for r in (50, 44)), hex="blocks")
     # The cut between them ends at the plane, on edges that meet the curves across from each other.
     joined("tee_half", "half of a pipe with a branch nearly as wide, up to the plane through both axes", [cylinder((0, 0, -120), (0, 0, 240), 50), cylinder((0, 0, 0), (130, 0, 0), 46)],
            [cylinder((0, 0, -120), (0, 0, 240), 44), cylinder((0, 0, 0), (130, 0, 0), 41), box((-60, -60, -130), (200, 60, 260))], hex="blocks")

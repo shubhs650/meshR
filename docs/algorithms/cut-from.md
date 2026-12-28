@@ -44,7 +44,7 @@ the first edge.
 
 ## Sources
 
-1. Sandia National Laboratories, *Cubit 15.9 User Documentation*, "Example 4. Using the Loft command" and "Web Cutting".
+1. Sandia National Laboratories, *Cubit 15.9 User Documentation*, "Example 4. Using the Loft command".
 2. Sun, Tierney, Armstrong, Robinson, *An enhanced approach to automatic decomposition of thin-walled components for hexahedral-dominant meshing*, Engineering with Computers 34 (2018) 431-447.
 3. Wallner, *Ruled surfaces and developable surfaces*, lecture notes, TU Graz.
 
