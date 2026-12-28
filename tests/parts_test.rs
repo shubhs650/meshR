@@ -3,9 +3,12 @@
 //! Parts of the collection that once were broken, refused or never done, cut and meshed again. `tests/corpus/run.py` judges the
 //! whole collection by other means. This is what has to stay as it is in the few that each showed a fault of its own.
 
+use std::collections::BTreeMap;
+
 use arena::Id;
 use checked::Trouble;
 use fault::{Fault, Reason, Subject};
+use geom_api::vector::distance;
 use geom_api::{Body, Geometry};
 use geom_model::Model;
 use job::{mesh, prepare, read};
@@ -26,7 +29,7 @@ const fn part(file: &'static str, size: u32, pieces: usize, elements: [usize; 2]
     Part { file, size, pieces, elements, worst }
 }
 
-const PARTS: [Part; 18] = [
+const PARTS: [Part; 19] = [
     // 20 times 20 cubes, with tunnels in all three directions. Layers cut it, where a search from corner to corner found no end.
     part("polyhedra/sponge_2", 12, 60, [400, 400], [0.999, 0.999]),
     // Five ridges that turn by 54 degrees: layers follow the ridges, and the ends are no discs.
@@ -57,6 +60,8 @@ const PARTS: [Part; 18] = [
     part("turned/ball_half", 10, 1, [270, 330], [0.44, 0.48]),
     // A pole of the ball as it is read lies between the two rings of its face, and rows of nodes go straight past that.
     part("turned/ball_on_rod", 20, 2, [3060, 3740], [0.28, 0.30]),
+    // Two nodes of its curve had the same place, where the curve's parameter suddenly runs 97 times as fast.
+    part("prisms/strip_uneven", 120, 1, [2527, 3089], [0.93, 0.93]),
 ];
 
 /// Parts that can't be cut into sweeps, with what the reason says
@@ -117,8 +122,31 @@ fn endless() {
     assert!(work.changes().is_empty(), "a search without success changes nothing");
 }
 
+/// Where every element has the same size, the nodes of a curve are evenly spaced, however its parameter runs.
+fn evenly() {
+    let text = std::fs::read("tests/corpus/parts/prisms/strip_uneven.step").expect("the tests run in the repository");
+    for elements in ["hex8", "tet4"] {
+        for size in [60, 80, 100, 120, 150, 200] {
+            let job = read(&format!("meshr-job 1\ngeometry part.step\nsize 1/{}\nelements {}\n", size, elements)).expect("a good job");
+            let ready = prepare(&job, &text).unwrap_or_else(|fault| panic!("the strip: {}", fault));
+            let checked = mesh(&job, &ready).unwrap_or_else(|trouble| panic!("{} of 1/{}: {}", elements, size, trouble));
+            let mesh = &checked.made.mesh;
+            let mut steps: BTreeMap<u32, [f64; 2]> = BTreeMap::new();
+            for segment in &mesh.segments {
+                let [a, b] = segment.nodes.map(|node| mesh.position(node));
+                let long = distance(a, b);
+                let own = steps.entry(segment.edge).or_insert([long, long]);
+                *own = [own[0].min(long), own[1].max(long)];
+            }
+            let worst = steps.values().map(|[least, most]| most / least).fold(1.0, f64::max);
+            assert!(worst < 1.05, "{} of 1/{}: some segments are {:.2} times as long as others of the same edge", elements, size, worst);
+        }
+    }
+}
+
 fn main() {
     endless();
+    evenly();
     let mut wrong = 0;
     let mut all = 0;
     for part in &PARTS {

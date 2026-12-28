@@ -32,24 +32,24 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
   alone give an area of 8,815.56 mm², meshR has 8,815.55 and Gmsh 8,166.69. Of `00008768` 24 faces differ by 0.1 to 0.2%, and Gmsh's own triangles on them, made finer, come within 0.003% of meshR's areas.
 - With `hex8 tet4`, 200 of the 800 ran, drawn by chance: 183 mesh, and hexahedra and wedges have at least half of the volume in 137 of these, three quarters in 70 and nine tenths in 45. The least is a third. 9 are refused, 7 take over two minutes,
   and `00011632` got 4.2 times the elements that the planner expected, and now gets 1.5 times.
-- Of the 288 models for which no cuts had been found at first, 46 mesh as C3D8 now, by `--kind hex`: 15 through cuts around walls that aren't round and vertices across from others, 19 more through layers around round solids and blocks around holes across round
-  bars, and 12 more since sides may have steps ([walls.md](docs/algorithms/walls.md)). None of the earlier ones is lost. The script counts `00029169` among other volumes, where Gmsh's own is slightly off.
-  219 still have no cuts, 14 take over two minutes where 7 did, and 9 are refused for other reasons: `inverted-element` (`00008229`, `00010851`, `00016630`), `corners-disagree` (`00017965`, `00024628`), `loops-cross` (`00011151`), `counts-disagree`
-  (`00013182`), `too-many-elements` (`00021360`) and `bad-number` (`00029520`, a fault of ours on splines whose parameter suddenly runs faster). A search that finds nothing takes about 1.5 times as long as before there were steps.
+- Of the 288 models for which no cuts had been found at first, 47 mesh as C3D8 now, by `--kind hex`: 15 through cuts around walls that aren't round and vertices across from others, 19 more through layers around round solids and blocks around holes across round
+  bars, 12 more since sides may have steps ([walls.md](docs/algorithms/walls.md)), and `00029520` since nodes stay apart where a spline's parameter suddenly runs faster. None of the earlier ones is lost. The script counts `00029169` among other volumes, where Gmsh's own is slightly off.
+  219 still have no cuts, 14 take over two minutes where 7 did, and 8 are refused for other reasons: `inverted-element` (`00008229`, `00010851`, `00016630`), `corners-disagree` (`00017965`, `00024628`), `loops-cross` (`00011151`), `counts-disagree`
+  (`00013182`) and `too-many-elements` (`00021360`). A search that finds nothing takes about 1.5 times as long as before there were steps.
   A second pass over 140 of the models gave the same words and numbers for each.
 - A person who looks at a part does better than the search for cuts: of 24 that it gave up on, 7 mesh as hexahedra with cuts chosen by eye. 5 of the others are faulty, and 8 have no way that anyone sees.
 
 ## The synthetic corpus
 
-`python3 tests/corpus/run.py` meshes 497 STEP files of our own by 1,473 jobs, and most files again turned, moved and shuffled. Each result is judged by
+`python3 tests/corpus/run.py` meshes 498 STEP files of our own by 1,475 jobs, and most files again turned, moved and shuffled. Each result is judged by
 what is known of the shape, from the Abaqus file and without the engine or meshcheck.
 
 | Run | Result |
 |---|---|
-| `run.py` | 4,152 results on 497 files, all right: 3,763 meshes and 389 refusals. The 19 files of `walls` ran by themselves after the last change. An hour on two processes |
-| `run.py --auto --as drawn`: every choice left to the planner | 1,432 results on 361 files, all right: 1,398 meshes and 34 refusals. The 208 files of the families that are cut, and of those with several bodies, ran again after the last change of the planner. 25 minutes on two processes |
-| `run.py --hex --as drawn`: as hexahedra | 534 results: 500 meshes and 3 refusals that are right, 30 refusals of 10 solids that the engine can't cut yet, and 1 mesh that is judged wrong: `rounded_box_full` in second order with wedges is 0.15% off in volume, where 0.13% is allowed. 4 minutes |
-| `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 361 results: 351 meshes and 9 refusals that are right. The other one, `rounded_box_fine`, would need 1.7e8 elements, since its roundings are a four hundredth of its size. 4 minutes |
+| `run.py` | 4,158 results on 498 files, all right: 3,769 meshes and 389 refusals. 16 minutes: 6 for most families on four processes, and 10 for `rounded`, `pierced` and `vessels` on two |
+| `run.py --auto --as drawn`: every choice left to the planner | 1,436 results on 362 files, all right: 1,402 meshes and 34 refusals. 15 minutes, with the processes as above |
+| `run.py --hex --as drawn`: as hexahedra | 537 results: 503 meshes and 3 refusals that are right, 30 refusals of 10 solids that the engine can't cut yet, and 1 mesh that is judged wrong: `rounded_box_full` in second order with wedges is 0.15% off in volume, where 0.13% is allowed. 4 minutes |
+| `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 362 results: 352 meshes and 9 refusals that are right. The other one, `rounded_box_fine`, would need 1.7e8 elements, since its roundings are a four hundredth of its size. 4 minutes |
 
 It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` is empty. New in this phase are 19 files of bodies that touch, by a face, a part of one, an edge or nearly.
 

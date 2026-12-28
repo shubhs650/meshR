@@ -65,6 +65,9 @@ The gate asks for a complete vessel on supports with at least three families of 
 | `w05_exchanger` | 3 shells, 19 beams, 1 of hexahedra and wedges, 2 of tetrahedra | 137,066 and 103,236 | 100.34% of 4,655 N, by a mesh of 92,783 | no pressure in this test |
 | `w06_leaning_legs` | 3 shells, 8 beams | 1,050 and 1,053 | 100.56% of 1,523 N | 0.16% too little, 0.19% at worst; 0.15% too much |
 
+Most of what these walls lack was lost by the script, which took one direction for each whole element. Since decision 138 it takes one for each point where CalculiX gives a stress. The means around the walls are then within 0.10% of theory, and the worst element
+2.07% off, in `w03_with_zone`.
+
 14 runs, 0 failed. Under pressure, which is in balance, the supports are pulled by up to 0.26% of what presses on a head. No vessel moves by more than 0.06 mm under its weight, so nothing is loose.
 
 The vessel on legs, `w01_on_legs`, has 13 solids: 6 become shells (`quad8`, `tri6`), 4 legs become beams (`line3`), the base ring is swept into hexahedra and wedges, and the flange and its cover get
