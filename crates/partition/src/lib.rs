@@ -11,6 +11,7 @@ mod lines;
 mod overlap;
 mod pieces;
 mod rims;
+mod ruled;
 mod steps;
 
 use fault::Reason;
@@ -20,7 +21,8 @@ pub use decompose::{Judge, Lacking, NO_CUTS, WORK, cut_corners, decompose};
 pub use layers::cut_layers;
 pub use overlap::{NOTHING_OVERLAPS, OVERLAP_UNCLEAR, keep_overlaps, part_overlaps};
 pub use pieces::cut;
-pub use steps::{cut_along, cut_around, cut_through};
+pub use ruled::ruled;
+pub use steps::{cut_along, cut_around, cut_from, cut_through};
 
 /// The surface doesn't go through the solid.
 pub const NOTHING_TO_CUT: Reason = Reason("nothing-to-cut");
@@ -38,12 +40,14 @@ pub struct Cut {
     pub vertices: Vec<usize>,
     /// If there are any, a part has to touch one of these edges too, so that it leads from the first ones to them.
     pub towards: Vec<usize>,
+    /// Whether the surface ends where its parameters do. Others go on.
+    pub ends: bool,
 }
 
 impl Cut {
     /// All through a solid
     pub fn through(surface: Surface) -> Cut {
-        Cut { surface, edges: Vec::new(), vertices: Vec::new(), towards: Vec::new() }
+        Cut { surface, edges: Vec::new(), vertices: Vec::new(), towards: Vec::new(), ends: false }
     }
 
     fn is_everywhere(&self) -> bool {

@@ -74,7 +74,8 @@ impl Ball {
     }
 }
 
-/// Ways from one loop of a face to another. On a surface that closes, they are straight in its parameters, and on others in space and then on the surface.
+/// Ways from one loop of a face to another, or between two sides of a loop. On a surface that closes, they are straight in its parameters, and so they are on a bent face with a side
+/// that goes back, like a strip around half a pipe. On others they are straight in space, and then on the surface.
 pub struct Way<'a> {
     geometry: &'a dyn Geometry,
     face: Id<Face>,
@@ -82,15 +83,24 @@ pub struct Way<'a> {
     /// Whether the loops of the face run around the surface along u, and along v
     is_around: [bool; 2],
     ball: Option<Ball>,
+    /// Whether ways are straight in space first
+    is_direct: bool,
 }
+
+/// A side of a face goes back if its direction turns by more than this, as a cosine: 120 degrees. The middle between its ends is as near to one of them as to the other then.
+const BACK: f64 = -0.5;
+
+/// It goes straight on at a vertex if it turns by less than this there, as a cosine: 45 degrees.
+const ON: f64 = 0.7;
 
 /// How many steps along an edge tell whether it runs around
 const STEPS: usize = 16;
 
 impl<'a> Way<'a> {
     pub fn new(geometry: &'a dyn Geometry, face: Id<Face>) -> Way<'a> {
-        let mut way = Way { geometry, face, ranges: geometry.face_range(face), is_around: [false; 2], ball: None };
+        let mut way = Way { geometry, face, ranges: geometry.face_range(face), is_around: [false; 2], ball: None, is_direct: false };
         if way.ranges.iter().all(|range| range.period.is_none()) {
+            way.is_direct = !way.goes_back();
             return way;
         }
         // Whether some parameter grows along all loops
@@ -127,6 +137,31 @@ impl<'a> Way<'a> {
         way
     }
 
+    /// Whether the only loop of a bent face has a side whose direction turns so far that it goes back
+    fn goes_back(&self) -> bool {
+        let [ring] = &self.geometry.topology().faces[self.face].loops[..] else { return false };
+        let mut goes_back = false;
+        let mut normals: Vec<Vector> = Vec::new();
+        // The directions since the last corner
+        let mut ways: Vec<Vector> = Vec::new();
+        for step in &ring.edges {
+            let range = self.geometry.edge_range(step.edge);
+            for k in 0..=STEPS {
+                let part = if step.is_forward { k as f64 } else { (STEPS - k) as f64 } / STEPS as f64;
+                let at = self.geometry.on_edge(step.edge, range.low + part * (range.high - range.low));
+                let Some(way) = unit(if step.is_forward { at.first } else { scale(at.first, -1.0) }) else { continue };
+                if k == 0 && ways.last().is_some_and(|last| dot(*last, way) < ON) {
+                    ways.clear();
+                }
+                goes_back |= ways.iter().any(|other| dot(*other, way) < BACK);
+                ways.push(way);
+                normals.extend(unit(self.geometry.on_face(self.face, self.geometry.project_to_face(self.face, at.point).uv).normal));
+            }
+        }
+        // On a flat face both kinds of ways are the same.
+        goes_back && normals.iter().any(|normal| dot(*normal, normals[0]) < ON)
+    }
+
     /// The nearest point of the surface. A parameter that is just below its range, by rounding, isn't taken for one a period above.
     pub fn on(&self, point: Vector) -> OnSurface {
         let mut on = self.geometry.project_to_face(self.face, point);
@@ -160,7 +195,7 @@ impl<'a> Way<'a> {
             let on = self.on(ball.at(from.point, to.point, part));
             return (on.point, on.uv);
         }
-        if self.ranges.iter().all(|range| range.period.is_none()) {
+        if self.is_direct {
             let on = self.on(add(scale(from.point, 1.0 - part), scale(to.point, part)));
             return (on.point, on.uv);
         }

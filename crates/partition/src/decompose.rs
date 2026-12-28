@@ -1,6 +1,7 @@
 //! Looks for cuts until each solid can be swept
 
 use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -20,6 +21,7 @@ use crate::between::between;
 use crate::layers::{Lead, directions, layers};
 use crate::lines::{Cutter, middle};
 use crate::rims::rimmed;
+use crate::ruled::{EXACT, across, ruled};
 use crate::{Cut, cut};
 
 /// No cuts were found that make all pieces simple.
@@ -53,6 +55,9 @@ const SMOOTH: f64 = 1.0;
 /// Cuts that don't let everything be swept have to free this part of what couldn't be.
 const WORTH: f64 = 0.05;
 
+/// Of two ways to cut a solid into pieces that can all be swept, the one with more pieces has to leave less than this part of the other one's volume with badly shaped elements.
+const GAIN: f64 = 0.5;
+
 /// How the names of vertices begin that were put across from others
 const ACROSS: &str = "across from a vertex, on ";
 
@@ -81,6 +86,8 @@ struct Start {
     what: String,
     /// If it goes along walls that aren't round. The surface is only one of them then.
     ring: Option<Ring>,
+    /// Whether the surface ends where its parameters do
+    ends: bool,
 }
 
 /// How far a model is from a good one: the volume of the solids that can't be swept or only badly, that of those that can't at all, and how many
@@ -114,23 +121,52 @@ fn beside(draft: &Draft, face: usize, (edge, is_forward): (usize, bool), t: f64)
     Some((normal, if is_forward { inward } else { scale(inward, -1.0) }))
 }
 
-/// The greatest angle of material at an edge of a solid, at some places along it
-pub(crate) fn angle_at(draft: &Draft, sides: &[(usize, bool)], edge: usize) -> Option<(f64, [usize; 2])> {
+/// The material around a place on an edge, between the two faces that meet there
+pub(crate) struct Corner {
+    /// The direction from the edge into one of the faces, and the one square to that face into the material
+    own: Vector,
+    into: Vector,
+    /// How far it is through the material to the other face, in degrees
+    pub(crate) wide: f64,
+}
+
+/// The two faces at an edge of a solid, with whether their normals point out and how the edge runs
+type Pair = [(usize, bool, (usize, bool)); 2];
+
+fn pair_at(draft: &Draft, sides: &[(usize, bool)], edge: usize) -> Option<Pair> {
     let mut faces = Vec::new();
     for &(face, is_out) in sides {
         faces.extend(draft.faces[face].loops.iter().flatten().filter(|step| step.0 == edge).map(|&step| (face, is_out, step)));
     }
-    let [one, other] = faces[..] else { return None };
-    let path = &draft.edges[edge].path;
-    let range = path.range();
-    let most = (0..5).filter_map(|k| {
-        let t = range.low + (range.high - range.low) * (k as f64 + 0.5) / 5.0;
-        let ((normal, a), (_, b)) = (beside(draft, one.0, one.2, t)?, beside(draft, other.0, other.2, t)?);
-        let into = scale(normal, if one.1 { -1.0 } else { 1.0 });
-        let angle = dot(b, into).atan2(dot(b, a)).to_degrees();
-        Some(if angle < 0.0 { angle + 360.0 } else { angle })
-    }).fold(0.0, f64::max);
-    Some((most, [one.0, other.0]))
+    faces.try_into().ok()
+}
+
+impl Corner {
+    fn between(draft: &Draft, [one, other]: &Pair, t: f64) -> Option<Corner> {
+        let ((normal, own), (_, b)) = (beside(draft, one.0, one.2, t)?, beside(draft, other.0, other.2, t)?);
+        let mut corner = Corner { own, into: scale(normal, if one.1 { -1.0 } else { 1.0 }), wide: 0.0 };
+        corner.wide = corner.angle(b);
+        Some(corner)
+    }
+
+    pub(crate) fn at(draft: &Draft, sides: &[(usize, bool)], edge: usize, t: f64) -> Option<Corner> {
+        Corner::between(draft, &pair_at(draft, sides, edge)?, t)
+    }
+
+    /// How far it is from the first face to a direction, in degrees
+    pub(crate) fn angle(&self, way: Vector) -> f64 {
+        let angle = dot(way, self.into).atan2(dot(way, self.own)).to_degrees();
+        if angle < 0.0 { angle + 360.0 } else { angle }
+    }
+}
+
+/// The greatest angle of material at an edge of a solid, at some places along it
+pub(crate) fn angle_at(draft: &Draft, sides: &[(usize, bool)], edge: usize) -> Option<(f64, [usize; 2])> {
+    let faces = pair_at(draft, sides, edge)?;
+    let range = draft.edges[edge].path.range();
+    let places = (0..5).map(|k| range.low + (range.high - range.low) * (k as f64 + 0.5) / 5.0);
+    let most = places.filter_map(|t| Some(Corner::between(draft, &faces, t)?.wide)).fold(0.0, f64::max);
+    Some((most, faces.map(|face| face.0)))
 }
 
 /// The surface that goes through a circle or a line square to a plane
@@ -281,7 +317,7 @@ fn halves(draft: &Draft, sides: &[(usize, bool)], cutter: &Cutter) -> Vec<Start>
         });
         let Some(plane) = Place::along(place.origin, place.x, place.z).filter(|_| !is_known) else { continue };
         let what = format!("through the axis of {}", draft.faces[face].name);
-        halves.push(Start { surface: Surface::Basic(Basic { place: plane, kind: Kind::Plane }), paths: Vec::new(), towards: None, what, ring: None });
+        halves.push(Start { surface: Surface::Basic(Basic { place: plane, kind: Kind::Plane }), paths: Vec::new(), towards: None, what, ring: None, ends: false });
     }
     halves
 }
@@ -328,6 +364,12 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
                 };
                 found.push((square.unwrap_or_else(|| draft.faces[own].surface.clone()), what));
             }
+            let is_plain = is_smooth || path.plain(1e-6 * path_size(path)).is_some();
+            let other = if is_plain { None } else { across(draft, &sides, edge, &cutter.edges()) };
+            if let Some((other, surface)) = other.and_then(|other| Some((other, ruled(path, &draft.edges[other].path, EXACT * cutter.size)?))) {
+                let what = format!("along straight lines from {} to {}", draft.edges[edge].name, draft.edges[other].name);
+                starts.push(Start { surface, paths: vec![path.clone()], towards: Some(draft.edges[other].path.clone()), what, ring: None, ends: true });
+            }
             if let Some(plane) = plane_of(path, normals) {
                 found.push((plane, format!("in the plane of {}", draft.edges[edge].name)));
             }
@@ -338,8 +380,11 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
             }
             creases.extend(crease.filter(|_| !is_smooth));
             for (surface, what) in found {
-                // Those through the axis of another solid begin at no edge.
+                // Those through the axis of another solid begin at no edge, and one that ends is only a part of another.
                 let is_known = |start: &&mut Start| {
+                    if start.ends {
+                        return false;
+                    }
                     let Some(own) = start.paths.first() else { return false };
                     is_same(&surface, &start.surface, std::slice::from_ref(path), cutter.near) && is_same(&start.surface, &surface, std::slice::from_ref(own), cutter.near)
                 };
@@ -348,12 +393,12 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
                         has_known = true;
                         start.paths.push(path.clone());
                     }
-                    None => starts.push(Start { surface, paths: vec![path.clone()], towards: None, what, ring: None }),
+                    None => starts.push(Start { surface, paths: vec![path.clone()], towards: None, what, ring: None, ends: false }),
                 }
             }
         }
         for (surface, what) in beside_holes(draft, &sides, cutter.near) {
-            starts.push(Start { surface, paths: Vec::new(), towards: None, what, ring: None });
+            starts.push(Start { surface, paths: Vec::new(), towards: None, what, ring: None, ends: false });
         }
         if starts.len() == before && !has_known {
             starts.extend(halves(draft, &sides, &cutter));
@@ -364,7 +409,7 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
             }
             let face = ring.first();
             let what = format!("around the walls that {} is one of", draft.faces[face].name);
-            starts.push(Start { surface: draft.faces[face].surface.clone(), paths: Vec::new(), towards: None, what, ring: Some(ring) });
+            starts.push(Start { surface: draft.faces[face].surface.clone(), paths: Vec::new(), towards: None, what, ring: Some(ring), ends: false });
         }
         let rings: Vec<(usize, Circle)> = sides.iter().filter_map(|side| Some((side.0, Circle::within(draft, side.0)?))).collect();
         for (k, one) in creases.iter().enumerate() {
@@ -374,13 +419,13 @@ fn starts(draft: &Draft, bodies: &[usize]) -> Vec<Start> {
                 let ways = other.ways.map(|way| turned(way, &one.circle.place, other.at, one.at));
                 if let Some(surface) = cone_between(one, &other.circle, &ways) {
                     let what = format!("on a cone from {} to {}", name, draft.edges[other.edge].name);
-                    starts.push(Start { surface, paths: vec![one.path.clone()], towards: Some(other.path.clone()), what, ring: None });
+                    starts.push(Start { surface, paths: vec![one.path.clone()], towards: Some(other.path.clone()), what, ring: None, ends: false });
                 }
             }
             for (face, ring) in &rings {
                 if let Some(surface) = cone_between(one, ring, &[]) {
                     let what = format!("on a cone from {} to the middle of {}", name, draft.faces[*face].name);
-                    starts.push(Start { surface, paths: vec![one.path.clone()], towards: None, what, ring: None });
+                    starts.push(Start { surface, paths: vec![one.path.clone()], towards: None, what, ring: None, ends: false });
                 }
             }
         }
@@ -402,6 +447,17 @@ struct Judged {
 
 /// A solid by its name, volume, area and the ends of its edges
 type Known = (String, u64, u64, Vec<[u64; 3]>);
+
+impl Judged {
+    /// Whether some solid that wasn't there before has more strain than all that are gone. The worst elements count, however few there are.
+    fn is_worse(&self, before: &Judged) -> bool {
+        let worst = |own: &Judged, other: &Judged| {
+            let new = own.strain.iter().zip(&own.known).filter(|(_, known)| !other.known.contains(known));
+            new.map(|(strain, _)| strain.unwrap_or(f64::INFINITY)).fold(0.0, f64::max)
+        };
+        worst(self, before) > worst(before, self) * (1.0 + 1e-6)
+    }
+}
 
 /// Something that is done to a solid, whoever judges what comes out
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -536,7 +592,7 @@ impl Search<'_> {
         // Others are made for one step, and their numbers mean nothing after it.
         let is_own = starts.as_ptr() == self.starts.as_ptr();
         for (number, start) in starts.iter().enumerate() {
-            let cutter = Cutter::new(&now.draft, body, &start.surface);
+            let cutter = Cutter::up_to(&now.draft, body, &start.surface, start.ends);
             // A path is no further from its points than half the way between two of them.
             let is_far = |from: &Path, at: Vector| {
                 let points = from.points();
@@ -573,7 +629,7 @@ impl Search<'_> {
                 let mut draft = now.draft.clone();
                 let done = match &start.ring {
                     Some(ring) => cut_around(&mut draft, body, ring, self.tolerance),
-                    None => cut(&mut draft, body, &Cut { surface: start.surface.clone(), edges, vertices, towards }),
+                    None => cut(&mut draft, body, &Cut { surface: start.surface.clone(), edges, vertices, towards, ends: start.ends }),
                 };
                 Outcome { drafts: done.ok().map(|_| draft).into_iter().collect(), has_led: false }
             };
@@ -591,7 +647,7 @@ impl Search<'_> {
                 Rc::new(make())
             };
             let Some(next) = made.drafts.first().and_then(|draft| self.judged(draft.clone())) else { continue };
-            if now.strain[body].is_some() && !next.rest.is_less(&now.rest) {
+            if now.strain[body].is_some() && !(next.rest.is_less(&now.rest) && !next.is_worse(now)) {
                 continue;
             }
             let place = best.iter().position(|other| next.rest.is_less(&other.0.rest)).unwrap_or(best.len());
@@ -831,7 +887,17 @@ impl Search<'_> {
         let choices = open.filter(|_| best.is_none()).map_or(Vec::new(), |body| self.cuts(&start, body, &self.starts, TRIES));
         for (next, what) in choices {
             let end = self.go_on(next, vec![what], &self.starts, false);
-            if best.as_ref().is_none_or(|best| is_better(&end.0, &best.0)) {
+            // Where everything can be swept, each piece more makes the elements less regular. So more of them have to be worth it.
+            let is_worth = |best: &(Judged, Vec<String>)| {
+                let [own, other] = [&end, best].map(|end| if end.0.rest.stuck == 0.0 { end.0.rest.volume } else { f64::INFINITY });
+                match end.0.strain.len().cmp(&best.0.strain.len()) {
+                    _ if own.max(other) == f64::INFINITY => is_better(&end.0, &best.0),
+                    Ordering::Less => own * GAIN <= other,
+                    Ordering::Equal => is_better(&end.0, &best.0),
+                    Ordering::Greater => own <= other * GAIN,
+                }
+            };
+            if best.as_ref().is_none_or(is_worth) {
                 best = Some(end);
             }
             if best.as_ref().is_some_and(|best| best.0.rest.volume == 0.0) {
@@ -854,7 +920,7 @@ impl Search<'_> {
         if now.rest.stuck > 0.0 {
             // Features that cross are parted first, and then the pieces are cut like the whole was.
             let planes = bodies.iter().flat_map(|&body| between(draft, body));
-            let planes: Vec<Start> = planes.map(|(surface, what)| Start { surface, paths: Vec::new(), towards: None, what, ring: None }).collect();
+            let planes: Vec<Start> = planes.map(|(surface, what)| Start { surface, paths: Vec::new(), towards: None, what, ring: None, ends: false }).collect();
             if !planes.is_empty() {
                 self.left.set(most);
                 let (apart, cuts) = self.go_on(first()?, Vec::new(), &planes, false);

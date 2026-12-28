@@ -252,7 +252,7 @@ fn holds(draft: &Draft, regions: &[(Region, &Surface, bool)], shell: &[(usize, b
 /// Cuts a solid of a draft, and gives the numbers of its pieces. The first one has the solid's own number.
 pub fn cut(draft: &mut Draft, body: usize, cut: &Cut) -> Result<Vec<usize>, Fault> {
     let name = draft.bodies[body].name.clone();
-    let cutter = Cutter::new(draft, body, &cut.surface);
+    let cutter = Cutter::up_to(draft, body, &cut.surface, cut.ends);
     let meeting = cutter.meeting()?;
     let (surface, parts) = new_faces(&cutter, &meeting, cut)?;
     if parts.is_empty() {

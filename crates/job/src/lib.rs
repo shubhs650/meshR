@@ -196,6 +196,14 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
             partition::cut_around(work, &faces, tolerance)?;
             Vec::new()
         }
+        Step::CutFrom { sides } => {
+            let mut edges = |selection: &Selection| -> Result<Vec<usize>, Fault> {
+                Ok(select(work.model(), work.groups(), selection)?.into_iter().map(|edge| edge as usize).collect())
+            };
+            let [from, to] = [edges(&sides[0])?, edges(&sides[1])?];
+            partition::cut_from(work, &from, &to)?;
+            Vec::new()
+        }
         Step::CutLayers { way, selection } => {
             let bodies = solids(work, selection.as_ref())?;
             partition::cut_layers(work, &bodies, *way)?;

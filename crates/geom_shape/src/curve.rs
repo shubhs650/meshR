@@ -286,7 +286,7 @@ pub struct Path {
 const HALVINGS: usize = 7;
 
 /// The control points of degree 5 between two ends, each with its place, its direction and its bend. The parameter is about the length.
-fn bezier([a, b]: [[Vector; 3]; 2], long: f64) -> [Vector; 6] {
+pub fn bezier([a, b]: [[Vector; 3]; 2], long: f64) -> [Vector; 6] {
     let beside = |[at, along, bend]: [Vector; 3], long: f64| {
         [add(at, scale(along, long / 5.0)), add(at, add(scale(along, 0.4 * long), scale(bend, long * long / 20.0)))]
     };
@@ -294,7 +294,8 @@ fn bezier([a, b]: [[Vector; 3]; 2], long: f64) -> [Vector; 6] {
     [a[0], one, two, three, four, b[0]]
 }
 
-fn along_bezier(mut points: [Vector; 6], part: f64) -> Vector {
+/// A point of such a piece, by the part of its parameters before it
+pub fn along_bezier(mut points: [Vector; 6], part: f64) -> Vector {
     for count in (1..6).rev() {
         for k in 0..count {
             points[k] = add(scale(points[k], 1.0 - part), scale(points[k + 1], part));
