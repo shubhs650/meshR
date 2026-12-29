@@ -24,9 +24,9 @@ pub(crate) const PINCH: f64 = 2.2;
 /// or an edge inside its ends and a side, or two such edges, this many times. An outline that nearly touches a hole needs small elements, but good ones fit there.
 const CLOSE: f64 = 5.0;
 
-/// A face within an end that is so many degrees off a right angle with the ways up nearly goes along them. Of trial meshes of shafts with a conical
-/// hole in each end, those with 70 degrees had scaled Jacobians of 0.33 and those with 75 of 0.29. With 90, as in the cylinder that a centre drill
-/// leaves, it was 0.12, or elements were turned over.
+/// A face within an end of a long body that is so many degrees off a right angle with the ways up is doubted, since it nearly goes along them. Of
+/// trial meshes of shafts with a conical hole in each end, those with 70 degrees had scaled Jacobians of 0.33 and those with 75 of 0.29. With 90, as
+/// in the cylinder that a centre drill leaves, it was 0.12, or elements were turned over.
 const STEEP: f64 = 80.0;
 
 /// How badly the elements of a sweep will be shaped, with elements of about some size: up to 1 is good enough. `slant` is by how many degrees the
@@ -88,14 +88,13 @@ pub fn goes_around(geometry: &dyn Geometry, sweep: &Sweep) -> bool {
 pub fn slant_inside(view: &View, sweep: &Sweep) -> Result<f64, (Id<Edge>, f64)> {
     let area = sweep.caps.iter().flatten().map(|&face| view.geometry.area(face).value).sum::<f64>() / 2.0;
     let (own, edge) = skew(view, sweep);
-    // Layers of a body that is long for how wide it is have room to turn on the way, but none do where an end is as steep as the sides.
+    // Layers of a body that is long for how wide it is have room to turn on the way. Where an end is nearly as steep as the sides that may not be enough.
     let is_long = view.geometry.volume(sweep.body).value / area >= area.sqrt();
-    if is_long && sweep.is_wrapped {
+    if is_long && own < STEEP {
         return Ok(0.0);
     }
-    match edge.filter(|_| own >= if is_long { STEEP } else { 90.0 }) {
+    match edge.filter(|_| own >= 90.0 && !is_long) {
         Some(edge) => Err((edge, own)),
-        None if is_long => Ok(0.0),
         // The layer around it and what is inside share the angle.
         None => Ok(if sweep.is_wrapped { own / 2.0 } else { own }),
     }

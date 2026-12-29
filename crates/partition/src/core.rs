@@ -1,6 +1,8 @@
 //! A cylinder around the axis of a solid that is turned, or of a part of it such as a round pit. What is within it is swept along the axis, and what is around it goes around the axis, whatever
 //! its section looks like. `docs/algorithms/core.md` has the method.
 
+use std::cell::OnceCell;
+
 use geom_api::vector::{Vector, add, cross, dot, length, scale, sub, unit};
 use geom_model::Draft;
 use geom_shape::{Basic, Curve, Kind, Path, Place, Surface};
@@ -51,21 +53,19 @@ impl Axis {
     }
 
     /// The radius of an edge that goes around the axis
-    fn radius(&self, path: &Path) -> Option<f64> {
-        let (place, radius) = circle(path)?;
-        (self.is_along(place.z) && self.is_on(place.origin)).then_some(radius)
+    fn radius(&self, edge: &SeenEdge) -> Option<f64> {
+        let (place, radius) = edge.circle.as_ref()?;
+        (self.is_along(place.z) && self.is_on(place.origin)).then_some(*radius)
     }
 
     /// Whether a face turns around the axis
-    fn has(&self, draft: &Draft, face: usize) -> bool {
-        let own = &draft.faces[face];
-        match &own.surface {
+    fn has(&self, face: &SeenFace) -> bool {
+        match face.surface {
             Surface::Basic(Basic { place, kind: Kind::Plane }) => self.is_along(place.z),
             Surface::Basic(Basic { place, kind: Kind::Sphere { .. } }) => self.is_on(place.origin),
             Surface::Basic(Basic { place, .. }) => self.is_along(place.z) && self.is_on(place.origin),
-            surface => Region::new(draft, surface, &own.loops).places(GRID).into_iter().all(|point| {
+            _ => face.points().iter().zip(face.normals()).all(|(&point, &normal)| {
                 let out = self.out(point);
-                let normal = surface.at(surface.project(point).uv).normal;
                 dot(cross(self.way, out), normal).abs() <= OFF * length(out) * length(normal)
             }),
         }
@@ -109,39 +109,91 @@ fn edges(draft: &Draft, body: usize) -> Vec<usize> {
     edges
 }
 
-/// How close something comes to the axis: the edges and faces of a solid that don't turn around it, and all others
-fn closest(draft: &Draft, body: usize, axis: &Axis) -> [f64; 2] {
-    let mut least = [f64::INFINITY; 2];
-    let mut offer = |turns: bool, far: f64| least[usize::from(turns)] = least[usize::from(turns)].min(far);
-    for edge in edges(draft, body) {
-        let path = &draft.edges[edge].path;
-        match axis.radius(path) {
-            Some(radius) => offer(true, radius),
-            None => path.points().into_iter().for_each(|at| offer(false, length(axis.out(at)))),
-        }
-    }
-    for (face, _) in sides(draft, body) {
-        let own = &draft.faces[face];
-        let turns = axis.has(draft, face);
-        // The axis goes through those with one loop, and through a whole ball twice.
-        if let (true, 0, Surface::Basic(Basic { kind: Kind::Sphere { radius }, .. })) = (turns, own.loops.len(), &own.surface) {
-            offer(true, *radius);
-        }
-        if turns && own.loops.len() <= 1 {
-            continue;
-        }
-        for at in Region::new(draft, &own.surface, &own.loops).places(GRID) {
-            offer(turns, length(axis.out(at)));
-        }
-    }
-    least
+/// An edge with its circle, if it is a part of one, and points on it
+struct SeenEdge {
+    circle: Option<(Place, f64)>,
+    points: Vec<Vector>,
 }
 
-/// How far a solid goes from the axis
-fn widest(draft: &Draft, body: usize, axis: &Axis) -> f64 {
-    let on_edges = edges(draft, body).into_iter().flat_map(|edge| draft.edges[edge].path.points());
-    let on_faces = sides(draft, body).into_iter().flat_map(|(face, _)| Region::new(draft, &draft.faces[face].surface, &draft.faces[face].loops).places(GRID));
-    on_edges.chain(on_faces).map(|at| length(axis.out(at))).fold(0.0, f64::max)
+/// A face with some points on it, and the directions square to it there. Both are worked out when they are first asked for.
+struct SeenFace<'a> {
+    draft: &'a Draft,
+    number: usize,
+    surface: &'a Surface,
+    points: OnceCell<Vec<Vector>>,
+    normals: OnceCell<Vec<Vector>>,
+}
+
+impl<'a> SeenFace<'a> {
+    fn points(&self) -> &[Vector] {
+        self.points.get_or_init(|| Region::new(self.draft, self.surface, &self.draft.faces[self.number].loops).places(GRID))
+    }
+
+    fn normals(&self) -> &[Vector] {
+        self.normals.get_or_init(|| self.points().iter().map(|&point| self.surface.at(self.surface.project(point).uv).normal).collect())
+    }
+}
+
+/// What is looked at of a solid. It is the same for every axis, and a part of a machine may have a hundred of these.
+struct Seen<'a> {
+    edges: Vec<SeenEdge>,
+    faces: Vec<SeenFace<'a>>,
+}
+
+impl<'a> Seen<'a> {
+    fn new(draft: &'a Draft, body: usize) -> Seen<'a> {
+        let edge = |edge: usize| SeenEdge { circle: circle(&draft.edges[edge].path), points: draft.edges[edge].path.points() };
+        let face = |number: usize| SeenFace { draft, number, surface: &draft.faces[number].surface, points: OnceCell::new(), normals: OnceCell::new() };
+        Seen { edges: edges(draft, body).into_iter().map(edge).collect(), faces: sides(draft, body).into_iter().map(|side| face(side.0)).collect() }
+    }
+
+    /// Whether all of it turns around the axis
+    fn turns(&self, axis: &Axis) -> bool {
+        self.edges.iter().all(|edge| axis.radius(edge).is_some()) && self.faces.iter().all(|face| axis.has(face))
+    }
+
+    /// How close something comes to the axis: the edges that don't turn around it, and all others
+    fn closest_edges(&self, axis: &Axis) -> [f64; 2] {
+        let mut least = [f64::INFINITY; 2];
+        for edge in &self.edges {
+            let (turns, far) = match axis.radius(edge) {
+                Some(radius) => (1, radius),
+                None => (0, edge.points.iter().map(|&at| length(axis.out(at))).fold(f64::INFINITY, f64::min)),
+            };
+            least[turns] = least[turns].min(far);
+        }
+        least
+    }
+
+    /// The same of the edges and the faces
+    fn closest(&self, axis: &Axis) -> [f64; 2] {
+        let mut least = self.closest_edges(axis);
+        for face in &self.faces {
+            let turns = axis.has(face);
+            let loops = face.draft.faces[face.number].loops.len();
+            // The axis goes through those with one loop, and through a whole ball twice.
+            if let (true, 0, Surface::Basic(Basic { kind: Kind::Sphere { radius }, .. })) = (turns, loops, face.surface) {
+                least[1] = least[1].min(*radius);
+            }
+            if turns && loops <= 1 {
+                continue;
+            }
+            let far = face.points().iter().map(|&at| length(axis.out(at))).fold(f64::INFINITY, f64::min);
+            least[usize::from(turns)] = least[usize::from(turns)].min(far);
+        }
+        least
+    }
+
+    /// How far it goes from the axis
+    fn widest(&self, axis: &Axis) -> f64 {
+        let all = self.edges.iter().flat_map(|edge| &edge.points).chain(self.faces.iter().flat_map(|face| face.points()));
+        all.map(|&at| length(axis.out(at))).fold(0.0, f64::max)
+    }
+
+    /// The radius of the widest edge around the axis that is closer to it by some room than what doesn't turn, or 0
+    fn widest_edge(&self, axis: &Axis, other: f64) -> f64 {
+        self.edges.iter().filter_map(|edge| axis.radius(edge)).filter(|radius| radius * ROOM < other).fold(0.0, f64::max)
+    }
 }
 
 /// A solid that turns around an axis, cut along a cylinder around it if it has material there, with halves of what is around that
@@ -153,7 +205,7 @@ fn turned(draft: &mut Draft, body: usize, axis: &Axis) -> Option<()> {
     if all % 2 == 1 {
         return None;
     }
-    let radius = CORE * closest(draft, body, axis)[1];
+    let radius = CORE * Seen::new(draft, body).closest(axis)[1];
     let pieces = cut(draft, body, &Cut::through(axis.cylinder(radius)?)).ok()?;
     let around: Vec<usize> = pieces.into_iter().filter(|&piece| poles(draft, piece) == 0).collect();
     around.into_iter().try_for_each(|piece| halved(draft, piece, axis))
@@ -178,34 +230,40 @@ fn halved(draft: &mut Draft, body: usize, axis: &Axis) -> Option<()> {
 /// ring, which can be halved if no other cut helps it. With `is_whole` only an axis around which all of the solid turns counts. If the thickness of its walls is given, what is thin
 /// gets no core.
 pub(crate) fn cored(draft: &Draft, body: usize, near: f64, is_whole: bool, wall: Option<f64>) -> Vec<Draft> {
+    let seen = Seen::new(draft, body);
     let mut axes: Vec<Axis> = Vec::new();
-    for edge in edges(draft, body) {
-        let Some((place, _)) = circle(&draft.edges[edge].path) else { continue };
+    for (place, _) in seen.edges.iter().filter_map(|edge| edge.circle.as_ref()) {
         if !axes.iter().any(|axis| axis.is_along(place.z) && axis.is_on(place.origin)) {
             axes.push(Axis { at: place.origin, way: place.z, near });
         }
     }
     let is_thin = |radius: f64| wall.is_some_and(|wall| wall < THIN * radius);
     let one = |axis: Axis| {
-        let mut draft = draft.clone();
-        let [other, _] = closest(&draft, body, &axis);
+        // The edges alone say no to most axes, and faces take a hundred times as long to look at.
+        let [others, _] = seen.closest_edges(&axis);
+        if others < f64::INFINITY && (is_whole || seen.widest_edge(&axis, others) == 0.0) {
+            return None;
+        }
+        let [other, _] = seen.closest(&axis);
         if other == f64::INFINITY {
-            if poles(&draft, body) == 0 || is_thin(widest(&draft, body, &axis)) {
+            if poles(draft, body) == 0 || is_thin(seen.widest(&axis)) {
                 return None;
             }
+            let mut draft = draft.clone();
             return turned(&mut draft, body, &axis).map(|_| draft);
         }
         if is_whole {
             return None;
         }
         // The widest edge around the axis that has room around it
-        let own = edges(&draft, body).into_iter().filter_map(|edge| axis.radius(&draft.edges[edge].path)).filter(|radius| radius * ROOM < other).fold(0.0, f64::max);
+        let own = seen.widest_edge(&axis, other);
         let radius = (0.5 * (own + other)).min(WIDE * own);
         if own == 0.0 || is_thin(radius) {
             return None;
         }
+        let mut draft = draft.clone();
         let pieces = cut(&mut draft, body, &Cut::through(axis.cylinder(radius)?)).ok()?;
-        let within = pieces.into_iter().find(|&piece| closest(&draft, piece, &axis)[0] == f64::INFINITY)?;
+        let within = pieces.into_iter().find(|&piece| Seen::new(&draft, piece).turns(&axis))?;
         turned(&mut draft, within, &axis).map(|_| draft)
     };
     axes.into_iter().filter_map(one).take(AXES).collect()

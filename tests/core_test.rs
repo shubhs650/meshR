@@ -34,13 +34,15 @@ enum End {
     Bore { radius: f64, deep: f64, slope: f64 },
     /// What a centre drill leaves: a bore that gets wider towards the end, from half of its depth on
     Centred { radius: f64, deep: f64, slope: f64, wide: f64 },
+    /// A conical hole
+    Sunk { radius: f64, slope: f64 },
     /// Half of a ball
     Round(f64),
     /// By how much it rises for each step inwards
     Tip(f64),
 }
 
-use End::{Ball, Bore, Centred, Dome, Flat, Round, Tip};
+use End::{Ball, Bore, Centred, Dome, Flat, Round, Sunk, Tip};
 
 const CENTRED: End = Centred { radius: 0.5, deep: 1.0, slope: 0.6, wide: 0.9 };
 
@@ -52,6 +54,7 @@ impl End {
             Dome(radius) => (radius * radius - at * at).sqrt() - (radius * radius - rim * rim).sqrt(),
             Ball(radius) => (radius * radius - at * at).sqrt() + (radius * radius - rim * rim).sqrt(),
             Bore { radius, deep, slope } | Centred { radius, deep, slope, .. } => -deep - slope * (radius - at),
+            Sunk { radius, slope } => -slope * (radius - at),
             Round(radius) => -(radius * radius - at * at).sqrt(),
             Tip(slope) => slope * (rim - at),
         }
@@ -60,7 +63,7 @@ impl End {
     /// The smallest radius that an edge has here
     fn least(&self, rim: f64) -> f64 {
         match *self {
-            Bore { radius, .. } | Centred { radius, .. } | Round(radius) => radius,
+            Bore { radius, .. } | Centred { radius, .. } | Sunk { radius, .. } | Round(radius) => radius,
             _ => rim,
         }
     }
@@ -78,6 +81,7 @@ impl End {
             Centred { radius, deep, wide, .. } => {
                 vec![([0.0, middle], Straight), ([radius, deep], Straight), ([radius, 0.5 * deep], Straight), ([wide, 0.0], Straight)]
             }
+            Sunk { radius, .. } => vec![([0.0, middle], Straight), ([radius, 0.0], Straight)],
             Round(radius) => vec![([0.0, middle], Right([0.0, 0.0])), ([radius, 0.0], Straight)],
         }
     }
@@ -164,8 +168,6 @@ fn shafts() -> Vec<Shaft> {
         shaft("a round pit", [Flat, Round(1.5)], &[plain(3.0, 0.0), plain(3.0, 8.0)], 0.35),
         shaft("two round pits", [Round(2.0), Round(1.5)], &[plain(3.0, 0.0), plain(3.0, 8.0)], 0.35),
         shaft("a drilled bar", [Flat, Bore { radius: 1.0, deep: 5.0, slope: 0.6 }], &[plain(3.0, 0.0), plain(3.0, 8.0)], 0.35),
-        // Its ends lie across from each other and are alike, so all of them would do as one, if the walls of the small bores didn't stand the way the elements go.
-        shaft("a long shaft drilled at its centres", [CENTRED, CENTRED], &[plain(3.0, 0.0), plain(3.0, 12.0)], 0.35),
         shaft("a groove", [Flat, Flat], &[plain(3.0, 0.0), ([3.0, 3.5], Right([3.0, 4.0])), plain(3.0, 4.5), plain(3.0, 8.0)], 0.35),
         shaft("a pin with round ends", [Dome(4.0), Dome(2.5)], &[plain(2.0, 0.0), plain(2.0, 3.0), plain(1.6, 3.0), plain(1.6, 4.0), plain(2.4, 4.0), plain(2.4, 9.0)], 0.35),
         shaft("a stepped shaft with a tip", [Tip(0.3), Flat], &[plain(2.0, 0.0), plain(2.0, 4.0), plain(3.0, 5.0), plain(3.0, 7.0), plain(1.5, 7.0), plain(1.5, 10.0)], 0.35),
@@ -214,7 +216,7 @@ fn parted() -> usize {
     let mut count = 0;
     for own in shafts() {
         let model = own.model();
-        assert!(judge(&model, Id::new(0)).is_err(), "{} can be swept as it is", own.name);
+        assert!(!judge(&model, Id::new(0)).is_ok_and(|strain| strain <= 1.0), "{} can be swept as it is without a doubt", own.name);
         let after = cut(own.name, &model).unwrap_or_else(|why| panic!("{}: {}", own.name, why));
         let core = own.within(own.core());
         let off = if own.side.iter().any(|corner| matches!(corner.1, Right(_))) { 0.02 } else { 1e-5 };
@@ -230,6 +232,37 @@ fn parted() -> usize {
         }
     }
     count
+}
+
+/// Layers have room to turn on the way through a long shaft, and so holes with walls of 60 degrees are no trouble there. In a short one they lean by more than the 50 that nobody doubts.
+fn sunk() -> usize {
+    let hole = Sunk { radius: 1.0, slope: 3f64.sqrt() };
+    for (what, high, expected) in [("a long shaft with conical holes", 20.0, 0.0..1.0), ("a short shaft with conical holes", 4.5, 1.19..1.21)] {
+        let model = shaft(what, [hole, hole], &[([3.0, 0.0], Straight), ([3.0, high], Straight)], 0.35).model();
+        let strain = judge(&model, Id::new(0)).unwrap_or_else(|why| panic!("{}: {}", what, why));
+        assert!(expected.contains(&strain), "{} leans {} times as far as it may", what, strain);
+    }
+    2
+}
+
+/// A long shaft drilled at its centres could be swept as it is, but the walls of the bores are a part of the ends then, and stand the way the elements go. So that is doubted, and what is between
+/// the two bores comes out along their walls.
+fn centred() -> usize {
+    let own = shaft("a long shaft drilled at its centres", [CENTRED, CENTRED], &[([3.0, 0.0], Straight), ([3.0, 12.0], Straight)], 0.35);
+    let model = own.model();
+    let strain = judge(&model, Id::new(0)).unwrap_or_else(|why| panic!("{}: {}", own.name, why));
+    assert!((strain - 90.0 / 50.0).abs() < 1e-6, "{} leans {} times as far as it may", own.name, strain);
+    let after = cut(own.name, &model).unwrap_or_else(|why| panic!("{}: {}", own.name, why));
+    // A cylinder with a radius of 0.5 from one bore to the other, and a cone that is 0.3 high at each end of it
+    let between = PI * 0.25 * (12.0 - 2.0 * 1.0) - 2.0 * PI * 0.25 * 0.3 / 3.0;
+    let found = volumes(&after);
+    assert!(found.len() == 2 && (found[0] - between).abs() < 1e-5 * between, "{} has pieces of {:?}, and {} is between the bores", own.name, found, between);
+    let sizes = [(0.7, Order::First), (0.7, Order::Second), (0.4, Order::First), (1.5, Order::First)];
+    for (size, order) in sizes {
+        let checked = mesh(own.name, &after, size, order);
+        assert!(jacobian(&checked) > own.least, "{} with size {} and order {:?} has a scaled Jacobian of {}", own.name, size, order, jacobian(&checked));
+    }
+    sizes.len()
 }
 
 /// The importer turns the poles of a ball away from its edges. Both are within the face of one on a neck then, which hides that the face goes all around the axis through them.
@@ -523,7 +556,7 @@ fn copies() -> usize {
 
 fn main() {
     println!(
-        "core: ok, {} meshes of shafts, {} of a ball with its poles aside, {} of plates with pits, {} left to other cuts, {} around a hollow, {} of rings with a groove, {} with fine rims, {} of a ring with almost no hole, {} of halved rings, {} with chamfers, {} copies",
-        parted(), aside(), pitted(), left_alone(), hollow(), longer(), growing(), fat(), bent(), chamfered(), copies()
+        "core: ok, {} meshes of shafts, {} of one drilled at its centres, {} looks at conical holes, {} of a ball with its poles aside, {} of plates with pits, {} left to other cuts, {} around a hollow, {} of rings with a groove, {} with fine rims, {} of a ring with almost no hole, {} of halved rings, {} with chamfers, {} copies",
+        parted(), centred(), sunk(), aside(), pitted(), left_alone(), hollow(), longer(), growing(), fat(), bent(), chamfered(), copies()
     );
 }

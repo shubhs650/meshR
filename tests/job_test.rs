@@ -1050,6 +1050,30 @@ fn few_fine() -> usize {
     elements
 }
 
+/// Where a sweep leans a lot, the planner takes hexahedra if they come out well, and else says what the worst one is like.
+fn measured() -> usize {
+    let made = |file: &str, lines: &str| {
+        let text = std::fs::read(&format!("tests/corpus/parts/{}.step", file)).expect("the tests run in the repository");
+        let job = job(&format!("{}\nauto\nelements auto", lines));
+        prepare(&job, &text).map_err(Trouble::Fault).and_then(|ready| job::mesh_and_tell(&job, &ready)).unwrap_or_else(|trouble| panic!("{}: {}", file, trouble))
+    };
+    let mut elements = 0;
+    // About how many hexahedra there are, and how bad the worst one is
+    for (file, about, least) in [("combined/tee_half_leaning", 218, 0.35), ("combined/tee_one_bore_half", 672, 0.30), ("pierced/nozzle_0_9", 366, 0.51)] {
+        let (checked, filled, changed) = made(file, "size 1/12");
+        let count = checked.made.mesh.element_count();
+        let worst = checked.accepted.solid.as_ref().expect("a solid").quality.scaled_jacobian.value;
+        assert!(changed.is_empty() && filled.iter().all(|own| own.filling == Filling::HexesAndWedges), "{} gets something else: {:?} {:?}", file, filled, changed);
+        assert!(filled.iter().any(|own| own.why.contains("as far as is good without a doubt")), "nobody doubts {}: {:?}", file, filled);
+        assert!(count.abs_diff(about) * 10 < about && worst > 0.95 * least, "{} has {} elements, and the worst has a scaled Jacobian of {}", file, count, worst);
+        elements += count;
+    }
+    let (checked, _, changed) = made("pierced/rod_two_holes", "size 1/10");
+    let found = changed.iter().find_map(|own| own.why.split("one has a scaled Jacobian of ").nth(1)?.split(',').next()?.parse::<f64>().ok());
+    assert!(found.is_some_and(|found| found < 0.2) && changed.iter().all(|own| own.filling == Filling::Tets), "a rod with two holes gets {:?}", changed);
+    elements + checked.made.mesh.element_count()
+}
+
 /// A core along an axis comes after all other cuts where only a part of a solid turns, and where a wall is thin. The planner allows a search only so many
 /// steps, and one that tries cores before lines ends without the cuts for the first of these. For the last one a core has to come before all other cuts.
 fn cores_last() -> usize {
@@ -1328,9 +1352,13 @@ fn own_cuts() -> usize {
     let (ready, (second, _, _)) = made(ring, &job("size 1/12\nelements auto"));
     assert!(ready.cut.is_empty() && ready.done[0].what.contains("stays whole, since `cut corners body 0` wouldn't do: no-cuts-found"), "{}", ready.done[0].what);
     assert!(share(&second) == 0.0);
-    // Cuts leave pieces of this one that can be swept, but one of them would lean too much and gets tetrahedra. In second order the others would get them too, so it stays whole.
-    let (ready, (same, _, _)) = made("pierced/rod_two_holes", &job("size 1/10\nelements auto"));
-    assert!(ready.cut.is_empty() && ready.done[0].what.ends_with("stays whole, since no cut would help enough") && share(&same) == 0.0, "{}", ready.done[0].what);
+    // Cuts leave pieces of this one that can be swept, but one of them comes out too badly and gets tetrahedra. In second order the others get them too, so another try leaves it whole.
+    let once = job("size 1/10\nelements auto");
+    let (ready, meshed) = made("pierced/rod_two_holes", &once);
+    let (next, why) = job::another(&once, &ready, &Ok(meshed)).expect("the cuts were in vain");
+    assert!(ready.cut.len() == 1 && why.contains("another try without the cuts") && why.contains("one has a scaled Jacobian of 0.1"), "{}", why);
+    let (ready, (same, _, changed)) = made("pierced/rod_two_holes", &next);
+    assert!(ready.cut.is_empty() && changed.is_empty() && share(&same) == 0.0, "{:?}", changed);
     let (ready, _) = made("pierced/rod_two_holes", &job("size 1/10\nelements auto first-order"));
     assert!(ready.cut.len() == 1 && ready.done[0].left.is_empty(), "{}", ready.done[0].what);
     // A drilled block falls into pieces that can all be swept, in either order, and so does a round one with a head and a dome.
@@ -1421,10 +1449,10 @@ fn own_cuts() -> usize {
     let Ok((all, ..)) = meshed else { unreachable!() };
     let (again, what) = job::another(&drilled, &ready, &Ok((all, filled, much))).expect("much of it was lost");
     assert!(again.whole == ready.cut && what == format!("another try without the cuts through {}, since they lead to this: {}", ready.cut[0], first), "{}", what);
-    // Two pieces of this one can't be meshed with rows. More of it has hexahedra with the cuts than without, but one of the elements is far too narrow, and so it gets another try without them.
+    // More of this one has hexahedra with the cuts than without, but one of the elements is far too narrow, and so it gets another try without them.
     let wye = job("size 1/20\nsmallest 1/400\nturn 30\nelements auto first-order");
     let (ready, (first, filled, changed)) = made("combined/wye_equal", &wye);
-    assert!(ready.cut.len() == 1 && changed.iter().any(|own| own.filling == Filling::Tets), "the pieces of the wye have rows now: take another part for this test");
+    assert!(ready.cut.len() == 1, "the wye isn't cut any more: take another part for this test");
     let (again, what) = job::another(&wye, &ready, &Ok((first, filled, changed))).expect("it was cut");
     assert!(again.whole == ready.cut && what.starts_with("another try without the cuts through ") && what.contains(" has an angle of "), "{}", what);
     let (ready_again, (second, _, changed)) = made("combined/wye_equal", &again);
@@ -1453,6 +1481,6 @@ fn main() {
     cut_before_beams();
     across_a_wall();
     assert_eq!([loose_ends("post_on_floor"), loose_ends("can_in_courses")], [vec![2, 0], vec![4, 3, 2, 0]]);
-    let elements = meshes() + thin_meshes() + cuts() + joints() + overlaps() + links() + choices() + few_fine() + cores_last() + own_cuts() + too_much();
+    let elements = meshes() + thin_meshes() + cuts() + joints() + overlaps() + links() + choices() + few_fine() + cores_last() + measured() + own_cuts() + too_much();
     println!("job: ok, {} wrong files refused, {} entities found by their places, {} elements", bad, found, elements);
 }

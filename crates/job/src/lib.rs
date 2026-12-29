@@ -481,6 +481,9 @@ pub fn mesh_and_tell(job: &Job, prepared: &Prepared) -> Result<(Checked, Vec<Fil
     loop {
         let trouble = match mesh_checked(model, &request) {
             Ok(checked) => {
+                if planner::fill_poor(model, &mut request, &mut filled, &checked.made.mesh) {
+                    continue;
+                }
                 let changed = filled.into_iter().filter(|own| !first.contains(own)).collect();
                 return Ok((checked, first, changed));
             }

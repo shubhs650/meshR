@@ -133,6 +133,11 @@ fn is_stuck(model: &Model, body: usize, size: f64) -> bool {
     [Steps::Even, Steps::Any].into_iter().all(|steps| !pipeline::strain(model, Id::new(body), size, steps).is_ok_and(|strain| strain <= 1.0))
 }
 
+/// Whether a solid can be swept at all as it is
+fn is_swept(model: &Model, body: usize, size: f64) -> bool {
+    pipeline::strain(model, Id::new(body), size, Steps::Any).is_ok()
+}
+
 /// Other bodies that have a face in common with some bodies
 fn beside(model: &Model, bodies: &[usize]) -> Vec<usize> {
     let topology = model.topology();
@@ -193,7 +198,7 @@ pub fn cut(job: &Job, prepared: &mut Prepared, later: &[(Step, String)]) -> Resu
                 // In second order tetrahedra in one piece mean tetrahedra in all, since pieces share faces. Then the solid is better off whole.
                 let (now, whole) = (&trial.model().topology().bodies, &prepared.model().topology().bodies);
                 let is_ours = |piece: &usize| bodies.iter().any(|&own| is_piece(&now[Id::new(*piece)].name, &whole[Id::new(own)].name));
-                let is_in_vain = !is_partly && (0..now.len()).filter(is_ours).any(|piece| is_stuck(trial.model(), piece, size));
+                let is_in_vain = !is_partly && (0..now.len()).filter(is_ours).any(|piece| !is_swept(trial.model(), piece, size));
                 break (trial, Ok(if has_helped && !is_in_vain { Some(left) } else { None }));
             }
             if !spoiled.iter().all(|&other| may_change(prepared, other)) {
@@ -328,7 +333,8 @@ pub fn another(job: &Job, prepared: &Prepared, meshed: &Result<(Checked, Vec<Fil
             };
             let all: Vec<&Filled> = filled.iter().collect();
             let worse: Vec<String> = prepared.cut.iter().filter(|name| volume(&lost, name) > LOST * volume(&all, name)).cloned().collect();
-            if let Some(first) = lost.iter().find(|own| worse.iter().any(|name| is_piece(&own.name, name))) {
+            // One that has tetrahedra for its own sake says more than those that follow it.
+            if let Some(first) = lost.iter().filter(|own| worse.iter().any(|name| is_piece(&own.name, name))).min_by_key(|own| own.is_follower()) {
                 (worse, first.to_string())
             } else if let Some((name, lost, allowed)) = blunt(job, prepared, checked, filled) {
                 let why = format!("the pieces of {} lack {:.2}% of its volume, and {:.2}% is what sides of the wanted size explain", name, 100.0 * lost, 100.0 * allowed);

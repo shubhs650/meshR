@@ -137,7 +137,7 @@ The search for cuts asks for one number, the **strain**, where up to 1 is good e
 
 It is measured at places along edges, not in elements, so it is a guide for the search and no promise.
 
-- **In a body that is longer than it is wide**, how far the ends are off a right angle doesn't count, as its layers have room to turn on the way. That ends where a face within an end stands the way the elements go: 80 degrees or more off, nothing can be swept. Shafts of
+- **In a body that is longer than it is wide**, how far the ends are off a right angle doesn't count, as its layers have room to turn on the way. That ends where a face within an end stands the way the elements go: from 80 degrees on, the angle counts as in short bodies, and so the search looks for a cut. Shafts of
   radius 18 with a conical hole in each end had scaled Jacobians of 0.49 with walls of 60 degrees, 0.33 with 70 and 0.29 with 75. The holes that a centre drill leaves have a small cylinder in them. All of such an end was taken for one, and the corners had 0.12, or elements were
   turned over, depending on the size.
 

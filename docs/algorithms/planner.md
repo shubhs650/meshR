@@ -51,6 +51,21 @@ Each round takes a step down, so it ends: at the latest when all are solids. A f
 Hexahedra where it can be swept (`sweep.md`), with wedges beside them. Where not, hexahedra in rows and other elements between them in first order (`combine.md`), and tetrahedra in second. Then the choice is planned,
 and a body that is refused gets the next best: rows after a sweep, and tetrahedra last. A job that asks for `hex8 tet4` itself never gets tetrahedra alone.
 
+**Where a sweep leans a lot, its elements are measured.** The strain of a sweep ([sweep.md](sweep.md)) says before meshing how bad its elements may get, by the worst place that it finds. Up to 1 nobody doubts them. Above that they
+may still be good, and often are. So they are made, and stay if no corner of a hexahedron or a wedge has a scaled Jacobian below 0.2. If one has, the body gets the next best, and the reason names the number. This costs little, as a sweep has few
+elements: most of these parts take less than 2 s.
+
+Before that, any strain above 1 meant tetrahedra. These parts of the collection under pressure from inside, held at one end and solved in CalculiX, got second-order tetrahedra of the same size then:
+
+| Part | Hexahedra and wedges, worst scaled Jacobian | Tetrahedra | Largest displacement, against tetrahedra |
+|---|---|---|---|
+| `tee_one_bore` | 826, 0.29 | 21,676 | 0.9% less |
+| `tee_one_outside_leaning` | 1,416, 0.25 | 26,613 | 0.9% less |
+| `wye_equal_long` | 307, 0.32 | 25,298 | 4.1% less |
+| `nozzle_0_9` | 366, 0.52 | 25,897 | 2.6% less |
+| `nozzle_aside_wide` | 385, 0.49 | 25,641 | 1.6% less |
+| `nozzle_leaning_55` | 1,020, 0.39 | 31,664 | 0.3% more |
+
 **In second order** hexahedra and tetrahedra can't share a face, as solvers have no pyramid for that. So bodies that share faces all get tetrahedra if one of them can't
 be swept. Tied ones don't have to agree.
 
@@ -71,7 +86,7 @@ or where only tetrahedra are expected to stay below `limit`, tetrahedra fill wha
 (`cut corners partly`). Vertices and lines across from others ([across.md](across.md)) count as well if they are all that a solid lacks. They may lie on faces that it shares with a solid beside it, which then can't be swept without
 them any more. So a search that leaves such a neighbour starts again with both, and that goes on until none is left. The solid stays whole, with the reason in the output, if
 
-- no cut would help: at least a twentieth of the volume that can't be swept has to become free, and in second order each piece has to be good enough for a sweep, since tetrahedra in one mean tetrahedra in all,
+- no cut would help: at least a twentieth of the volume that can't be swept has to become free, and in second order it has to be possible to sweep each piece, since tetrahedra in one mean tetrahedra in all,
 - a solid beside it could no longer be swept, and is one that has to stay as it is,
 - the search takes more than a tenth of the work that `cut corners` may do, shared by all solids that need cuts,
 - the pieces don't fit together, or would need more than twice the elements. Where a cut meets a face at a small angle it leaves slivers, and one part of ABC would have got 20 times as many,

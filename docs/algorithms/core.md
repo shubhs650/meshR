@@ -43,6 +43,11 @@ Walls that are thinner than a fifth of their radius get a core only in steps 3 a
 Within step 3 a core is the last thing to be tried. The planner lets a search take only so many steps, and with cores before the lines, the block of `manifold` with its six bores that cross used them up: it got 32,062 elements, a third of its volume in tetrahedra, in place of 1,537 hexahedra
 and wedges.
 
+## What it costs
+
+A machine part may have a hundred axes, and the search asks for cores again after each cut. The edges say no to most axes: nothing turns around them that has room. Only for the others the faces are looked at, in the same places for every axis. So these places, and the directions square to the
+faces there, are worked out once for each solid. A first version did it for each axis. `00010329` of ABC, which can't be cut, was refused after 237 s of processor time with that, after 22 s now, and after 17 s before there were cores.
+
 ## What it can't do
 
 - **An axis that something else crosses**, such as a cross hole through a shaft, or a slot in the head of a screw. The part of the shaft beside it can be cut off first.
