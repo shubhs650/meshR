@@ -22,9 +22,8 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
   and `00006038` takes too long as well. The planner tries hexahedra first, and that time is lost where it takes tetrahedra in the end. They ran again after PR 21, and `00016712` meshes in 257 s now. Samples of the program show no single slow step: sizes, surfaces, hexahedra and the last check each take their part.
 - After the planner's last change, which cuts solids before others become shells and beams, the 102 models with several bodies that it had meshed at first ran again, and the 10 that were refused as `solid-pierced` or `inside-solid`. All 102 mesh, and 49
   of them have hexahedra, where 29 had. Of the 10, 7 mesh. `00009814` takes 296 s, close to the limit.
-- Since outlines are carried through walls and into sides, 96 of these 102 ran again: 95 mesh, and 51 of them have hexahedra, 37 nothing else but wedges (31 before outlines on sides). `00018534` is refused as `wrong-area` now: the planner cuts one of its
-  solids and then fills it with tetrahedra all the same, and the area of one small face, 3.3 mm², misses the checker's bound by 1% of the bound. `00029744` takes 175 s where it took 30, since the planner looks for cuts of 12 more solids before it takes tetrahedra.
-  `00013839` lost its hexahedra: all of it can be swept now, but that would take 300,000 elements, and the planner takes 258,933 tetrahedra then.
+- With cores and a planner that measures its hexahedra, 96 of these 102 ran again: all mesh, and 53 of them have hexahedra (51 before, 29 at first). `00018534`, which was refused as `wrong-area` since outlines are carried into sides, meshes again in tetrahedra.
+  `00029744` and `00016824` take 220 and 184 s, since the planner looks for cuts of many solids before it takes tetrahedra. Beside other work they run out of their 300 s. `00013839` keeps its tetrahedra: all of it can be swept, but that would take 300,000 elements.
 - Since sides may have steps, 77 of the 800 ran again with the planner in second order: 76 mesh, 28 of them with hexahedra, and `00022226` is refused as `skin-crosses` as before. The 20 with several bodies among them give no other shapes and take as long as they did.
 - Of the 200 held back, the 40 that had failed or had another volume than Gmsh ran again in the same way. Four are refused in both orders: `00007962` as `segments-too-long`, `00010617` as `skin-crosses`, `00028650` as `step-content` and
   `00029362` as `edge-off-curve`. In second order `00005698` and `00016016` take more than 300 s. Gmsh meshes 188 of the 200.
@@ -49,9 +48,9 @@ what is known of the shape, from the Abaqus file and without the engine or meshc
 | Run | Result |
 |---|---|
 | `run.py` | 4,431 results on 541 files, all right: 4,033 meshes and 398 refusals. 18 minutes: 8 for most families on four processes, and 10 for `rounded`, `pierced` and `vessels` on two |
-| `run.py --auto --as drawn`: every choice left to the planner | 1,556 results on 392 files, all right: 1,522 meshes and 34 refusals. 25 minutes, with the processes as above |
-| `run.py --hex --as drawn`: as hexahedra | 663 results: 635 meshes and 3 refusals that are right, 24 refusals of 8 solids that the engine can't cut yet, and 1 mesh that is judged wrong: `rounded_box_full` in second order with wedges is 0.15% off in volume, where 0.13% is allowed. 4 minutes |
-| `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 404 results: 394 meshes and 9 refusals that are right. The other one, `rounded_box_fine`, would need 1.7e8 elements, since its roundings are a four hundredth of its size. 4 minutes |
+| `run.py --auto --as drawn`: every choice left to the planner | 1,608 results on 405 files, all right: 1,576 meshes and 32 refusals. 25 minutes, with the processes as above |
+| `run.py --hex --as drawn`: as hexahedra | 666 results: 638 meshes and 3 refusals that are right, 24 refusals of 8 solids that the engine can't cut yet, and 1 mesh that is judged wrong: `rounded_box_full` in second order with wedges is 0.15% off in volume, where 0.13% is allowed. 4 minutes |
+| `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 405 results: 396 meshes and 8 refusals that are right. The other one, `rounded_box_fine`, would need 1.7e8 elements, since its roundings are a four hundredth of its size. 4 minutes |
 
 It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` is empty. New in this phase are 19 files of bodies that touch, by a face, a part of one, an edge or nearly.
 
