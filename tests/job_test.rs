@@ -1035,6 +1035,37 @@ fn links() -> usize {
     elements
 }
 
+/// Where a few edges of a face are divided far more finely than its size asks for, because of what is across from them, its elements stay as large as wanted. If they grew from those
+/// edges everywhere, there would be twice or three times as many.
+fn few_fine() -> usize {
+    let mut elements = 0;
+    for (file, most) in [("combined/ribs_on_shell_half", 350), ("combined/hand_hole", 1300)] {
+        let text = std::fs::read(&format!("tests/corpus/parts/{}.step", file)).expect("the tests run in the repository");
+        let job = job("size 1/10\ncut corners\nelements hex8");
+        let made = prepare(&job, &text).map_err(Trouble::Fault).and_then(|ready| job::mesh(&job, &ready)).unwrap_or_else(|trouble| panic!("{}: {}", file, trouble));
+        let count = made.made.mesh.element_count();
+        assert!(count < most, "{} has {} elements, and less than {} are enough", file, count, most);
+        elements += count;
+    }
+    elements
+}
+
+/// A core along an axis comes after all other cuts where only a part of a solid turns, and where a wall is thin. The planner allows a search only so many
+/// steps, and one that tries cores before lines ends without the cuts for the first of these. For the last one a core has to come before all other cuts.
+fn cores_last() -> usize {
+    let mut elements = 0;
+    let (auto, cut) = ("size 1/12\nauto\nelements auto", "size 1/10\ncut corners\nelements hex8 wedge6");
+    for (file, lines, most) in [("combined/manifold", auto, 1700), ("features/vessel_bore", auto, 370), ("turned/plate_with_flare", cut, 2800)] {
+        let text = std::fs::read(&format!("tests/corpus/parts/{}.step", file)).expect("the tests run in the repository");
+        let job = job(lines);
+        let made = prepare(&job, &text).map_err(Trouble::Fault).and_then(|ready| job::mesh_and_tell(&job, &ready)).unwrap_or_else(|trouble| panic!("{}: {}", file, trouble));
+        let count = made.0.made.mesh.element_count();
+        assert!(made.1.iter().all(|own| matches!(own.filling, Filling::Hexes | Filling::HexesAndWedges)) && count < most, "{} has {} elements, and less than {} are enough: {:?}", file, count, most, made.1);
+        elements += count;
+    }
+    elements
+}
+
 /// What the planner chooses, and that the lines which it prints give the same mesh when they stand in the job
 fn choices() -> usize {
     // Each file with the words of its steps, and how many of its solids get hexahedra in second order. No sweep fits an octahedron, so it gets rows in first order.
@@ -1270,41 +1301,54 @@ fn own_cuts() -> usize {
         let checked = job::mesh_and_tell(job, &ready).unwrap_or_else(|trouble| panic!("{}: {}", file, trouble));
         (ready, checked)
     };
-    // A knob: a round base, a neck with a groove and a dome. The piece between groove and dome, with a fifth of the volume, can't be swept.
-    let knob = "dialects/inches";
     let by_hand = job("size 1/12\ncut corners partly\nelements hex8 tet4");
+    let share = |checked: &checked::Checked| {
+        let shapes = checked.accepted.solid.as_ref().unwrap().shapes;
+        shapes[3].1 / shapes.iter().map(|shape| shape.1).sum::<f64>()
+    };
+    // A knob: a round base, a neck with a groove and a dome. It turns around its axis, so a core and two halves around it are all that it takes.
+    let knob = "dialects/inches";
     let (ready, (cut, _, _)) = made(knob, &by_hand);
-    let whole = load(&text(knob), None, 0.0).expect("a knob").work.volume();
+    assert!(ready.model().topology().bodies.len() == 3 && ready.done[0].left.is_empty() && share(&cut) > 0.9, "{:?}, {}", ready.done[0].left, share(&cut));
+    is_close(knob, ready.work.volume(), load(&text(knob), None, 0.0).expect("a knob").work.volume());
+    // A rod through the tube of a ring, with nine tenths of the volume in the ring
+    let ring = "combined/ring_and_rod";
+    let (ready, (cut, _, _)) = made(ring, &by_hand);
+    let whole = load(&text(ring), None, 0.0).expect("a ring and a rod").work.volume();
     let left = &ready.done[0].left;
-    assert!(ready.model().topology().bodies.len() == 3 && left.len() == 1 && left[0].reason == partition::NO_CUTS, "{:?}", left);
-    assert!(left[0].detail.starts_with("1 of 3 pieces with 19.6% of the volume can't be swept. The largest: "), "{}", left[0]);
-    is_close(knob, ready.work.volume(), whole);
-    let share = |checked: &checked::Checked| checked.accepted.solid.as_ref().unwrap().shapes[3].1;
-    let (_, (uncut, _, _)) = made(knob, &job("size 1/12\nelements hex8 tet4"));
-    assert!(share(&cut) > share(&uncut) + 0.1, "{} of the volume in hexahedra, and {} without cuts", share(&cut), share(&uncut));
+    assert!(ready.model().topology().bodies.len() == 2 && left.len() == 1 && left[0].reason == partition::NO_CUTS, "{:?}", left);
+    assert!(left[0].detail.starts_with("1 of 2 pieces with 90.9% of the volume can't be swept. The largest: "), "{}", left[0]);
+    is_close(ring, ready.work.volume(), whole);
+    let (_, (uncut, _, _)) = made(ring, &job("size 1/12\nelements hex8 tet4"));
+    assert!(share(&cut) > share(&uncut) + 0.05, "{} of the volume in hexahedra, and {} without cuts", share(&cut), share(&uncut));
     // The whole of it can't be cut, so in second order the planner leaves it whole. In first order it does what the line says.
-    let (ready, (same, _, _)) = made(knob, &job("size 1/12\nelements auto first-order"));
+    let (ready, (same, _, _)) = made(ring, &job("size 1/12\nelements auto first-order"));
     assert!(ready.cut.len() == 1 && ready.done[0].what.starts_with("`cut corners partly body 0`: ") && ready.done[0].left.len() == 1, "{}", ready.done[0].what);
     assert!(io::native(&same.made.mesh) == io::native(&cut.made.mesh), "another mesh than with the line");
-    let (ready, (second, _, _)) = made(knob, &job("size 1/12\nelements auto"));
+    let (ready, (second, _, _)) = made(ring, &job("size 1/12\nelements auto"));
     assert!(ready.cut.is_empty() && ready.done[0].what.contains("stays whole, since `cut corners body 0` wouldn't do: no-cuts-found"), "{}", ready.done[0].what);
     assert!(share(&second) == 0.0);
-    // Cuts leave three pieces of this one that can be swept, but one of them would lean too much and gets tetrahedra. In second order the others would get them too, so it stays whole.
-    let (ready, (same, _, _)) = made("turned/mixed_two_faces", &job("size 1/10\nelements auto"));
+    // Cuts leave pieces of this one that can be swept, but one of them would lean too much and gets tetrahedra. In second order the others would get them too, so it stays whole.
+    let (ready, (same, _, _)) = made("pierced/rod_two_holes", &job("size 1/10\nelements auto"));
     assert!(ready.cut.is_empty() && ready.done[0].what.ends_with("stays whole, since no cut would help enough") && share(&same) == 0.0, "{}", ready.done[0].what);
-    let (ready, _) = made("turned/mixed_two_faces", &job("size 1/10\nelements auto first-order"));
+    let (ready, _) = made("pierced/rod_two_holes", &job("size 1/10\nelements auto first-order"));
     assert!(ready.cut.len() == 1 && ready.done[0].left.is_empty(), "{}", ready.done[0].what);
-    // A drilled block falls into pieces that can all be swept, in either order.
-    for order in ["", " first-order"] {
-        let (ready, (all, _, _)) = made("features/counterbore", &job(&format!("size 1/12\nelements auto{}", order)));
-        assert!(ready.cut.len() == 1 && ready.done[0].left.is_empty() && share(&all) > 0.95, "{} of the volume in hexahedra", share(&all));
+    // A drilled block falls into pieces that can all be swept, in either order, and so does a round one with a head and a dome.
+    for (file, least) in [("features/counterbore", 0.95), ("turned/mixed_two_faces", 0.85)] {
+        for order in ["", " first-order"] {
+            let (ready, (all, _, _)) = made(file, &job(&format!("size 1/12\nelements auto{}", order)));
+            let done = ready.done.last().expect("it was cut");
+            assert!(ready.cut.len() == 1 && done.left.is_empty() && share(&all) > least, "{}{}: {} of the volume in hexahedra", file, order, share(&all));
+        }
     }
     // A plate between two blocks needs the outline of each on its other side, and no cut. That divides the faces of the blocks, so these get the lines too.
     let plate = "joined/blocks_on_both_sides";
     let (ready, (all, _, _)) = made(plate, &job("size 1/10\nshare\nelements auto"));
     let quality = &all.accepted.solid.as_ref().unwrap().quality;
     assert!(ready.model().topology().bodies.len() == 3 && ready.cut.len() == 3 && ready.done[1].what.starts_with("`cut corners bodies 0 1 2`: "), "{:?} {}", ready.cut, ready.done[1].what);
-    assert!(share(&all) > 0.99 && quality.scaled_jacobian.value > 0.5, "{} of the volume in hexahedra, with scaled Jacobians from {}", share(&all), quality.scaled_jacobian.value);
+    let shapes = all.accepted.solid.as_ref().unwrap().shapes;
+    assert!(shapes[0].0 + shapes[1].0 == 0 && share(&all) > 0.95, "{} of the volume in hexahedra, and not all else in wedges: {:?}", share(&all), shapes);
+    assert!(quality.scaled_jacobian.value > 0.5, "scaled Jacobians from {}", quality.scaled_jacobian.value);
     // A line of the job that names one of them keeps that one as it is, and lines on the plate would only spoil it.
     let (ready, _) = made(plate, &job("size 1/10\nshare\nmaterial STEEL bodies 2\nelements auto"));
     assert!(ready.cut.is_empty() && ready.done[1].what.ends_with("stays whole, since no cut would help enough"), "{}", ready.done[1].what);
@@ -1331,10 +1375,13 @@ fn own_cuts() -> usize {
         assert!(ready.cut.is_empty() != is_cut.unwrap_or(false), "{}: {:?}", line, ready.done.iter().map(|done| done.what.clone()).collect::<Vec<String>>());
         assert!(ready.done.is_empty() == (is_cut == Some(false)) && (is_cut.is_some() || ready.done[0].what.starts_with("nothing is cut, since ")), "{}", line);
     }
-    // Two balls that meet: a cut between them meets both at a small angle, and there the elements are small. Where the size is coarser than what the balls themselves need, both ways take
-    // about as many, so the size has to be a fine one.
-    let (ready, _) = made("combined/snowman", &job("size 1/20\nelements auto first-order"));
+    // Two balls that meet are a core and two halves around it. The elements around the core are small where the balls meet at a small angle, so with a coarse size that would be far more of
+    // them than the balls need otherwise. With a finer one it isn't.
+    let (ready, _) = made("combined/snowman", &job("size 1/10\nelements auto first-order"));
     assert!(ready.cut.is_empty() && ready.done[0].what.contains("elements in place of"), "{}", ready.done[0].what);
+    let (ready, (all, _, _)) = made("combined/snowman", &job("size 1/20\nelements auto first-order"));
+    let solid = all.accepted.solid.as_ref().unwrap();
+    assert!(ready.cut.len() == 1 && solid.shapes[0].0 + solid.shapes[1].0 == 0 && solid.quality.scaled_jacobian.value > 0.25, "{:?}", solid.shapes);
     // The search cuts this ball with a hole into halves that are swept around the hole. Few sides fit around it, and they are far too long at the outside of the ball.
     for order in [Order::First, Order::Second] {
         let ball = job(&format!("size 1/10\nelements auto{}", if order == Order::First { " first-order" } else { "" }));
@@ -1406,6 +1453,6 @@ fn main() {
     cut_before_beams();
     across_a_wall();
     assert_eq!([loose_ends("post_on_floor"), loose_ends("can_in_courses")], [vec![2, 0], vec![4, 3, 2, 0]]);
-    let elements = meshes() + thin_meshes() + cuts() + joints() + overlaps() + links() + choices() + own_cuts() + too_much();
+    let elements = meshes() + thin_meshes() + cuts() + joints() + overlaps() + links() + choices() + few_fine() + cores_last() + own_cuts() + too_much();
     println!("job: ok, {} wrong files refused, {} entities found by their places, {} elements", bad, found, elements);
 }

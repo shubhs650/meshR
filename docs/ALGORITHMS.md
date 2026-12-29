@@ -33,6 +33,7 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Cuts along straight lines across a wall | [cut-from.md](algorithms/cut-from.md) | `crates/partition/src/{ruled,strip}.rs` | our own; Sun, Tierney, Armstrong and Robinson 2018; Wallner's notes on ruled surfaces |
 | Vertices and lines that a solid lacks across from others | [across.md](algorithms/across.md) | `crates/mesh_hex/src/{sweep,turn,opposite}.rs`, `crates/partition/src/{decompose,opposite}.rs` | our own; White, Saigal and Owen 2004; Ruiz-Gironés, Roca and Sarrate 2009; Mitchell 2000 |
 | Outlines within a side, such as that of a round boss | [graft.md](algorithms/graft.md) | `crates/mesh_hex/src/graft.rs` | Shepherd, Mitchell and others 1999; Mitchell and Tautges 1995 |
+| Cores along the axes of what is turned | [core.md](algorithms/core.md) | `crates/partition/src/core.rs` | Guide of Abaqus; ECCOMAS 2018, abstract |
 | A layer around round ends and round edges | [wrap.md](algorithms/wrap.md) | `crates/mesh_hex/src/wrap.rs`, `crates/partition/src/rims.rs` | Mitchell and Tautges 1995; Merkley, Ernst, Shepherd and Borden 2008 |
 | Solids in the same place: one loses the common part, or each has its own mesh | [overlap.md](algorithms/overlap.md) | `crates/partition/src/overlap.rs`, `crates/mesh_mixed/src/overlaps.rs` | Laidlaw, Trumbore and Hughes 1986 |
 | Checking meshes with solids in the same place | [overlap-check.md](algorithms/overlap-check.md) | `crates/meshcheck/src/overlaps.rs` | our own |

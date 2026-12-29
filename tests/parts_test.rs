@@ -63,14 +63,14 @@ const PARTS: [Part; 30] = [
     part("pierced/nozzles_in_a_row", 12, 4, [1520, 1856], [0.61, 0.61]),
     // No edge says where to cut a ring. It takes a plane through its axis.
     part("turned/torus", 5, 2, [907, 1109], [0.76, 0.76]),
-    part("turned/napkin_ring", 10, 2, [178, 218], [0.32, 0.32]),
+    part("turned/napkin_ring", 10, 2, [130, 158], [0.38, 0.38]),
     // Segments beside its narrow hole are 146 times shorter than those far from it, so its discs get no net, and the plan has to know that.
     part("turned/torus_fat", 10, 2, [39040, 47720], [0.63, 0.68]),
     // Only the inside of a face bends, not its edges.
     part("freeform/bump", 10, 1, [130, 158], [0.64, 0.64]),
     part("freeform/rod_bent", 10, 1, [2016, 2464], [0.54, 0.54]),
     part("freeform/twist_whole", 10, 1, [157, 191], [0.63, 0.63]),
-    part("turned/bearing_ring", 10, 2, [1782, 2178], [0.60, 0.60]),
+    part("turned/bearing_ring", 10, 2, [594, 726], [0.66, 0.66]),
     part("prisms/washer_eccentric_200", 10, 1, [117, 143], [0.56, 0.56]),
     // The hole in it needs a block with flat sides, and so does a long pocket that ends within a rod.
     part("pierced/rod_cross_hole", 10, 5, [1388, 1696], [0.56, 0.56]),
@@ -79,8 +79,8 @@ const PARTS: [Part; 30] = [
     part("combined/slot_in_rod", 10, 8, [2065, 2523], [0.54, 0.54]),
     // It has two faces, which meet at its only edge. An edge around its top makes three of them, and a layer goes around it.
     part("turned/ball_half", 10, 1, [270, 330], [0.44, 0.48]),
-    // A pole of the ball as it is read lies between the two rings of its face, and rows of nodes go straight past that.
-    part("turned/ball_on_rod", 20, 2, [3060, 3740], [0.28, 0.30]),
+    // The rod goes on through the ball as a core.
+    part("turned/ball_on_rod", 20, 3, [5306, 6486], [0.65, 0.65]),
     // Two nodes of its curve had the same place, where the curve's parameter suddenly runs 97 times as fast.
     part("prisms/strip_uneven", 120, 1, [2527, 3089], [0.93, 0.93]),
 ];
@@ -254,6 +254,11 @@ fn main() {
     let (pieces, _, accepted) = done("turned/ball", drilled).unwrap_or_else(|trouble| panic!("a drilled ball: {}", trouble));
     let worst = accepted.solid.expect("it has solids").quality.scaled_jacobian.value;
     assert!(pieces == 4 && accepted.elements < 1300 && worst > 0.12, "a drilled ball: {} pieces, {} elements, worst {}", pieces, accepted.elements, worst);
+    // Without a core, a pole of the ball as it is read lies between the two rings of its face, and rows of nodes go straight past that.
+    let necked = "size 1/20\ncut plane 0 0 19.364916731037084  0 0 1\nelements hex8";
+    let (pieces, _, accepted) = done("turned/ball_on_rod", necked).unwrap_or_else(|trouble| panic!("a ball cut off its rod: {}", trouble));
+    let worst = accepted.solid.expect("it has solids").quality.scaled_jacobian.value;
+    assert!(pieces == 2 && (3060..3740).contains(&accepted.elements) && worst > 0.18, "a ball cut off its rod: {} pieces, {} elements, worst {}", pieces, accepted.elements, worst);
     // Layers far thinner than the arch of a ring's edge is high: sides a layer away from it have to bend as it does.
     let layered = "size 1/1\nthrough 200\nturn 60\nelements hex20";
     let (_, _, accepted) = done("turned/bearing_ring", layered).unwrap_or_else(|trouble| panic!("a ring of thin layers: {}", trouble));

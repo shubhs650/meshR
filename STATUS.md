@@ -43,15 +43,15 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
 
 ## The synthetic corpus
 
-`python3 tests/corpus/run.py` meshes 528 STEP files of our own by 1,540 jobs, and most files again turned, moved and shuffled. Each result is judged by
+`python3 tests/corpus/run.py` meshes 541 STEP files of our own by 1,566 jobs, and most files again turned, moved and shuffled. Each result is judged by
 what is known of the shape, from the Abaqus file and without the engine or meshcheck.
 
 | Run | Result |
 |---|---|
 | `run.py` | 4,353 results on 528 files, all right: 3,955 meshes and 398 refusals. 18 minutes: 8 for most families on four processes, and 10 for `rounded`, `pierced` and `vessels` on two |
 | `run.py --auto --as drawn`: every choice left to the planner | 1,556 results on 392 files, all right: 1,522 meshes and 34 refusals. 25 minutes, with the processes as above |
-| `run.py --hex --as drawn`: as hexahedra | 624 results: 593 meshes and 3 refusals that are right, 27 refusals of 9 solids that the engine can't cut yet, and 1 mesh that is judged wrong: `rounded_box_full` in second order with wedges is 0.15% off in volume, where 0.13% is allowed. 4 minutes |
-| `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 392 results: 382 meshes and 9 refusals that are right. The other one, `rounded_box_fine`, would need 1.7e8 elements, since its roundings are a four hundredth of its size. 4 minutes |
+| `run.py --hex --as drawn`: as hexahedra | 663 results: 635 meshes and 3 refusals that are right, 24 refusals of 8 solids that the engine can't cut yet, and 1 mesh that is judged wrong: `rounded_box_full` in second order with wedges is 0.15% off in volume, where 0.13% is allowed. 4 minutes |
+| `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 404 results: 394 meshes and 9 refusals that are right. The other one, `rounded_box_fine`, would need 1.7e8 elements, since its roundings are a four hundredth of its size. 4 minutes |
 
 It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` is empty. New in this phase are 19 files of bodies that touch, by a face, a part of one, an edge or nearly.
 
@@ -98,11 +98,12 @@ a native file whose coordinates are too large for its cuts, and one STEP file ke
 | C3D10 with middle nodes on the true surface | done. In 37 of 210 files some stay beside it, and the report says how many and how far |
 | Checker | tetrahedra, hexahedra, wedges, pyramids, shells, 2D elements and beams, alone and in one file, ties, links, springs and masses, joints, bodies that share faces, CAD edges and vertices, and whether an Abaqus file holds the same mesh |
 | Hexahedra and wedges of both orders: swept, mapped and revolved bodies, layers through walls, one count of segments over the whole model | done, for bodies that are or can be cut into stacks of layers |
-| Hexahedra in balls, capsules, cones and solids with round edges, by a layer all around them ([wrap.md](docs/algorithms/wrap.md)) | done, for tips from 45 to 140 degrees across. Round pits aren't |
+| Hexahedra in balls, capsules, cones and solids with round edges, by a layer all around them ([wrap.md](docs/algorithms/wrap.md)) | done, for tips from 45 to 140 degrees across |
 | Hexahedra in solids whose sides have steps, terraces or windows that go around them, as one net of rows and columns ([walls.md](docs/algorithms/walls.md)) | done, for faces without inner corners |
 | Cuts from the edge outside to the one inside, where a nozzle is nearly as wide as its pipe ([cut-from.md](docs/algorithms/cut-from.md)) | done, also with one bore or one outside if the walls don't differ much: 6 and 4 on a radius of 50 are fine, and 6 and 3 aren't. Also halves of such parts, and of necks with round and straight sides |
 | Outlines on one side of a wall carried through it to its other side, so that pads, base plates, ribs and rows of nozzles don't need cuts along all their edges ([across.md](docs/algorithms/across.md)) | done, for ends that face each other |
 | Outlines on the sides of a sweep, where a boss, a pipe or a lug stands on them, also one within the other ([graft.md](docs/algorithms/graft.md)) | done, for closed outlines with one face within, or rings and one face |
+| A core along the axis of what is turned and has material there, and halves around it: shafts with grooves, bars and plates with round pits, thermowells, nuts and bolts ([core.md](docs/algorithms/core.md)) | done, if nothing else crosses the axis. A cross hole, or a slot in a screw's head, is in the way |
 | Cuts beside holes across round bars ([cut.md](docs/algorithms/cut.md)) | done, for holes that lean by up to 45 degrees and leave enough of the bar beside them |
 | Cuts by planes, cylinders and existing faces, and automatic cuts for shells, heads, nozzles, pads, skirts and flanges | done, with the ranges in [recipes.md](docs/algorithms/recipes.md) |
 | Quadrilaterals: mapped, mostly quadrilaterals, or those alone | done |

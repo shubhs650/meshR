@@ -24,7 +24,7 @@ python3 tests/corpus/make.py --check                 whether the files are what 
 |---|---|
 | polyhedra | needles, blades, flat corners, narrow strips and slits, cavities, sponges, random hulls and blocks |
 | prisms | round outlines, holes close to each other or to the rim, cusps, a gear, a spiral, a tube sheet |
-| turned | spheres, cones with their tips, tori, thin balls, sectors from 1 to 359 degrees, and surfaces without a seam |
+| turned | spheres, cones with their tips, tori, thin balls, sectors from 1 to 359 degrees, surfaces without a seam, and shafts, pins, a thermowell and plates with material on an axis |
 | freeform | B-spline and NURBS surfaces: waves, twists, a coil, a vase, a sphere with poles, a fold within one face |
 | pierced | nozzles from 0.05 to 0.9 of the pipe, leaning, beside the axis and tangential, cross holes; edges that lie on no simple curve |
 | rounded | boxes with all edges round, from a hair to nearly a ball |

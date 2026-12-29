@@ -3,10 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use arena::Id;
-use geom_api::vector::{Vector, between, cross, distance, dot, length, sub};
+use geom_api::vector::{Vector, add, between, cross, distance, dot, length, scale, sub};
 use geom_api::{Edge, Face, Geometry, Vertex};
 use mesh_surface::Outline;
 
+use crate::arc::Arc;
 use crate::sweep::{Pair, Rim, Sweep};
 use crate::view::View;
 
@@ -16,10 +17,17 @@ pub(crate) const LEAN: f64 = 0.36;
 pub(crate) const SLANT: f64 = 50.0;
 /// or if the body is this many times as thick at one place as at another,
 pub(crate) const UNEVEN: f64 = 5.0;
+/// or this many times if it goes around an axis. Elements near the axis are short then, but they lean nowhere.
+const AROUND: f64 = 30.0;
 /// or if two of its sides are this many times as far apart at one end as at the other,
 pub(crate) const PINCH: f64 = 2.2;
 /// or an edge inside its ends and a side, or two such edges, this many times. An outline that nearly touches a hole needs small elements, but good ones fit there.
 const CLOSE: f64 = 5.0;
+
+/// A face within an end that is so many degrees off a right angle with the ways up nearly goes along them. Of trial meshes of shafts with a conical
+/// hole in each end, those with 70 degrees had scaled Jacobians of 0.33 and those with 75 of 0.29. With 90, as in the cylinder that a centre drill
+/// leaves, it was 0.12, or elements were turned over.
+const STEEP: f64 = 80.0;
 
 /// How badly the elements of a sweep will be shaped, with elements of about some size: up to 1 is good enough. `slant` is by how many degrees the
 /// ends are off a right angle with the sides. An error is an edge where the elements would have to be on the wrong side of a face, and by how many
@@ -41,19 +49,53 @@ pub fn strain(view: &View, sweep: &Sweep, slant: f64, size: f64) -> Result<f64, 
     let slant = slant.max(tilt).max(slant_inside(view, sweep)?);
     let tracks: Vec<Track> = climbs.iter().map(Track::Rim).chain(inside(view, sweep).into_iter().map(|pair| Track::Inside(view, pair))).collect();
     let pinch = pinch(&tracks).max((narrow - 1.0) / (PINCH - 1.0));
-    Ok((lean(geometry, &rims, size) / LEAN).max(slant / SLANT).max((most / least - 1.0) / (UNEVEN - 1.0)).max(pinch))
+    let uneven = if goes_around(geometry, sweep) { AROUND } else { UNEVEN };
+    Ok((lean(geometry, &rims, size) / LEAN).max(slant / SLANT).max((most / least - 1.0) / (uneven - 1.0)).max(pinch))
+}
+
+/// The edges that lead up the sides
+pub fn ups(sweep: &Sweep) -> impl Iterator<Item = &(Id<Edge>, bool)> {
+    sweep.bands().filter_map(|band| match &band.outline {
+        Outline::Corners(sides) => Some([&sides[1], &sides[3]]),
+        Outline::Rings(_) => None,
+    }).flatten().flatten()
+}
+
+/// Whether all edges that lead up the sides are parts of circles around one axis
+pub fn goes_around(geometry: &dyn Geometry, sweep: &Sweep) -> bool {
+    let mut axis: Option<[Vector; 2]> = None;
+    let mut ups = ups(sweep).peekable();
+    ups.peek().is_some() && ups.all(|step| {
+        let strand = Arc::new(geometry, step.0);
+        let [start, first, middle, last, end] = [0.0, 0.25, 0.5, 0.75, 1.0].map(|part| strand.point(part));
+        // The circle through three of the points
+        let [a, b] = [sub(middle, start), sub(end, start)];
+        let normal = cross(a, b);
+        let double = 2.0 * dot(normal, normal);
+        if double.sqrt() <= 1e-6 * length(a) * length(b) {
+            return false;
+        }
+        let to = add(scale(cross(cross(a, b), a), dot(b, b) / double), scale(cross(b, cross(a, b)), dot(a, a) / double));
+        let (centre, radius) = (add(start, to), length(to));
+        let is_round = [first, last].iter().all(|&at| (distance(at, centre) - radius).abs() <= 1e-4 * radius && dot(sub(at, centre), normal).abs() <= 1e-4 * radius * length(normal));
+        let [at, way] = *axis.get_or_insert([centre, scale(normal, 1.0 / length(normal))]);
+        let off = length(cross(sub(centre, at), way));
+        is_round && off <= 1e-4 * (radius + distance(centre, at)) && length(cross(normal, way)) <= 1e-4 * length(normal)
+    })
 }
 
 /// By how many degrees the ways through a body are off right angles with its ends, at edges inside of these. An error is as for `strain`.
 pub fn slant_inside(view: &View, sweep: &Sweep) -> Result<f64, (Id<Edge>, f64)> {
     let area = sweep.caps.iter().flatten().map(|&face| view.geometry.area(face).value).sum::<f64>() / 2.0;
-    // A way that is short for how wide the body is goes straight.
-    if view.geometry.volume(sweep.body).value / area >= area.sqrt() {
+    let (own, edge) = skew(view, sweep);
+    // Layers of a body that is long for how wide it is have room to turn on the way, but none do where an end is as steep as the sides.
+    let is_long = view.geometry.volume(sweep.body).value / area >= area.sqrt();
+    if is_long && sweep.is_wrapped {
         return Ok(0.0);
     }
-    let (own, edge) = skew(view, sweep);
-    match edge.filter(|_| own >= 90.0) {
+    match edge.filter(|_| own >= if is_long { STEEP } else { 90.0 }) {
         Some(edge) => Err((edge, own)),
+        None if is_long => Ok(0.0),
         // The layer around it and what is inside share the angle.
         None => Ok(if sweep.is_wrapped { own / 2.0 } else { own }),
     }

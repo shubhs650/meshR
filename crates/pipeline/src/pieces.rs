@@ -70,6 +70,10 @@ impl Sizes for Local<'_> {
     fn on_face(&self, face: Id<Face>, at: &SurfacePoint) -> f64 {
         self.sizes.on_face(self.view.face(face), at)
     }
+
+    fn along_edge(&self, edge: Id<Edge>, at: &CurvePoint) -> f64 {
+        self.sizes.along_edge(self.view.edge(edge), at)
+    }
 }
 
 /// How each body is meshed, and whether hexahedra may leave places to wedges

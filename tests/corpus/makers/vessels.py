@@ -241,6 +241,17 @@ def combined():
     joined("ring_with_lugs", "a ring with two bosses beside each other and a lug on its outside",
            [cylinder((0, 0, 0), (0, 0, 40), 60), *(cylinder((*around(turn, 40)[:2], 20), around(turn, 34), 10) for turn in (0.4, 0.85)), box((-75, -12, 14), (30, 24, 10))],
            [cylinder((0, 0, 0), (0, 0, 40), 44)], hex="blocks")
+    # What turns around the axis, without what is beyond the six sides. The chamfers are 30 degrees off the flat ends.
+    def hexagonal(across, turned, removed):
+        far = 2 * across
+        beyond = lambda: box((across / 2, -far, -far), (far, 2 * far, 2 * far))
+        return turned, [*(beyond().turned((0, 0, 1), k * TAU / 6, (0, 0, 0)) for k in range(6)), *removed]
+    slope = math.tan(math.radians(30))
+    joined("hex_nut", "a nut with six sides, whose ends and bore are chamfered",
+           *hexagonal(30, [cone((0, 0, 0), (0, 0, 4 * slope), 14, 18), cylinder((0, 0, 4 * slope), (0, 0, 18 - 8 * slope), 18), cone((0, 0, 18 - 4 * slope), (0, 0, 4 * slope), 18, 14)],
+                      [cylinder((0, 0, -1), (0, 0, 20), 8.75), cone((0, 0, 0), (0, 0, 1.5), 10.25, 8.75), cone((0, 0, 16.5), (0, 0, 1.5), 8.75, 10.25)]), hex="blocks")
+    joined("hex_bolt", "a bolt with six sides on its head", *hexagonal(30, [cylinder((0, 0, 0), (0, 0, 12.5 - 4 * slope), 18), cone((0, 0, 12.5 - 4 * slope), (0, 0, 4 * slope), 18, 14),
+                                                                                    cylinder((0, 0, -58), (0, 0, 58), 10), cone((0, 0, -60), (0, 0, 2), 8, 10)], []), hex="blocks")
     joined("slot_in_rod", "a rod with a long pocket that ends in it", [cylinder((0, 0, 0), (0, 0, 200), 40)], long(20, 45, 12), hex="blocks")
     branches = lambda r: [cylinder((0, 0, 50 + 75 * k), (100, 0, 0), r) for k in range(5)]
     joined("manifold", "a header with five branches", [cylinder((0, 0, 0), (0, 0, 400), 40), *branches(20)], [cylinder((0, 0, 0), (0, 0, 400), 34), *branches(16)])

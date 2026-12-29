@@ -1,12 +1,12 @@
 //! One body as seen from outside, and the angles between its faces
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use arena::Id;
 use geom_api::vector::{Vector, add, cross, dot, length, scale, sub, unit};
-use geom_api::{Body, Edge, EdgeUse, Face, Geometry};
+use geom_api::{Body, Edge, EdgeUse, Face, Geometry, Vertex};
 use mesh_surface::Side;
 
 use crate::graft::Graft;
@@ -18,6 +18,12 @@ const PLACES: usize = 9;
 
 /// The cosine between a face that stands upright and one that does nearly
 const LEVEL: f64 = 1e-3;
+
+/// The cosine of the angle by which faces of one end may look another way than its flat one: 70 degrees
+const LEANING: f64 = 0.34;
+
+/// How many places on each edge of a loop tell on which side of it the face is
+const TURNING: usize = 8;
 
 /// How near to the tip of a cone its angle is looked at, as a part of the way to the edge
 const NEAR: f64 = 1e-3;
@@ -308,6 +314,44 @@ impl<'a> View<'a> {
         Some(2.0 * most.clamp(-1.0, 1.0).acos().to_degrees())
     }
 
+    /// The faces, less the edges and more the vertices of some faces that hang together, each one without its holes: 1 for a disk, 0 for a ring, and -1 for what is left of a ring's
+    /// whole surface with a hole in it. Two ends that are alike have the same number.
+    pub fn characteristic(&self, faces: &[Id<Face>]) -> i64 {
+        let topology = self.geometry.topology();
+        let edges: BTreeSet<Id<Edge>> = faces.iter().flat_map(|&face| self.steps(face)).map(|step| step.edge).filter(|&edge| topology.edges[edge].ends.is_some()).collect();
+        let vertices: BTreeSet<Id<Vertex>> = edges.iter().flat_map(|&edge| topology.edges[edge].ends).flatten().collect();
+        let own: i64 = faces.iter().map(|&face| if self.goes_around_twice(face) { 0 } else { 2 } - self.rings(face).len() as i64).sum();
+        own - edges.len() as i64 + vertices.len() as i64
+    }
+
+    /// Whether a face goes all around its surface both ways, like that of a ring with nothing but holes in it. No loop is around such a face from outside.
+    fn goes_around_twice(&self, face: Id<Face>) -> bool {
+        let ranges = self.geometry.face_range(face);
+        let [Some(wide), Some(high)] = ranges.map(|range| range.period) else { return false };
+        let loops = &self.geometry.topology().faces[face].loops;
+        let mut known: BTreeSet<Id<Edge>> = BTreeSet::new();
+        if !loops.iter().flat_map(|ring| &ring.edges).all(|step| known.insert(step.edge)) {
+            // An edge with the face on both of its sides opens it.
+            return false;
+        }
+        loops.iter().all(|ring| {
+            let mut places: Vec<[f64; 2]> = Vec::new();
+            for step in &ring.edges {
+                let range = self.geometry.edge_range(step.edge);
+                for k in 0..TURNING {
+                    let part = if step.is_forward { k as f64 } else { (TURNING - k) as f64 } / TURNING as f64;
+                    let uv = self.geometry.project_to_face(face, self.geometry.on_edge(step.edge, range.low + part * (range.high - range.low)).point).uv;
+                    let last = places.last().copied().unwrap_or(uv);
+                    places.push([(0, wide), (1, high)].map(|(k, period)| uv[k] - ((uv[k] - last[k]) / period).round() * period));
+                }
+            }
+            let (first, last) = (places[0], places[places.len() - 1]);
+            let is_closed = [(0, wide), (1, high)].iter().all(|&(k, period)| (last[k] - first[k]).abs() < 0.5 * period);
+            let area: f64 = (0..places.len()).map(|k| (places[k], places[(k + 1) % places.len()])).map(|(a, b)| (a[0] - first[0]) * (b[1] - first[1]) - (b[0] - first[0]) * (a[1] - first[1])).sum();
+            is_closed && area < 0.0
+        })
+    }
+
     /// The normals at the edges of a face and across the middle of it. On a free surface each one takes a search.
     fn normals(&self, face: Id<Face>) -> impl Iterator<Item = Vector> + '_ {
         let points = self.around(face);
@@ -319,6 +363,35 @@ impl<'a> View<'a> {
     fn going_on(&self, face: Id<Face>) -> Vec<Id<Face>> {
         let steps = self.steps(face).into_iter();
         steps.filter(|step| self.beside(step.edge).is_some_and(|beside| beside.angles.turn() <= 1.0)).filter_map(|step| self.across(step.edge, face)).collect()
+    }
+
+    /// Each flat face with the faces around it that look nearly the same way, whatever the edges between them are, as one with a chamfer around it
+    pub fn leaning_groups(&self) -> Vec<Vec<Id<Face>>> {
+        let mut groups: Vec<Vec<Id<Face>>> = Vec::new();
+        for start in self.faces() {
+            let Some(step) = self.geometry.topology().faces[start].loops.first().and_then(|ring| ring.edges.first()) else { continue };
+            let way = self.normal(start, self.geometry.on_edge(step.edge, self.geometry.edge_range(step.edge).low).point);
+            if self.normals(start).any(|normal| dot(normal, way) < 1.0 - LEVEL) {
+                continue;
+            }
+            let mut own = vec![start];
+            let mut next = 0;
+            while next < own.len() {
+                let face = own[next];
+                next += 1;
+                for step in self.steps(face) {
+                    let Some(other) = self.across(step.edge, face).filter(|other| !own.contains(other)) else { continue };
+                    if self.normals(other).all(|normal| dot(normal, way) > LEANING) {
+                        own.push(other);
+                    }
+                }
+            }
+            own.sort_unstable();
+            if !groups.contains(&own) {
+                groups.push(own);
+            }
+        }
+        groups
     }
 
     /// Each flat face with the faces around it that go on smoothly and look the same way, down to those that stand upright

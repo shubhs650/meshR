@@ -5,13 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use arena::Id;
 use fault::{Fault, Reason, Subject};
 use geom_api::vector::{Vector, distance, scale};
-use geom_api::{Edge, Face, Geometry, SurfacePoint};
+use geom_api::{CurvePoint, Edge, Face, Geometry, SurfacePoint};
 use mesh_line::{Course, whole};
 use mesh_surface::{Outline, Side, Way};
 use size_field::Sizes;
 
 use crate::arc::Arc;
 use crate::graft::Closer;
+use crate::strain::{goes_around, ups};
 use crate::sweep::{Pair, Sweep};
 use crate::turn::Turn;
 use crate::wall::Rise;
@@ -172,6 +173,24 @@ impl Wishes<'_> {
             Wishes::Sizes(sizes) => wish_of_rings(geometry, *sizes, face, low, pairs),
             Wishes::Even(size, _) => Wishes::even(long / size),
         }
+    }
+}
+
+/// The sizes along the layers of a sweep that goes around an axis. A narrow groove needs small elements across it, but not all around the axis, so they may be longer there
+/// than wide.
+struct Around<'a>(&'a dyn Sizes);
+
+/// How many times longer they may be
+const LONGER: f64 = 4.0;
+
+impl Sizes for Around<'_> {
+    fn at(&self, point: Vector) -> f64 {
+        self.0.at(point)
+    }
+
+    fn on_edge(&self, edge: Id<Edge>, at: &CurvePoint) -> f64 {
+        let own = self.0.on_edge(edge, at);
+        own.max((LONGER * own).min(self.0.along_edge(edge, at)))
     }
 }
 
@@ -544,6 +563,11 @@ pub fn count(geometry: &dyn Geometry, wishes_from: &Wishes, sweeps: &[Sweep], ru
         }
     }
 
+    // What leads up in every sweep that has it, and always around an axis
+    let mut around: BTreeSet<usize> = BTreeSet::new();
+    for sweep in sweeps.iter().filter(|sweep| goes_around(geometry, sweep)) {
+        around.extend(ups(sweep).map(|step| classes.first(step.0.index()).0));
+    }
     let mut members: Vec<Vec<Member>> = vec![Vec::new(); wishes.len()];
     let mut least = vec![1usize; wishes.len()];
     for (item, wish) in wishes.into_iter().enumerate() {
@@ -555,7 +579,10 @@ pub fn count(geometry: &dyn Geometry, wishes_from: &Wishes, sweeps: &[Sweep], ru
                 if topology.edges[edge].ends.is_none_or(|ends| ends[0] == ends[1]) {
                     least[first] = 3;
                 }
-                wishes_from.of_edge(geometry, edge)?
+                match wishes_from {
+                    Wishes::Sizes(sizes) if around.contains(&first) => wish_of_edge(geometry, &Around(*sizes), edge)?,
+                    _ => wishes_from.of_edge(geometry, edge)?,
+                }
             }
         };
         members[first].push((turn, classes.is_ring[item], wish));
@@ -566,7 +593,9 @@ pub fn count(geometry: &dyn Geometry, wishes_from: &Wishes, sweeps: &[Sweep], ru
         for face in topology.faces.ids().filter(|&face| bands.contains(&face) || is_mapped(face)) {
             for (edge, wish) in wishes_inside(geometry, *sizes, &classes, face) {
                 let (first, turn) = classes.first(edge.index());
-                members[first].push((turn, classes.is_ring[edge.index()], wish));
+                if !around.contains(&first) {
+                    members[first].push((turn, classes.is_ring[edge.index()], wish));
+                }
             }
         }
     }

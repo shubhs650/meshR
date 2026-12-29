@@ -19,6 +19,7 @@ use virtual_topo::{Deviation, split_edge, split_ring};
 use crate::around::{Ring, cut_around, rings};
 use crate::beside::beside_holes;
 use crate::between::between;
+use crate::core::cored;
 use crate::layers::{Lead, directions, layers};
 use crate::lines::{Cutter, Meeting, middle};
 use crate::opposite::{ACROSS, Drawn, draw_lines};
@@ -520,6 +521,7 @@ enum Step {
     /// The number of the direction, and whether lines are led on
     Layers(usize, bool),
     Rims,
+    Cores { is_whole: bool, may_be_thin: bool },
 }
 
 /// What comes out of a step: no model if it isn't possible, or one for each way to do it
@@ -1023,6 +1025,20 @@ impl Search<'_> {
         Some((best, format!("{} edges around round ends", count)))
     }
 
+    /// A solid with a core along something that is turned on it, if that leaves less to do. With `is_whole` that has to be all of it.
+    fn cored(&self, now: &Judged, body: usize, is_whole: bool, may_be_thin: bool) -> Option<(Judged, String)> {
+        if now.strain[body].is_some() {
+            return None;
+        }
+        // A wall has nearly all of its surface on its two sides.
+        let (_, volume, area, _) = &now.known[body];
+        let wall = Some(2.0 * f64::from_bits(*volume) / f64::from_bits(*area)).filter(|_| !may_be_thin);
+        let made = self.done(now, body, Step::Cores { is_whole, may_be_thin }, || Outcome { drafts: cored(&now.draft, body, self.tolerance, is_whole, wall), has_led: false });
+        let ways = made.drafts.iter().filter_map(|draft| self.judged(draft.clone())).filter(|next| next.rest.stuck < now.rest.stuck);
+        let best = ways.reduce(|best, next| if next.rest.is_less(&best.rest) { next } else { best })?;
+        Some((best, String::from("a core along an axis")))
+    }
+
     /// A solid whose edges all close, cut through its axis
     fn halved(&self, now: &Judged, body: usize, planes: &mut Vec<Start>) -> Option<(Judged, String)> {
         let sides: Vec<(usize, bool)> = now.draft.bodies[body].shells.iter().flatten().copied().collect();
@@ -1085,8 +1101,8 @@ impl Search<'_> {
     }
 
     /// Takes the best cut again and again until nothing is left to do, or nothing helps. A ring that no cut helps may be halved as a last resort,
-    /// and is then swept around, whatever its section looks like.
-    fn go_on(&self, mut now: Judged, mut done: Vec<String>, starts: &[Start], may_halve: bool) -> (Judged, Vec<String>) {
+    /// and is then swept around, whatever its section looks like. What turns around an axis on which it has material may get a core.
+    fn go_on(&self, mut now: Judged, mut done: Vec<String>, starts: &[Start], at_last: bool) -> (Judged, Vec<String>) {
         // Solids whose elements will be shaped badly, and no cut helps
         let mut given_up: Vec<String> = Vec::new();
         let mut planes: Vec<Start> = Vec::new();
@@ -1095,12 +1111,12 @@ impl Search<'_> {
             // Those beside a halved ring have the ends of its halves on their faces, so what halved it comes first.
             let beside = self.cuts(&now, body, &planes, 1).pop().filter(|next| next.0.rest.stuck < now.rest.stuck);
             let next = beside.or_else(|| self.cuts(&now, body, starts, 1).pop());
-            match next.or_else(|| if may_halve && now.strain[body].is_none() { self.halved(&now, body, &mut planes) } else { None }) {
+            match next.or_else(|| if at_last && now.strain[body].is_none() { self.halved(&now, body, &mut planes) } else { None }) {
                 Some((next, what)) => {
                     now = next;
                     done.push(what);
                 }
-                None => match self.matched(&now, &[]).or_else(|| if now.strain[body].is_none() { self.rimmed(&now) } else { None }) {
+                None => match self.matched(&now, &[]).or_else(|| if now.strain[body].is_none() { self.rimmed(&now) } else { None }).or_else(|| if at_last { self.cored(&now, body, false, true) } else { None }) {
                     Some((next, what)) => {
                         now = next;
                         done.push(what);
@@ -1127,6 +1143,15 @@ impl Search<'_> {
         Ok(if is_better(&now, &other, is_partly) { (before, now, done) } else { (before, other, cuts) })
     }
 
+    /// Cores along everything that is turned, one after the other
+    fn with_cores(&self, start: &Judged) -> Option<(Judged, String)> {
+        let mut now = self.cored(start, Search::open(start, &[])?, false, false)?;
+        while let Some(next) = Search::open(&now.0, &[]).and_then(|body| self.cored(&now.0, body, false, false)) {
+            now = (next.0, format!("{} and {}", now.1, next.1));
+        }
+        Some(now)
+    }
+
     /// Looks for cuts of some solids in all ways that there are. Gives what was left before, and the best end with its cuts.
     fn pass(&self, draft: &Draft, bodies: &[usize], is_partly: bool) -> Result<(Rest, Judged, Vec<String>), Fault> {
         let most = self.left.get();
@@ -1140,7 +1165,7 @@ impl Search<'_> {
         let mut has_all: Vec<String> = Vec::new();
         // Nothing has to be cut if vertices are enough.
         let is_done = |next: &(Judged, String)| next.0.rest.volume == 0.0;
-        if let Some((next, what)) = self.matched(&start, &[]).filter(is_done).or_else(|| self.rimmed(&start).filter(is_done)) {
+        if let Some((next, what)) = self.matched(&start, &[]).filter(is_done).or_else(|| self.rimmed(&start).filter(is_done)).or_else(|| self.cored(&start, Search::open(&start, &[])?, true, false).filter(is_done)) {
             start = next;
             has_all.push(what);
         }
@@ -1170,6 +1195,12 @@ impl Search<'_> {
             if best.as_ref().is_some_and(|best| best.0.rest.volume == 0.0) {
                 break;
             }
+        }
+        if best.as_ref().is_none_or(|best| best.0.rest.volume > 0.0) {
+            // Cores along everything that is turned, if nothing is left then. Other cuts come first, since a pin on a plate needs only one, and elements around holes are more regular without halves.
+            let rest = self.left.replace(most);
+            best = self.with_cores(&start).filter(is_done).map(|(next, what)| (next, vec![what])).or(best);
+            self.left.set(rest);
         }
         let (mut now, mut done) = best.unwrap_or((start, has_all));
         if now.rest.volume > 0.0 {
@@ -1217,6 +1248,18 @@ impl Search<'_> {
         if now.rest.stuck > 0.0 {
             self.left.set(most);
             (now, done) = self.go_on(now, done, &self.starts, true);
+        }
+        if now.rest.stuck > 0.0 {
+            // What turns around an axis comes out first, and then the rest is cut.
+            let start = first()?;
+            let body = start.strain.iter().position(|strain| strain.is_none());
+            if let Some((next, what)) = body.and_then(|body| self.cored(&start, body, false, true)) {
+                self.left.set(most);
+                let end = self.go_on(next, vec![what], &self.starts, true);
+                if is_better(&end.0, &now) {
+                    (now, done) = end;
+                }
+            }
         }
         Ok((before, now, done))
     }
@@ -1285,7 +1328,7 @@ fn cut_all(work: &mut Work, bodies: &[usize], judges: &[Judge], lacking: Lacking
     let tolerance = tolerance_of(work.model());
     let mut search = Search { starts: starts(&draft, bodies), is_mine: &is_mine, judge: judges[0], lacking, known: RefCell::default(), made: RefCell::default(), hopeless: RefCell::default(), is_lined: Cell::new(false), left: Cell::new(most), left_for_rims: Cell::new(most), tolerance, checks };
     let (mut before, mut now, mut done) = search.run(&draft, bodies, is_partly)?;
-    for &judge in &judges[1..] {
+    for (place, &judge) in judges.iter().enumerate().skip(1) {
         if now.rest.stuck == 0.0 {
             break;
         }
