@@ -1165,7 +1165,15 @@ impl Search<'_> {
         let mut has_all: Vec<String> = Vec::new();
         // Nothing has to be cut if vertices are enough.
         let is_done = |next: &(Judged, String)| next.0.rest.volume == 0.0;
-        if let Some((next, what)) = self.matched(&start, &[]).filter(is_done).or_else(|| self.rimmed(&start).filter(is_done)).or_else(|| self.cored(&start, Search::open(&start, &[])?, true, false).filter(is_done)) {
+        // Everything that turns as a whole gets a core first, unless one cut does the same and its pieces lean far less than the core and the halves around it.
+        let worst = |end: &Judged| end.strain.iter().flatten().copied().fold(0.0, f64::max);
+        let has_core = || {
+            let body = Search::open(&start, &[])?;
+            let next = self.cored(&start, body, true, false).filter(is_done)?;
+            let is_better = |one: &(Judged, String)| is_done(one) && worst(&one.0) < GAIN * worst(&next.0);
+            (!self.cuts(&start, body, &self.starts, TRIES).iter().any(is_better)).then_some(next)
+        };
+        if let Some((next, what)) = self.matched(&start, &[]).filter(is_done).or_else(|| self.rimmed(&start).filter(is_done)).or_else(has_core) {
             start = next;
             has_all.push(what);
         }

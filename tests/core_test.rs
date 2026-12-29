@@ -335,7 +335,8 @@ fn pitted() -> usize {
     count
 }
 
-/// What other cuts do with fewer pieces gets no core: a pin on a plate is cut off, and a pot with thin walls is swept through them.
+/// What other cuts do with fewer pieces gets no core: a pin on a plate is cut off, and a pot with thin walls is swept through them. So is a short pin in the middle of a wide disc: halves of the disc
+/// would have layers that are 20 times as thick at the rim as at the core.
 fn left_alone() -> usize {
     let size = [12.0, 8.0, 1.0];
     let (radius, [x, y]) = (0.6, [2.0, 2.0]);
@@ -352,13 +353,14 @@ fn left_alone() -> usize {
     ], false);
     maker.body("pot", BodyKind::Solid, &inwards);
     let pot = maker.finished("a pot");
+    let disc = shaft("a wide disc with a pin", [Flat, Flat], &[([10.0, 0.0], Straight), ([10.0, 1.0], Straight), ([1.0, 1.0], Straight), ([1.0, 3.0], Straight)], 0.35).model();
     // The bottom of the pot is what is within its wall.
-    for (name, model, least) in [("a plate with a pin", plate, PI * radius * radius * 2.0), ("a pot with thin walls", pot, PI * 4.95 * 4.95 * 0.05)] {
+    for (name, model, least) in [("a plate with a pin", plate, PI * radius * radius * 2.0), ("a pot with thin walls", pot, PI * 4.95 * 4.95 * 0.05), ("a wide disc with a pin", disc, PI * 2.0)] {
         let after = cut(name, &model).unwrap_or_else(|why| panic!("{}: {}", name, why));
         let found = volumes(&after);
         assert!(found.len() == 2 && (found[0] - least).abs() < 1e-6 * least, "{} has pieces of {:?}, not 2 with {} at least", name, found, least);
     }
-    2
+    3
 }
 
 /// A bar with a hollow ball on its axis, which parts its core in two

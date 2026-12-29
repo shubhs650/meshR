@@ -33,7 +33,8 @@ what the ends of the core look like if they are short there, is in [sweep.md](sw
 
 In the search for cuts ([cut.md](cut.md)):
 
-1. before all others for a solid that turns around one axis as a whole, if everything can be swept then. On random shafts the other cuts take two to ten times as long to come to the same pieces or to none. Rings are left out, since other cuts leave them with right angles everywhere;
+1. before all others for a solid that turns around one axis as a whole, if everything can be swept then. On random shafts the other cuts take two to ten times as long to come to the same pieces or to none. Rings are left out, since other cuts leave them with right angles everywhere.
+   So is a solid that one cut parts into pieces which lean less than half as much as a core and its halves would: a short pin in the middle of a wide disc is cut off, as halves of the disc would have layers that are 20 times as thick at the rim as at the core;
 2. after the cuts at inner corners, if they leave something and cores along everything that is turned leave nothing. They don't come first here, since a pin on a plate needs one cut and not four;
 3. when layers and planes between crossing features have left something as well, for a piece that no other cut helps, nor lines across from others;
 4. if even that leaves something: what turns around an axis comes out first, and the rest is cut as always.
