@@ -21,7 +21,7 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Mid-surfaces of thin solids | [mid-surface.md](algorithms/mid-surface.md) | `crates/idealise` | Rezayat 1996 |
 | Centrelines and sections of members | [centreline.md](algorithms/centreline.md) | `crates/idealise` | our own; Gottschalk, Lin and Manocha 1996 |
 | Check of shells, 2D elements and beams | [shell-check.md](algorithms/shell-check.md) | `crates/meshcheck/src/thin.rs` | Farin's book; Johnen, Remacle and Geuzaine 2013 |
-| Which bodies can be swept, counts that fit, and hexahedra in layers | [sweep.md](algorithms/sweep.md) | `crates/mesh_hex`, `crates/mesh_surface/src/{mapped,way,even}.rs` | White and Tautges 2000; Mitchell 2000; Roca and Sarrate 2010; Garanzha et al. 2021 |
+| Which bodies can be swept, counts that fit, and hexahedra in layers | [sweep.md](algorithms/sweep.md) | `crates/mesh_hex`, `crates/mesh_surface/src/{mapped,way,even}.rs` | White and Tautges 2000; Mitchell 2000; Roca and Sarrate 2010; Tutte 1963; Floater 1997; Garanzha et al. 2021 |
 | Sides with steps at any height as one net, and how good its elements will be | [walls.md](algorithms/walls.md) | `crates/mesh_hex/src/{wall,counts,columns,rough}.rs` | Tamassia 1987; Ruiz-Gironés and Sarrate 2010; White et al. 2004; Mitchell 2021 |
 | Cutting solids, and where to cut them | [cut.md](algorithms/cut.md) | `crates/partition`, `crates/virtual_topo/src/cells.rs` | Barnhill and Kersey 1990; Lu, Gadh and Tautges 2001 |
 | Cutting solids into layers | [layers.md](algorithms/layers.md) | `crates/partition/src/layers.rs`, `crates/assembly/src/overlay.rs` | Blacker 1996; White, Saigal and Owen 2004 |
@@ -31,7 +31,7 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Bodies that touch: common faces, ties, one solid of several | [touching.md](algorithms/touching.md) | `crates/assembly/src/{contact,overlay,steps}.rs`, `crates/pipeline/src/clash.rs` | our own; de Berg et al. 2000; Jacobson, Kavan and Sorkine-Hornung 2013; Van Oosterom and Strackee 1983 |
 | Cuts around walls that aren't round | [cut-around.md](algorithms/cut-around.md) | `crates/partition/src/around.rs` | our own |
 | Cuts along straight lines across a wall | [cut-from.md](algorithms/cut-from.md) | `crates/partition/src/{ruled,strip}.rs` | our own; Sun, Tierney, Armstrong and Robinson 2018; Wallner's notes on ruled surfaces |
-| Vertices that a solid lacks across from others | [across.md](algorithms/across.md) | `crates/mesh_hex/src/{sweep,turn}.rs`, `crates/partition/src/decompose.rs` | our own; Mitchell 2000 |
+| Vertices and lines that a solid lacks across from others | [across.md](algorithms/across.md) | `crates/mesh_hex/src/{sweep,turn,opposite}.rs`, `crates/partition/src/{decompose,opposite}.rs` | our own; White, Saigal and Owen 2004; Ruiz-Gironés, Roca and Sarrate 2009; Mitchell 2000 |
 | A layer around round ends and round edges | [wrap.md](algorithms/wrap.md) | `crates/mesh_hex/src/wrap.rs`, `crates/partition/src/rims.rs` | Mitchell and Tautges 1995; Merkley, Ernst, Shepherd and Borden 2008 |
 | Solids in the same place: one loses the common part, or each has its own mesh | [overlap.md](algorithms/overlap.md) | `crates/partition/src/overlap.rs`, `crates/mesh_mixed/src/overlaps.rs` | Laidlaw, Trumbore and Hughes 1986 |
 | Checking meshes with solids in the same place | [overlap-check.md](algorithms/overlap-check.md) | `crates/meshcheck/src/overlaps.rs` | our own |

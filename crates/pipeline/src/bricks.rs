@@ -2,11 +2,10 @@
 
 use arena::Id;
 use fault::{Fault, Subject};
-use geom_api::vector::Vector;
-use geom_api::{Body, BodyKind, Edge, Geometry, View, located};
+use geom_api::{Body, BodyKind, Geometry, View, located};
 use high_order::{Given, Outcome};
 use mesh_core::{Frame, Mesh};
-use mesh_hex::{Options, Steps, Sweep, Swept};
+use mesh_hex::{Lack, Options, Steps, Sweep, Swept};
 use mesh_tet::TOO_MANY;
 use size_field::Sizes;
 use skin::{Middles, Skin};
@@ -46,9 +45,9 @@ pub fn strain(geometry: &dyn Geometry, body: Id<Body>, size: f64, steps: Steps) 
     mesh_hex::sweep(geometry, body, size, steps).map(|sweep| sweep.strain).map_err(|fault| located(geometry, fault))
 }
 
-/// The vertices without which a solid can't be swept, as places on its edges: one list for each way to sweep it that lacks nothing else as far as it is known, the most hopeful one first
-pub fn lacking(geometry: &dyn Geometry, body: Id<Body>) -> Vec<Vec<(Id<Edge>, Vector)>> {
-    mesh_hex::missing(geometry, body).into_iter().map(|list| list.into_iter().map(|missing| (missing.edge, missing.at)).collect()).collect()
+/// What a solid lacks that can't be swept without it: one for each way to sweep it that lacks nothing else as far as it is known, the most hopeful one first
+pub fn lacking(geometry: &dyn Geometry, body: Id<Body>) -> Vec<Lack> {
+    mesh_hex::missing(geometry, body)
 }
 
 pub(crate) fn options(request: &Request, has_wedges: bool) -> Options {

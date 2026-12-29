@@ -565,6 +565,9 @@ impl Faces {
                         let worths = mesh_surface::worths(geometry, &self.skin, face, &self.cells[face.index()], by_edge);
                         let goals: Vec<f64> = worths.iter().map(|worth| KEPT * worth).collect();
                         mesh_surface::even(geometry, &mut self.skin, to, &self.cells[to.index()], by_edge, Some(&goals))?;
+                        if mesh_surface::untangle(geometry, &mut self.skin, to, &self.cells[to.index()], by_edge)? {
+                            mesh_surface::even(geometry, &mut self.skin, to, &self.cells[to.index()], by_edge, Some(&goals))?;
+                        }
                         queue.push(to);
                     }
                 }

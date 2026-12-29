@@ -204,6 +204,20 @@ def combined():
     # Each cut between its plates and the shell ends in the middle of an edge of another piece, which has nothing across from there.
     joined("bracket_on_shell", "a plate with two ribs and a hole on a shell", [shell, box((95, -35, 80), (45, 70, 8)), *(box((95, y, 88), (38, 6, 60)) for y in (-24, 18))],
            [hollow, cylinder((125, 0, 70), (0, 0, 30), 5)], hex="blocks")
+    # What stands on a wall is cut off along it and leaves its outline there. The other side of the wall needs that too, or the wall has to be cut along all sides of the outline.
+    ribbed = [shell, box((50, -40, 70), (105, 80, 8)), box((50, 22, 78), (80, 6, 60))]
+    joined("ribs_on_shell", "a base plate with a rib on a shell", ribbed, [hollow], hex="blocks")
+    joined("ribs_on_shell_half", "half of it, where the outline ends at the plane of symmetry", ribbed, [hollow, box((-120, -120, -10), (300, 120, 220))], hex="blocks")
+    joined("post_on_dome", "a square post on half a ball", [ball((0, 0, 0), 100), box((25, -12, 60), (24, 24, 70))], [ball((0, 0, 0), 92), box((-120, -120, -120), (240, 240, 120))], hex="blocks")
+    joined("blocks_across", "a plate with a block on one side and one that is turned by 30 degrees on the other, so that their outlines cross",
+           [box((0, 0, 0), (120, 90, 10)), box((25, 20, 10), (50, 40, 30)), box((45, 35, -30), (45, 35, 30)).turned((0, 0, 1), math.radians(30), (60, 45, 0))], hex="blocks")
+    # Lines of one nozzle's cut that go on through the wall lean beside the other nozzle, so planes do better here.
+    near = lambda pipe, branch: [cylinder((0, 0, 0), (0, 0, 300), pipe), *(cylinder((0, 0, z), (150, 0, 0), branch) for z in (112.5, 187.5))]
+    joined("nozzles_near", "a shell with two nozzles beside each other", near(100, 30), near(92, 25), hex="blocks")
+    # Seen from the far side of one of these holes, the next one is behind it.
+    sunk = [(70, 60), (110, 60), (70, 100), (150, 30)]
+    joined("plate_countersunk", "a plate with four countersunk holes, two of them beside a third", [box((0, 0, 0), (200, 120, 20))],
+           [*(cylinder((x, y, -1), (0, 0, 22), 6) for x, y in sunk), *(cone((x, y, 12), (0, 0, 10), 6, 12.25) for x, y in sunk)], hex="swept")
     lugs = lambda r: [cylinder((0, y, 0), (0, 0, 14), r) for y in (-42, 42)]
     joined("cap_with_lugs", "a cap with two drilled lugs at its foot", [cylinder((0, 0, 0), (0, 0, 28), 34), *lugs(13)], [cylinder((0, 0, 0), (0, 0, 25), 28), *lugs(5)], hex="blocks")
     joined("slot_in_rod", "a rod with a long pocket that ends in it", [cylinder((0, 0, 0), (0, 0, 200), 40)], long(20, 45, 12), hex="blocks")

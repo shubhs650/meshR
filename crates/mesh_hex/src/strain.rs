@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use arena::Id;
-use geom_api::vector::{Vector, between, distance, dot, length, sub};
-use geom_api::{Edge, Face, Geometry};
+use geom_api::vector::{Vector, between, cross, distance, dot, length, sub};
+use geom_api::{Edge, Face, Geometry, Vertex};
 use mesh_surface::Outline;
 
 use crate::sweep::{Pair, Rim, Sweep};
@@ -16,8 +16,10 @@ pub(crate) const LEAN: f64 = 0.36;
 pub(crate) const SLANT: f64 = 50.0;
 /// or if the body is this many times as thick at one place as at another,
 pub(crate) const UNEVEN: f64 = 5.0;
-/// or if two of its sides are this many times as far apart at one end as at the other.
+/// or if two of its sides are this many times as far apart at one end as at the other,
 pub(crate) const PINCH: f64 = 2.2;
+/// or an edge inside its ends and a side, or two such edges, this many times. An outline that nearly touches a hole needs small elements, but good ones fit there.
+const CLOSE: f64 = 5.0;
 
 /// How badly the elements of a sweep will be shaped, with elements of about some size: up to 1 is good enough. `slant` is by how many degrees the
 /// ends are off a right angle with the sides. An error is an edge where the elements would have to be on the wrong side of a face, and by how many
@@ -37,8 +39,9 @@ pub fn strain(view: &View, sweep: &Sweep, slant: f64, size: f64) -> Result<f64, 
     let [least, most] = all.fold([f64::INFINITY, 0.0f64], |[least, most], way| [least.min(way), most.max(way)]);
     let (tilt, narrow) = between_ends(view, &climbs, &rails, &rims, size);
     let slant = slant.max(tilt).max(slant_inside(view, sweep)?);
-    let pinch = pinch(&climbs).max(narrow);
-    Ok((lean(geometry, &rims, size) / LEAN).max(slant / SLANT).max((most / least - 1.0) / (UNEVEN - 1.0)).max((pinch - 1.0) / (PINCH - 1.0)))
+    let tracks: Vec<Track> = climbs.iter().map(Track::Rim).chain(inside(view, sweep).into_iter().map(|pair| Track::Inside(view, pair))).collect();
+    let pinch = pinch(&tracks).max((narrow - 1.0) / (PINCH - 1.0));
+    Ok((lean(geometry, &rims, size) / LEAN).max(slant / SLANT).max((most / least - 1.0) / (UNEVEN - 1.0)).max(pinch))
 }
 
 /// By how many degrees the ways through a body are off right angles with its ends, at edges inside of these. An error is as for `strain`.
@@ -56,20 +59,69 @@ pub fn slant_inside(view: &View, sweep: &Sweep) -> Result<f64, (Id<Edge>, f64)> 
     }
 }
 
-/// How many times as far apart two rims are at one end of the sweep as at the other, at most, where they are the closest to each other. What is less
-/// than `LITTLE` above the answer may be left out.
-fn pinch(climbs: &[Climb]) -> f64 {
-    let spans: Vec<Span> = climbs.iter().map(Span::new).collect();
-    let mut most = 1.0f64;
+/// The edges inside the source with those across from them
+fn inside<'s>(view: &View, sweep: &'s Sweep) -> Vec<&'s Pair> {
+    let source: BTreeSet<Id<Face>> = sweep.caps.iter().map(|cap| cap[0]).collect();
+    sweep.pairs.iter().filter(|pair| view.beside(pair.edges[0]).is_some_and(|beside| beside.faces.iter().all(|side| source.contains(&side.0)))).collect()
+}
+
+/// What goes from the source to the target: a whole rim, or an edge inside the ends
+enum Track<'c, 'b, 'a> {
+    Rim(&'c Climb<'b, 'a>),
+    Inside(&'c View<'a>, &'c Pair),
+}
+
+impl Track<'_, '_, '_> {
+    /// Where a place is at the two ends of the sweep
+    fn ends(&self, place: f64) -> [Vector; 2] {
+        match self {
+            Track::Rim(climb) => climb.ends(place),
+            Track::Inside(view, pair) => [view.strand(pair.edges[0]).point(place), view.strand(pair.edges[1]).point(pair.turn.of(place))],
+        }
+    }
+
+    fn places(&self) -> Vec<f64> {
+        match self {
+            Track::Rim(climb) => climb.places().collect(),
+            Track::Inside(..) => (0..ROUGH).map(|k| (k as f64 + 0.5) / ROUGH as f64).collect(),
+        }
+    }
+
+    /// A place that may be past the last one or before the first one
+    fn kept(&self, place: f64) -> f64 {
+        match self {
+            Track::Rim(climb) => climb.kept(place),
+            Track::Inside(view, pair) if view.geometry.topology().edges[pair.edges[0]].ends.is_none() => place.rem_euclid(1.0),
+            Track::Inside(..) => place.clamp(0.0, 1.0),
+        }
+    }
+
+    /// The vertices at the source
+    fn vertices(&self) -> BTreeSet<Id<Vertex>> {
+        let (view, edges) = match self {
+            Track::Rim(climb) => (climb.view, climb.low.clone()),
+            Track::Inside(view, pair) => (*view, vec![pair.edges[0]]),
+        };
+        edges.into_iter().filter_map(|edge| view.geometry.topology().edges[edge].ends).flatten().collect()
+    }
+}
+
+/// The strain from two rims or edges that are further apart at one end of the sweep than at the other, at most, where they are the closest to each other. Those that
+/// meet are left out. What is less than `LITTLE` above the answer may be too, and so may an edge that is less than `SMALL` times as far away, since there may be
+/// hundreds of them.
+fn pinch(tracks: &[Track]) -> f64 {
+    let spans: Vec<Span> = tracks.iter().map(Span::new).collect();
+    let mut most = 0.0f64;
     for (k, one) in spans.iter().enumerate() {
         for other in &spans[k + 1..] {
+            let (least, limit) = if let (Track::Rim(_), Track::Rim(_)) = (one.track, other.track) { (1.0, PINCH) } else { (SMALL, CLOSE) };
             for end in [0, 1] {
-                if one.most(other, end) < most + LITTLE {
+                if one.most(other, end) < least.max(1.0 + (limit - 1.0) * most + LITTLE) || !one.vertices.is_disjoint(&other.vertices) {
                     continue;
                 }
-                let apart = |places: [f64; 2]| [end, 1 - end].map(|end| distance(one.climb.ends(places[0])[end], other.climb.ends(places[1])[end]));
+                let apart = |places: [f64; 2]| [end, 1 - end].map(|end| distance(one.track.ends(places[0])[end], other.track.ends(places[1])[end]));
                 let [near, far] = apart(closest(one, other, end));
-                most = most.max(far / near);
+                most = most.max((far / near - 1.0) / (limit - 1.0));
             }
         }
     }
@@ -77,10 +129,12 @@ fn pinch(climbs: &[Climb]) -> f64 {
 }
 
 const LITTLE: f64 = 1e-6;
+const SMALL: f64 = 1.2;
 
-/// Many places of a rim, and boxes that hold all of them
-struct Span<'c, 'b, 'a> {
-    climb: &'c Climb<'b, 'a>,
+/// Many places of a rim or an edge, and boxes that hold all of them
+struct Span<'t, 'c, 'b, 'a> {
+    track: &'t Track<'c, 'b, 'a>,
+    vertices: BTreeSet<Id<Vertex>>,
     places: Vec<f64>,
     /// Where the places are at the two ends of the sweep
     points: [Vec<Vector>; 2],
@@ -97,15 +151,15 @@ fn held(points: &[Vector]) -> [Vector; 2] {
     })
 }
 
-impl<'c, 'b, 'a> Span<'c, 'b, 'a> {
-    fn new(climb: &'c Climb<'b, 'a>) -> Span<'c, 'b, 'a> {
-        let places: Vec<f64> = climb.places().collect();
-        let (low, high): (Vec<Vector>, Vec<Vector>) = places.iter().map(|&place| climb.ends(place)).map(|[low, high]| (low, high)).unzip();
+impl<'t, 'c, 'b, 'a> Span<'t, 'c, 'b, 'a> {
+    fn new(track: &'t Track<'c, 'b, 'a>) -> Span<'t, 'c, 'b, 'a> {
+        let places = track.places();
+        let (low, high): (Vec<Vector>, Vec<Vector>) = places.iter().map(|&place| track.ends(place)).map(|[low, high]| (low, high)).unzip();
         let ways: Vec<Vector> = low.iter().zip(&high).map(|(&low, &high)| sub(high, low)).collect();
-        Span { climb, places, around: [held(&low), held(&high)], ways: held(&ways), points: [low, high] }
+        Span { track, vertices: track.vertices(), places, around: [held(&low), held(&high)], ways: held(&ways), points: [low, high] }
     }
 
-    /// `pinch` for two rims is no more than this: they are as far apart as at this end, and further by the difference of their ways.
+    /// They are no more than this many times as far apart at the other end: they are as far apart as at this end, and further by the difference of their ways.
     fn most(&self, other: &Span, end: usize) -> f64 {
         let ([low, high], [others_low, others_high]) = (self.around[end], other.around[end]);
         let near = length([0, 1, 2].map(|k| (others_low[k] - high[k]).max(low[k] - others_high[k]).max(0.0)));
@@ -118,10 +172,11 @@ impl<'c, 'b, 'a> Span<'c, 'b, 'a> {
 
 /// How many places of each edge are compared before the best two are refined
 const ROUGH: usize = 32;
-/// How often the reach of that is halved
-const FINER: usize = 10;
+/// How often the reach of that is halved, at most, and how often it is tried
+const FINER: i32 = 10;
+const OFTEN: usize = 40;
 
-/// The places of two rims that are the closest to each other at one end of the sweep
+/// The places of two rims or edges that are the closest to each other at one end of the sweep
 fn closest(one: &Span, other: &Span, end: usize) -> [f64; 2] {
     let mut best = ([0.0; 2], f64::INFINITY);
     for (&a, &from) in one.places.iter().zip(&one.points[end]) {
@@ -132,10 +187,11 @@ fn closest(one: &Span, other: &Span, end: usize) -> [f64; 2] {
             }
         }
     }
-    let (one, other) = (one.climb, other.climb);
-    let mut reach = 0.5 / ROUGH as f64;
-    for _ in 0..FINER {
-        let [a, b] = best.0;
+    let (one, other) = (one.track, other.track);
+    let first = 0.5 / ROUGH as f64;
+    let mut reach = first;
+    for _ in 0..OFTEN {
+        let ([a, b], before) = best;
         for (up, along) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
             let places = [one.kept(a + up * reach), other.kept(b + along * reach)];
             let apart = distance(one.ends(places[0])[end], other.ends(places[1])[end]);
@@ -143,7 +199,13 @@ fn closest(one: &Span, other: &Span, end: usize) -> [f64; 2] {
                 best = (places, apart);
             }
         }
-        reach *= 0.5;
+        // As far as it goes on getting closer, the steps stay long: those on one of the two may be much shorter than those on the other.
+        if best.1 > (1.0 - 1e-3) * before {
+            reach *= 0.5;
+        }
+        if reach < first * 0.5f64.powi(FINER) {
+            break;
+        }
     }
     best.0
 }
@@ -263,43 +325,31 @@ fn between_ends(view: &View, climbs: &[Climb], rails: &[Vec<Rail>], rims: &[(Vec
     for (i, (steps, _)) in rims.iter().enumerate() {
         let ends = heights(steps, size);
         for (level, end) in ends.iter().enumerate().take(steps.len()).skip(1) {
-            for rail in rails[i].iter().filter(|rail| rail.faces.len() == steps.len()) {
+            for (k, rail) in rails[i].iter().enumerate().filter(|(_, rail)| rail.faces.len() == steps.len()) {
                 let from = rail.points[level];
                 // The nearest place of another rim at the same layer
-                let mut best: Option<(f64, Vector, Vec<Id<Face>>)> = None;
-                for (j, (others, _)) in rims.iter().enumerate().filter(|(j, _)| *j != i) {
+                let others = (0..rims.len()).filter(|&j| j != i).map(|j| {
+                    let steps = &rims[j].0;
                     // A side with one step follows the others.
-                    let part = if others.len() == 1 { end[1] } else { at(&heights(others, size), end[0]) };
-                    let whole: f64 = others.iter().sum();
-                    let mut below = 0.0;
-                    let step = others.iter().position(|step| {
-                        below += step / whole;
-                        part <= below + 1e-9
-                    }).unwrap_or(others.len() - 1);
-                    let own = 1.0 - (below - part) * whole / others[step];
-                    for other in rails[j].iter().filter(|other| other.faces.len() == others.len()) {
-                        let chord = between(other.points[step], other.points[step + 1], own);
-                        if best.as_ref().is_some_and(|best| distance(chord, from) > 1.5 * best.0 + distance(other.points[step], other.points[step + 1])) {
-                            continue;
-                        }
-                        let to = view.geometry.project_to_face(other.faces[step], chord).point;
-                        let far = distance(from, to);
-                        if best.as_ref().is_none_or(|best| far < best.0) {
-                            // At the end of a step it touches the next face too.
-                            let next = (own > 0.99 && step + 1 < others.len()).then(|| other.faces[step + 1]);
-                            best = Some((far, to, std::iter::once(other.faces[step]).chain(next).collect()));
-                        }
-                    }
+                    let part = if steps.len() == 1 { end[1] } else { at(&heights(steps, size), end[0]) };
+                    Layer::new(&climbs[j], &rails[j], steps, part)
+                });
+                let Some((far, to, faces)) = nearest(view, &others.collect::<Vec<Layer>>(), from) else { continue };
+                let (way, beside) = (sub(to, from), [rail.faces[level - 1], rail.faces[level]]);
+                let along = sub(climbs[i].rail((k as f64 + OFF) / PLACES as f64 + BESIDE).points[level], from);
+                let front = cross(along, sub(rail.points[steps.len()], rail.points[0]));
+                let facing = beside.map(|face| -dot(view.normal(face, from), front)).into_iter().max_by(|a, b| a.abs().total_cmp(&b.abs())).expect("there are two");
+                if dot(way, front) * facing <= 0.0 {
+                    // Seen from here it is on the other side of a hole, and no layer goes there.
+                    continue;
                 }
-                let Some((far, to, faces)) = best else { continue };
                 for (at, is_high) in [(rail.points[0], false), (rail.points[rail.points.len() - 1], true)] {
                     let others = (0..climbs.len()).filter(|&j| j != i).flat_map(|j| if is_high { &highs[j] } else { &climbs[j].low });
                     let room = others.map(|&edge| view.geometry.project_to_edge(edge, at).distance).fold(f64::INFINITY, f64::min);
                     narrow = narrow.max(far / room).max(room / far);
                 }
-                let way = sub(to, from);
-                for face in [rail.faces[level - 1], rail.faces[level]] {
-                    most = most.max(off(view, face, from, way));
+                for face in beside {
+                    most = most.max(off_with(view.normal(face, from), way, along));
                 }
                 for face in faces {
                     most = most.max(off(view, face, to, sub(from, to)));
@@ -308,6 +358,96 @@ fn between_ends(view: &View, climbs: &[Climb], rails: &[Vec<Rail>], rims: &[(Vec
         }
     }
     (most, narrow)
+}
+
+/// How far beside a place on an edge the next one is that tells in which direction the edge goes, as a part of it
+const BESIDE: f64 = 1e-3;
+
+/// By how many degrees a way that starts at a side goes up or down the side, where it may also go along it. Without that it is `off`: the angle with the way straight into the material.
+fn off_with(normal: Vector, way: Vector, along: Vector) -> f64 {
+    let sideways = dot(way, along) / length(along);
+    let into = -dot(way, normal);
+    let up = (dot(way, way) - sideways * sideways - into * into).max(0.0).sqrt();
+    up.atan2(into.hypot(sideways) * into.signum()).to_degrees()
+}
+
+/// One layer on the sides along a rim: where it is on each way up
+struct Layer<'c, 'b, 'a> {
+    climb: &'c Climb<'b, 'a>,
+    rails: &'c [Rail],
+    /// How many steps the rim has, and in which one the layer is
+    count: usize,
+    step: usize,
+    /// How far up this step, as a part of it
+    part: f64,
+}
+
+impl<'c, 'b, 'a> Layer<'c, 'b, 'a> {
+    /// `part` is how far up the whole rim it is.
+    fn new(climb: &'c Climb<'b, 'a>, rails: &'c [Rail], steps: &[f64], part: f64) -> Layer<'c, 'b, 'a> {
+        let whole: f64 = steps.iter().sum();
+        let mut below = 0.0;
+        let step = steps.iter().position(|step| {
+            below += step / whole;
+            part <= below + 1e-9
+        }).unwrap_or(steps.len() - 1);
+        Layer { climb, rails, count: steps.len(), step, part: 1.0 - (below - part) * whole / steps[step] }
+    }
+
+    fn is_on(&self, rail: &Rail) -> bool {
+        rail.faces.len() == self.count
+    }
+
+    fn point(&self, rail: &Rail) -> Vector {
+        between(rail.points[self.step], rail.points[self.step + 1], self.part)
+    }
+}
+
+/// The nearest place to a point on some layers: how far it is, where, and the faces there
+fn nearest(view: &View, layers: &[Layer], from: Vector) -> Option<(f64, Vector, Vec<Id<Face>>)> {
+    // For each edge at the source, which way up is the nearest of some, how far away the layer is there, and how far it goes from one of them to the next
+    let mut some: Vec<(&Layer, usize, f64, f64)> = Vec::new();
+    for layer in layers {
+        for (edge, rails) in layer.rails.chunks(PLACES).enumerate() {
+            let points: Vec<Vector> = rails.iter().filter(|rail| layer.is_on(rail)).map(|rail| layer.point(rail)).collect();
+            if points.len() < rails.len() {
+                continue;
+            }
+            let (k, far) = points.iter().map(|&point| distance(point, from)).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).expect("there are some places on each edge");
+            some.push((layer, edge * PLACES + k, far, points.windows(2).map(|pair| distance(pair[0], pair[1])).fold(0.0, f64::max)));
+        }
+    }
+    some.sort_by(|a, b| a.2.total_cmp(&b.2));
+    let mut best: Option<(f64, Vector, Vec<Id<Face>>)> = None;
+    for (layer, k, mut far, wide) in some {
+        let rail = &layer.rails[k];
+        // The face may bulge from the straight line between its two edges.
+        if best.as_ref().is_some_and(|best| far - wide > 1.5 * best.0 + distance(rail.points[layer.step], rail.points[layer.step + 1])) {
+            continue;
+        }
+        let mut place = (k as f64 + OFF) / PLACES as f64;
+        let (mut point, mut faces) = (layer.point(rail), rail.faces.clone());
+        let mut reach = 0.5;
+        while reach * wide > 1e-3 * far && reach > 1e-6 {
+            for side in [-1.0, 1.0] {
+                let other = layer.climb.kept(place + side * reach / PLACES as f64);
+                let rail = layer.climb.rail(other);
+                if layer.is_on(&rail) && distance(layer.point(&rail), from) < far {
+                    (place, point, faces) = (other, layer.point(&rail), rail.faces);
+                    far = distance(point, from);
+                }
+            }
+            reach *= 0.5;
+        }
+        let to = view.geometry.project_to_face(faces[layer.step], point).point;
+        let far = distance(from, to);
+        if best.as_ref().is_none_or(|best| far < best.0) {
+            // At the end of a step it touches the next face too.
+            let next = (layer.part > 0.99 && layer.step + 1 < layer.count).then(|| faces[layer.step + 1]);
+            best = Some((far, to, std::iter::once(faces[layer.step]).chain(next).collect()));
+        }
+    }
+    best
 }
 
 /// How long each step of a rim is on the way from source to target, and points along the rim's lowest side
@@ -363,16 +503,15 @@ fn lean(geometry: &dyn Geometry, rims: &[(Vec<f64>, Vec<Id<Edge>>)], size: f64) 
             let ends = [heights(steps, size), heights(other_steps, size)];
             let high = 0.5 * (steps.iter().sum::<f64>() + other_steps.iter().sum::<f64>());
             let off = ends.iter().flatten().map(|end| (at(&ends[0], end[0]) - at(&ends[1], end[0])).abs()).fold(0.0, f64::max) * high;
-            let points = edges.iter().flat_map(|&edge| {
-                let range = geometry.edge_range(edge);
-                (0..12).map(move |k| geometry.on_edge(edge, range.low + (range.high - range.low) * k as f64 / 12.0).point)
-            });
-            let near = |point: Vector| other_edges.iter().map(|&edge| {
-                let range = geometry.edge_range(edge);
-                // Close enough for this
-                (0..48).map(|k| distance(point, geometry.on_edge(edge, range.low + (range.high - range.low) * k as f64 / 48.0).point)).fold(f64::INFINITY, f64::min)
-            }).fold(f64::INFINITY, f64::min);
-            let apart = points.map(near).fold(f64::INFINITY, f64::min);
+            // Close enough for this: many places of the one and the nearest ones of the other, both ways, since one may have much longer edges
+            let near = |from: &[Id<Edge>], to: &[Id<Edge>]| {
+                let points = from.iter().flat_map(|&edge| {
+                    let range = geometry.edge_range(edge);
+                    (0..12).map(move |k| geometry.on_edge(edge, range.low + (range.high - range.low) * k as f64 / 12.0).point)
+                });
+                points.flat_map(|point| to.iter().map(move |&edge| geometry.project_to_edge(edge, point).distance)).fold(f64::INFINITY, f64::min)
+            };
+            let apart = near(edges, other_edges).min(near(other_edges, edges));
             most = most.max(off / apart.max(1e-9 * high));
         }
     }

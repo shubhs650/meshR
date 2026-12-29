@@ -15,7 +15,7 @@ use geom_shape::{Basic, Kind, Path, Place, Surface, Swept};
 use mesh_hex::{CORNERS_DISAGREE, Sweep, fit_together};
 use mesh_surface::Outline;
 use model_samples::{Bend, Maker, Side, X, Z, ball, cylinder, head_solid, plane, reversed, volume};
-use partition::{Judge, NO_CUTS, WORK, cut_corners, decompose};
+use partition::{Lack, Judge, NO_CUTS, WORK, cut_corners, decompose};
 use pipeline::{Filling, Order, Request, Steps};
 use prep::Work;
 use survey::Wishes;
@@ -44,6 +44,79 @@ fn countersunk(low: f64, high: f64) -> Model {
     })
 }
 
+/// A plate of 4 by 2 by 1 with a hole of radius 0.2, and with a circle around it on both ends
+fn circled(low: f64, high: f64) -> Model {
+    solid("circled", &|maker| {
+        let ring = |maker: &mut Maker, radius: f64, z: f64| maker.circle_from([2.0, 1.0, z], Z, X, radius);
+        let [[below, bottom], [above, top]] = [(low, 0.0), (high, 1.0)].map(|(radius, z)| [ring(maker, radius, z), ring(maker, 0.2, z)]);
+        maker.block([4.0, 2.0, 1.0], [vec![vec![below]], vec![reversed(&[above])]]);
+        maker.face("below", plane([0.0; 3], [0.0, 0.0, -1.0]), vec![reversed(&[below]), vec![bottom]]);
+        maker.face("above", plane([0.0, 0.0, 1.0], Z), vec![vec![above], reversed(&[top])]);
+        let inwards = [maker.draft.faces.len()];
+        let side = Surface::Basic(Basic { place: Place::at([2.0, 1.0, 0.0]), kind: Kind::Cylinder { radius: 0.2 } });
+        maker.face("hole", side, vec![vec![bottom], reversed(&[top])]);
+        maker.body("plate", BodyKind::Solid, &inwards);
+    })
+}
+
+/// A long bar of 2 by 1 with a hole of radius 0.3 through its middle, which widens to 0.8 in its upper half, and one of radius 0.2 that is 1 away from it
+fn beside_long_sides(long: f64) -> Model {
+    solid("beside long sides", &|maker| {
+        let (middle, beside) = ([0.5 * long, 1.0], [0.5 * long + 1.5, 1.0]);
+        let mut ring = |[x, y]: [f64; 2], radius: f64, z: f64| maker.circle_from([x, y, z], Z, X, radius);
+        let wide = [ring(middle, 0.3, 0.0), ring(middle, 0.3, 0.5), ring(middle, 0.8, 1.0)];
+        let small = [ring(beside, 0.2, 0.0), ring(beside, 0.2, 1.0)];
+        maker.block([long, 2.0, 1.0], [vec![vec![wide[0]], vec![small[0]]], vec![reversed(&[wide[2]]), reversed(&[small[1]])]]);
+        let first = maker.draft.faces.len();
+        let mut side = |[x, y]: [f64; 2], z: f64, kind: Kind, [low, high]: [(usize, bool); 2]| {
+            maker.face("hole", Surface::Basic(Basic { place: Place::at([x, y, z]), kind }), vec![vec![low], reversed(&[high])]);
+        };
+        side(middle, 0.0, Kind::Cylinder { radius: 0.3 }, [wide[0], wide[1]]);
+        side(middle, 0.5, Kind::Cone { radius: 0.3, slope: 1.0 }, [wide[1], wide[2]]);
+        side(beside, 0.0, Kind::Cylinder { radius: 0.2 }, small);
+        maker.body("bar", BodyKind::Solid, &[first, first + 1, first + 2]);
+    })
+}
+
+/// A wide plate with two holes 2 apart, of radius 0.3 in the lower half, from where they widen to 0.5
+fn widened_twice() -> Model {
+    solid("widened twice", &|maker| {
+        let centres = [[5.0, 4.0], [7.0, 4.0]];
+        let rings = centres.map(|[x, y]| [(0.0, 0.3), (0.5, 0.3), (1.0, 0.5)].map(|(z, radius)| maker.circle_from([x, y, z], Z, X, radius)));
+        maker.block([12.0, 8.0, 1.0], [rings.iter().map(|ring| vec![ring[0]]).collect(), rings.iter().map(|ring| reversed(&[ring[2]])).collect()]);
+        let first = maker.draft.faces.len();
+        for ([x, y], ring) in centres.into_iter().zip(rings) {
+            let sides = [(0.0, Kind::Cylinder { radius: 0.3 }), (0.5, Kind::Cone { radius: 0.3, slope: 0.4 })];
+            for ((z, kind), pair) in sides.into_iter().zip(ring.windows(2)) {
+                maker.face("hole", Surface::Basic(Basic { place: Place::at([x, y, z]), kind }), vec![vec![pair[0]], reversed(&[pair[1]])]);
+            }
+        }
+        maker.body("plate", BodyKind::Solid, &(first..first + 4).collect::<Vec<usize>>());
+    })
+}
+
+/// A long bar of 2 by 1 with an edge around it, 0.6 above its lower end, and a hole of radius 0.3 near its middle with one that is 0.4 above it
+fn stepped_bar(long: f64) -> Model {
+    solid("stepped bar", &|maker| {
+        let ring = [0.0, 0.4, 1.0].map(|z| maker.circle_from([0.47 * long, 1.0, z], Z, X, 0.3));
+        maker.flat("below", &[[0.0; 3], [0.0, 2.0, 0.0], [long, 2.0, 0.0], [long, 0.0, 0.0]], vec![vec![ring[0]]]);
+        maker.flat("above", &[[0.0, 0.0, 1.0], [long, 0.0, 1.0], [long, 2.0, 1.0], [0.0, 2.0, 1.0]], vec![reversed(&[ring[2]])]);
+        let around = [[0.0, 0.0], [long, 0.0], [long, 2.0], [0.0, 2.0], [0.0, 0.0]];
+        for pair in around.windows(2) {
+            let ([x, y], [p, q]) = (pair[0], pair[1]);
+            for [low, high] in [[0.0, 0.6], [0.6, 1.0]] {
+                maker.flat("side", &[[x, y, low], [p, q, low], [p, q, high], [x, y, high]], Vec::new());
+            }
+        }
+        let first = maker.draft.faces.len();
+        for pair in ring.windows(2) {
+            let side = Surface::Basic(Basic { place: Place::at([0.47 * long, 1.0, 0.0]), kind: Kind::Cylinder { radius: 0.3 } });
+            maker.face("hole", side, vec![vec![pair[0]], reversed(&[pair[1]])]);
+        }
+        maker.body("bar", BodyKind::Solid, &[first, first + 1]);
+    })
+}
+
 /// Strains that can be worked out by hand: each shape has one thing that is bad about its best sweep.
 fn strains() {
     let of = |name: &str, model: &Model, size: f64, should: f64| {
@@ -53,13 +126,26 @@ fn strains() {
     of("block", &countersunk(0.2, 0.2), 0.3, 0.0);
     // The holes are 0.8 apart below and 0.2 above, four times less, where 2.2 times is a strain of 1.
     of("countersunk", &countersunk(0.1, 0.4), 0.3, 3.0 / 1.2);
+    // The circle is 0.4 away from the hole below and 0.1 above, where 5 times is a strain of 1 for what is inside the ends.
+    of("circled", &circled(0.6, 0.3), 0.3, 3.0 / 4.0);
+    // The hole is 0.7 from the long sides where its cone begins, and 0.2 above. They are 160 long, and the smaller hole is nearer than most of their places.
+    of("beside long sides", &beside_long_sides(160.0), 0.3, 2.5 / 1.2);
+    // The cones are 22 degrees off a right angle with the end. Seen from the far side of one hole, the other one is behind it.
+    of("widened twice", &widened_twice(), 0.5, 0.4f64.atan().to_degrees() / 50.0);
+    // With one layer on each side of the edges, it goes up by 0.2 on the way of 0.7 from the hole to the sides.
+    of("stepped bar", &stepped_bar(160.0), 1.0, 0.2 / 0.7 / 0.36);
     let ring = solid("ring", &|maker| maker.hoop("ring", &[[1.0, 0.0], [2.0, 0.0], [2.0, 1.0], [1.0, 0.1]]));
     // Ten times as thick outside, where 5 times is a strain of 1. From the inside to the outside it would be pinched far more.
     of("ring", &ring, 0.3, 9.0 / 4.0);
-    let steps = solid("steps", &|maker| maker.hoop("steps", &[[1.0, 0.0], [1.2, 0.0], [1.2, 1.6], [1.2, 2.0], [1.0, 2.0], [1.0, 0.4]]));
-    // An edge around the outside is 1.2 above the one around the inside, and the wall is 0.2 thick. Through the wall the elements lean by the angle of that,
-    // where 50 degrees are a strain of 1. Along the axis, layers of a size of 1 would lean by 2 for each 1, which is a strain of 5.6.
-    of("steps", &steps, 1.0, (1.2f64 / 0.2).atan().to_degrees() / 50.0);
+    let steps = |outside: f64, inside: f64, wall: f64| {
+        solid("steps", &|maker| maker.hoop("steps", &[[1.0, 0.0], [1.0 + wall, 0.0], [1.0 + wall, outside], [1.0 + wall, 2.0], [1.0, 2.0], [1.0, inside]]))
+    };
+    // An edge around the outside is 0.4 above the one around the inside, and the wall is 0.1 thick. Through the wall the elements lean by the angle of that,
+    // where 50 degrees are a strain of 1.
+    of("steps", &steps(1.2, 0.8, 0.1), 1.0, (0.4f64 / 0.1).atan().to_degrees() / 50.0);
+    // Here they lean by 81 degrees. The edge outside is 0.4 away from the end of the ring and the one inside is 1.6 away from it, which counts less. Along the axis, layers of a size
+    // of 1 would lean by 2 for each 1, which is a strain of 5.6.
+    of("steps far apart", &steps(1.6, 0.4, 0.2), 1.0, (1.2f64 / 0.2).atan().to_degrees() / 50.0);
 }
 
 /// A dome with a wall of 0.1 whose outside and inside have an edge around them, at these angles from its axis
@@ -173,7 +259,7 @@ fn spoiling() {
         [true, false].map(|is_shared| {
             let edge = edges(model, body).into_iter().find(|edge| others.contains(edge) == is_shared).expect("a box has both kinds");
             let range = model.edge_range(edge);
-            vec![(edge, model.on_edge(edge, 0.5 * (range.low + range.high)).point)]
+            Lack::Vertices(vec![(edge, model.on_edge(edge, 0.5 * (range.low + range.high)).point)])
         }).to_vec()
     };
     let mut work = angle(2.0);
@@ -266,6 +352,33 @@ fn lens(turn: f64) -> Model {
     })
 }
 
+/// The same with a face for each arc, both on one surface that ends and begins again at a corner. Its normals there differ by more than a right angle, but all corners of these faces have 90 degrees.
+fn ends_of_a_surface() {
+    let model = solid("two sides", &|maker| {
+        let (turn, high) = (120.0f64.to_radians(), [0.0, 0.0, 1.0]);
+        let half = 0.5 * turn;
+        let ends = [[half.cos(), 0.0, 0.0], [-half.cos(), 0.0, 0.0]];
+        let mut rim = |up: Vector| [
+            maker.arc(add_to([0.0, -half.sin(), 0.0], up), Z, add_to(ends[0], up), add_to(ends[1], up)),
+            maker.arc(add_to([0.0, half.sin(), 0.0], up), Z, add_to(ends[1], up), add_to(ends[0], up)),
+        ];
+        let [low, above] = [[0.0; 3], high].map(|up| rim(up));
+        let posts = ends.map(|end| maker.line(end, add_to(end, high)));
+        let paths = low.map(|step| maker.draft.edges[step.0].path.clone());
+        let whole = Path::joined(&[(&paths[0], true), (&paths[1], true)], true);
+        let side = Swept::new(whole.curve().clone(), Z, [whole.range().low, whole.range().high], true).expect("it has a direction");
+        maker.face("below", plane([0.0; 3], [0.0, 0.0, -1.0]), vec![reversed(&low)]);
+        maker.face("above", plane(high, Z), vec![above.to_vec()]);
+        for k in 0..2 {
+            let back = |step: (usize, bool)| (step.0, !step.1);
+            maker.face("side", Surface::Swept(Box::new(side.clone())), vec![vec![low[k], posts[1 - k], back(above[k]), back(posts[k])]]);
+        }
+        maker.body("lens", BodyKind::Solid, &[]);
+    });
+    let strain = pipeline::strain(&model, Id::new(0), 0.3, Steps::Even).unwrap_or_else(|fault| panic!("two faces on one surface: {}", fault));
+    assert!(strain < 1e-6, "all sides are upright, and the strain is {}", strain);
+}
+
 struct Case {
     name: &'static str,
     model: Model,
@@ -327,6 +440,7 @@ fn few_pieces() {
 
 fn main() {
     strains();
+    ends_of_a_surface();
     judges();
     few_pieces();
     vertices();

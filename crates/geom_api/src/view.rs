@@ -158,6 +158,10 @@ impl Geometry for View<'_> {
         self.whole.project_to_face(self.face(face), point)
     }
 
+    fn is_within(&self, face: Id<Face>, uv: [f64; 2]) -> bool {
+        self.whole.is_within(self.face(face), uv)
+    }
+
     fn looseness(&self, face: Id<Face>) -> f64 {
         self.whole.looseness(self.face(face))
     }

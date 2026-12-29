@@ -1,4 +1,4 @@
-//! crates: fault geom_api geom_model prep assembly partition mesh_hex mesh_core survey pipeline checked meshcheck model_samples step_samples
+//! crates: fault geom_api geom_model prep assembly partition mesh_hex mesh_core survey pipeline checked meshcheck job model_samples step_samples
 //! build: release
 //! Solids with round ends and round edges, filled with hexahedra by a layer all around them. Volumes are worked out by hand.
 
@@ -71,7 +71,7 @@ fn prepared(name: &str, model: Model) -> (Model, usize, usize) {
     let mut work = Work::new(model, Vec::new());
     let bodies: Vec<usize> = (0..work.model().topology().bodies.len()).collect();
     let judge = |model: &Model, body| pipeline::strain(model, body, SIZE, Steps::Even);
-    let done = cut_corners(&mut work, &bodies, &[&judge], &|model, body| pipeline::lacking(model, body), WORK, false);
+    let done = cut_corners(&mut work, &bodies, &[&judge], &job::lacking, WORK, false);
     assert!(done.is_ok(), "{}: {}", name, done.unwrap_err());
     let model = work.model().clone();
     let (now, bodies) = (model.topology().edges.len(), model.topology().bodies.len());

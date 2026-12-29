@@ -23,6 +23,11 @@ const GAUSS: [[f64; 2]; 5] = [
     [0.906_179_845_938_664, 0.236_926_885_056_189_1],
 ];
 
+/// At how many places it is looked whether the parameter has the same speed all along
+const EVENLY: usize = 40;
+/// Multiples of the golden section, without their whole parts, are spread evenly and are never halves, quarters or places of knots.
+const GOLDEN: f64 = 0.618_033_988_749_894_9;
+
 pub struct Arc<'a> {
     geometry: &'a dyn Geometry,
     pub edge: Id<Edge>,
@@ -30,14 +35,23 @@ pub struct Arc<'a> {
     table: Vec<[f64; 2]>,
     /// Whether it has no vertex, so that it can begin anywhere
     pub is_ring: bool,
+    /// Whether the parameter always has the same speed, as on a straight line or a circle
+    is_even: bool,
 }
 
 impl<'a> Arc<'a> {
     pub fn new(geometry: &'a dyn Geometry, edge: Id<Edge>) -> Arc<'a> {
         let range = geometry.edge_range(edge);
         let is_ring = geometry.topology().edges[edge].ends.is_none();
-        let mut arc = Arc { geometry, edge, table: vec![[range.low, 0.0]], is_ring };
+        let mut arc = Arc { geometry, edge, table: vec![[range.low, 0.0]], is_ring, is_even: false };
         let mut speed = arc.speed(range.low);
+        // Places that no curve but one of constant speed has the same speed at
+        let first = speed;
+        if (1..=EVENLY).all(|k| (arc.speed(range.low + (range.high - range.low) * (k as f64 * GOLDEN).fract()) - first).abs() <= 1e-14 * first) {
+            arc.table.push([range.high, first * (range.high - range.low)]);
+            arc.is_even = true;
+            return arc;
+        }
         for piece in 1..=PIECES {
             let t = if piece == PIECES { range.high } else { range.low + (range.high - range.low) * piece as f64 / PIECES as f64 };
             speed = arc.add(speed, t, HALVINGS);
@@ -85,6 +99,9 @@ impl<'a> Arc<'a> {
         let ([mut low, start], [mut high, end]) = (self.table[piece - 1], self.table[piece]);
         let (from, rest) = (low, wanted - start);
         let mut t = low + (high - low) * (rest / (end - start));
+        if self.is_even {
+            return t;
+        }
         // Newton's steps, kept between bounds
         for _ in 0..50 {
             let off = self.between(from, t) - rest;
@@ -106,7 +123,8 @@ impl<'a> Arc<'a> {
     pub fn part(&self, t: f64) -> f64 {
         let piece = self.table.partition_point(|entry| entry[0] <= t).clamp(1, self.table.len() - 1);
         let [from, start] = self.table[piece - 1];
-        ((start + self.between(from, t)) / self.length()).clamp(0.0, 1.0)
+        let more = if self.is_even { self.table[1][1] * ((t - from) / (self.table[1][0] - from)) } else { self.between(from, t) };
+        ((start + more) / self.length()).clamp(0.0, 1.0)
     }
 
     /// The direction of the edge there, of any length

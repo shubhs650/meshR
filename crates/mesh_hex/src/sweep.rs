@@ -5,9 +5,11 @@ use std::rc::Rc;
 
 use arena::Id;
 use fault::{Fault, NOT_SUPPORTED, Reason, Subject};
-use geom_api::{Body, Edge, EdgeUse, Face, Geometry, place_of};
+use geom_api::vector::{add, cross, dot, length, scale, sub};
+use geom_api::{Body, Edge, EdgeUse, Face, Geometry, Vertex, place_of};
 use mesh_surface::{Outline, Side};
 
+use crate::opposite::{Line, lines};
 use crate::rough::strain_of_walls;
 use crate::strain::{SLANT, slant_inside, strain};
 use crate::turn::{Missing, Turn, beside};
@@ -153,7 +155,7 @@ pub fn sweep(geometry: &dyn Geometry, body: Id<Body>, size: f64, steps: Steps) -
     if let Some(fault) = blocked(&view) {
         return Err(fault);
     }
-    let ends = ends(&view);
+    let ends = ends(&view, true);
     let mut best: Option<(Worth, Sweep)> = None;
     let mut furthest: Option<Stuck> = None;
     for [source, target] in &ends {
@@ -199,6 +201,39 @@ pub fn sweep(geometry: &dyn Geometry, body: Id<Body>, size: f64, steps: Steps) -
     Err(refusal(&view, furthest))
 }
 
+/// An element at a corner of a side has the angle of that corner. With more than this it is flat, or nearly so.
+const STRAIGHT: f64 = 175.0;
+
+/// The widest corner between two sides of a face that leads from one layer to another, in degrees, and where it is. An element of this size has its sides across
+/// the arcs there, so that they still turn where the arcs themselves go on smoothly.
+fn widest(view: &View, band: &Band, size: f64) -> Option<(Id<Vertex>, f64)> {
+    let Outline::Corners(sides) = &band.outline else { return None };
+    let ring = view.ring(band.face, 0);
+    let side = |step: &EdgeUse| sides.iter().position(|side| side.iter().any(|own| own.0 == step.edge));
+    let corners = view.corners(band.face, 0);
+    let all = (0..ring.len()).filter_map(|k| {
+        let [last, next] = [&ring[(k + ring.len() - 1) % ring.len()], &ring[k]];
+        let ends = view.geometry.topology().edges[next.edge].ends?;
+        if side(last) == side(next) {
+            return None;
+        }
+        // The corner, and the way from it to the next node
+        let chord = |step: &EdgeUse, is_start: bool| {
+            let arc = &view.strand(step.edge).arc;
+            let part = (size / arc.length()).min(1.0);
+            let [at, to] = if step.is_forward == is_start { [0.0, part] } else { [1.0, 1.0 - part] }.map(|part| arc.point(part));
+            (at, sub(to, at))
+        };
+        let ((at, one), (_, other)) = (chord(last, false), chord(next, true));
+        let angle = length(cross(one, other)).atan2(dot(one, other)).to_degrees();
+        // Where the arcs go on smoothly, only the chords say on which side of them the face is.
+        let own = corners[k]?;
+        let is_inner = if (own - 180.0).abs() > 5.0 { own > 180.0 } else { dot(cross(one, other), view.normal(band.face, add(at, scale(other, 0.5)))) > 0.0 };
+        Some((ends[if next.is_forward { 0 } else { 1 }], if is_inner { 360.0 - angle } else { angle }))
+    });
+    all.max_by(|one, other| one.1.total_cmp(&other.1))
+}
+
 /// How good a way to sweep is, which is noted in it too
 fn judged(view: &View, mut sweep: Sweep, [source, target]: [&[Id<Face>]; 2], size: f64) -> Result<(Worth, Sweep), Stuck> {
     let slant = slant(view, source).max(slant(view, target));
@@ -214,6 +249,10 @@ fn judged(view: &View, mut sweep: Sweep, [source, target]: [&[Id<Face>]; 2], siz
         let inside = slant_inside(view, &sweep).map_err(leaves)?;
         strain_of_walls(view, &sweep, size).map_err(stuck)?.max(slant.max(inside) / SLANT)
     };
+    if let Some((vertex, angle)) = sweep.bands().filter_map(|band| widest(view, band, size)).max_by(|one, other| one.1.total_cmp(&other.1)).filter(|corner| corner.1 > STRAIGHT) {
+        let detail = format!("a side of the sweep has a corner here, where its edges go straight on: {:.0} degrees", angle);
+        return Err(stuck(Fault::new(NOT_SWEPT, Subject::Vertex(vertex.number()), detail)));
+    }
     let steps = || sweep.rims.iter().map(|rim| rim.steps.len());
     let worth = Worth {
         strain: sweep.strain,
@@ -226,8 +265,8 @@ fn judged(view: &View, mut sweep: Sweep, [source, target]: [&[Id<Face>]; 2], siz
     Ok((worth, sweep))
 }
 
-/// The groups of faces that may be source and target
-fn ends(view: &View) -> Vec<Ends> {
+/// The groups of faces that may be source and target: those with as many faces as each other, or else those that may be both and have different numbers of them
+fn ends(view: &View, is_even: bool) -> Vec<Ends> {
     // Source and target, both of the same kind of group
     let mut ends: Vec<Ends> = Vec::new();
     let mut known: BTreeSet<Ends> = BTreeSet::new();
@@ -237,11 +276,12 @@ fn ends(view: &View) -> Vec<Ends> {
         let groups: Vec<(bool, Rc<Vec<Id<Face>>>)> = groups.into_iter().map(|group| (may_end(view, &group), Rc::new(group))).collect();
         for (k, (may_start, one)) in groups.iter().enumerate() {
             for (j, (may_stop, other)) in groups.iter().enumerate() {
-                if k == j || one.len() != other.len() {
+                if k == j || (one.len() == other.len()) != is_even {
                     continue;
                 }
                 let may_do = match (may_start, may_stop) {
                     (true, true) => true,
+                    _ if !is_even => false,
                     (true, false) => is_tried.insert(other.clone()),
                     (false, _) => is_tried.insert(one.clone()),
                 };
@@ -264,16 +304,24 @@ fn ends(view: &View) -> Vec<Ends> {
     ends
 }
 
-/// The vertices that a body lacks, if that is all that keeps it from being swept as far as anyone can see: one list for each way to sweep it, and the way that came furthest
-/// first. A body may lack more of them once it has these.
-pub fn missing(geometry: &dyn Geometry, body: Id<Body>) -> Vec<Vec<Missing>> {
+/// What a body lacks for one way to sweep it
+#[derive(Clone, Debug, PartialEq)]
+pub enum Lack {
+    Vertices(Vec<Missing>),
+    /// Edges within one end that the other one has not
+    Lines(Vec<Line>),
+}
+
+/// The vertices or lines that a body lacks, if that is all that keeps it from being swept as far as anyone can see: one of these for each way to sweep it, and the way that came
+/// furthest first. A body may lack more of them once it has these.
+pub fn missing(geometry: &dyn Geometry, body: Id<Body>) -> Vec<Lack> {
     let Some(view) = View::new(geometry, body).filter(|view| blocked(view).is_none()) else { return Vec::new() };
-    let tries = ends(&view).into_iter().filter_map(|[source, target]| Attempt::new(&view, &source, &target).run().err());
-    let mut found: Vec<(usize, Vec<Missing>)> = tries.filter(|stuck| !stuck.missing.is_empty()).map(|stuck| (stuck.done, stuck.missing)).collect();
+    let all = [true, false].into_iter().flat_map(|is_even| ends(&view, is_even));
+    let mut found: Vec<(usize, usize, Lack)> = all.filter_map(|[source, target]| Attempt::new(&view, &source, &target).lack()).collect();
     // Each two groups come in both orders, and the first one stays.
-    found.sort_by_key(|(done, missing)| (std::cmp::Reverse(*done), missing.len()));
-    let mut lists: Vec<Vec<Missing>> = Vec::new();
-    for (_, list) in found {
+    found.sort_by_key(|own| (std::cmp::Reverse(own.0), own.1));
+    let mut lists: Vec<Lack> = Vec::new();
+    for (_, _, list) in found {
         if !lists.contains(&list) {
             lists.push(list);
         }
@@ -403,6 +451,22 @@ impl<'v, 'g> Attempt<'v, 'g> {
             strain: 0.0,
             is_wrapped: false,
         })
+    }
+
+    /// How far this way to sweep comes, and what it lacks to go on, with the number of these
+    fn lack(mut self) -> Option<(usize, usize, Lack)> {
+        self.check_tips().ok()?;
+        let vertices = |stuck: Stuck| (!stuck.missing.is_empty()).then(|| (stuck.done, stuck.missing.len(), Lack::Vertices(stuck.missing)));
+        if let Err(stuck) = self.find_bands() {
+            return vertices(stuck);
+        }
+        let border = self.border(self.source, |face| !self.source.contains(&face));
+        let tops: Vec<Pair> = border.iter().filter_map(|(_, step)| self.top(step.edge)).collect();
+        let lines = lines(self.view, [self.source, self.target], &tops)?;
+        if !lines.is_empty() {
+            return Some((self.roles.len(), lines.len(), Lack::Lines(lines)));
+        }
+        self.pair_ends().err().and_then(vertices)
     }
 
     /// The same with sides whose steps may be different ones all around. `is_paired` is whether edges one after the other belong to those across from them if the

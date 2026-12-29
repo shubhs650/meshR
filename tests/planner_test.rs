@@ -281,10 +281,13 @@ fn fillings() {
     let (mut own, mut swept) = start(Order::First);
     assert!(!fill_again(work.model(), &mut own, &mut swept, Some(&fault), "too much") && what(&swept) == [HexesAndWedges; 3], "{:?}", swept);
     assert!(fill_again(work.model(), &mut own, &mut swept, None, "a trial") && what(&swept) == [Mostly; 3], "{:?}", swept);
-    // A ring whose outside has its edges higher than its inside can be swept, but its elements would lean by atan(1.2 / 0.2), and 50 degrees are the limit.
-    let ring = alone("ring", &|maker: &mut Maker| maker.hoop("ring", &[[1.0, 0.0], [1.2, 0.0], [1.2, 1.6], [1.2, 2.0], [1.0, 2.0], [1.0, 0.4]]));
-    let (filled, _) = fill(&ring, &mut self::request(Order::Second), true).unwrap();
-    assert!(what(&filled) == [Tets] && filled[0].why.contains("would lean too much, 1.6 times"), "{:?}", filled);
+    // A ring whose outside has its edge higher than its inside can be swept, but its elements would lean by atan(0.8 / 0.2), and 50 degrees are the limit. With edges further apart it is
+    // atan(1.2 / 0.2). The one outside is 0.4 below the top then and the one inside 1.6, which counts less: 4 times as far, where 5 times is the limit.
+    for (low, high, times) in [(0.6, 1.4, "1.5"), (0.4, 1.6, "1.6")] {
+        let ring = alone("ring", &|maker: &mut Maker| maker.hoop("ring", &[[1.0, 0.0], [1.2, 0.0], [1.2, high], [1.2, 2.0], [1.0, 2.0], [1.0, low]]));
+        let (filled, _) = fill(&ring, &mut self::request(Order::Second), true).unwrap();
+        assert!(what(&filled) == [Tets] && filled[0].why.contains(&format!("would lean too much, {} times", times)), "{:?}", filled);
+    }
     // Nor is it the planner's choice if there are too many.
     let mut small = Request { limit: 10, ..self::request(Order::Second) };
     assert_eq!(fill(work.model(), &mut small, true).unwrap_err().reason.0, "too-many-elements");

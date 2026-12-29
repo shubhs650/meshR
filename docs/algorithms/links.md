@@ -52,6 +52,9 @@ forces on the followers are then no more than about 1.5 times what the node carr
 node up to two further on. That one has to stay steady, or not be steady yet and come later. So each holds parts of two rows. At the end of an edge nothing may be left to take, and the node gives all of its
 followers to a neighbour, unless one beside it is steady already, or a node would be left without any follower on its own sides. The end of a shell that stands on another shell isn't changed, since the nodes there turn with it.
 
+**Nodes in one place.** A node of the solid that is exactly where a node of the end is follows that one and is never given to another. Otherwise two nodes would be in one place with nothing that joins them
+directly, and the checker refuses that as `coincident-nodes`. It is common where a shell ends on hexahedra of second order, whose middle nodes are in the middle of the wall.
+
 If something is still loose after that, it is `link-too-coarse`: a node of the end without any follower on its own sides, a side where all that follow it and the next sides are within half
 of the footprint, or a side where neither its own nodes nor those of the next sides are steady.
 

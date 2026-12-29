@@ -26,6 +26,9 @@ No method is known that fills every solid with hexahedra. A body that isn't of t
    that no band touches, as the circle between crown and knuckle, are paired by their distance.
 5. **Corners** between bands and the two ends need 20 to 160 degrees, since an element there has the same angle. Up to 200 are possible with a layer all around the
    body ([wrap.md](wrap.md)), which halves the angle. Where one band follows another, the way may turn by 70 degrees.
+   A band has four corners of its own, two at each end. If one has more than 175 degrees, an element there would be flat. That is measured between the ways to the next nodes and not between the edges themselves, since a
+   straight side and an arc that goes on smoothly from it still make an element of 171 degrees if that is large enough. Whether a corner has more or less than 180 degrees is asked with the normal a little way inside the face:
+   a surface that ends and begins again at a corner may have the other one there.
 
 6. **Not through the outside.** The straight way between paired edges inside the two ends has to lead into the material. If it is 90 degrees or more off the
    way in, the layers would leave the body, as in a dome whose outer edge is far down its side while its inner one is near the top.
@@ -74,7 +77,9 @@ Each face is meshed once, whatever the bodies on its sides use it for.
    as where two pipes of the same width have different bores, one cell could get 180 degrees there. If any would get more than 150, the largest face for which that isn't so is meshed first.
 3. The target gets the same cells. A node goes to the nearest point of the target's surface, or, if that fits the boundary less well, first
    through the affine map that fits the boundary best (Roca and Sarrate 2010), mirrored if the two ends bulge to opposite sides ([wrap.md](wrap.md)). What is still missing at the boundary, where nodes are known, is
-   spread over the inside.
+   spread over the inside. If the boundary is nearly in a plane, as with the two round sides of a long bar with flat ones between them, no map tells how far the inside goes, and nodes may be put on the wrong side of
+   the bar's axis. So if a cell is flat or turned over in the end, all are laid out anew: each node inside goes to the middle of those beside it, over and over, up to 300 times. On a flat convex face no cell folds then (Tutte 1963; Floater 1997).
+   On others there is no such theorem, and what comes out is kept only if the worst cell is better.
 
 **Spreading** takes values at some nodes to all others: the affine function of the place that fits best, and what it leaves by making each other
 node the mean of its neighbours, weighted as finite volumes have it. Where the known nodes are in one plane, the smallest affine function is used, by the
@@ -120,8 +125,16 @@ The search for cuts asks for one number, the **strain**, where up to 1 is good e
 | how far the ends, or the layers between two steps, are off a right angle with the sides | 50 degrees |
 | how many times as thick the body is at one place as at another | 5 |
 | how many times as far apart two of its sides are at one end as at the other | 2.2 |
+| the same for an edge inside its ends and a side, or two such edges | 5 |
 
 It is measured at places along edges, not in elements, so it is a guide for the search and no promise.
+
+- **The closest places** are looked for between the samples too. On an edge of 480 beside a hole, 8 samples are 60 apart, and the hole seemed 25 away from it where the two were 5 apart.
+- **A layer between two steps** counts by how much it rises on the whole way to the nearest side. From a long side, most of the way to a hole may go along the side, which is no fault of the layer.
+- **Only what is in front of a side counts.** From the far side of a hole, the nearest side may be another hole behind it, and no layer goes through the hole.
+- **An outline that nearly touches a hole at one end** needs small elements, and good ones fit there. A circle around a hole of radius 0.2 in a plate 1 thick, 0.4 from the hole below and closer above, was swept with quadratic
+  hexahedra in turns of 30 and 60 degrees. With 4 times less room above, the worst scaled Jacobians were 0.28 and 0.54, with 8 times less 0.46 and 0.53, with 10 times less 0.26 and 0.40, and from 11 times on some fold.
+  Where the circle nearly touched the outside below as well, 7 times was too much.
 
 **The estimate** of the number of elements is the number of layers times the cells of the source: exact for nets, 0.14 of the squared number of segments around
 a disc, and half the triangles that the size asks for elsewhere. A net of quadrilaterals has at least N + 4·L - 8 cells with N segments on L loops, and that
@@ -140,6 +153,9 @@ counts where the size asks for less.
 - X. Roca, J. Sarrate, *An automatic and general least-squares projection procedure for sweep meshing*, Engineering with Computers 26 (2010).
   [doi:10.1007/s00366-009-0172-z](https://doi.org/10.1007/s00366-009-0172-z)
 - D. Adil, R. Peng, S. Sachdeva, *Fast, provably convergent IRLS algorithm for p-norm linear regression*, 2019, [arXiv:1907.07167](https://arxiv.org/abs/1907.07167)
+- W. T. Tutte, *How to draw a graph*, Proceedings of the London Mathematical Society 13 (1963), 743-767. [doi:10.1112/plms/s3-13.1.743](https://doi.org/10.1112/plms/s3-13.1.743)
+- M. S. Floater, *Parametrization and smooth approximation of surface triangulations*, Computer Aided Geometric Design 14 (1997), 231-250.
+  [doi:10.1016/S0167-8396(96)00031-3](https://doi.org/10.1016/S0167-8396%2896%2900031-3)
 - V. Garanzha, I. Kaporin, L. Kudryavtseva, F. Protais, N. Ray, D. Sokolov, *Foldover-free maps in 50 lines of code*, ACM Transactions on Graphics 40 (2021),
   [arXiv:2102.03069](https://arxiv.org/abs/2102.03069). The formulas were read, and the code wasn't.
 - J. Nocedal, *Updating quasi-Newton matrices with limited storage*, Mathematics of Computation 35 (1980), 773-782,

@@ -12,6 +12,8 @@ use geom_api::vector::distance;
 use geom_api::{Body, Geometry};
 use geom_model::Model;
 use job::{mesh, prepare, read};
+use partition::cut_corners_twice;
+use pipeline::Steps;
 
 struct Part {
     file: &'static str,
@@ -29,7 +31,7 @@ const fn part(file: &'static str, size: u32, pieces: usize, elements: [usize; 2]
     Part { file, size, pieces, elements, worst }
 }
 
-const PARTS: [Part; 25] = [
+const PARTS: [Part; 30] = [
     // 20 times 20 cubes, with tunnels in all three directions. Layers cut it, where a search from corner to corner found no end.
     part("polyhedra/sponge_2", 12, 60, [400, 400], [0.999, 0.999]),
     // Five ridges that turn by 54 degrees: layers follow the ridges, and the ends are no discs.
@@ -48,8 +50,17 @@ const PARTS: [Part; 25] = [
     part("combined/tee_one_bore_half", 12, 2, [678, 828], [0.277, 0.277]),
     // The inside is no good net here, and meshed first it would take many more elements.
     part("combined/tee_half_leaning", 12, 2, [214, 262], [0.336, 0.336]),
-    // One row is on a single face outside and on three inside, so which way it runs matters, and it has lines and curves in it.
-    part("combined/hand_hole_half", 12, 2, [983, 1201], [0.42, 0.42]),
+    // The neck comes off along the shell, and its outline goes on through the wall. A cut across the wall gives worse elements here, since its row outside has other corners than the one inside.
+    part("combined/hand_hole_half", 12, 2, [380, 464], [0.68, 0.68]),
+    // With the outline of the base plate on the inside of the shell, the shell stays in one piece.
+    part("combined/ribs_on_shell", 12, 3, [437, 533], [0.64, 0.64]),
+    part("combined/ribs_on_shell_half", 12, 3, [214, 262], [0.5, 0.5]),
+    // Lines from outside to inside would leave 8 pieces here, with worse elements where they lean. So the search is done again without them.
+    part("combined/nozzles_near", 12, 10, [414, 506], [0.53, 0.53]),
+    // Straight across the wall, the outline of this nozzle would nearly touch the bore, which leans, so it follows that. A cut across the wall gives 0.54.
+    part("pierced/nozzle_leaning_30", 12, 2, [526, 644], [0.62, 0.62]),
+    // Three outlines on the inside of one pipe, where cuts leave 12 pieces and a corner of 0.44
+    part("pierced/nozzles_in_a_row", 12, 4, [1520, 1856], [0.61, 0.61]),
     // No edge says where to cut a ring. It takes a plane through its axis.
     part("turned/torus", 5, 2, [907, 1109], [0.76, 0.76]),
     part("turned/napkin_ring", 10, 2, [178, 218], [0.32, 0.32]),
@@ -62,10 +73,10 @@ const PARTS: [Part; 25] = [
     part("turned/bearing_ring", 10, 2, [1782, 2178], [0.60, 0.60]),
     part("prisms/washer_eccentric_200", 10, 1, [117, 143], [0.56, 0.56]),
     // The hole in it needs a block with flat sides, and so does a long pocket that ends within a rod.
-    part("pierced/rod_cross_hole", 10, 9, [1430, 1750], [0.51, 0.51]),
+    part("pierced/rod_cross_hole", 10, 5, [1388, 1696], [0.56, 0.56]),
     // This one leans and misses the bar's axis.
-    part("pierced/rod_leaning_hole", 10, 9, [2484, 3036], [0.40, 0.40]),
-    part("combined/slot_in_rod", 10, 18, [2617, 3199], [0.30, 0.30]),
+    part("pierced/rod_leaning_hole", 10, 5, [2136, 2610], [0.43, 0.43]),
+    part("combined/slot_in_rod", 10, 8, [2065, 2523], [0.54, 0.54]),
     // It has two faces, which meet at its only edge. An edge around its top makes three of them, and a layer goes around it.
     part("turned/ball_half", 10, 1, [270, 330], [0.44, 0.48]),
     // A pole of the ball as it is read lies between the two rings of its face, and rows of nodes go straight past that.
@@ -154,8 +165,28 @@ fn evenly() {
     }
 }
 
+/// What the search for cuts keeps, it takes many times. Here everything is worked out again each time, and has to be the same.
+fn kept() {
+    // Neither can be cut into pieces that can all be swept, so the search goes on for long.
+    // In the second one an edge comes to be the same line with another range.
+    let threads = ["polyhedra/star_hollow", "combined/random_11"].map(|file| std::thread::spawn(move || {
+        let text = std::fs::read(&format!("tests/corpus/parts/{}.step", file)).expect("the tests run in the repository");
+        let ready = prepare(&read("meshr-job 1\ngeometry part.step\nsize 1/12\nelements hex8\n").expect("a good job"), &text).unwrap_or_else(|fault| panic!("{}: {}", file, fault));
+        let mut work = ready.work.clone();
+        let [low, high] = work.model().bounds();
+        let size = distance(low, high) / 12.0;
+        let judges = [Steps::Even, Steps::Any].map(|steps| move |model: &Model, body: Id<Body>| pipeline::strain(model, body, size, steps));
+        let (done, counts) = cut_corners_twice(&mut work, &[0], &[&judges[0], &judges[1]], &job::lacking);
+        assert!(done.is_err() && counts[0] > 30 && counts[1] > 300, "{}: {} surfaces and {} lists again, and {:?}", file, counts[0], counts[1], done);
+    }));
+    for thread in threads {
+        thread.join().unwrap_or_else(|_| panic!("what was kept isn't what comes out now"));
+    }
+}
+
 fn main() {
     endless();
+    kept();
     evenly();
     let mut wrong = 0;
     let mut all = 0;

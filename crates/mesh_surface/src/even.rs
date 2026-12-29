@@ -87,6 +87,54 @@ pub fn worths(geometry: &dyn Geometry, skin: &Skin, face: Id<Face>, cells: &[Vec
     (0..cells.len()).map(|cell| net.worth(cell)).collect()
 }
 
+/// How often all nodes inside a face go to the middle of those beside them, at most
+const SWEEPS: usize = 300;
+
+/// Lays the cells of a face out anew if some are flat or turned over: each node inside goes to the middle of those beside it, over and over. On a flat face
+/// that is convex no cell folds then. It says whether the worst cell got better, and changes nothing if not.
+pub fn untangle(geometry: &dyn Geometry, skin: &mut Skin, face: Id<Face>, cells: &[Vec<u32>], by_edge: &[Vec<[u32; 2]>]) -> Result<bool, Fault> {
+    let worst = |skin: &Skin| worths(geometry, skin, face, cells, by_edge).into_iter().fold(1.0, f64::min);
+    let before = worst(skin);
+    if before > 0.0 {
+        return Ok(false);
+    }
+    let mut beside: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+    for cell in cells {
+        for (k, &node) in cell.iter().enumerate().filter(|(_, node)| matches!(skin.spots[**node as usize], Spot::Face(..))) {
+            beside.entry(node).or_default().extend([1, cell.len() - 1].map(|step| cell[(k + step) % cell.len()]));
+        }
+    }
+    let mut points: HashMap<u32, Vector> = cells.iter().flatten().map(|&node| (node, skin.position(node))).collect();
+    let [low, high] = [f64::min as fn(f64, f64) -> f64, f64::max].map(|further| [0, 1, 2].map(|k| points.values().map(|point| point[k]).reduce(further).unwrap_or(0.0)));
+    let close = 1e-5 * distance(low, high);
+    for _ in 0..SWEEPS {
+        let mut far = 0.0f64;
+        for (node, others) in &beside {
+            let mean = scale(others.iter().fold([0.0; 3], |sum, other| add(sum, points[other])), 1.0 / others.len() as f64);
+            let place = geometry.project_to_face(face, mean).point;
+            far = far.max(distance(place, points[node]));
+            points.insert(*node, place);
+        }
+        if far <= close {
+            break;
+        }
+    }
+    let old: Vec<(usize, _, _)> = beside.keys().map(|&node| node as usize).map(|node| (node, skin.nodes[node], skin.spots[node])).collect();
+    for &node in beside.keys() {
+        let on = geometry.project_to_face(face, points[&node]);
+        skin.nodes[node as usize] = skin.frame.snap(on.point)?;
+        skin.spots[node as usize] = Spot::Face(face, on.uv);
+    }
+    if worst(skin) > before {
+        return Ok(true);
+    }
+    for (node, point, spot) in old {
+        skin.nodes[node] = point;
+        skin.spots[node] = spot;
+    }
+    Ok(false)
+}
+
 /// Improves the cells of a face, which turn counterclockwise as seen with its normal towards the eye. `by_edge` has the segments of each edge. Cells
 /// that are worth as much as their `goal`, or are good without one, are left alone.
 pub fn even(geometry: &dyn Geometry, skin: &mut Skin, face: Id<Face>, cells: &[Vec<u32>], by_edge: &[Vec<[u32; 2]>], goals: Option<&[f64]>) -> Result<(), Fault> {

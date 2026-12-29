@@ -1041,14 +1041,15 @@ fn links() -> usize {
 
 /// What the planner chooses, and that the lines which it prints give the same mesh when they stand in the job
 fn choices() -> usize {
-    // Each file with the words of its steps, and how many of its solids get hexahedra in second order
+    // Each file with the words of its steps, and how many of its solids get hexahedra in second order. No sweep fits an octahedron, so it gets rows in first order.
     let cases = [
-        ("can_in_courses", "unite merge-faces idealise-shells", 0), ("post_on_floor", "idealise-shells idealise-beams link", 0), ("can_on_ring", "idealise-shells link", 1),
-        ("panel_of_plates", "unite idealise-shells", 0), ("tower", "share", 0), ("flanges", "share", 2), ("round_pad", "share", 0),
+        ("joined/can_in_courses", "unite merge-faces idealise-shells", 0), ("joined/post_on_floor", "idealise-shells idealise-beams link", 0), ("joined/can_on_ring", "idealise-shells link", 1),
+        ("joined/panel_of_plates", "unite idealise-shells", 0), ("joined/tower", "share cut cut cut", 4), ("joined/flanges", "share", 2), ("joined/round_pad", "share cut", 2),
+        ("polyhedra/octahedron", "", 0),
     ];
     let (mut elements, mut mostly) = (0, 0);
     for (file, steps, swept) in cases {
-        let text = std::fs::read(&format!("tests/corpus/parts/joined/{}.step", file)).expect("the tests run in the repository");
+        let text = std::fs::read(&format!("tests/corpus/parts/{}.step", file)).expect("the tests run in the repository");
         let made = |lines: &str| {
             let job = job(&format!("size 1/12\n{}", lines));
             let ready = prepare(&job, &text).unwrap_or_else(|fault| panic!("{}, {}: {}", file, lines, fault));
@@ -1121,8 +1122,13 @@ fn loose_ends(file: &str) -> Vec<usize> {
         });
         let subject = edge.map_or(Subject::Request, |edge| Subject::Edge(edge.number()));
         let fault = |reason: fault::Reason| Err(Trouble::Fault(fault::Fault::new(reason, subject.clone(), String::from("made up"))));
-        assert!(job::another(&now, &ready, &fault(NOT_SUPPORTED)).is_none(), "another reason has nothing to do with it");
-        let Some((next, what)) = job::another(&now, &ready, &fault(pipeline::LINK_TOO_COARSE)) else { break };
+        // Another reason has nothing to do with it, and at most takes the planner's cuts back.
+        let other = job::another(&now, &ready, &fault(NOT_SUPPORTED)).map(|(next, _)| (next.failed.len(), next.whole.len()));
+        assert!(other == if ready.cut.is_empty() { None } else { Some((now.failed.len(), now.whole.len() + ready.cut.len())) }, "{:?} with {:?} cut", other, ready.cut);
+        if ready.idealised.is_empty() {
+            break;
+        }
+        let (next, what) = job::another(&now, &ready, &fault(pipeline::LINK_TOO_COARSE)).expect("one body more can be a solid");
         assert!(what.contains("made up") && next.failed.len() == now.failed.len() + 1, "{}", what);
         now = next;
     }
@@ -1176,7 +1182,8 @@ fn cut_before_beams() {
         let told: Vec<&str> = ready.done.iter().map(|done| done.what.as_str()).collect();
         assert!(ready.idealised == [1] && ready.cut.is_empty() != is_cut && told.iter().any(|what| what.starts_with("nothing is cut")) == is_told, "{:?}: {:?}", more, told);
         let (checked, filled, _) = job::mesh_and_tell(&own, &ready).unwrap_or_else(|trouble| panic!("{:?}: {}", more, trouble));
-        assert!(filled.len() == if is_cut { 7 } else { 1 } && filled.iter().all(|own| (own.filling == Filling::HexesAndWedges) == is_cut), "{:?}: {:?}", more, filled);
+        // One cut at the notch, and the outline of the post goes through to the other side of the piece below it.
+        assert!(filled.len() == if is_cut { 2 } else { 1 } && filled.iter().all(|own| (own.filling == Filling::HexesAndWedges) == is_cut), "{:?}: {:?}", more, filled);
         let steel = checked.made.mesh.regions.iter().filter(|region| checked.made.mesh.materials[region.material as usize] == "STEEL").count();
         assert_eq!(steel, usize::from(!more.is_empty()), "{:?}", more);
     }
@@ -1286,11 +1293,25 @@ fn own_cuts() -> usize {
     let (ready, (second, _, _)) = made(knob, &job("size 1/12\nelements auto"));
     assert!(ready.cut.is_empty() && ready.done[0].what.contains("stays whole, since `cut corners body 0` wouldn't do: no-cuts-found"), "{}", ready.done[0].what);
     assert!(share(&second) == 0.0);
+    // Cuts leave three pieces of this one that can be swept, but one of them would lean too much and gets tetrahedra. In second order the others would get them too, so it stays whole.
+    let (ready, (same, _, _)) = made("turned/mixed_two_faces", &job("size 1/10\nelements auto"));
+    assert!(ready.cut.is_empty() && ready.done[0].what.ends_with("stays whole, since no cut would help enough") && share(&same) == 0.0, "{}", ready.done[0].what);
+    let (ready, _) = made("turned/mixed_two_faces", &job("size 1/10\nelements auto first-order"));
+    assert!(ready.cut.len() == 1 && ready.done[0].left.is_empty(), "{}", ready.done[0].what);
     // A drilled block falls into pieces that can all be swept, in either order.
     for order in ["", " first-order"] {
         let (ready, (all, _, _)) = made("features/counterbore", &job(&format!("size 1/12\nelements auto{}", order)));
         assert!(ready.cut.len() == 1 && ready.done[0].left.is_empty() && share(&all) > 0.95, "{} of the volume in hexahedra", share(&all));
     }
+    // A plate between two blocks needs the outline of each on its other side, and no cut. That divides the faces of the blocks, so these get the lines too.
+    let plate = "joined/blocks_on_both_sides";
+    let (ready, (all, _, _)) = made(plate, &job("size 1/10\nshare\nelements auto"));
+    let quality = &all.accepted.solid.as_ref().unwrap().quality;
+    assert!(ready.model().topology().bodies.len() == 3 && ready.cut.len() == 3 && ready.done[1].what.starts_with("`cut corners bodies 0 1 2`: "), "{:?} {}", ready.cut, ready.done[1].what);
+    assert!(share(&all) > 0.99 && quality.scaled_jacobian.value > 0.5, "{} of the volume in hexahedra, with scaled Jacobians from {}", share(&all), quality.scaled_jacobian.value);
+    // A line of the job that names one of them keeps that one as it is, and lines on the plate would only spoil it.
+    let (ready, _) = made(plate, &job("size 1/10\nshare\nmaterial STEEL bodies 2\nelements auto"));
+    assert!(ready.cut.is_empty() && ready.done[1].what.ends_with("stays whole, since no cut would help enough"), "{}", ready.done[1].what);
     // A very narrow element in one of its pieces takes the cuts back, and one in a solid that wasn't cut doesn't.
     let drilled = job("size 1/12\nelements auto");
     let (ready, (mut all, filled, changed)) = made("features/counterbore", &drilled);

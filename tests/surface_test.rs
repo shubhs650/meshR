@@ -8,14 +8,14 @@ use std::f64::consts::TAU;
 
 use arena::Id;
 use geom_analytic::Place;
-use geom_api::vector::{Vector, cross, dot, length, sub, unit};
+use geom_api::vector::{Vector, add, between, cross, dot, length, scale, sub, unit};
 use geom_api::{
     Body, BodyKind, CurvePoint, Edge, EdgeUse, Extent, Face, FaceUse, Geometry, Loop, OnCurve, OnSurface, Range, Shell,
     SurfacePoint, Topology, Where,
 };
 use mesh_core::Frame;
 use mesh_line::mesh_edges;
-use mesh_surface::{BAD_SIZE, LOOPS_CROSS, OPEN_FACE, TOO_LONG, mesh_faces};
+use mesh_surface::{BAD_SIZE, LOOPS_CROSS, OPEN_FACE, TOO_LONG, mesh_faces, untangle, worths};
 use samples::{Random, Sample, shapes};
 use size_field::{Field, Sizes, Source, Uniform};
 use skin::{Segment, Skin, Spot};
@@ -456,6 +456,82 @@ fn refusals() -> usize {
     cases.len() + 1
 }
 
+/// Cells in 8 rows of 8 whose nodes inside are anywhere: mirrored, all at one place, or thrown about. They are laid out anew without a fold, and what has none stays.
+fn folds_are_undone() -> usize {
+    const ROWS: usize = 8;
+    // A square, half a disc and a strip, each with its four corners in the grid
+    let square = |side: usize, part: f64| match side {
+        0 => [part, 0.0],
+        1 => [1.0, part],
+        2 => [1.0 - part, 1.0],
+        _ => [0.0, 1.0 - part],
+    };
+    let half = |side: usize, part: f64| {
+        let turn = TAU / 6.0 * (side as f64 - 1.0 + part);
+        if side == 0 { [2.0 * part - 1.0, 0.0] } else { [turn.cos(), turn.sin()] }
+    };
+    let strip = |side: usize, part: f64| square(side, part).map(|own| own * 0.5).into_iter().zip([1.0, 0.1]).map(|(own, wide)| own * wide).collect::<Vec<f64>>().try_into().unwrap();
+    // Four corners, the third of which turns inwards. No theorem holds for these.
+    let dart = |depth: f64| move |side: usize, part: f64| {
+        let corners = [[0.0, 0.0], [1.0, 0.0], [0.5 - depth, 0.5 - depth], [0.0, 1.0]];
+        let [[a, b], [c, d]] = [corners[side], corners[(side + 1) % 4]];
+        [a + part * (c - a), b + part * (d - b)]
+    };
+    let darts = [0.1, 0.2, 0.25, 0.3, 0.35].map(dart);
+    let mut outlines: Vec<&dyn Fn(usize, f64) -> [f64; 2]> = vec![&square, &half, &strip];
+    outlines.extend(darts.iter().map(|dart| dart as &dyn Fn(usize, f64) -> [f64; 2]));
+    let mut kept = 0;
+    let mut count = 0;
+    for (which, outline) in outlines.into_iter().enumerate() {
+        let polygon: Vec<[f64; 2]> = (0..4 * ROWS).map(|k| outline(k / ROWS, (k % ROWS) as f64 / ROWS as f64)).collect();
+        let sheet = Sheet::new([None, None], vec![polygon]);
+        let face = sheet.topology.faces.ids().next().unwrap();
+        let random = &mut Random(0x666f_6c64 + which as u64);
+        for start in 0..4 {
+            let mut skin = sheet.skin();
+            let middle = scale((0..4 * ROWS as u32).fold([0.0; 3], |sum, node| add(sum, skin.position(node))), 1.0 / (4 * ROWS) as f64);
+            let mut nodes = [[0u32; ROWS + 1]; ROWS + 1];
+            for (k, node) in (0..4 * ROWS).zip(0..) {
+                let on = k % ROWS;
+                let [i, j] = [[on, 0], [ROWS, on], [ROWS - on, ROWS], [0, ROWS - on]][k / ROWS];
+                nodes[i][j] = node;
+            }
+            for i in 1..ROWS {
+                for j in 1..ROWS {
+                    let [low, high] = [nodes[i][0], nodes[i][ROWS]].map(|node| skin.position(node));
+                    let part = j as f64 / ROWS as f64;
+                    let place = match start {
+                        0 => between(high, low, part),
+                        1 => middle,
+                        2 => add(middle, [0.01 * number(random, -1.0, 1.0), 0.01 * number(random, -1.0, 1.0), 0.0]),
+                        _ => between(low, high, part),
+                    };
+                    nodes[i][j] = skin.add_on_face(&sheet, face, place).unwrap();
+                }
+            }
+            let cells: Vec<Vec<u32>> = (0..ROWS * ROWS).map(|k| (k / ROWS, k % ROWS)).map(|(i, j)| vec![nodes[i][j], nodes[i + 1][j], nodes[i + 1][j + 1], nodes[i][j + 1]]).collect();
+            let by_edge = vec![Vec::new(); sheet.topology.edges.len()];
+            let worst = |skin: &Skin| worths(&sheet, skin, face, &cells, &by_edge).into_iter().fold(1.0, f64::min);
+            let (before, old) = (worst(&skin), skin.clone());
+            let has_changed = untangle(&sheet, &mut skin, face, &cells, &by_edge).unwrap();
+            if which > 2 {
+                let after = worst(&skin);
+                assert!(if has_changed { after > before } else { after == before && skin.nodes == old.nodes }, "outline {} from start {}: {} before and {} after", which, start, before, after);
+                kept += (before <= 0.0 && !has_changed) as usize;
+            } else if start == 3 {
+                assert!(before > 0.0 && !has_changed && skin.nodes == old.nodes, "outline {} had no fold", which);
+            } else {
+                // Four corners of a grid are never wider here than those of a hexagon.
+                assert!(before <= 0.0 && has_changed && worst(&skin) > 0.02, "outline {} from start {}: {} before and {} after", which, start, before, worst(&skin));
+                assert!((0..4 * ROWS).all(|node| skin.nodes[node] == old.nodes[node]), "a node of an edge has moved");
+            }
+            count += 1;
+        }
+    }
+    assert!(kept > 0, "what is no better was never seen");
+    count
+}
+
 fn main() {
     let work = |k: usize| match k {
         0..4 => models_are_covered(k),
@@ -470,7 +546,7 @@ fn main() {
     }
     let (fillets, pipes, holes, refused) = (fillets(), wavy_rims(&mut Random(0x7069_7065)), leaning_holes(&mut Random(0x686f_6c65)), refusals());
     println!(
-        "mesh_surface: ok, {} skins of 12 shapes with {} triangles, {} random sheets, {} fillets, {} long pipes, {} holes that lean, {} refusals",
-        counts[..4].iter().sum::<usize>(), triangles, counts[4] + counts[5], fillets, pipes, holes, refused
+        "mesh_surface: ok, {} skins of 12 shapes with {} triangles, {} random sheets, {} fillets, {} long pipes, {} holes that lean, {} folded nets, {} refusals",
+        counts[..4].iter().sum::<usize>(), triangles, counts[4] + counts[5], fillets, pipes, holes, folds_are_undone(), refused
     );
 }

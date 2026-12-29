@@ -8,6 +8,7 @@ mod decompose;
 mod follow;
 mod layers;
 mod lines;
+mod opposite;
 mod overlap;
 mod pieces;
 mod rims;
@@ -18,7 +19,7 @@ mod strip;
 use fault::Reason;
 use geom_shape::Surface;
 
-pub use decompose::{Judge, Lacking, NO_CUTS, WORK, cut_corners, decompose};
+pub use decompose::{Judge, Lack, Lacking, Line, NO_CUTS, WORK, cut_corners, cut_corners_twice, decompose};
 pub use layers::cut_layers;
 pub use overlap::{NOTHING_OVERLAPS, OVERLAP_UNCLEAR, keep_overlaps, part_overlaps};
 pub use pieces::cut;

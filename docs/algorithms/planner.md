@@ -68,9 +68,11 @@ A job that asks for `hex8 tet4` gets its rows at any cost up to `limit`.
 or where only tetrahedra are expected to stay below `limit`, tetrahedra fill what we had chosen hexahedra for. The reason names the number. The box with a radius of 1 would get 176,484 hexahedra or 83,861 tetrahedra. In thin walls tetrahedra take more, so nothing changes there.
 
 **It cuts solids by itself**, as `cut corners` would, if that lets it use hexahedra: in second order only a solid whose pieces can all be swept, and in first order also others, since rows of hexahedra can fill the rest there
-(`cut corners partly`). It stays whole, with the reason in the output, if
+(`cut corners partly`). Vertices and lines across from others ([across.md](across.md)) count as well if they are all that a solid lacks. They may lie on faces that it shares with a solid beside it, which then can't be swept without
+them any more. So a search that leaves such a neighbour starts again with both, and that goes on until none is left. The solid stays whole, with the reason in the output, if
 
-- no cut would help: at least a twentieth of the volume that can't be swept has to become free,
+- no cut would help: at least a twentieth of the volume that can't be swept has to become free, and in second order each piece has to be good enough for a sweep, since tetrahedra in one mean tetrahedra in all,
+- a solid beside it could no longer be swept, and is one that has to stay as it is,
 - the search takes more than a tenth of the work that `cut corners` may do, shared by all solids that need cuts,
 - the pieces don't fit together, or would need more than twice the elements. Where a cut meets a face at a small angle it leaves slivers, and one part of ABC would have got 20 times as many,
 - a line of the job names what a cut could divide: a face, edge or vertex by its number or place, or this solid. What names all, a group, or all that lies on a plane, cylinder or sphere means the same afterwards.

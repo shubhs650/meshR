@@ -5,6 +5,7 @@ mod columns;
 mod counts;
 mod faces;
 mod layers;
+mod opposite;
 mod relax;
 mod rough;
 mod spread;
@@ -17,7 +18,8 @@ mod wrap;
 
 pub use counts::{COUNTS_DISAGREE, VERTICES_DISAGREE};
 pub use layers::ENDS_DISAGREE;
-pub use sweep::{Band, NOT_SWEPT, Pair, Rim, Steps, Sweep, missing, sweep};
+pub use opposite::Line;
+pub use sweep::{Band, Lack, NOT_SWEPT, Pair, Rim, Steps, Sweep, missing, sweep};
 pub use turn::{Missing, Turn};
 pub use wall::{Rise, Wall};
 
