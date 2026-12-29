@@ -17,17 +17,20 @@ No method is known that fills every solid with hexahedra. A body that isn't of t
 1. **Angles.** At each edge, the angle of material between its two faces, at 9 places. 180 degrees is smooth, less is an outer corner and more
    an inner one.
 2. **Ends.** Faces that meet at a smooth edge belong together, as crown and knuckle of a head do. What counts as smooth is tried at 25, 50 and 75
-   degrees off a straight way, and each two groups with the same number of faces are tried as source and target. So is each face alone. In a body with a cavity, its two
+   degrees off a straight way, and each two groups with the same number of faces are tried as source and target. So is each face alone, and each flat face with those around it that look at most 70 degrees away from it, whatever the
+   edges between them are: the end of a bar with a chamfer around it is one end. In a body with a cavity, its two
    shells are tried as well.
 3. **Bands.** All other faces have to be bands. Those around the source are the first ones, and others follow until the target is reached.
    Each has either two rings, or one loop that runs along what is below, up, along something else, and down again. Holes may
    need other numbers of steps than the outside, as where only one of them has a bevel.
 4. **Both ends look alike.** Beginning at the bands, faces and edges of the source and the target are paired until none is left on either side. Loops
    that no band touches, as the circle between crown and knuckle, are paired by their distance.
+   Outlines that match don't say that what is within them does: a small disk on a ring and all the rest of the ring's surface have the same outline. So both ends need the same Euler characteristic, faces less edges plus vertices, a band with two rings 0 and one
+   with a single loop 1. A face that goes all around its surface both ways, with nothing but holes in it, counts two less than its loops say. `torus_fat` of the corpus, a ring with almost no hole, was "swept" from one disk to another before that was asked, and the checker refused the mesh.
 5. **Corners** between bands and the two ends need 20 to 160 degrees, since an element there has the same angle. Up to 200 are possible with a layer all around the
    body ([wrap.md](wrap.md)), which halves the angle. Where one band follows another, the way may turn by 70 degrees.
    A band has four corners of its own, two at each end. If one has more than 175 degrees, an element there would be flat. That is measured between the ways to the next nodes and not between the edges themselves, since a
-   straight side and an arc that goes on smoothly from it still make an element of 171 degrees if that is large enough. Whether a corner has more or less than 180 degrees is asked with the normal a little way inside the face:
+   straight side and an arc that goes on smoothly from it still make an element of 171 degrees if that is large enough. A way goes only so far along an edge that it bends by 30 degrees at most, as elements do: with a larger size, the chord of half a circle has another direction altogether. Whether a corner has more or less than 180 degrees is asked with the normal a little way inside the face:
    a surface that ends and begins again at a corner may have the other one there.
 
 6. **Not through the outside.** The straight way between paired edges inside the two ends has to lead into the material. If it is 90 degrees or more off the
@@ -51,12 +54,15 @@ within it. Across a knot where a spline's parameter suddenly runs faster, the ru
   leads along the ridges. If vertices are there and are off by more than 0.35 of the way between them, they aren't across from each other.
   Ways are straight in the surface's parameters if it closes, and else in space and then on the surface. A bent face with a side that turns by more than 120 degrees between two corners, like a strip around half a pipe, counts as one that closes: in space, the middle between its two ends is as near to one as to the
   other (`Way::goes_back`). On a ball a pole may lie between the two loops, since the reader puts the poles away from all edges, and such ways would bend around it. If no parameter runs along both loops, the ball
-  is seen from the axis through their middles instead (`Ball` in `crates/mesh_surface/src/way.rs`).
+  is seen from the axis through their middles instead (`Ball` in `crates/mesh_surface/src/way.rs`). So is a part of a ball whose only loop consists of parts of circles around one axis and of ways along it, as when the bottom of a
+  round pit is halved. Before that was so, such a face with a pole inside got four times as many cells as it needed, and a scaled Jacobian of 0.23 in place of 0.70.
 - A face that gets a net is asked in its inside too, at three rows in each direction, since a hill may be there that no edge knows of. A row counts only as
   much as it bends itself: a round hole needs no more segments along its axis.
 - Bands of different height around one body need the same sum. The one that is furthest below its wish gets more.
 - A source that isn't mapped needs an even number on each of its edges, for hexahedra alone.
 - Between source and target there are at least as many layers as the job says.
+- If all edges that lead up the sides are parts of circles around one axis, the layers go around that axis. A narrow groove needs small elements across it but not around, so they may be four times as long there as the sizes around them say, if the rule for the
+  edge itself and its bend allow it.
 
 This is the problem that Mitchell (2000) solves with integer programs. Here every count only ever grows, and stops at the first one that fits. If none
 does, as when a side would need more segments than itself, the model is refused.
@@ -73,6 +79,8 @@ Each face is meshed once, whatever the bodies on its sides use it for.
    which are then cut in four, or in three where a triangle is left. If wedges are allowed, triangles stay. The tip of a cone has a node in both, though no edge leads to it.
    One loop without corners, which bends one way everywhere up to a small dent, is a disc: a square in the middle and four nets around it. If that
    would take more than five times the cells that the size asks for, the face is meshed freely, as a thin head with a fine rim.
+   If the segments along half of the way around such a face are three times shorter than wanted there, as at the end of a core that has as many around it as a groove far outside, sizes begin with those of the segments and grow inwards, by 0.3 for each unit of
+   distance. Cells of the wanted size at once would have been flat there, down to a scaled Jacobian of 0.02.
    The largest face of those that get the same cells is the one that is meshed. If it is meshed freely, its corners decide how many cells meet there: one for each 90 degrees. Where another of these faces has a wider corner at the same place,
    as where two pipes of the same width have different bores, one cell could get 180 degrees there. If any would get more than 150, the largest face for which that isn't so is meshed first.
 3. The target gets the same cells. A node goes to the nearest point of the target's surface, or, if that fits the boundary less well, first
@@ -128,6 +136,10 @@ The search for cuts asks for one number, the **strain**, where up to 1 is good e
 | the same for an edge inside its ends and a side, or two such edges | 5 |
 
 It is measured at places along edges, not in elements, so it is a guide for the search and no promise.
+
+- **In a body that is longer than it is wide**, how far the ends are off a right angle doesn't count, as its layers have room to turn on the way. That ends where a face within an end stands the way the elements go: from 80 degrees on, the angle counts as in short bodies, and so the search looks for a cut. Shafts of
+  radius 18 with a conical hole in each end had scaled Jacobians of 0.49 with walls of 60 degrees, 0.33 with 70 and 0.29 with 75. The holes that a centre drill leaves have a small cylinder in them. All of such an end was taken for one, and the corners had 0.12, or elements were
+  turned over, depending on the size.
 
 - **The closest places** are looked for between the samples too. On an edge of 480 beside a hole, 8 samples are 60 apart, and the hole seemed 25 away from it where the two were 5 apart.
 - **A layer between two steps** counts by how much it rises on the whole way to the nearest side. From a long side, most of the way to a hole may go along the side, which is no fault of the layer.

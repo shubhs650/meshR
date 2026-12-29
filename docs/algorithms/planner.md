@@ -51,6 +51,24 @@ Each round takes a step down, so it ends: at the latest when all are solids. A f
 Hexahedra where it can be swept (`sweep.md`), with wedges beside them. Where not, hexahedra in rows and other elements between them in first order (`combine.md`), and tetrahedra in second. Then the choice is planned,
 and a body that is refused gets the next best: rows after a sweep, and tetrahedra last. A job that asks for `hex8 tet4` itself never gets tetrahedra alone.
 
+**Where a sweep leans a lot, its elements are measured.** The strain of a sweep ([sweep.md](sweep.md)) says before meshing how bad its elements may get, by the worst place that it finds. Up to 1 nobody doubts them. Above that they
+may still be good, and often are. So they are made, and stay if no corner of a hexahedron or a wedge has a scaled Jacobian below 0.2. If one has, the body gets the next best, and the reason names the number. This costs little, as a sweep has few
+elements: most of these parts take less than 2 s.
+
+Before that, any strain above 1 meant tetrahedra. These parts of the collection under pressure from inside, held at one end and solved in CalculiX, got second-order tetrahedra of the same size then:
+
+| Part | Hexahedra and wedges, worst scaled Jacobian | Tetrahedra | Largest displacement, against tetrahedra |
+|---|---|---|---|
+| `tee_one_bore` | 826, 0.29 | 21,676 | 0.9% less |
+| `tee_one_outside_leaning` | 1,416, 0.25 | 26,613 | 0.9% less |
+| `wye_equal_long` | 307, 0.32 | 25,298 | 4.1% less |
+| `nozzle_0_9` | 366, 0.52 | 25,897 | 2.6% less |
+| `nozzle_aside_wide` | 385, 0.49 | 25,641 | 1.6% less |
+| `nozzle_leaning_55` | 1,020, 0.39 | 31,664 | 0.3% more |
+
+A solid that isn't cut only because its pieces would need more than twice the elements of its sweep ("It cuts solids by itself" below) gets another try if the sweep turns out poor. Its pieces are then compared with what it has now, mostly tetrahedra, and
+the choice is final. `center_drilled`, a shaft drilled at its centres, would need 1,579 elements as a whole, but one corner has 0.13. With a cut from bore to bore it gets 9,004 with 0.45 at worst, where tetrahedra were 14,851 with 0.19.
+
 **In second order** hexahedra and tetrahedra can't share a face, as solvers have no pyramid for that. So bodies that share faces all get tetrahedra if one of them can't
 be swept. Tied ones don't have to agree.
 
@@ -71,7 +89,7 @@ or where only tetrahedra are expected to stay below `limit`, tetrahedra fill wha
 (`cut corners partly`). Vertices and lines across from others ([across.md](across.md)) count as well if they are all that a solid lacks. They may lie on faces that it shares with a solid beside it, which then can't be swept without
 them any more. So a search that leaves such a neighbour starts again with both, and that goes on until none is left. The solid stays whole, with the reason in the output, if
 
-- no cut would help: at least a twentieth of the volume that can't be swept has to become free, and in second order each piece has to be good enough for a sweep, since tetrahedra in one mean tetrahedra in all,
+- no cut would help: at least a twentieth of the volume that can't be swept has to become free, and in second order it has to be possible to sweep each piece, since tetrahedra in one mean tetrahedra in all,
 - a solid beside it could no longer be swept, and is one that has to stay as it is,
 - the search takes more than a tenth of the work that `cut corners` may do, shared by all solids that need cuts,
 - the pieces don't fit together, or would need more than twice the elements. Where a cut meets a face at a small angle it leaves slivers, and one part of ABC would have got 20 times as many,
@@ -84,7 +102,7 @@ If other solids become shells or beams, the cuts come before that, as nothing ca
 
 Some choices show only in the mesh whether they work. Then `job::another` gives a job without that choice, and `cli` prepares and meshes again. The output says so and why.
 
-- Pieces of a cut can't be meshed as planned and would end with tetrahedra alone, and together they have more than a third of the volume of their solid: it stays whole. If they have less, the hexahedra in the other pieces are worth the cut.
+- Pieces of a cut can't be meshed as planned and would end with tetrahedra alone, and together they have more than a third of the volume of their solid: it stays whole. If they have less, the hexahedra in the other pieces are worth the cut, unless none of the pieces keeps its sweep. `nozzle_leaning_0_95` in first order had 45,841 elements in that way, with 38% of its volume in hexahedra, and as a whole it has 40,127 with 55%.
 - The narrowest element of the mesh is in a piece of a cut and has an angle below 3 degrees between two sides: its solid stays whole. A cut near a slanted face can leave a tip that no element fits well. If the solid
   itself has such a tip, its hexahedra are lost for nothing. Then `cut corners` in the job makes the cuts all the same.
 - The pieces of a solid lack more of its volume than sides explain that turn by as much as `turn` allows: t²/2 in first order and t⁴/40 in second, as on a ball. Its solid stays whole. A piece that is swept around a thin
@@ -92,6 +110,8 @@ Some choices show only in the mesh whether they work. Then `job::another` gives 
 - The end of a shell or a beam stands on something that has too few nodes there to hold it (`link-too-coarse`): that body goes down a step, as above.
 - A shell or a beam goes through a solid or is inside of one (`solid-pierced`, `inside-solid`). That happens to bodies that run into each other and are kept apart with `overlap keep`, and where a coarse shell and a round solid beside it are closer
   than their sides bend. The checker says where, and the nearest shell or beam of the planner goes down a step. This isn't known before meshing, as a long bar through a block looks like any other bar.
+
+- A sweep that was measured is poor, and only the number of elements had spoken against cuts: they are weighed again, as said above. This happens once for each solid.
 
 Each try takes a choice back that no later one makes again, so this ends.
 

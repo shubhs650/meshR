@@ -28,6 +28,14 @@ pub(crate) fn extent(surface: &Surface, trace: &Trace) -> [[f64; 2]; 2] {
     [0, 1].map(|k| {
         let Range { low, high, period } = ranges[k];
         let [from, to] = extent[k];
+        // A loop that is a hole in what goes all around says nothing about it either: a ball on a neck has both of its poles, and a face on a torus may have a single small hole.
+        if let Some(period) = period.filter(|period| to >= from && to - from < (1.0 - 1e-6) * period) {
+            let mut beyond = extent.map(|[from, to]| 0.5 * (from + to));
+            beyond[k] += 0.5 * period;
+            if trace.contains(surface, beyond) {
+                return [low, high];
+            }
+        }
         // Loops may run past the ends of a period.
         let [least, greatest] = if period.is_some() { [f64::NEG_INFINITY, f64::INFINITY] } else { [low, high] };
         let is_known = from.is_finite() && to >= from;

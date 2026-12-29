@@ -5,7 +5,7 @@ import math
 import random
 
 from case import either, family, many, meshed, solid, tets
-from pierced import Tool, hole, nozzle, through_cone, through_cylinder, through_plane, through_sphere
+from pierced import Tool, blind, dimple, flared, hole, nozzle, through_cone, through_cylinder, through_plane, through_sphere
 from rings import Segment, circle, ellipse, rounded
 from shapes import box, cells, hull, polyhedron, prism, ring_of_tube, rounded_box, turned
 from splines import curve_through, rational_ball, solid_net, spline_box, tube
@@ -318,7 +318,7 @@ def turned_shapes():
     solid("cone_needle", "a cone with a half angle of one degree", turned([[(0, 0), (1, 0), (0, 1 / math.tan(math.radians(1)))]]))
     solid("cone_flat", "a cone with a half angle of 88 degrees", turned([[(0, 0), (50, 0), (0, 50 * math.tan(math.radians(2)))]]))
     solid("cone_double", "two cones on each other", turned([[(0, -10), (8, 0), (0, 10)]]))
-    solid("cone_hole", "a hole that ends as a cone", turned([[(0, 0), (10, 0), (10, 20), (3, 20), (3, 8), (0, 5)]]), hex=None)
+    solid("cone_hole", "a hole that ends as a cone", turned([[(0, 0), (10, 0), (10, 20), (3, 20), (3, 8), (0, 5)]]), hex="turned")
     solid("cone_frustum", "a cone without its tip", turned([[(0, 0), (10, 0), (4, 15), (0, 15)]]), hex="swept")
     solid("cone_tiny_top", "a cone cut so near its tip that the end is a thousandth as wide as the foot", turned([[(0, 0), (10, 0), (0.01, 19.98), (0, 19.98)]]))
     solid("hourglass", "two cones joined by a neck of a hundredth", turned([[(0, 0), (10, 0), (0.1, 10), (10, 20), (0, 20)]]), hex="swept")
@@ -356,6 +356,26 @@ def cap(wide, high):
 
 def circle_items(centre, radius):
     return [(centre[0] + radius, centre[1]), ("arc", centre, 1), (centre[0] - radius, centre[1]), ("arc", centre, 1)]
+
+
+def shafts():
+    """Turned solids with material on their axis, which are swept neither along it nor around it as they are, and pits that are like that"""
+    family("turned")
+    drill = 5 / math.sqrt(3)
+    groove = lambda r, z, deep: [(r, z - deep), ("arc", (r, z), -1), (r, z + deep)]
+    solid("shaft_with_grooves", "two round grooves, a shoulder and a ring", turned([[(0, 0), (15, 0), *groove(15, 20, 2), (15, 40), (20, 40), (20, 50), (15, 50), *groove(15, 65, 3), (15, 80), (0, 80)]]), hex="turned")
+    solid("pin_with_round_ends", "a pin with flat domes and a neck", turned([[(0, -3), ("arc", (0, (100 - 9) / 6), 1), (10, 0), (10, 20), (6, 24), (6, 40), (10, 44), (10, 60), ("arc", (0, 60 - (100 - 9) / 6), 1), (0, 63)]]), hex="turned")
+    solid("bar_with_round_pits", "half a ball is missing at both ends", turned([[(0, 5), ("arc", (0, 0), -1), (5, 0), (12, 0), (12, 40), (8, 40), ("arc", (0, 40), -1), (0, 32)]]), hex="turned")
+    solid("center_drilled", "a shaft with the holes of a lathe in both ends", turned([[(0, 4 + drill / 2.5), (2, 4), (2, 3), (5, 0), (18, 0), (18, 60), (5, 60), (2, 57), (2, 56), (0, 56 - drill / 2.5)]]), hex="turned")
+    solid("thermowell", "a closed tube that gets narrower, with a flange", turned([[(0, 0), (8, 0), (10, 90), (25, 90), (25, 102), (4, 102), (4, 9), (0, 9 - 4 / math.sqrt(3))]]), hex="turned")
+    solid("plug_with_tip", "a cone on a shaft with a groove", turned([[(0, -4), (10, 0), *groove(10, 12, 1.5), (10, 30), (0, 30)]]), hex="turned")
+    solid("knob", "a ball on a foot", turned([[(0, 0), (12, 0), (12, 4), (5, 8), (5, 12), ("arc", (0, 12 + math.sqrt(75)), 1), (0, 22 + math.sqrt(75))]]), hex="turned")
+    solid("ball_with_groove", "a groove around the middle of a ball", turned([[(0, -20), ("arc", (0, 0), 1), (math.sqrt(400 - 9), -3), (16, -3), (16, 3), (math.sqrt(400 - 9), 3), ("arc", (0, 0), 1), (0, 20)]]), hex="turned")
+    plate = lambda: prism([[(0, 0), (80, 0), (80, 60), (0, 60)]], 15.0)
+    solid("plate_with_dimple", "half a ball is missing in the middle of a plate", dimple(plate(), 5, 40, 30, 15.0, 9), hex="turned")
+    solid("plate_with_dimples", "four of different sizes", dimple(dimple(dimple(dimple(plate(), 5, 18, 16, 15.0, 6), 5, 58, 15, 15.0, 9), 5, 22, 44, 15.0, 8), 5, 60, 43, 15.0, 4), hex="turned")
+    flare = flared(prism([[(0, 0), (34, 0), (34, 20), (0, 20)]], 5.0), 4, 5, 8.5, 10, 5.0, 3, 0.3, 3, 1.5)
+    solid("plate_with_flare", "a bored boss with a fillet around its foot, and a hole from the edge", blind(flare, Tool((34.0, 10.0, 2.5), (-1.0, 0.0, 0.0)), 1.5, 1, 14.0), hex="turned")
 
 
 def freeform():
@@ -514,6 +534,7 @@ def all_solids():
     polyhedra()
     prisms()
     turned_shapes()
+    shafts()
     freeform()
     pierced_walls()
     rounded_boxes()

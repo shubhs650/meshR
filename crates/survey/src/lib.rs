@@ -187,6 +187,10 @@ impl Sizes for Survey<'_> {
     fn on_face(&self, face: Id<Face>, at: &SurfacePoint) -> f64 {
         self.field.at(at.point).min(self.rules.on_face(face, at))
     }
+
+    fn along_edge(&self, edge: Id<Edge>, at: &CurvePoint) -> f64 {
+        self.rules.on_edge(edge, at)
+    }
 }
 
 /// 0 where the curve has no direction

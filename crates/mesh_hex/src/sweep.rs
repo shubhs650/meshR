@@ -247,6 +247,9 @@ fn with_grafts(view: &View, ends: &[Ends], size: f64) -> Option<(Worth, Sweep)> 
 /// An element at a corner of a side has the angle of that corner. With more than this it is flat, or nearly so.
 const STRAIGHT: f64 = 175.0;
 
+/// Up to so many degrees is one side of an element off the edge that it follows.
+const BEND: f64 = 30.0;
+
 /// The widest corner between two sides of a face that leads from one layer to another, in degrees, and where it is. An element of this size has its sides across
 /// the arcs there, so that they still turn where the arcs themselves go on smoothly.
 fn widest(view: &View, band: &Band, size: f64) -> Option<(Id<Vertex>, f64)> {
@@ -264,9 +267,17 @@ fn widest(view: &View, band: &Band, size: f64) -> Option<(Id<Vertex>, f64)> {
         // The corner, and the way from it to the next node
         let chord = |step: &EdgeUse, is_start: bool| {
             let arc = &view.strand(step.edge).arc;
-            let part = (size / arc.length()).min(1.0);
-            let [at, to] = if step.is_forward == is_start { [0.0, part] } else { [1.0, 1.0 - part] }.map(|part| arc.point(part));
-            (at, sub(to, at))
+            let mut part = (size / arc.length()).min(1.0);
+            let is_low = step.is_forward == is_start;
+            let [at, along] = if is_low { [arc.point(0.0), arc.along(0.0)] } else { [arc.point(1.0), scale(arc.along(1.0), -1.0)] };
+            loop {
+                let way = sub(arc.point(if is_low { part } else { 1.0 - part }), at);
+                // However large elements may be, more of them go around half a circle.
+                if dot(way, along) >= BEND.to_radians().cos() * length(way) * length(along) || part < 1e-3 {
+                    return (at, way);
+                }
+                part *= 0.5;
+            }
         };
         let ((at, one), (_, other)) = (chord(last, false), chord(next, true));
         let angle = length(cross(one, other)).atan2(dot(one, other)).to_degrees();
@@ -283,6 +294,15 @@ fn judged(view: &View, mut sweep: Sweep, [source, target]: [&[Id<Face>]; 2], siz
     let slant = slant(view, source).max(slant(view, target));
     sweep.is_wrapped = is_smooth(view, source) || is_smooth(view, target);
     let stuck = |fault: Fault| Stuck { done: usize::MAX, fault, missing: Vec::new() };
+    if view.characteristic(source) != view.characteristic(target) {
+        // Their outlines may still match, as those of a small disk on a ring and of all the rest of the ring's surface.
+        return Err(stuck(Fault::new(NOT_SWEPT, Subject::Face(source[0].number()), String::from("the end that begins here goes around holes that the other end hasn't"))));
+    }
+    // Two disks on a ring leave a face with two loops as well, but it isn't one that leads from the one to the other.
+    let is_plain = |band: &&Band| view.characteristic(&[band.face]) == if matches!(band.outline, Outline::Rings(_)) { 0 } else { 1 };
+    if let Some(band) = sweep.bands().find(|band| !is_plain(band)) {
+        return Err(stuck(Fault::new(NOT_SWEPT, Subject::Face(band.face.number()), String::from("this side goes around a hole, instead of only from one end to the other"))));
+    }
     let leaves = |(edge, by): (Id<Edge>, f64)| {
         let detail = format!("the way from here to the edge across leaves the body: it is {:.0} degrees off the way straight in", by);
         stuck(Fault::new(NOT_SWEPT, Subject::Edge(edge.number()), detail))
@@ -340,6 +360,7 @@ fn ends(view: &View, is_even: bool) -> Vec<Ends> {
         add(view.smooth_groups(turn));
     }
     add(view.facing_groups());
+    add(view.leaning_groups());
     if view.shells.len() == 2 {
         add(view.shells.iter().cloned().map(|mut shell| {
             shell.sort_unstable();

@@ -60,6 +60,58 @@ impl Sizes for Twice<'_> {
     fn on_face(&self, face: Id<Face>, at: &SurfacePoint) -> f64 {
         2.0 * self.0.on_face(face, at)
     }
+
+    fn along_edge(&self, edge: Id<Edge>, at: &CurvePoint) -> f64 {
+        2.0 * self.0.along_edge(edge, at)
+    }
+}
+
+/// Sizes within a face that grow from those of the segments around it. Where these are far shorter than wanted, cells of the wanted size wouldn't fit them.
+struct Growing<'a> {
+    sizes: &'a dyn Sizes,
+    /// The middle of each segment, and its length
+    around: Vec<(Vector, f64)>,
+}
+
+/// How much longer they get on the way inwards, as a part of the way
+const GROWTH: f64 = 0.3;
+/// Sizes grow from segments only if those along half of the way around the face are this many times shorter than wanted there. Where few are, sizes are small beside them already.
+const FINE: f64 = 3.0;
+
+impl<'a> Growing<'a> {
+    fn new(geometry: &dyn Geometry, sizes: &'a dyn Sizes, skin: &Skin, face: Id<Face>, segments: &[Vec<[u32; 2]>]) -> Growing<'a> {
+        let edges: BTreeSet<Id<Edge>> = geometry.topology().faces[face].loops.iter().flat_map(|ring| &ring.edges).map(|step| step.edge).collect();
+        let around: Vec<(Vector, f64)> = edges.into_iter().flat_map(|edge| &segments[edge.index()]).map(|nodes| {
+            let [a, b] = nodes.map(|node| skin.position(node));
+            (scale(add(a, b), 0.5), distance(a, b))
+        }).collect();
+        let is_fine = |&&(at, long): &&(Vector, f64)| FINE * long < sizes.on_face(face, &geometry.on_face(face, geometry.project_to_face(face, at).uv));
+        let long = |segments: &mut dyn Iterator<Item = &(Vector, f64)>| segments.map(|segment| segment.1).sum::<f64>();
+        let fine = long(&mut around.iter().filter(is_fine));
+        Growing { sizes, around: if fine > 0.0 && 2.0 * fine >= long(&mut around.iter()) { around } else { Vec::new() } }
+    }
+
+    fn most(&self, point: Vector) -> f64 {
+        self.around.iter().map(|&(at, long)| long + GROWTH * distance(at, point)).fold(f64::INFINITY, f64::min)
+    }
+}
+
+impl Sizes for Growing<'_> {
+    fn at(&self, point: Vector) -> f64 {
+        self.sizes.at(point).min(self.most(point))
+    }
+
+    fn on_edge(&self, edge: Id<Edge>, at: &CurvePoint) -> f64 {
+        self.sizes.on_edge(edge, at)
+    }
+
+    fn on_face(&self, face: Id<Face>, at: &SurfacePoint) -> f64 {
+        self.sizes.on_face(face, at).min(self.most(at.point))
+    }
+
+    fn along_edge(&self, edge: Id<Edge>, at: &CurvePoint) -> f64 {
+        self.sizes.along_edge(edge, at)
+    }
 }
 
 impl Pair {
@@ -563,7 +615,8 @@ impl Faces {
     fn fill(&mut self, geometry: &dyn Geometry, sizes: &dyn Sizes, face: Id<Face>, by_edge: &[Vec<[u32; 2]>], has_wedges: bool) -> Result<(), Fault> {
         let (quads, triangles) = (self.skin.quads.len(), self.skin.triangles.len());
         if has_wedges {
-            mesh_surface::mesh_with_quads(geometry, sizes, &mut self.skin, face, by_edge)?;
+            let sizes = Growing::new(geometry, sizes, &self.skin, face, by_edge);
+            mesh_surface::mesh_with_quads(geometry, &sizes, &mut self.skin, face, by_edge)?;
         } else {
             // Every second node
             let mut coarse = Skin::new(self.skin.frame.clone());
@@ -596,7 +649,9 @@ impl Faces {
                 coarse.spots.push(self.skin.spots[node as usize]);
                 numbers.push(node);
             }
-            mesh_surface::mesh_with_quads(geometry, &Twice(sizes), &mut coarse, face, &segments)?;
+            let sizes = Twice(sizes);
+            let sizes = Growing::new(geometry, &sizes, &coarse, face, &segments);
+            mesh_surface::mesh_with_quads(geometry, &sizes, &mut coarse, face, &segments)?;
             for node in numbers.len()..coarse.nodes.len() {
                 self.skin.nodes.push(coarse.nodes[node]);
                 self.skin.spots.push(coarse.spots[node]);

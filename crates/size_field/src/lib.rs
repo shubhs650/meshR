@@ -20,6 +20,11 @@ pub trait Sizes: Sync {
     fn on_face(&self, _face: Id<Face>, at: &SurfacePoint) -> f64 {
         self.at(at.point)
     }
+
+    /// How long a segment of an edge may be at a point of it if only its own rules count, whatever is beside it
+    fn along_edge(&self, edge: Id<Edge>, at: &CurvePoint) -> f64 {
+        self.on_edge(edge, at)
+    }
 }
 
 /// The same everywhere

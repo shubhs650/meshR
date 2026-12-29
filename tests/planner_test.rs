@@ -1,4 +1,4 @@
-//! crates: arena assembly fault idealise geom_api geom_model geom_shape io mesh_line meshcheck model_samples pipeline planner prep survey
+//! crates: arena assembly fault idealise geom_api geom_model geom_shape io mesh_core mesh_line meshcheck model_samples pipeline planner prep survey
 //! build: release
 //! What the planner chooses for each body, why, and what it does when that doesn't work out
 
@@ -8,10 +8,11 @@ use geom_api::{BodyKind, Geometry};
 use geom_api::vector::Vector;
 use geom_model::Model;
 use geom_shape::Place;
+use mesh_core::{Entity, Frame, Mesh, Region, Section, Shape};
 use model_samples::{Maker, Side, X, Z, alone, bar, boxed, changed, holed, together, touching};
 use pipeline::{Filling, Order, Request};
 use survey::Wishes;
-use planner::{Action, Choice, Filled, Method, Planned, fill, fill_again, fill_otherwise, plan_bodies};
+use planner::{Action, Choice, Filled, Method, Planned, fill, fill_again, fill_otherwise, fill_poor, plan_bodies};
 use prep::Work;
 
 use Method::{Beam, Shell, Solid};
@@ -281,16 +282,66 @@ fn fillings() {
     let (mut own, mut swept) = start(Order::First);
     assert!(!fill_again(work.model(), &mut own, &mut swept, Some(&fault), "too much") && what(&swept) == [HexesAndWedges; 3], "{:?}", swept);
     assert!(fill_again(work.model(), &mut own, &mut swept, None, "a trial") && what(&swept) == [Mostly; 3], "{:?}", swept);
-    // A ring whose outside has its edge higher than its inside can be swept, but its elements would lean by atan(0.8 / 0.2), and 50 degrees are the limit. With edges further apart it is
-    // atan(1.2 / 0.2). The one outside is 0.4 below the top then and the one inside 1.6, which counts less: 4 times as far, where 5 times is the limit.
-    for (low, high, times) in [(0.6, 1.4, "1.5"), (0.4, 1.6, "1.6")] {
+    // A ring whose outside has its edge higher than its inside can be swept, but its elements lean by atan(0.8 / 0.2), and up to 50 degrees nothing is doubted. So they are measured. At a corner
+    // in the middle the scaled Jacobian is the cosine of that, 1 / sqrt(17), which is enough. With edges further apart it is 1 / sqrt(37), which isn't, and nothing is left but tetrahedra.
+    for (low, high, times, poor) in [(0.6, 1.4, "1.5", None), (0.4, 1.6, "1.6", Some("one has a scaled Jacobian of 0.16"))] {
         let ring = alone("ring", &|maker: &mut Maker| maker.hoop("ring", &[[1.0, 0.0], [1.2, 0.0], [1.2, high], [1.2, 2.0], [1.0, 2.0], [1.0, low]]));
-        let (filled, _) = fill(&ring, &mut self::request(Order::Second), true).unwrap();
-        assert!(what(&filled) == [Tets] && filled[0].why.contains(&format!("would lean too much, {} times", times)), "{:?}", filled);
+        let mut own = self::request(Order::Second);
+        let (mut filled, _) = fill(&ring, &mut own, true).unwrap();
+        assert!(what(&filled) == [HexesAndWedges] && filled[0].why.contains(&format!("leans {} times as far", times)), "{:?}", filled);
+        let meshed = pipeline::mesh(&ring, &own).unwrap();
+        assert_eq!(fill_poor(&ring, &mut own, &mut filled, &meshed.mesh), poor.is_some(), "{:?}", filled);
+        assert!(what(&filled) == [if poor.is_some() { Tets } else { HexesAndWedges }] && follows(&own, &filled), "{:?}", filled);
+        assert!(poor.is_none_or(|why| filled[0].why.contains(why)), "{:?}", filled);
+        assert!(!fill_poor(&ring, &mut own, &mut filled, &meshed.mesh), "what has tetrahedra isn't measured again");
     }
     // Nor is it the planner's choice if there are too many.
     let mut small = Request { limit: 10, ..self::request(Order::Second) };
     assert_eq!(fill(work.model(), &mut small, true).unwrap_err().reason.0, "too-many-elements");
+}
+
+/// Single elements whose worst corner is known, at one end or at the other, in a body whose sweep is doubted and in one beside it that isn't
+fn corners() {
+    let ring = alone("ring", &|maker: &mut Maker| maker.hoop("ring", &[[1.0, 0.0], [1.2, 0.0], [1.2, 1.4], [1.2, 2.0], [1.0, 2.0], [1.0, 0.6]]));
+    let model = together(&[ring, block("far", [5.0; 3], [1.0; 3])]);
+    let mut request = request(Order::First);
+    let (filled, _) = fill(&model, &mut request, true).unwrap();
+    assert!(filled.iter().all(|own| own.filling == Filling::HexesAndWedges) && filled[0].why.contains("are measured") && !filled[1].why.contains("are measured"), "{:?}", filled);
+    let half = 0.75f64.sqrt();
+    let square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let regular = [[0.0, 0.0], [1.0, 0.0], [0.5, half]];
+    // A side of a rhombus with an angle of asin(0.28), so the first corner has 0.28. The third one is right above (1, 1), at (1.96, 0.28). Two sides of the rhombus meet there with 0.28 and the one to
+    // the other end is sqrt(1 + 0.96^2 + 0.72^2) = sqrt(2.44) long: 0.18. In the triangle it is 0.08 / sqrt(0.2564) / sqrt(0.75) at the first corner, and more at the third.
+    let rhombus = [[0.0, 0.0], [1.0, 0.0], [1.96, 0.28], [0.96, 0.28]];
+    let flat = [[0.0, 0.0], [1.0, 0.0], [0.5, 0.08]];
+    let ends: [(&[[f64; 2]], &[[f64; 2]], Option<&str>); 6] = [
+        (&square, &square, None),
+        (&square, &rhombus, Some("0.18")),
+        (&rhombus, &square, Some("0.18")),
+        (&regular, &regular, None),
+        (&regular, &flat, Some("0.18")),
+        (&flat, &regular, Some("0.18")),
+    ];
+    for (low, high, expected) in ends {
+        for body in 0..2 {
+            let frame = Frame::around([0.0; 3], [2.0; 3]).unwrap();
+            let mut mesh = Mesh::new(frame);
+            let section = mesh.add_section(Section::Solid);
+            let region = mesh.add_region(Region { body, entity: Entity::Body(body), material: 0, section });
+            let points = [(low, 0.0), (high, 1.0)].into_iter().flat_map(|(end, z)| end.iter().map(move |at| [at[0], at[1], z]));
+            let points: Vec<Vector> = points.collect();
+            let nodes: Vec<u32> = points.iter().map(|&at| mesh.add_node(frame.snap(at).unwrap())).collect();
+            mesh.add_element(if low.len() == 4 { Shape::Hex8 } else { Shape::Wedge6 }, &nodes, region);
+            let (mut request, mut own) = (request.clone(), filled.clone());
+            let is_poor = fill_poor(&model, &mut request, &mut own, &mesh);
+            let expected = expected.filter(|_| body == 0);
+            assert_eq!(is_poor, expected.is_some(), "{:?} in body {}", points, body);
+            match expected {
+                None => assert_eq!(own, filled),
+                Some(least) => assert!(own[0].why.contains(&format!("one has a scaled Jacobian of {},", least)) && own[0].filling != Filling::HexesAndWedges && own[1] == filled[1], "{:?}", own),
+            }
+        }
+    }
 }
 
 /// Teeth along one side of a plate that are finer than the elements may be. Each of their edges is a segment all the same, and the forecast knows what those lead to. It returns the mesh in parts of
@@ -356,5 +407,6 @@ fn main() {
     courses();
     let samples = samples();
     fillings();
+    corners();
     println!("planner: ok, {} shapes, {} models of bodies that touch, a comb with {:.2} and {:.2} of the forecast", shapes, samples, forecast[0], forecast[1]);
 }

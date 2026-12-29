@@ -133,6 +133,11 @@ fn is_stuck(model: &Model, body: usize, size: f64) -> bool {
     [Steps::Even, Steps::Any].into_iter().all(|steps| !pipeline::strain(model, Id::new(body), size, steps).is_ok_and(|strain| strain <= 1.0))
 }
 
+/// Whether a solid can be swept at all as it is
+fn is_swept(model: &Model, body: usize, size: f64) -> bool {
+    pipeline::strain(model, Id::new(body), size, Steps::Any).is_ok()
+}
+
 /// Other bodies that have a face in common with some bodies
 fn beside(model: &Model, bodies: &[usize]) -> Vec<usize> {
     let topology = model.topology();
@@ -189,11 +194,12 @@ pub fn cut(job: &Job, prepared: &mut Prepared, later: &[(Step, String)]) -> Resu
             let spoiled: Vec<usize> = beside(prepared.model(), &bodies).into_iter().filter(is_spoiled).collect();
             if spoiled.is_empty() {
                 // Vertices and lines across from others may be enough, without any cut.
-                let has_helped = left.is_none() || trial.model().topology().bodies.len() > prepared.model().topology().bodies.len();
+                let has_changed = trial.work.changes().len() > prepared.work.changes().len();
+                let has_helped = has_changed && (left.is_none() || trial.model().topology().bodies.len() > prepared.model().topology().bodies.len());
                 // In second order tetrahedra in one piece mean tetrahedra in all, since pieces share faces. Then the solid is better off whole.
                 let (now, whole) = (&trial.model().topology().bodies, &prepared.model().topology().bodies);
                 let is_ours = |piece: &usize| bodies.iter().any(|&own| is_piece(&now[Id::new(*piece)].name, &whole[Id::new(own)].name));
-                let is_in_vain = !is_partly && (0..now.len()).filter(is_ours).any(|piece| is_stuck(trial.model(), piece, size));
+                let is_in_vain = !is_partly && (0..now.len()).filter(is_ours).any(|piece| !is_swept(trial.model(), piece, size));
                 break (trial, Ok(if has_helped && !is_in_vain { Some(left) } else { None }));
             }
             if !spoiled.iter().all(|&other| may_change(prepared, other)) {
@@ -214,6 +220,8 @@ pub fn cut(job: &Job, prepared: &mut Prepared, later: &[(Step, String)]) -> Resu
                 if after > MORE * whole {
                     put(prepared, format!("{} stays whole, since {} would lead to about {:.0} elements in place of {:.0}", name, text, after, whole), Vec::new());
                     before = Some(whole);
+                    let names: Vec<String> = bodies.iter().map(|&body| prepared.model().topology().bodies[Id::new(body)].name.clone()).collect();
+                    prepared.spared.extend(names);
                     continue;
                 }
                 let what: Vec<String> = trial.work.changes()[count..].iter().map(|change| change.to_string()).collect();
@@ -304,6 +312,11 @@ fn nearest(prepared: &Prepared, at: Vector) -> Option<usize> {
     (0..draft.bodies.len()).filter(|&body| is_own(body)).map(|body| (body, far(body))).min_by(|one, other| one.1.total_cmp(&other.1)).map(|own| own.0)
 }
 
+/// Whether a solid lost its hexahedra for their shape, and has no cuts only because it needs far fewer hexahedra without them
+fn is_worth_cuts(job: &Job, prepared: &Prepared, own: &Filled) -> bool {
+    own.is_poor() && prepared.spared.contains(&own.name) && !job.poor.contains(&own.name)
+}
+
 /// The job for another try, and what to say about it, if a choice of the planner is what went wrong: solids of which much ends with tetrahedra alone, with a very narrow element or without
 /// much of their volume stay whole, and so do all if the pieces weren't meshed at all. A shell or beam goes down a step if nothing can hold its end, or if it goes through a solid.
 pub fn another(job: &Job, prepared: &Prepared, meshed: &Result<(Checked, Vec<Filled>, Vec<Filled>), Trouble>) -> Option<(Job, String)> {
@@ -320,6 +333,12 @@ pub fn another(job: &Job, prepared: &Prepared, meshed: &Result<(Checked, Vec<Fil
         return Some((Job { failed: job.failed.iter().cloned().chain(failed).collect(), ..job.clone() }, what));
     }
     let (whole, why) = match meshed {
+        Ok((_, _, changed)) if changed.iter().any(|own| is_worth_cuts(job, prepared, own)) => {
+            let poor: Vec<&Filled> = changed.iter().filter(|own| is_worth_cuts(job, prepared, own)).collect();
+            let names: Vec<String> = poor.iter().map(|own| own.name.clone()).collect();
+            let what = format!("another try with cuts through {} if they take fewer elements than what it has now: {}", names.join(", "), poor[0]);
+            return Some((Job { poor: job.poor.iter().cloned().chain(names).collect(), ..job.clone() }, what));
+        }
         Ok((checked, filled, changed)) => {
             let lost: Vec<&Filled> = changed.iter().filter(|own| own.filling == Filling::Tets).collect();
             let volume = |own: &[&Filled], name: &str| -> f64 {
@@ -327,8 +346,13 @@ pub fn another(job: &Job, prepared: &Prepared, meshed: &Result<(Checked, Vec<Fil
                 checked.accepted.measures.iter().filter(|own| own.kind == meshcheck::Kind::Body && pieces.contains(&own.entity)).map(|own| own.of_geometry).sum()
             };
             let all: Vec<&Filled> = filled.iter().collect();
-            let worse: Vec<String> = prepared.cut.iter().filter(|name| volume(&lost, name) > LOST * volume(&all, name)).cloned().collect();
-            if let Some(first) = lost.iter().find(|own| worse.iter().any(|name| is_piece(&own.name, name))) {
+            // Cuts are there for sweeps, so they were of no use if no piece keeps one.
+            let is_swept = |own: &Filled| own.filling == Filling::HexesAndWedges && !changed.iter().any(|other| other.body == own.body);
+            let has_sweep = |name: &str| filled.iter().any(|own| is_piece(&own.name, name) && is_swept(own));
+            let worse: Vec<String> = prepared.cut.iter().filter(|name| volume(&lost, name) > LOST * volume(&all, name) || !has_sweep(name)).cloned().collect();
+            // One that has tetrahedra for its own sake says more than those that follow it.
+            let changed = changed.iter().filter(|own| worse.iter().any(|name| is_piece(&own.name, name)));
+            if let Some(first) = changed.min_by_key(|own| (own.is_follower(), own.filling != Filling::Tets)) {
                 (worse, first.to_string())
             } else if let Some((name, lost, allowed)) = blunt(job, prepared, checked, filled) {
                 let why = format!("the pieces of {} lack {:.2}% of its volume, and {:.2}% is what sides of the wanted size explain", name, 100.0 * lost, 100.0 * allowed);

@@ -22,9 +22,8 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
   and `00006038` takes too long as well. The planner tries hexahedra first, and that time is lost where it takes tetrahedra in the end. They ran again after PR 21, and `00016712` meshes in 257 s now. Samples of the program show no single slow step: sizes, surfaces, hexahedra and the last check each take their part.
 - After the planner's last change, which cuts solids before others become shells and beams, the 102 models with several bodies that it had meshed at first ran again, and the 10 that were refused as `solid-pierced` or `inside-solid`. All 102 mesh, and 49
   of them have hexahedra, where 29 had. Of the 10, 7 mesh. `00009814` takes 296 s, close to the limit.
-- Since outlines are carried through walls and into sides, 96 of these 102 ran again: 95 mesh, and 51 of them have hexahedra, 37 nothing else but wedges (31 before outlines on sides). `00018534` is refused as `wrong-area` now: the planner cuts one of its
-  solids and then fills it with tetrahedra all the same, and the area of one small face, 3.3 mm², misses the checker's bound by 1% of the bound. `00029744` takes 175 s where it took 30, since the planner looks for cuts of 12 more solids before it takes tetrahedra.
-  `00013839` lost its hexahedra: all of it can be swept now, but that would take 300,000 elements, and the planner takes 258,933 tetrahedra then.
+- With cores and a planner that measures its hexahedra, 96 of these 102 ran again: all mesh, and 53 of them have hexahedra (51 before, 29 at first). `00018534`, which was refused as `wrong-area` since outlines are carried into sides, meshes again in tetrahedra.
+  `00029744` and `00016824` take 220 and 184 s, since the planner looks for cuts of many solids before it takes tetrahedra. Beside other work they run out of their 300 s. `00013839` keeps its tetrahedra: all of it can be swept, but that would take 300,000 elements.
 - Since sides may have steps, 77 of the 800 ran again with the planner in second order: 76 mesh, 28 of them with hexahedra, and `00022226` is refused as `skin-crosses` as before. The 20 with several bodies among them give no other shapes and take as long as they did.
 - Of the 200 held back, the 40 that had failed or had another volume than Gmsh ran again in the same way. Four are refused in both orders: `00007962` as `segments-too-long`, `00010617` as `skin-crosses`, `00028650` as `step-content` and
   `00029362` as `edge-off-curve`. In second order `00005698` and `00016016` take more than 300 s. Gmsh meshes 188 of the 200.
@@ -35,23 +34,23 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
   alone give an area of 8,815.56 mm², meshR has 8,815.55 and Gmsh 8,166.69. Of `00008768` 24 faces differ by 0.1 to 0.2%, and Gmsh's own triangles on them, made finer, come within 0.003% of meshR's areas.
 - With `hex8 tet4`, 200 of the 800 ran, drawn by chance: 183 mesh, and hexahedra and wedges have at least half of the volume in 137 of these, three quarters in 70 and nine tenths in 45. The least is a third. 9 are refused, 7 take over two minutes,
   and `00011632` got 4.2 times the elements that the planner expected, and now gets 1.5 times.
-- Of the 288 models for which no cuts had been found at first, 68 mesh as C3D8 now, by `--kind hex`: the 60 that did before outlines on a side were built ([graft.md](docs/algorithms/graft.md)), and `00005328`, `00006884`, `00006971`, `00008601`, `00015044`, `00015833`, `00018385` and `00026781`.
-  The script counts `00029169` and `00008229` among other volumes. Gmsh's own is slightly off there: its triangles on `00008229` give 26,875 mm³ where it says 26,942 and meshR 26,887. 178 still have no cuts, 31 took over two minutes, and 11 more are refused for other
-  reasons: `corners-disagree` (`00013182`, `00017965`, `00024628`), `facets-not-shown-apart` (`00005770`, `00010851`, `00013921`), `inverted-element` (`00015114`, `00024404`, `00028373`), `outline-without-room` (`00009282`) and `too-many-elements` (`00021360`).
-  Other programs ran beside this one, so more ran out of time than the 13 of the time before: 18 of the 31 were refused after 86 to 119 s then. Processor time on models drawn by chance among the refused ones is the same as before.
+- Of the 288 models for which no cuts had been found at first, 75 mesh as C3D8 now, by `--kind hex`: the 68 that did before there were cores ([core.md](docs/algorithms/core.md)), and `00007341`, `00009867`, `00013071`, `00013075`, `00019540`, `00021204` and `00026947`.
+  The script counts `00029169` and `00008229` among other volumes. Gmsh's own is slightly off there: its triangles on `00008229` give 26,875 mm³ where it says 26,942 and meshR 26,887. 169 still have no cuts, 30 took over two minutes, and 12 more are refused for other
+  reasons: `corners-disagree` (`00013182`, `00017965`, `00024628`), `facets-not-shown-apart` (`00005770`, `00010851`, `00022226`, `00026925`), `inverted-element` (`00015114`, `00024404`, `00028373`), `outline-without-room` (`00009282`) and `too-many-elements` (`00021360`).
+  Before there were cores 32 ran out of time. The search in one body is as fast as then, but it may go further: the first gear of `00001773` can be cut now, and so it goes on with the next one, for 196 s in place of 36.
 - A person who looks at a part does better than the search for cuts: of 24 that it gave up on, 7 mesh as hexahedra with cuts chosen by eye. 5 of the others are faulty, and 8 have no way that anyone sees.
 
 ## The synthetic corpus
 
-`python3 tests/corpus/run.py` meshes 528 STEP files of our own by 1,540 jobs, and most files again turned, moved and shuffled. Each result is judged by
+`python3 tests/corpus/run.py` meshes 541 STEP files of our own by 1,566 jobs, and most files again turned, moved and shuffled. Each result is judged by
 what is known of the shape, from the Abaqus file and without the engine or meshcheck.
 
 | Run | Result |
 |---|---|
-| `run.py` | 4,353 results on 528 files, all right: 3,955 meshes and 398 refusals. 18 minutes: 8 for most families on four processes, and 10 for `rounded`, `pierced` and `vessels` on two |
-| `run.py --auto --as drawn`: every choice left to the planner | 1,556 results on 392 files, all right: 1,522 meshes and 34 refusals. 25 minutes, with the processes as above |
-| `run.py --hex --as drawn`: as hexahedra | 624 results: 593 meshes and 3 refusals that are right, 27 refusals of 9 solids that the engine can't cut yet, and 1 mesh that is judged wrong: `rounded_box_full` in second order with wedges is 0.15% off in volume, where 0.13% is allowed. 4 minutes |
-| `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 392 results: 382 meshes and 9 refusals that are right. The other one, `rounded_box_fine`, would need 1.7e8 elements, since its roundings are a four hundredth of its size. 4 minutes |
+| `run.py` | 4,431 results on 541 files, all right: 4,033 meshes and 398 refusals. 18 minutes: 8 for most families on four processes, and 10 for `rounded`, `pierced` and `vessels` on two |
+| `run.py --auto --as drawn`: every choice left to the planner | 1,608 results on 405 files, all right: 1,576 meshes and 32 refusals. 25 minutes, with the processes as above |
+| `run.py --hex --as drawn`: as hexahedra | 666 results: 638 meshes and 3 refusals that are right, 24 refusals of 8 solids that the engine can't cut yet, and 1 mesh that is judged wrong: `rounded_box_full` in second order with wedges is 0.15% off in volume, where 0.13% is allowed. 4 minutes |
+| `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 405 results: 396 meshes and 8 refusals that are right. The other one, `rounded_box_fine`, would need 1.7e8 elements, since its roundings are a four hundredth of its size. 4 minutes |
 
 It found 14 bugs in phases 2 to 4, and all are fixed. `tests/corpus/open.json` is empty. New in this phase are 19 files of bodies that touch, by a face, a part of one, an edge or nearly.
 
@@ -98,11 +97,12 @@ a native file whose coordinates are too large for its cuts, and one STEP file ke
 | C3D10 with middle nodes on the true surface | done. In 37 of 210 files some stay beside it, and the report says how many and how far |
 | Checker | tetrahedra, hexahedra, wedges, pyramids, shells, 2D elements and beams, alone and in one file, ties, links, springs and masses, joints, bodies that share faces, CAD edges and vertices, and whether an Abaqus file holds the same mesh |
 | Hexahedra and wedges of both orders: swept, mapped and revolved bodies, layers through walls, one count of segments over the whole model | done, for bodies that are or can be cut into stacks of layers |
-| Hexahedra in balls, capsules, cones and solids with round edges, by a layer all around them ([wrap.md](docs/algorithms/wrap.md)) | done, for tips from 45 to 140 degrees across. Round pits aren't |
+| Hexahedra in balls, capsules, cones and solids with round edges, by a layer all around them ([wrap.md](docs/algorithms/wrap.md)) | done, for tips from 45 to 140 degrees across |
 | Hexahedra in solids whose sides have steps, terraces or windows that go around them, as one net of rows and columns ([walls.md](docs/algorithms/walls.md)) | done, for faces without inner corners |
 | Cuts from the edge outside to the one inside, where a nozzle is nearly as wide as its pipe ([cut-from.md](docs/algorithms/cut-from.md)) | done, also with one bore or one outside if the walls don't differ much: 6 and 4 on a radius of 50 are fine, and 6 and 3 aren't. Also halves of such parts, and of necks with round and straight sides |
 | Outlines on one side of a wall carried through it to its other side, so that pads, base plates, ribs and rows of nozzles don't need cuts along all their edges ([across.md](docs/algorithms/across.md)) | done, for ends that face each other |
 | Outlines on the sides of a sweep, where a boss, a pipe or a lug stands on them, also one within the other ([graft.md](docs/algorithms/graft.md)) | done, for closed outlines with one face within, or rings and one face |
+| A core along the axis of what is turned and has material there, and halves around it: shafts with grooves, bars and plates with round pits, thermowells, nuts and bolts ([core.md](docs/algorithms/core.md)) | done, if nothing else crosses the axis. A cross hole, or a slot in a screw's head, is in the way |
 | Cuts beside holes across round bars ([cut.md](docs/algorithms/cut.md)) | done, for holes that lean by up to 45 degrees and leave enough of the bar beside them |
 | Cuts by planes, cylinders and existing faces, and automatic cuts for shells, heads, nozzles, pads, skirts and flanges | done, with the ranges in [recipes.md](docs/algorithms/recipes.md) |
 | Quadrilaterals: mapped, mostly quadrilaterals, or those alone | done |
@@ -220,7 +220,7 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 - A sweep that leans by up to 50 degrees counts as good enough, also where a cut or a line would do better: a plate between two blocks whose outlines are 46 degrees apart gets 84 elements with a scaled Jacobian of 0.24, where outlines on both sides would give 153 with 0.52.
 - Skirts so thick that they reach the crown give folded `hex8` elements. The checker alone notices it, so the refusal comes late.
 - C3D8 is stiff in bending. Use `hex20`, which is written as C3D20R.
-- An expansion bellows takes 174 s with the planner, and 2.2 GB.
+- An expansion bellows takes 13 s of processor time with the planner, where giving up on hexahedra and making 2.8 million tetrahedra took 174 s and 2.2 GB.
 - A disc with a V groove and a hole off its centre is refused.
 - Pipes, bosses and pockets that aren't round are cut around if their walls are planes and cylinders in one direction. Walls with a slope or on splines aren't.
 - Layers (`cut layers`) need faces square to one direction. Fillets around horizontal edges, threads and freeform faces are in the way, and `remove-fillets` has to come before.
@@ -256,8 +256,8 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 
 ## Next three actions
 
-1. Sides that straight lines divide into frames and L shapes, arcs that reach the edge of a side, and several faces within an outline: what most often keeps pieces from being swept now. Of 150 ABC models that hexahedra alone can't fill, 45 have a side that doesn't lead from one end to the other.
-2. Cuts that leave slivers (`00008229` and `00026768` of ABC, with a scaled Jacobian of 0.09 at worst), and the number of elements in the choice between cuts. The planner takes all or nothing: `00013839` could have hexahedra in half of its volume with fewer elements than the tetrahedra that it gets.
+1. Sides that straight lines divide into frames and L shapes, arcs that reach the edge of a side, and several faces within an outline: what most often keeps pieces from being swept now. Of the 169 ABC models without cuts, the last try ended for 65 at a side that doesn't lead from one end to the other, for 37 at one with unequal numbers of edges below and above, and for 22 at a side with a hole in it.
+2. Cuts that leave slivers (`00008229` of ABC, with a scaled Jacobian of 0.09 at worst), and the number of elements in the choice between cuts. The planner takes all or nothing: `00013839` could have hexahedra in half of its volume with fewer elements than the tetrahedra that it gets.
 3. Tubes that meet at a tangent, a wye that ends at the end of its pipe, and more real vessel files that weren't made by our own scripts.
 
 Also open: `plan` with `hex8 tet4` takes as long as a small mesh on parts with millions of elements (55 s for `00024516` on four threads).

@@ -20,14 +20,16 @@ pub struct Start {
 /// A way leads along a parameter if the cosine of the angle between them is above this.
 const ALONG: f64 = 0.7;
 
-/// A ball seen from an axis that both loops of a face on it run around. The ball's own parameters may have a pole between the loops, and ways that are
-/// straight in them bend around it.
+/// A ball seen from an axis that both loops of a face on it run around, or that the only loop runs around and along, as with half of the bottom of a round pit. The ball's own parameters may
+/// have a pole in the face, and ways that are straight in them bend around it.
 #[derive(Clone, Copy, Debug)]
 struct Ball {
     centre: Vector,
     radius: f64,
     /// Square to each other, with the axis last
     frame: [Vector; 3],
+    /// For a face that doesn't go around the axis, the angle in its middle
+    middle: Option<f64>,
 }
 
 /// How far places may be off a ball, as a part of its radius
@@ -37,19 +39,12 @@ impl Ball {
     /// `loops` are places along both of them, with the surface's normal.
     fn between(loops: &[Vec<(Vector, Vector)>]) -> Option<Ball> {
         let [one, other] = loops else { return None };
-        let (from, to) = (one.first()?, other.first()?);
-        let turn = sub(from.1, to.1);
-        // Its sign says to which side the normal points.
-        let radius = dot(sub(from.0, to.0), turn) / dot(turn, turn);
-        let centre = sub(from.0, scale(from.1, radius));
-        let is_on = |place: &(Vector, Vector)| distance(sub(place.0, scale(place.1, radius)), centre) < ROUND * radius.abs();
-        if !radius.is_finite() || !one.iter().chain(other).all(is_on) {
-            return None;
-        }
+        let (centre, radius) = Ball::through(one.first()?, other.first()?, one.iter().chain(other))?;
+        let from = one.first()?;
         let middle = |places: &[(Vector, Vector)]| scale(places.iter().fold([0.0; 3], |sum, place| add(sum, place.0)), 1.0 / places.len() as f64);
         let axis = unit(sub(middle(other), middle(one)))?;
         let x = unit(sub(sub(from.0, centre), scale(axis, dot(sub(from.0, centre), axis))))?;
-        let ball = Ball { centre, radius: radius.abs(), frame: [x, cross(axis, x), axis] };
+        let ball = Ball { centre, radius, frame: [x, cross(axis, x), axis], middle: None };
         let goes_around = |places: &[(Vector, Vector)]| {
             let angles: Vec<f64> = places.iter().map(|place| ball.angles(place.0)[0]).collect();
             let turns: f64 = (0..angles.len()).map(|k| (angles[(k + 1) % angles.len()] - angles[k]) / TAU).map(|by| by - by.round()).sum();
@@ -58,16 +53,75 @@ impl Ball {
         (goes_around(one) && goes_around(other)).then_some(ball)
     }
 
+    /// The centre and the radius of the ball through two places, if the others are on it too
+    fn through<'p>(from: &(Vector, Vector), to: &(Vector, Vector), mut others: impl Iterator<Item = &'p (Vector, Vector)>) -> Option<(Vector, f64)> {
+        let turn = sub(from.1, to.1);
+        // Its sign says to which side the normal points.
+        let radius = dot(sub(from.0, to.0), turn) / dot(turn, turn);
+        let centre = sub(from.0, scale(from.1, radius));
+        let is_on = |place: &(Vector, Vector)| distance(sub(place.0, scale(place.1, radius)), centre) < ROUND * radius.abs();
+        (radius.is_finite() && others.all(is_on)).then_some((centre, radius.abs()))
+    }
+
+    /// The same for a loop whose edges are parts of circles around one axis, or lead along it. `edges` has places on each of them, in the order of the loop.
+    fn beside(edges: &[Vec<(Vector, Vector)>]) -> Option<Ball> {
+        let all = || edges.iter().flatten();
+        let from = all().next()?;
+        let to = all().min_by(|a, b| dot(a.1, from.1).total_cmp(&dot(b.1, from.1)))?;
+        let (centre, radius) = Ball::through(from, to, all())?;
+        let near = 1e3 * ROUND * radius;
+        edges.iter().find_map(|edge| {
+            let [start, middle, end] = [0, edge.len() / 2, edge.len() - 1].map(|k| edge[k].0);
+            let axis = unit(cross(sub(middle, start), sub(end, start)))?;
+            let x = unit(sub(sub(start, centre), scale(axis, dot(sub(start, centre), axis))))?;
+            let mut ball = Ball { centre, radius, frame: [x, cross(axis, x), axis], middle: None };
+            // How far a place is from the axis, and up along it
+            let far = |place: &(Vector, Vector)| {
+                let [x, y, z] = ball.frame.map(|axis| dot(sub(place.0, centre), axis));
+                (x.hypot(y), z)
+            };
+            let turn = |from: f64, to: f64| (to - from) / TAU - ((to - from) / TAU).round();
+            let mut angle = 0.0;
+            let mut last: Option<f64> = None;
+            let (mut low, mut high) = (0.0f64, 0.0f64);
+            for edge in edges {
+                let (first, up) = (ball.angles(edge[0].0)[0], far(&edge[0]).1);
+                let is_around = edge.iter().all(|place| (far(place).1 - up).abs() < near);
+                let is_along = edge.iter().all(|place| {
+                    let (away, _) = far(place);
+                    away > near && TAU * turn(first, ball.angles(place.0)[0]).abs() * away < near
+                });
+                if !is_around && !is_along {
+                    return None;
+                }
+                for place in edge {
+                    let own = ball.angles(place.0)[0];
+                    angle += turn(last.unwrap_or(own), own);
+                    last = Some(own);
+                    (low, high) = (low.min(angle), high.max(angle));
+                }
+            }
+            // It ends where it began, and less than one turn away on the way.
+            let first = ball.angles(from.0)[0];
+            ball.middle = Some(first + 0.5 * (low + high) * TAU);
+            (angle.abs() < 0.5 && high - low < 1.0 - 1e-6).then_some(ball)
+        })
+    }
+
     /// Around the axis, and up from its equator
     fn angles(&self, point: Vector) -> [f64; 2] {
         let [x, y, z] = self.frame.map(|axis| dot(sub(point, self.centre), axis));
-        [y.atan2(x), z.atan2(x.hypot(y))]
+        let around = y.atan2(x);
+        let turns = self.middle.map_or(0.0, |middle| ((around - middle) / TAU).round());
+        [around - turns * TAU, z.atan2(x.hypot(y))]
     }
 
     fn at(&self, from: Vector, to: Vector, part: f64) -> Vector {
         let (from, to) = (self.angles(from), self.angles(to));
         let around = (to[0] - from[0]) / TAU;
-        let (angle, up) = (from[0] + part * TAU * (around - around.round()), from[1] + part * (to[1] - from[1]));
+        // Around a face that goes all around, the shorter way is meant.
+        let around = if self.middle.is_some() { around } else { around - around.round() };
+        let (angle, up) = (from[0] + part * TAU * around, from[1] + part * (to[1] - from[1]));
         let [x, y, z] = self.frame;
         let out = add(scale(x, angle.cos()), scale(y, angle.sin()));
         add(self.centre, scale(add(scale(out, up.cos()), scale(z, up.sin())), self.radius))
@@ -106,6 +160,7 @@ impl<'a> Way<'a> {
         // Whether some parameter grows along all loops
         let mut goes_along = [true; 2];
         let mut places = Vec::new();
+        let mut edges: Vec<Vec<(Vector, Vector)>> = Vec::new();
         for ring in &geometry.topology().faces[face].loops {
             let mut own = Vec::new();
             let mut turns = [0.0; 2];
@@ -124,6 +179,7 @@ impl<'a> Way<'a> {
                     }
                 }
             }
+            edges.extend(own.chunks(STEPS + 1).map(|edge| edge.to_vec()));
             for x in 0..2 {
                 let is_around = turns[x].abs() > 0.5;
                 way.is_around[x] |= is_around;
@@ -131,7 +187,10 @@ impl<'a> Way<'a> {
             }
             places.push(own);
         }
-        if goes_along == [false; 2] {
+        if places.len() == 1 {
+            // Its loop runs around the ball's own pole if that is within the face.
+            way.ball = Ball::beside(&edges);
+        } else if goes_along == [false; 2] {
             way.ball = Ball::between(&places);
         }
         way

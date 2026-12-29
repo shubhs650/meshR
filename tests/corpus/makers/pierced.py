@@ -113,6 +113,57 @@ def hole(shape, tool, radius, near, far, count=48):
     return shape.connect()
 
 
+def dimple(shape, face, x, y, z, radius):
+    """Half of a ball taken out of a flat face at the height z that looks up"""
+    vertex = shape.vertex((x + radius, y, z))
+    rim = shape.edge(vertex, vertex, ("circle", (x, y, z), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), radius))
+    shape.faces[face].loops.append([(rim, False)])
+    shape.face(("sphere", (x, y, z), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), radius), [[(rim, True)]], False, f"dimple {len(shape.faces)}")
+    shape.volume -= 2 * math.pi / 3 * radius ** 3
+    shape.area += math.pi * radius ** 2
+    shape.is_curved = True
+    return shape.connect()
+
+
+def flared(shape, bottom, top, x, y, z, bore, wide, radius, high):
+    """A round boss that is `wide` more than its bore at its end and gets wider towards its foot by a fillet. The plate below it has its faces at 0 and at the height z."""
+    turn = math.acos((radius - high) / radius)
+    end, foot = bore + wide, bore + wide + radius * math.sin(turn)
+
+    def circle(height, r):
+        vertex = shape.vertex((x + r, y, height))
+        return shape.edge(vertex, vertex, ("circle", (x, y, height), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), r))
+    low, outside, inside, around = circle(0.0, bore), circle(z + high, end), circle(z + high, bore), circle(z, foot)
+    shape.faces[bottom].loops.append([(low, True)])
+    shape.faces[top].loops.append([(around, False)])
+    shape.face(("torus", (x, y, z + radius), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), foot, radius), [[(around, True)], [(outside, False)]], False, f"flare {len(shape.faces)}")
+    shape.face(("cylinder", (x, y, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), bore), [[(low, False)], [(inside, True)]], False, f"bore {len(shape.faces)}")
+    shape.face(("plane", (x, y, z + high), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)), [[(outside, True)], [(inside, False)]], name=f"end {len(shape.faces)}")
+    # At an angle t from the foot the boss has the radius foot - radius * sin(t), and is radius * (1 - cos(t)) high.
+    sines = radius ** 2 / 2 * (turn - math.sin(turn) * math.cos(turn))
+    squares = radius ** 3 * (2 / 3 - math.cos(turn) + math.cos(turn) ** 3 / 3)
+    shape.volume += math.pi * (foot ** 2 * high - 2 * foot * sines + squares - bore ** 2 * (z + high))
+    shape.area += 2 * math.pi * radius * (foot * turn - radius * (1 - math.cos(turn))) + math.pi * (end ** 2 - 2 * bore ** 2 - foot ** 2) + 2 * math.pi * bore * (z + high)
+    shape.is_curved = True
+    return shape.connect()
+
+
+def blind(shape, tool, radius, face, deep):
+    """A round hole with a flat bottom, square to a flat face where the tool starts"""
+    def circle(at):
+        vertex = shape.vertex(add(at, tool.one, radius))
+        return shape.edge(vertex, vertex, ("circle", at, tool.way, tool.one, radius))
+    bottom = tool.at(0.0, 0.0, deep)
+    low, high = circle(tool.start), circle(bottom)
+    shape.faces[face].loops.append([(low, True)])
+    shape.face(("cylinder", tool.start, tool.way, tool.one, radius), [[(low, False)], [(high, True)]], False, f"hole {len(shape.faces)}")
+    shape.face(("plane", bottom, tuple(-w for w in tool.way), tool.one), [[(high, False)]], name=f"bottom {len(shape.faces)}")
+    shape.volume -= math.pi * radius ** 2 * deep
+    shape.area += 2 * math.pi * radius * deep
+    shape.is_curved = True
+    return shape.connect()
+
+
 def nozzle(shape, tool, radius, out, outside, bore=None, inside=None, count=48):
     """A tube that stands on a face, up to `out` along the tool, and is square there. Its bore goes through the wall to the face `inside`.
     Without a bore it is a solid boss."""
