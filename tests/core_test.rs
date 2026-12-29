@@ -353,9 +353,9 @@ fn left_alone() -> usize {
     ], false);
     maker.body("pot", BodyKind::Solid, &inwards);
     let pot = maker.finished("a pot");
-    let disc = shaft("a wide disc with a pin", [Flat, Flat], &[([10.0, 0.0], Straight), ([10.0, 1.0], Straight), ([1.0, 1.0], Straight), ([1.0, 3.0], Straight)], 0.35).model();
+    let disc = shaft("a wide disc with a pin", [Flat, Flat], &[([6.0, 0.0], Straight), ([6.0, 3.0], Straight), ([0.6, 3.0], Straight), ([0.6, 5.0], Straight)], 0.35).model();
     // The bottom of the pot is what is within its wall.
-    for (name, model, least) in [("a plate with a pin", plate, PI * radius * radius * 2.0), ("a pot with thin walls", pot, PI * 4.95 * 4.95 * 0.05), ("a wide disc with a pin", disc, PI * 2.0)] {
+    for (name, model, least) in [("a plate with a pin", plate, PI * radius * radius * 2.0), ("a pot with thin walls", pot, PI * 4.95 * 4.95 * 0.05), ("a wide disc with a pin", disc, PI * 0.6 * 0.6 * 2.0)] {
         let after = cut(name, &model).unwrap_or_else(|why| panic!("{}: {}", name, why));
         let found = volumes(&after);
         assert!(found.len() == 2 && (found[0] - least).abs() < 1e-6 * least, "{} has pieces of {:?}, not 2 with {} at least", name, found, least);

@@ -48,7 +48,7 @@ what is known of the shape, from the Abaqus file and without the engine or meshc
 
 | Run | Result |
 |---|---|
-| `run.py` | 4,353 results on 528 files, all right: 3,955 meshes and 398 refusals. 18 minutes: 8 for most families on four processes, and 10 for `rounded`, `pierced` and `vessels` on two |
+| `run.py` | 4,431 results on 541 files, all right: 4,033 meshes and 398 refusals. 18 minutes: 8 for most families on four processes, and 10 for `rounded`, `pierced` and `vessels` on two |
 | `run.py --auto --as drawn`: every choice left to the planner | 1,556 results on 392 files, all right: 1,522 meshes and 34 refusals. 25 minutes, with the processes as above |
 | `run.py --hex --as drawn`: as hexahedra | 663 results: 635 meshes and 3 refusals that are right, 24 refusals of 8 solids that the engine can't cut yet, and 1 mesh that is judged wrong: `rounded_box_full` in second order with wedges is 0.15% off in volume, where 0.13% is allowed. 4 minutes |
 | `run.py --mostly --as drawn`: hexahedra in rows, and other elements between them | 404 results: 394 meshes and 9 refusals that are right. The other one, `rounded_box_fine`, would need 1.7e8 elements, since its roundings are a four hundredth of its size. 4 minutes |
