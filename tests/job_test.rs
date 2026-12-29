@@ -1074,6 +1074,38 @@ fn measured() -> usize {
     elements + checked.made.mesh.element_count()
 }
 
+/// A shaft drilled at its centres can be swept as it is, with 1,600 elements that lean too much. The planner would have cut it if that didn't lead to five times as many. Once these are measured, the cuts only have to need less than
+/// tetrahedra would. A line that says how to fill it leaves nothing to choose.
+fn cut_after_all() -> usize {
+    let text = std::fs::read("tests/corpus/parts/turned/center_drilled.step").expect("the tests run in the repository");
+    let made = |job: &Job| {
+        let ready = prepare(job, &text).unwrap_or_else(|fault| panic!("{}", fault));
+        let meshed = job::mesh_and_tell(job, &ready).unwrap_or_else(|trouble| panic!("tetrahedra always do: {}", trouble));
+        (ready, meshed)
+    };
+    let first = job("size 1/10\nelements auto");
+    let (ready, meshed) = made(&first);
+    assert!(ready.cut.is_empty() && ready.spared == ["part"], "{:?} is cut, and {:?} isn't for the number of elements", ready.cut, ready.spared);
+    let changed = &meshed.2;
+    assert!(changed.len() == 1 && changed[0].is_poor() && changed[0].filling == Filling::Tets, "{:?}", changed);
+    let (second, what) = job::another(&first, &ready, &Ok(meshed)).expect("the cuts may be better");
+    assert!(what.starts_with("another try with cuts through part") && second.poor == ["part"], "{}: {:?}", what, second.poor);
+    let (ready, meshed) = made(&second);
+    let (checked, filled, changed) = &meshed;
+    assert!(ready.cut == ["part"] && changed.is_empty() && filled.len() == 2 && filled.iter().all(|own| own.filling == Filling::HexesAndWedges), "{:?} {:?}", filled, changed);
+    let worst = checked.accepted.solid.as_ref().expect("a solid").quality.scaled_jacobian.value;
+    assert!(worst > 0.4, "the worst element has a scaled Jacobian of {}", worst);
+    let count = checked.made.mesh.element_count();
+    assert!(job::another(&second, &ready, &Ok(meshed)).is_none(), "nothing is left to change");
+    // If it had to stay whole, that would be known before anything is meshed, and it isn't tried a third time.
+    let stays = Job { whole: vec![String::from("part")], ..second };
+    let (ready, meshed) = made(&stays);
+    let filled = &meshed.1;
+    assert!(filled.len() == 1 && filled[0].filling == Filling::Tets && filled[0].why.contains("measured in an earlier try"), "{:?}", filled);
+    assert!(job::another(&stays, &ready, &Ok(meshed)).is_none(), "nothing is left to change");
+    count
+}
+
 /// A core along an axis comes after all other cuts where only a part of a solid turns, and where a wall is thin. The planner allows a search only so many
 /// steps, and one that tries cores before lines ends without the cuts for the first of these. For the last one a core has to come before all other cuts.
 fn cores_last() -> usize {
@@ -1481,6 +1513,6 @@ fn main() {
     cut_before_beams();
     across_a_wall();
     assert_eq!([loose_ends("post_on_floor"), loose_ends("can_in_courses")], [vec![2, 0], vec![4, 3, 2, 0]]);
-    let elements = meshes() + thin_meshes() + cuts() + joints() + overlaps() + links() + choices() + few_fine() + cores_last() + measured() + own_cuts() + too_much();
+    let elements = meshes() + thin_meshes() + cuts() + joints() + overlaps() + links() + choices() + few_fine() + cores_last() + measured() + cut_after_all() + own_cuts() + too_much();
     println!("job: ok, {} wrong files refused, {} entities found by their places, {} elements", bad, found, elements);
 }

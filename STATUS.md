@@ -35,10 +35,10 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
   alone give an area of 8,815.56 mm², meshR has 8,815.55 and Gmsh 8,166.69. Of `00008768` 24 faces differ by 0.1 to 0.2%, and Gmsh's own triangles on them, made finer, come within 0.003% of meshR's areas.
 - With `hex8 tet4`, 200 of the 800 ran, drawn by chance: 183 mesh, and hexahedra and wedges have at least half of the volume in 137 of these, three quarters in 70 and nine tenths in 45. The least is a third. 9 are refused, 7 take over two minutes,
   and `00011632` got 4.2 times the elements that the planner expected, and now gets 1.5 times.
-- Of the 288 models for which no cuts had been found at first, 68 mesh as C3D8 now, by `--kind hex`: the 60 that did before outlines on a side were built ([graft.md](docs/algorithms/graft.md)), and `00005328`, `00006884`, `00006971`, `00008601`, `00015044`, `00015833`, `00018385` and `00026781`.
-  The script counts `00029169` and `00008229` among other volumes. Gmsh's own is slightly off there: its triangles on `00008229` give 26,875 mm³ where it says 26,942 and meshR 26,887. 178 still have no cuts, 31 took over two minutes, and 11 more are refused for other
-  reasons: `corners-disagree` (`00013182`, `00017965`, `00024628`), `facets-not-shown-apart` (`00005770`, `00010851`, `00013921`), `inverted-element` (`00015114`, `00024404`, `00028373`), `outline-without-room` (`00009282`) and `too-many-elements` (`00021360`).
-  Other programs ran beside this one, so more ran out of time than the 13 of the time before: 18 of the 31 were refused after 86 to 119 s then. Processor time on models drawn by chance among the refused ones is the same as before.
+- Of the 288 models for which no cuts had been found at first, 75 mesh as C3D8 now, by `--kind hex`: the 68 that did before there were cores ([core.md](docs/algorithms/core.md)), and `00007341`, `00009867`, `00013071`, `00013075`, `00019540`, `00021204` and `00026947`.
+  The script counts `00029169` and `00008229` among other volumes. Gmsh's own is slightly off there: its triangles on `00008229` give 26,875 mm³ where it says 26,942 and meshR 26,887. 152 still have no cuts, 48 took over two minutes, and 11 more are refused for other
+  reasons: `corners-disagree` (`00013182`, `00017965`, `00024628`), `facets-not-shown-apart` (`00005770`, `00010851`, `00022226`, `00026925`), `inverted-element` (`00024404`, `00028373`), `outline-without-room` (`00009282`) and `too-many-elements` (`00021360`).
+  TIMES
 - A person who looks at a part does better than the search for cuts: of 24 that it gave up on, 7 mesh as hexahedra with cuts chosen by eye. 5 of the others are faulty, and 8 have no way that anyone sees.
 
 ## The synthetic corpus
@@ -221,7 +221,7 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 - A sweep that leans by up to 50 degrees counts as good enough, also where a cut or a line would do better: a plate between two blocks whose outlines are 46 degrees apart gets 84 elements with a scaled Jacobian of 0.24, where outlines on both sides would give 153 with 0.52.
 - Skirts so thick that they reach the crown give folded `hex8` elements. The checker alone notices it, so the refusal comes late.
 - C3D8 is stiff in bending. Use `hex20`, which is written as C3D20R.
-- An expansion bellows takes 174 s with the planner, and 2.2 GB.
+- An expansion bellows takes 13 s of processor time with the planner, where giving up on hexahedra and making 2.8 million tetrahedra took 174 s and 2.2 GB.
 - A disc with a V groove and a hole off its centre is refused.
 - Pipes, bosses and pockets that aren't round are cut around if their walls are planes and cylinders in one direction. Walls with a slope or on splines aren't.
 - Layers (`cut layers`) need faces square to one direction. Fillets around horizontal edges, threads and freeform faces are in the way, and `remove-fillets` has to come before.
@@ -257,8 +257,8 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 
 ## Next three actions
 
-1. Sides that straight lines divide into frames and L shapes, arcs that reach the edge of a side, and several faces within an outline: what most often keeps pieces from being swept now. Of 150 ABC models that hexahedra alone can't fill, 45 have a side that doesn't lead from one end to the other.
-2. Cuts that leave slivers (`00008229` and `00026768` of ABC, with a scaled Jacobian of 0.09 at worst), and the number of elements in the choice between cuts. The planner takes all or nothing: `00013839` could have hexahedra in half of its volume with fewer elements than the tetrahedra that it gets.
+1. Sides that straight lines divide into frames and L shapes, arcs that reach the edge of a side, and several faces within an outline: what most often keeps pieces from being swept now. Of the 152 ABC models without cuts, the last try ended for 57 at a side that doesn't lead from one end to the other, for 35 at one with unequal numbers of edges below and above, and for 17 at a side with a hole in it.
+2. Cuts that leave slivers (`00008229` of ABC, with a scaled Jacobian of 0.09 at worst), and the number of elements in the choice between cuts. The planner takes all or nothing: `00013839` could have hexahedra in half of its volume with fewer elements than the tetrahedra that it gets.
 3. Tubes that meet at a tangent, a wye that ends at the end of its pipe, and more real vessel files that weren't made by our own scripts.
 
 Also open: `plan` with `hex8 tet4` takes as long as a small mesh on parts with millions of elements (55 s for `00024516` on four threads).

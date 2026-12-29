@@ -365,32 +365,53 @@ impl<'a> View<'a> {
         steps.filter(|step| self.beside(step.edge).is_some_and(|beside| beside.angles.turn() <= 1.0)).filter_map(|step| self.across(step.edge, face)).collect()
     }
 
-    /// Each flat face with the faces around it that look nearly the same way, whatever the edges between them are, as one with a chamfer around it
+    /// Each flat face with the faces around it that look nearly the same way, whatever the edges between them are, as one with a chamfer around it. If there is such a group, flat faces
+    /// without others around them come too, since one of them may be the other end.
     pub fn leaning_groups(&self) -> Vec<Vec<Id<Face>>> {
-        let mut groups: Vec<Vec<Id<Face>>> = Vec::new();
-        for start in self.faces() {
-            let Some(step) = self.geometry.topology().faces[start].loops.first().and_then(|ring| ring.edges.first()) else { continue };
+        // Two faces that look the way of the flat one, or nearly, can't have more than this between them. Most faces are out by that, and this is known.
+        let most = LEANING.acos().to_degrees() + 1.0;
+        let beside = |face: Id<Face>, most: f64| -> Vec<Id<Face>> {
+            let steps = self.steps(face).into_iter().filter(|step| self.beside(step.edge).is_some_and(|beside| beside.angles.turn() < most));
+            steps.filter_map(|step| self.across(step.edge, face)).collect()
+        };
+        let way = |start: Id<Face>| {
+            let step = self.geometry.topology().faces[start].loops.first().and_then(|ring| ring.edges.first())?;
             let way = self.normal(start, self.geometry.on_edge(step.edge, self.geometry.edge_range(step.edge).low).point);
-            if self.normals(start).any(|normal| dot(normal, way) < 1.0 - LEVEL) {
+            self.normals(start).all(|normal| dot(normal, way) >= 1.0 - LEVEL).then_some(way)
+        };
+        let mut groups: Vec<Vec<Id<Face>>> = Vec::new();
+        // Many flat faces may have the same ones around them.
+        let mut known: BTreeMap<Id<Face>, Vec<Vector>> = BTreeMap::new();
+        for start in self.faces() {
+            let first = beside(start, most);
+            let Some(way) = Some(start).filter(|_| !first.is_empty()).and_then(way) else {
+                groups.push(vec![start]);
                 continue;
-            }
+            };
             let mut own = vec![start];
             let mut next = 0;
             while next < own.len() {
                 let face = own[next];
-                next += 1;
-                for step in self.steps(face) {
-                    let Some(other) = self.across(step.edge, face).filter(|other| !own.contains(other)) else { continue };
-                    if self.normals(other).all(|normal| dot(normal, way) > LEANING) {
+                for other in if next == 0 { first.clone() } else { beside(face, 2.0 * most) } {
+                    if own.contains(&other) {
+                        continue;
+                    }
+                    let normals = known.entry(other).or_insert_with(|| self.normals(other).collect());
+                    if normals.iter().all(|&normal| dot(normal, way) > LEANING) {
                         own.push(other);
                     }
                 }
+                next += 1;
             }
             own.sort_unstable();
             if !groups.contains(&own) {
                 groups.push(own);
             }
         }
+        if groups.iter().all(|own| own.len() == 1) {
+            return Vec::new();
+        }
+        groups.retain(|own| own.len() > 1 || way(own[0]).is_some());
         groups
     }
 

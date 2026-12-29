@@ -57,6 +57,8 @@ pub struct Prepared {
     pub joints: Vec<(u32, Joint)>,
     /// The names of the solids that the planner cut
     pub cut: Vec<String>,
+    /// The names of those that it would have cut if that didn't lead to far more elements
+    pub spared: Vec<String>,
     /// The solids of which it made shells and beams, by their numbers in the file
     pub idealised: Vec<usize>,
 }
@@ -68,7 +70,7 @@ impl Prepared {
 
     /// The same file after other steps
     fn with(&self, work: Work) -> Prepared {
-        Prepared { work, unit: self.unit.clone(), metres: self.metres, uncertainty: self.uncertainty, notes: Vec::new(), done: Vec::new(), joints: Vec::new(), cut: Vec::new(), idealised: Vec::new() }
+        Prepared { work, unit: self.unit.clone(), metres: self.metres, uncertainty: self.uncertainty, notes: Vec::new(), done: Vec::new(), joints: Vec::new(), cut: Vec::new(), spared: Vec::new(), idealised: Vec::new() }
     }
 }
 
@@ -78,7 +80,7 @@ pub fn load(geometry: &[u8], unit: Option<(&str, f64)>, tolerance: f64) -> Resul
     let import = geom_source::read_open(geometry, unit, tolerance)?;
     let work = Work::new(import.model, import.open);
     let (unit, metres, uncertainty, notes) = (import.unit, import.metres, import.uncertainty, import.notes);
-    Ok(Prepared { work, unit, metres, uncertainty, notes, done: Vec::new(), joints: Vec::new(), cut: Vec::new(), idealised: Vec::new() })
+    Ok(Prepared { work, unit, metres, uncertainty, notes, done: Vec::new(), joints: Vec::new(), cut: Vec::new(), spared: Vec::new(), idealised: Vec::new() })
 }
 
 fn faults<T>(failed: Vec<(T, Fault)>) -> Vec<Fault> {
@@ -378,7 +380,12 @@ pub fn ready(job: &Job, prepared: &Prepared) -> Result<Ready, Fault> {
     joints::check_ends(prepared, &request)?;
     joints::check_touched(prepared, &request)?;
     let has_choice = job.is_auto || request.filling == pipeline::Filling::Mostly || request.fillings.iter().any(|own| own.1 == pipeline::Filling::Mostly);
-    let (filled, plan) = if has_choice { planner::fill(prepared.model(), &mut request, job.is_auto)? } else { (Vec::new(), None) };
+    let (mut filled, mut plan) = if has_choice { planner::fill(prepared.model(), &mut request, job.is_auto)? } else { (Vec::new(), None) };
+    let poor: Vec<Id<Body>> = filled.iter().filter(|own| job.poor.contains(&own.name)).map(|own| own.body).collect();
+    if !poor.is_empty() {
+        planner::lower(prepared.model(), &mut request, &mut filled, &poor, "its hexahedra were measured in an earlier try, and lean too much");
+        plan = None;
+    }
     Ok(Ready { request, filled, plan })
 }
 

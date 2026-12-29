@@ -41,6 +41,11 @@ impl Filled {
         self.is_follower
     }
 
+    /// Whether it was swept at first, but its elements lean too much for that
+    pub fn is_poor(&self) -> bool {
+        self.is_doubtful && self.filling != Filling::HexesAndWedges && !self.is_follower
+    }
+
     /// What to try after the present filling, if there is anything left
     fn next(&self, order: Order) -> Option<Filling> {
         match self.filling {
@@ -77,7 +82,7 @@ fn owners(geometry: &dyn Geometry, subject: &Subject) -> Vec<Id<Body>> {
 }
 
 /// Gives bodies that were to have hexahedra the next best, and in second order tetrahedra to all that would share a face with those then. `request` follows.
-fn lower(geometry: &dyn Geometry, request: &mut Request, filled: &mut [Filled], bodies: &[Id<Body>], why: &str) {
+pub fn lower(geometry: &dyn Geometry, request: &mut Request, filled: &mut [Filled], bodies: &[Id<Body>], why: &str) {
     for own in filled.iter_mut().filter(|own| bodies.contains(&own.body)) {
         if let Some(next) = own.next(request.order) {
             (own.filling, own.why) = (next, String::from(why));

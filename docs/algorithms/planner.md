@@ -66,6 +66,9 @@ Before that, any strain above 1 meant tetrahedra. These parts of the collection 
 | `nozzle_aside_wide` | 385, 0.49 | 25,641 | 1.6% less |
 | `nozzle_leaning_55` | 1,020, 0.39 | 31,664 | 0.3% more |
 
+A solid that isn't cut only because its pieces would need more than twice the elements of its sweep ("It cuts solids by itself" below) gets another try if the sweep turns out poor. Its pieces are then compared with what it has now, mostly tetrahedra, and
+the choice is final. `center_drilled`, a shaft drilled at its centres, would need 1,579 elements as a whole, but one corner has 0.13. With a cut from bore to bore it gets 9,004 with 0.45 at worst, where tetrahedra were 14,851 with 0.19.
+
 **In second order** hexahedra and tetrahedra can't share a face, as solvers have no pyramid for that. So bodies that share faces all get tetrahedra if one of them can't
 be swept. Tied ones don't have to agree.
 

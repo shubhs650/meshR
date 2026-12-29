@@ -160,6 +160,8 @@ pub struct Job {
     pub is_auto: bool,
     /// The names of solids that it doesn't cut. No line says that: it is for another try, when their pieces couldn't be meshed.
     pub whole: Vec<String>,
+    /// The names of solids whose hexahedra were poor without cuts, in the same way
+    pub poor: Vec<String>,
     /// What went wrong with shells and beams of its choice in earlier tries, by the numbers of the bodies in the file
     pub failed: Vec<Failed>,
     /// The line of `elements`
@@ -496,7 +498,7 @@ impl Line<'_> {
 pub fn read(text: &str) -> Result<Job, Fault> {
     let mut job = Job {
         geometry: String::new(), unit: None, steps: Vec::new(), size: None, smallest: None, growth: None, turn: None, through: None, across: None,
-        sizes: Vec::new(), sections: Vec::new(), material: None, materials: Vec::new(), joints: Vec::new(), points: Vec::new(), roles: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads, filling: Filling::Tets, is_auto: false, whole: Vec::new(), failed: Vec::new(), filled_at: 0,
+        sizes: Vec::new(), sections: Vec::new(), material: None, materials: Vec::new(), joints: Vec::new(), points: Vec::new(), roles: Vec::new(), order: Order::Second, cells: Cells::MostlyQuads, filling: Filling::Tets, is_auto: false, whole: Vec::new(), poor: Vec::new(), failed: Vec::new(), filled_at: 0,
         fillings: Vec::new(), shaped: [true; 3], limit: LIMIT, outputs: Vec::new(),
     };
     // Settings that may come once, with their lines
