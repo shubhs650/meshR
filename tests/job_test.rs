@@ -1106,6 +1106,34 @@ fn cut_after_all() -> usize {
     count
 }
 
+/// Three of the four pieces of a leaning nozzle can be swept, but not beside the fourth one, whose tetrahedra would have to divide the sides that they share. So nothing is left of what the cuts were made for, and the solid is better off whole.
+fn no_sweep_left() -> usize {
+    let text = std::fs::read("tests/corpus/parts/pierced/nozzle_leaning_0_95.step").expect("the tests run in the repository");
+    let job = job("size 1/12\nelements auto first-order");
+    let ready = prepare(&job, &text).unwrap_or_else(|fault| panic!("{}", fault));
+    let meshed = job::mesh_and_tell(&job, &ready).unwrap_or_else(|trouble| panic!("{}", trouble));
+    let (count, filled, changed) = (meshed.0.made.mesh.element_count(), &meshed.1, &meshed.2);
+    let swept = filled.iter().filter(|own| own.filling == Filling::HexesAndWedges).count();
+    let tets = changed.iter().filter(|own| own.filling == Filling::Tets).count();
+    assert!(ready.cut.len() == 1 && swept > 0 && changed.len() == filled.len() && tets < filled.len(), "a piece of the leaning nozzle keeps its sweep: take another part for this test: {:?}", changed);
+    let (next, what) = job::another(&job, &ready, &Ok(meshed)).expect("the cuts were of no use");
+    assert!(what.starts_with("another try without the cuts through part") && next.whole == ready.cut, "{}", what);
+    count
+}
+
+/// A box with walls of a hundredth of its width all around a cavity is swept from its outside to the cavity, but the layers lean by a little more than is good without a doubt. The search for cuts has nothing to do there,
+/// and so the box isn't said to be cut. Tetrahedra would be ten million.
+fn nothing_to_cut() -> usize {
+    let text = std::fs::read("tests/corpus/parts/polyhedra/cavity_thin.step").expect("the tests run in the repository");
+    let job = job("size 1/10\nelements auto");
+    let ready = prepare(&job, &text).unwrap_or_else(|fault| panic!("{}", fault));
+    assert!(ready.cut.is_empty() && ready.done.len() == 1 && ready.done[0].what == "part stays whole, since no cut would help enough", "{:?} is cut", ready.cut);
+    let (checked, filled, changed) = job::mesh_and_tell(&job, &ready).unwrap_or_else(|trouble| panic!("{}", trouble));
+    let (count, worst) = (checked.made.mesh.element_count(), checked.accepted.solid.as_ref().expect("a solid").quality.scaled_jacobian.value);
+    assert!(changed.is_empty() && filled[0].filling == Filling::HexesAndWedges && count < 300 && worst > 0.5, "{} elements, and the worst has a scaled Jacobian of {}: {:?}", count, worst, filled);
+    count
+}
+
 /// A core along an axis comes after all other cuts where only a part of a solid turns, and where a wall is thin. The planner allows a search only so many
 /// steps, and one that tries cores before lines ends without the cuts for the first of these. For the last one a core has to come before all other cuts.
 fn cores_last() -> usize {
@@ -1513,6 +1541,6 @@ fn main() {
     cut_before_beams();
     across_a_wall();
     assert_eq!([loose_ends("post_on_floor"), loose_ends("can_in_courses")], [vec![2, 0], vec![4, 3, 2, 0]]);
-    let elements = meshes() + thin_meshes() + cuts() + joints() + overlaps() + links() + choices() + few_fine() + cores_last() + measured() + cut_after_all() + own_cuts() + too_much();
+    let elements = meshes() + thin_meshes() + cuts() + joints() + overlaps() + links() + choices() + few_fine() + cores_last() + measured() + cut_after_all() + nothing_to_cut() + no_sweep_left() + own_cuts() + too_much();
     println!("job: ok, {} wrong files refused, {} entities found by their places, {} elements", bad, found, elements);
 }

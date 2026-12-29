@@ -194,7 +194,8 @@ pub fn cut(job: &Job, prepared: &mut Prepared, later: &[(Step, String)]) -> Resu
             let spoiled: Vec<usize> = beside(prepared.model(), &bodies).into_iter().filter(is_spoiled).collect();
             if spoiled.is_empty() {
                 // Vertices and lines across from others may be enough, without any cut.
-                let has_helped = left.is_none() || trial.model().topology().bodies.len() > prepared.model().topology().bodies.len();
+                let has_changed = trial.work.changes().len() > prepared.work.changes().len();
+                let has_helped = has_changed && (left.is_none() || trial.model().topology().bodies.len() > prepared.model().topology().bodies.len());
                 // In second order tetrahedra in one piece mean tetrahedra in all, since pieces share faces. Then the solid is better off whole.
                 let (now, whole) = (&trial.model().topology().bodies, &prepared.model().topology().bodies);
                 let is_ours = |piece: &usize| bodies.iter().any(|&own| is_piece(&now[Id::new(*piece)].name, &whole[Id::new(own)].name));
@@ -345,9 +346,13 @@ pub fn another(job: &Job, prepared: &Prepared, meshed: &Result<(Checked, Vec<Fil
                 checked.accepted.measures.iter().filter(|own| own.kind == meshcheck::Kind::Body && pieces.contains(&own.entity)).map(|own| own.of_geometry).sum()
             };
             let all: Vec<&Filled> = filled.iter().collect();
-            let worse: Vec<String> = prepared.cut.iter().filter(|name| volume(&lost, name) > LOST * volume(&all, name)).cloned().collect();
+            // Cuts are there for sweeps, so they were of no use if no piece keeps one.
+            let is_swept = |own: &Filled| own.filling == Filling::HexesAndWedges && !changed.iter().any(|other| other.body == own.body);
+            let has_sweep = |name: &str| filled.iter().any(|own| is_piece(&own.name, name) && is_swept(own));
+            let worse: Vec<String> = prepared.cut.iter().filter(|name| volume(&lost, name) > LOST * volume(&all, name) || !has_sweep(name)).cloned().collect();
             // One that has tetrahedra for its own sake says more than those that follow it.
-            if let Some(first) = lost.iter().filter(|own| worse.iter().any(|name| is_piece(&own.name, name))).min_by_key(|own| own.is_follower()) {
+            let changed = changed.iter().filter(|own| worse.iter().any(|name| is_piece(&own.name, name)));
+            if let Some(first) = changed.min_by_key(|own| (own.is_follower(), own.filling != Filling::Tets)) {
                 (worse, first.to_string())
             } else if let Some((name, lost, allowed)) = blunt(job, prepared, checked, filled) {
                 let why = format!("the pieces of {} lack {:.2}% of its volume, and {:.2}% is what sides of the wanted size explain", name, 100.0 * lost, 100.0 * allowed);

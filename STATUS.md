@@ -36,9 +36,9 @@ held back ran once, and those that failed again with lines for overlaps. Gmsh's 
 - With `hex8 tet4`, 200 of the 800 ran, drawn by chance: 183 mesh, and hexahedra and wedges have at least half of the volume in 137 of these, three quarters in 70 and nine tenths in 45. The least is a third. 9 are refused, 7 take over two minutes,
   and `00011632` got 4.2 times the elements that the planner expected, and now gets 1.5 times.
 - Of the 288 models for which no cuts had been found at first, 75 mesh as C3D8 now, by `--kind hex`: the 68 that did before there were cores ([core.md](docs/algorithms/core.md)), and `00007341`, `00009867`, `00013071`, `00013075`, `00019540`, `00021204` and `00026947`.
-  The script counts `00029169` and `00008229` among other volumes. Gmsh's own is slightly off there: its triangles on `00008229` give 26,875 mm³ where it says 26,942 and meshR 26,887. 152 still have no cuts, 48 took over two minutes, and 11 more are refused for other
-  reasons: `corners-disagree` (`00013182`, `00017965`, `00024628`), `facets-not-shown-apart` (`00005770`, `00010851`, `00022226`, `00026925`), `inverted-element` (`00024404`, `00028373`), `outline-without-room` (`00009282`) and `too-many-elements` (`00021360`).
-  TIMES
+  The script counts `00029169` and `00008229` among other volumes. Gmsh's own is slightly off there: its triangles on `00008229` give 26,875 mm³ where it says 26,942 and meshR 26,887. 169 still have no cuts, 30 took over two minutes, and 12 more are refused for other
+  reasons: `corners-disagree` (`00013182`, `00017965`, `00024628`), `facets-not-shown-apart` (`00005770`, `00010851`, `00022226`, `00026925`), `inverted-element` (`00015114`, `00024404`, `00028373`), `outline-without-room` (`00009282`) and `too-many-elements` (`00021360`).
+  Before there were cores 32 ran out of time. The search in one body is as fast as then, but it may go further: the first gear of `00001773` can be cut now, and so it goes on with the next one, for 196 s in place of 36.
 - A person who looks at a part does better than the search for cuts: of 24 that it gave up on, 7 mesh as hexahedra with cuts chosen by eye. 5 of the others are faulty, and 8 have no way that anyone sees.
 
 ## The synthetic corpus
@@ -257,7 +257,7 @@ don't use them for vessel walls. `docs/algorithms/writers.md` has the table.
 
 ## Next three actions
 
-1. Sides that straight lines divide into frames and L shapes, arcs that reach the edge of a side, and several faces within an outline: what most often keeps pieces from being swept now. Of the 152 ABC models without cuts, the last try ended for 57 at a side that doesn't lead from one end to the other, for 35 at one with unequal numbers of edges below and above, and for 17 at a side with a hole in it.
+1. Sides that straight lines divide into frames and L shapes, arcs that reach the edge of a side, and several faces within an outline: what most often keeps pieces from being swept now. Of the 169 ABC models without cuts, the last try ended for 65 at a side that doesn't lead from one end to the other, for 37 at one with unequal numbers of edges below and above, and for 22 at a side with a hole in it.
 2. Cuts that leave slivers (`00008229` of ABC, with a scaled Jacobian of 0.09 at worst), and the number of elements in the choice between cuts. The planner takes all or nothing: `00013839` could have hexahedra in half of its volume with fewer elements than the tetrahedra that it gets.
 3. Tubes that meet at a tangent, a wye that ends at the end of its pipe, and more real vessel files that weren't made by our own scripts.
 

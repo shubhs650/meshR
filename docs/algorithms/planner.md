@@ -102,7 +102,7 @@ If other solids become shells or beams, the cuts come before that, as nothing ca
 
 Some choices show only in the mesh whether they work. Then `job::another` gives a job without that choice, and `cli` prepares and meshes again. The output says so and why.
 
-- Pieces of a cut can't be meshed as planned and would end with tetrahedra alone, and together they have more than a third of the volume of their solid: it stays whole. If they have less, the hexahedra in the other pieces are worth the cut.
+- Pieces of a cut can't be meshed as planned and would end with tetrahedra alone, and together they have more than a third of the volume of their solid: it stays whole. If they have less, the hexahedra in the other pieces are worth the cut, unless none of the pieces keeps its sweep. `nozzle_leaning_0_95` in first order had 45,841 elements in that way, with 38% of its volume in hexahedra, and as a whole it has 40,127 with 55%.
 - The narrowest element of the mesh is in a piece of a cut and has an angle below 3 degrees between two sides: its solid stays whole. A cut near a slanted face can leave a tip that no element fits well. If the solid
   itself has such a tip, its hexahedra are lost for nothing. Then `cut corners` in the job makes the cuts all the same.
 - The pieces of a solid lack more of its volume than sides explain that turn by as much as `turn` allows: t²/2 in first order and t⁴/40 in second, as on a ball. Its solid stays whole. A piece that is swept around a thin
@@ -110,6 +110,8 @@ Some choices show only in the mesh whether they work. Then `job::another` gives 
 - The end of a shell or a beam stands on something that has too few nodes there to hold it (`link-too-coarse`): that body goes down a step, as above.
 - A shell or a beam goes through a solid or is inside of one (`solid-pierced`, `inside-solid`). That happens to bodies that run into each other and are kept apart with `overlap keep`, and where a coarse shell and a round solid beside it are closer
   than their sides bend. The checker says where, and the nearest shell or beam of the planner goes down a step. This isn't known before meshing, as a long bar through a block looks like any other bar.
+
+- A sweep that was measured is poor, and only the number of elements had spoken against cuts: they are weighed again, as said above. This happens once for each solid.
 
 Each try takes a choice back that no later one makes again, so this ends.
 
