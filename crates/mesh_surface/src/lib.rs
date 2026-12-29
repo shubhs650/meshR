@@ -11,7 +11,7 @@ mod start;
 mod way;
 
 pub use even::{even, untangle, worths};
-pub use mapped::{Outline, Side, add_between_rings, add_between_sides, alike, disc, map, map_disc, outline};
+pub use mapped::{Net, Outline, Side, alike, disc, map, map_disc, net_between_rings, net_between_sides, outline};
 pub use start::{CREASED, LOOPS_CROSS, OPEN_FACE, TOO_LONG};
 pub use way::{PIECES, Start, Way};
 

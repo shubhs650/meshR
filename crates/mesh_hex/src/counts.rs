@@ -11,6 +11,7 @@ use mesh_surface::{Outline, Side, Way};
 use size_field::Sizes;
 
 use crate::arc::Arc;
+use crate::graft::Closer;
 use crate::sweep::{Pair, Sweep};
 use crate::turn::Turn;
 use crate::wall::Rise;
@@ -140,8 +141,11 @@ pub struct Counts {
     rows: BTreeMap<(usize, Id<Face>), usize>,
 }
 
+/// The most by which segments may get longer or shorter so that a node is across from another one
+const STRETCH: f64 = 1.8;
+
 /// Where segments are wanted: how many up to each part
-type Wish = Vec<(f64, f64)>;
+pub type Wish = Vec<(f64, f64)>;
 
 /// Where wishes come from
 pub enum Wishes<'a> {
@@ -415,6 +419,8 @@ pub struct Rules {
     pub multiples: Vec<Rule>,
     /// The least number of layers
     pub through: usize,
+    /// What outlines within sides ask for around them
+    pub closer: Closer,
 }
 
 /// Finds numbers that fit all sweeps.
@@ -564,6 +570,15 @@ pub fn count(geometry: &dyn Geometry, wishes_from: &Wishes, sweeps: &[Sweep], ru
             }
         }
     }
+    for (edge, wish) in &rules.closer.edges {
+        let (first, turn) = classes.first(edge.index());
+        members[first].push((turn, classes.is_ring[edge.index()], wish.clone()));
+    }
+    for (number, face, wish) in &rules.closer.rows {
+        let item = rows[&(*number, *face)];
+        let (first, turn) = classes.first(item);
+        members[first].push((turn, classes.is_ring[item], wish.clone()));
+    }
     let joined: Vec<Wish> = members.iter().enumerate().map(|(item, members)| {
         if members.is_empty() { Vec::new() } else { joined(members, classes.is_two_way[item]) }
     }).collect();
@@ -667,6 +682,33 @@ impl Counts {
         let (first, turn) = self.of(edge);
         let back = turn.back();
         self.parts[first].iter().map(|&part| back.of(part)).collect()
+    }
+
+    /// Moves the node of an edge that is the nearest to a part of it to that place, with those on both sides of it up to the next ones that stay, which `pinned` has for each class. Nothing is
+    /// done where segments would get too long or too short by that.
+    pub fn pin(&mut self, edge: Id<Edge>, part: f64, pinned: &mut BTreeMap<usize, BTreeSet<usize>>) {
+        let (first, turn) = self.of(edge);
+        let own = pinned.entry(first).or_default();
+        let parts = &mut self.parts[first];
+        let last = parts.len() - 1;
+        let to = turn.of(part);
+        let to = if (0.0..=1.0).contains(&to) { to } else { to.rem_euclid(1.0) };
+        let Some(k) = (1..last).min_by(|&a, &b| (parts[a] - to).abs().total_cmp(&(parts[b] - to).abs())) else { return };
+        if own.contains(&k) {
+            return;
+        }
+        let [low, high] = [own.range(..k).next_back().copied().unwrap_or(0), own.range(k..).next().copied().unwrap_or(last)];
+        let from = parts[k];
+        let by = [low, high].map(|end| (to - parts[end]) / (from - parts[end]));
+        if by.iter().all(|by| (1.0 / STRETCH..=STRETCH).contains(by)) {
+            let ends = [low, high].map(|end| parts[end]);
+            for (place, part) in parts.iter_mut().enumerate().take(high).skip(low + 1) {
+                let side = if place <= k { 0 } else { 1 };
+                *part = ends[side] + (*part - ends[side]) * by[side];
+            }
+            parts[k] = to;
+            own.insert(k);
+        }
     }
 
     /// The nodes along a side, each as an edge and its place in the edge's class. A ring has its first node only once.

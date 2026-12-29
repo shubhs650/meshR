@@ -3,10 +3,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use arena::Id;
 use fault::Fault;
 use geom_api::vector::{Vector, add, between, cross, distance, dot, length, scale, sub};
+use geom_api::{Face, Geometry};
 use skin::{Middles, Skin, Spot};
 
+use crate::faces::Cell;
 use crate::layers::{Brick, Filled};
 
 /// Where a corner has a smaller scaled Jacobian than this, nodes around it are moved.
@@ -206,6 +209,54 @@ impl Sum {
     }
 }
 
+impl Sum {
+    /// Places where no element is turned over and the shapes are the best, beginning at some others
+    fn open(&self, first: &[Vector]) -> Vec<Vector> {
+        let stiffness = self.stiffness(first.len());
+        let mut places = first.to_vec();
+        let mut softness = 1.0;
+        let mut before = f64::INFINITY;
+        for _ in 0..ROUNDS {
+            let (own, least) = self.lower(&mut places, softness, &stiffness);
+            // Garanzha's rule: the softness shrinks with the progress made, and slowly while elements are turned over.
+            let progress = (1.0 - own / before).max(0.1);
+            let root = (softness * softness + least * least).sqrt();
+            softness *= if least < 0.0 { 1.0 - progress * root / (least.abs() + root) } else { 1.0 - progress };
+            if least > 0.0 && before - own < WORTH * own && softness < 0.1 * least {
+                break;
+            }
+            before = own;
+        }
+        places
+    }
+}
+
+/// Does the same for cells of a face, which turn counterclockwise as seen with its normal towards the eye. Each corner counts as one of an element with an upright side of its own.
+/// `long` says how long the side between two nodes should be.
+pub fn open_face(geometry: &dyn Geometry, skin: &mut Skin, face: Id<Face>, cells: &[Cell], long: &dyn Fn(u32, u32) -> f64) -> Result<(), Fault> {
+    let nodes: BTreeSet<u32> = cells.iter().flatten().copied().collect();
+    let free: Vec<u32> = nodes.iter().copied().filter(|&node| matches!(skin.spots[node as usize], Spot::Face(..))).collect();
+    let up: HashMap<u32, Vector> = nodes.iter().map(|&node| (node, geometry.on_face(face, geometry.project_to_face(face, skin.position(node)).uv).normal)).collect();
+    let mut corners = Vec::new();
+    for cell in cells {
+        for (k, &node) in cell.iter().enumerate() {
+            let [next, last] = [1, cell.len() - 1].map(|step| cell[(k + step) % cell.len()]);
+            let lengths = [long(node, next), long(node, last), 1.0];
+            corners.push(Corner { node, others: [next, last, node], bends: [[0.0; 3], [0.0; 3], up[&node]], lengths, way: 1.0, is_wedge: cell.len() == 3 });
+        }
+    }
+    let sum = Sum {
+        corners, number: free.iter().enumerate().map(|(number, &node)| (node, number)).collect(), fixed: nodes.iter().map(|&node| (node, skin.position(node))).collect(),
+    };
+    let first: Vec<Vector> = free.iter().map(|&node| skin.position(node)).collect();
+    for (&node, place) in free.iter().zip(sum.open(&first)) {
+        let on = geometry.project_to_face(face, place);
+        skin.nodes[node as usize] = skin.frame.snap(on.point)?;
+        skin.spots[node as usize] = Spot::Face(face, on.uv);
+    }
+    Ok(())
+}
+
 /// Improves bad elements by moving nodes inside. Middles go along by half of what their ends move, and `truth` has those on the surface if there are any.
 pub fn relax(skin: &mut Skin, filled: &mut Filled, truth: Option<&Middles>) -> Result<(), Fault> {
     let bends = truth.map_or_else(HashMap::new, |truth| bends(skin, filled, truth));
@@ -235,21 +286,7 @@ pub fn relax(skin: &mut Skin, filled: &mut Filled, truth: Option<&Middles>) -> R
         sum.fixed.insert(corner.node, points[corner.node as usize]);
     }
     let first: Vec<Vector> = free.iter().map(|&node| points[node as usize]).collect();
-    let stiffness = sum.stiffness(first.len());
-    let mut places = first.clone();
-    let mut softness = 1.0;
-    let mut before = f64::INFINITY;
-    for _ in 0..ROUNDS {
-        let (own, least) = sum.lower(&mut places, softness, &stiffness);
-        // Garanzha's rule: the softness shrinks with the progress made, and slowly while elements are turned over.
-        let progress = (1.0 - own / before).max(0.1);
-        let root = (softness * softness + least * least).sqrt();
-        softness *= if least < 0.0 { 1.0 - progress * root / (least.abs() + root) } else { 1.0 - progress };
-        if least > 0.0 && before - own < WORTH * own && softness < 0.1 * least {
-            break;
-        }
-        before = own;
-    }
+    let places = sum.open(&first);
     if sum.worst(&places) <= sum.worst(&first) {
         return Ok(());
     }

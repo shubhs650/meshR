@@ -47,7 +47,7 @@ impl Turn {
 pub(crate) const ASKEW: f64 = 0.35;
 
 /// A side that turns by more than this at a vertex has a corner there, in degrees, and no vertex on a straight side is like it.
-const CORNER: f64 = 30.0;
+pub const CORNER: f64 = 30.0;
 
 /// Places nearer than this to the end of a side, as a part of its length, are taken for its end.
 const END: f64 = 0.01;
@@ -257,9 +257,9 @@ fn paired(one: &Chain, other: &Chain, (shift, way): (f64, f64)) -> Option<Vec<Pa
 }
 
 /// Pairs the two loops of a face by the shortest ways on it between which the rings keep their shape. If vertices aren't across from each other, it gives those
-/// that are missing instead, or none if vertices alone don't help.
+/// that are missing instead, or none if vertices alone don't help. A vertex where a loop turns by more than `corner` degrees can't go without one across from it.
 pub fn turned<'a>(
-    geometry: &'a dyn Geometry, face: Id<Face>, low: &Side, high: &Side, strand: &dyn Fn(Id<Edge>) -> Rc<Strand<'a>>,
+    geometry: &'a dyn Geometry, face: Id<Face>, low: &Side, high: &Side, corner: f64, strand: &dyn Fn(Id<Edge>) -> Rc<Strand<'a>>,
 ) -> Result<Vec<Pair>, Vec<Missing>> {
     let (one, other, way) = (Chain::new(low, strand), Chain::new(high, strand), Way::new(geometry, face));
     let parts: Vec<f64> = (0..PLACES).map(|k| k as f64 / PLACES as f64).collect();
@@ -282,7 +282,7 @@ pub fn turned<'a>(
     paired(&one, &other, turn).ok_or_else(|| {
         let knots = [one.knots(), other.knots()];
         let across = knots.each_ref().map(|own| own.iter().map(|knot| (turn.0 - knot.part).rem_euclid(1.0)).collect::<Vec<f64>>());
-        lacking([&one, &other], &knots, &across, turn.1).unwrap_or_default()
+        lacking([&one, &other], &knots, &across, turn.1, corner).unwrap_or_default()
     })
 }
 
@@ -299,12 +299,12 @@ pub fn beside(view: &View, sides: [&Side; 2]) -> Option<Vec<Missing>> {
     });
     let ways = [0, 1].map(|k| knots[k].iter().zip(&across[k]).map(|(knot, &part)| distance(knot.at, chains[1 - k].point(part))).collect::<Vec<f64>>());
     let way = ways.iter().flatten().copied().fold(f64::INFINITY, f64::min);
-    lacking([&chains[0], &chains[1]], &knots, &across, way)
+    lacking([&chains[0], &chains[1]], &knots, &across, way, CORNER)
 }
 
 /// What each of two chains lacks. `across` has the part of the other chain that is across from each vertex, and `way` is how far it is to there. None if there is a corner
 /// at a vertex with nothing across from it, or if there is no room for a new one.
-fn lacking(chains: [&Chain; 2], knots: &[Vec<Knot>; 2], across: &[Vec<f64>; 2], way: f64) -> Option<Vec<Missing>> {
+fn lacking(chains: [&Chain; 2], knots: &[Vec<Knot>; 2], across: &[Vec<f64>; 2], way: f64, corner: f64) -> Option<Vec<Missing>> {
     let off = |a: f64, b: f64| (a - b - (a - b).round()).abs();
     // The nearest vertex of the other chain
     let nearest = |k: usize, own: usize| {
@@ -321,7 +321,7 @@ fn lacking(chains: [&Chain; 2], knots: &[Vec<Knot>; 2], across: &[Vec<f64>; 2], 
             }
             let (strand, part) = other.place(across[k][own]);
             let has_room = other.strands[strand].0.arc.is_ring || part > 1e-6 && part < 1.0 - 1e-6;
-            if knot.turn > CORNER || !has_room {
+            if knot.turn > corner || !has_room {
                 return None;
             }
             let arc = &other.strands[strand].0.arc;

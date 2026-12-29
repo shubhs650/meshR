@@ -169,7 +169,7 @@ fn parts(points: &[Vector]) -> Vec<f64> {
 }
 
 /// Points of a net of cells, row by row. Those on the edges have nodes already.
-pub(crate) struct Net {
+pub struct Net {
     /// Along a row
     width: usize,
     points: Vec<NetPoint>,
@@ -588,8 +588,33 @@ fn between_rings(geometry: &dyn Geometry, skin: &Skin, face: Id<Face>, [one, oth
 }
 
 impl Net {
-    fn height(&self) -> usize {
+    /// How many points a row has
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    /// How many rows there are
+    pub fn height(&self) -> usize {
         self.points.len() / self.width
+    }
+
+    /// Whether the last point of a row is next to the first one
+    pub fn is_ring(&self) -> bool {
+        self.is_ring
+    }
+
+    pub fn point(&self, number: usize) -> Vector {
+        self.points[number].0
+    }
+
+    /// The parameters of a point
+    pub fn uv(&self, number: usize) -> [f64; 2] {
+        self.points[number].1
+    }
+
+    /// The node that a point has already
+    pub fn node(&self, number: usize) -> Option<u32> {
+        self.points[number].2
     }
 
     /// The shortest step over the longest one in the row or column where that is the least
@@ -604,7 +629,7 @@ impl Net {
     }
 
     /// All cells row by row, by the numbers of their points
-    fn cells(&self) -> Vec<[usize; 4]> {
+    pub fn cells(&self) -> Vec<[usize; 4]> {
         let across = if self.is_ring { self.width } else { self.width - 1 };
         let cell = |j: usize, i: usize| {
             let next = (i + 1) % self.width;
@@ -614,25 +639,22 @@ impl Net {
     }
 
     /// Adds the points that aren't nodes yet, and gives the cells by nodes.
-    pub(crate) fn add(self, skin: &mut Skin, face: Id<Face>) -> Result<Vec<[u32; 4]>, Fault> {
+    pub fn add(self, skin: &mut Skin, face: Id<Face>) -> Result<Vec<[u32; 4]>, Fault> {
         let cells = self.cells();
         let numbers = numbered(self.points, skin, face)?;
         Ok(cells.into_iter().map(|cell| cell.map(|k| numbers[k])).collect())
     }
 }
 
-/// Adds a net between four sides of nodes, which follow each other with the face on their left. Opposite ones have to be of the same length.
+/// The net between four sides of nodes, which follow each other with the face on their left. Opposite ones have to be of the same length.
 /// The first row of cells is at the first side. Nobody looks whether the cells are good.
-pub fn add_between_sides(geometry: &dyn Geometry, skin: &mut Skin, face: Id<Face>, sides: [Vec<u32>; 4]) -> Result<Vec<[u32; 4]>, Fault> {
+pub fn net_between_sides(geometry: &dyn Geometry, skin: &Skin, face: Id<Face>, sides: [Vec<u32>; 4]) -> Result<Net, Fault> {
     let detail = || String::from("opposite sides of a net have different numbers of nodes");
-    let net = rectangle(geometry, skin, face, sides).ok_or_else(|| Fault::new(INTERNAL, Subject::Face(face.number()), detail()))?;
-    net.add(skin, face)
+    rectangle(geometry, skin, face, sides).ok_or_else(|| Fault::new(INTERNAL, Subject::Face(face.number()), detail()))
 }
 
 /// The same between two rings. The first one has the face on its left, and each of its nodes is across from the same one of the other.
 /// Rows are at `parts` of the way, from 0 to 1.
-pub fn add_between_rings(
-    geometry: &dyn Geometry, skin: &mut Skin, face: Id<Face>, rings: [&[u32]; 2], parts: &[f64],
-) -> Result<Vec<[u32; 4]>, Fault> {
-    between_rings(geometry, skin, face, rings, parts).add(skin, face)
+pub fn net_between_rings(geometry: &dyn Geometry, skin: &Skin, face: Id<Face>, rings: [&[u32]; 2], parts: &[f64]) -> Net {
+    between_rings(geometry, skin, face, rings, parts)
 }

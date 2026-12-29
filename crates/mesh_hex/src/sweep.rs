@@ -9,6 +9,7 @@ use geom_api::vector::{add, cross, dot, length, scale, sub};
 use geom_api::{Body, Edge, EdgeUse, Face, Geometry, Vertex, place_of};
 use mesh_surface::{Outline, Side};
 
+use crate::graft::{self, Graft};
 use crate::opposite::{Line, lines};
 use crate::rough::strain_of_walls;
 use crate::strain::{SLANT, slant_inside, strain};
@@ -75,6 +76,8 @@ pub struct Sweep {
     pub strain: f64,
     /// Whether a layer goes around it, since elements would get two sides on a smooth surface
     pub is_wrapped: bool,
+    /// Outlines within its sides
+    pub grafts: Vec<Graft>,
 }
 
 impl Sweep {
@@ -156,20 +159,37 @@ pub fn sweep(geometry: &dyn Geometry, body: Id<Body>, size: f64, steps: Steps) -
         return Err(fault);
     }
     let ends = ends(&view, true);
+    let (mut best, furthest) = with_rings(&view, &ends, size);
+    if best.is_none() && steps == Steps::Any {
+        best = with_walls(&view, &ends, size);
+    }
+    if best.is_none() && steps == Steps::Any {
+        best = with_grafts(&view, &ends, size);
+    }
+    if let Some((_, sweep)) = best {
+        return Ok(sweep);
+    }
+    Err(refusal(&view, furthest))
+}
+
+/// The better one of two ways
+fn better(one: Option<(Worth, Sweep)>, other: Option<(Worth, Sweep)>) -> Option<(Worth, Sweep)> {
+    match (one, other) {
+        (Some(one), Some(other)) => Some(if other.0.is_above(&one.0) { other } else { one }),
+        (one, other) => one.or(other),
+    }
+}
+
+/// The best way between some ends whose sides have the same steps all around, and how far the best attempt came that failed
+fn with_rings(view: &View, ends: &[Ends], size: f64) -> (Option<(Worth, Sweep)>, Option<Stuck>) {
     let mut best: Option<(Worth, Sweep)> = None;
     let mut furthest: Option<Stuck> = None;
-    for [source, target] in &ends {
-        match Attempt::new(&view, source, target).run() {
-            Ok(sweep) => {
-                match judged(&view, sweep, [source, target], size) {
-                    Ok((worth, sweep)) => {
-                        if best.as_ref().is_none_or(|last| worth.is_above(&last.0)) {
-                            best = Some((worth, sweep));
-                        }
-                    }
-                    Err(stuck) => furthest = Some(stuck),
-                }
-            }
+    for [source, target] in ends {
+        match Attempt::new(view, source, target).run() {
+            Ok(sweep) => match judged(view, sweep, [source, target], size) {
+                Ok(found) => best = better(best, Some(found)),
+                Err(stuck) => furthest = Some(stuck),
+            },
             Err(stuck) => {
                 if furthest.as_ref().is_none_or(|last| stuck.done > last.done) {
                     furthest = Some(stuck);
@@ -177,28 +197,51 @@ pub fn sweep(geometry: &dyn Geometry, body: Id<Body>, size: f64, steps: Steps) -
             }
         }
     }
-    if best.is_none() && steps == Steps::Any {
-        let quarters = Quarters::new(&view);
-        for [source, target] in &ends {
-            let Some(walls) = walls(&view, &quarters, source, target) else { continue };
-            // Vertices that are only nearly across from each other may ask for numbers that don't fit all around, or for layers that lean.
-            for is_paired in [true, false] {
-                let found = Attempt::new(&view, source, target).run_with_walls(walls.clone(), is_paired);
-                let Some((worth, sweep)) = found.and_then(|sweep| judged(&view, sweep, [source, target], size).ok()) else { continue };
-                let is_good = worth.strain <= 1.0;
-                if best.as_ref().is_none_or(|last| worth.is_above(&last.0)) {
-                    best = Some((worth, sweep));
-                }
-                if is_good {
-                    break;
-                }
+    (best, furthest)
+}
+
+/// The same with sides that may have any steps
+fn with_walls(view: &View, ends: &[Ends], size: f64) -> Option<(Worth, Sweep)> {
+    let mut best: Option<(Worth, Sweep)> = None;
+    let quarters = Quarters::new(view);
+    for [source, target] in ends {
+        let Some(walls) = walls(view, &quarters, source, target) else { continue };
+        // Vertices that are only nearly across from each other may ask for numbers that don't fit all around, or for layers that lean.
+        for is_paired in [true, false] {
+            let found = Attempt::new(view, source, target).run_with_walls(walls.clone(), is_paired);
+            let Some(found) = found.and_then(|sweep| judged(view, sweep, [source, target], size).ok()) else { continue };
+            let is_good = found.0.strain <= 1.0;
+            best = better(best, Some(found));
+            if is_good {
+                break;
             }
         }
     }
-    if let Some((_, sweep)) = best {
-        return Ok(sweep);
+    best
+}
+
+/// The same with outlines within its sides, which are left out
+fn with_grafts(view: &View, ends: &[Ends], size: f64) -> Option<(Worth, Sweep)> {
+    let grafts = graft::find(view).0;
+    // An outline within an end isn't within a side. Most ends have none, and then all are left out.
+    let mut by_hidden: BTreeMap<Vec<usize>, Vec<Ends>> = BTreeMap::new();
+    for [source, target] in ends {
+        let is_end = |face: Id<Face>| source.contains(&face) || target.contains(&face);
+        let mut hidden: Vec<usize> = (0..grafts.len()).filter(|&k| !is_end(grafts[k].host) && !grafts[k].faces().any(is_end)).collect();
+        // An outline within another one comes with that.
+        let within: BTreeSet<Id<Face>> = hidden.iter().flat_map(|&k| grafts[k].faces()).collect();
+        hidden.retain(|&k| !within.contains(&grafts[k].host));
+        if !hidden.is_empty() {
+            by_hidden.entry(hidden).or_default().push([source.clone(), target.clone()]);
+        }
     }
-    Err(refusal(&view, furthest))
+    let mut best: Option<(Worth, Sweep)> = None;
+    for (hidden, ends) in by_hidden {
+        let plain = view.without(hidden.into_iter().map(|k| grafts[k].clone()).collect());
+        let found = with_rings(&plain, &ends, size).0.or_else(|| with_walls(&plain, &ends, size));
+        best = better(best, found);
+    }
+    best
 }
 
 /// An element at a corner of a side has the angle of that corner. With more than this it is flat, or nearly so.
@@ -208,9 +251,10 @@ const STRAIGHT: f64 = 175.0;
 /// the arcs there, so that they still turn where the arcs themselves go on smoothly.
 fn widest(view: &View, band: &Band, size: f64) -> Option<(Id<Vertex>, f64)> {
     let Outline::Corners(sides) = &band.outline else { return None };
-    let ring = view.ring(band.face, 0);
+    let number = view.rings(band.face)[0];
+    let ring = view.ring(band.face, number);
     let side = |step: &EdgeUse| sides.iter().position(|side| side.iter().any(|own| own.0 == step.edge));
-    let corners = view.corners(band.face, 0);
+    let corners = view.corners(band.face, number);
     let all = (0..ring.len()).filter_map(|k| {
         let [last, next] = [&ring[(k + ring.len() - 1) % ring.len()], &ring[k]];
         let ends = view.geometry.topology().edges[next.edge].ends?;
@@ -253,6 +297,7 @@ fn judged(view: &View, mut sweep: Sweep, [source, target]: [&[Id<Face>]; 2], siz
         let detail = format!("a side of the sweep has a corner here, where its edges go straight on: {:.0} degrees", angle);
         return Err(stuck(Fault::new(NOT_SWEPT, Subject::Vertex(vertex.number()), detail)));
     }
+    sweep.strain = sweep.strain.max(graft::strain(view, &sweep, size));
     let steps = || sweep.rims.iter().map(|rim| rim.steps.len());
     let worth = Worth {
         strain: sweep.strain,
@@ -326,6 +371,10 @@ pub fn missing(geometry: &dyn Geometry, body: Id<Body>) -> Vec<Lack> {
             lists.push(list);
         }
     }
+    let within = graft::find(&view).1;
+    if !within.is_empty() {
+        lists.push(Lack::Vertices(within));
+    }
     lists
 }
 
@@ -346,7 +395,7 @@ fn blocked(view: &View) -> Option<Fault> {
 /// Whether the angles around some faces let them be an end of a sweep, whatever is at the other one
 fn may_end(view: &View, faces: &[Id<Face>]) -> bool {
     let own: BTreeSet<Id<Face>> = faces.iter().copied().collect();
-    faces.iter().all(|&face| (0..view.geometry.topology().faces[face].loops.len()).flat_map(|ring| view.ring(face, ring)).all(|step| {
+    faces.iter().all(|&face| view.steps(face).into_iter().all(|step| {
         let is_inside = view.across(step.edge, face).is_none_or(|other| own.contains(&other));
         is_inside || view.beside(step.edge).is_none_or(|beside| is_corner(beside.angles))
     }))
@@ -359,7 +408,7 @@ pub(crate) fn is_corner(angles: Angles) -> bool {
 
 /// Whether a side goes on smoothly from some faces
 fn is_smooth(view: &View, faces: &[Id<Face>]) -> bool {
-    faces.iter().any(|&face| (0..view.geometry.topology().faces[face].loops.len()).flat_map(|ring| view.ring(face, ring)).any(|step| {
+    faces.iter().any(|&face| view.steps(face).into_iter().any(|step| {
         let is_inside = view.across(step.edge, face).is_none_or(|other| faces.contains(&other));
         !is_inside && view.beside(step.edge).is_some_and(|beside| beside.angles.most > FLAT)
     }))
@@ -369,7 +418,7 @@ fn is_smooth(view: &View, faces: &[Id<Face>]) -> bool {
 fn slant(view: &View, faces: &[Id<Face>]) -> f64 {
     let mut most = 0.0f64;
     for &face in faces {
-        for step in (0..view.geometry.topology().faces[face].loops.len()).flat_map(|ring| view.ring(face, ring)) {
+        for step in view.steps(face) {
             if let (Some(beside), Some(other)) = (view.beside(step.edge), view.across(step.edge, face)) {
                 if !faces.contains(&other) {
                     let half = |angle: f64| if angle > FLAT { angle / 2.0 } else { angle };
@@ -450,6 +499,7 @@ impl<'v, 'g> Attempt<'v, 'g> {
             rungs: self.rungs,
             strain: 0.0,
             is_wrapped: false,
+            grafts: self.view.hidden.clone(),
         })
     }
 
@@ -510,6 +560,7 @@ impl<'v, 'g> Attempt<'v, 'g> {
             rungs: self.rungs,
             strain: 0.0,
             is_wrapped: false,
+            grafts: self.view.hidden.clone(),
         })
     }
 
@@ -520,10 +571,6 @@ impl<'v, 'g> Attempt<'v, 'g> {
         if is_even { one.iter().zip(other.iter().rev()).map(|(a, b)| Pair { edges: [a.0, b.0], turn: Turn::plain(a.1 != b.1) }).collect() } else { Vec::new() }
     }
 
-    fn rings(&self, face: Id<Face>) -> usize {
-        self.view.geometry.topology().faces[face].loops.len()
-    }
-
     fn has_role(&self, face: Id<Face>, wanted: impl Fn(Role) -> bool) -> bool {
         self.roles.get(&face).is_some_and(|&role| wanted(role))
     }
@@ -532,7 +579,7 @@ impl<'v, 'g> Attempt<'v, 'g> {
     fn border(&self, faces: &[Id<Face>], is_beyond: impl Fn(Id<Face>) -> bool) -> Vec<(Id<Face>, EdgeUse)> {
         let mut border = Vec::new();
         for &face in faces {
-            for step in (0..self.rings(face)).flat_map(|ring| self.view.ring(face, ring)) {
+            for step in self.view.steps(face) {
                 if self.view.across(step.edge, face).is_some_and(&is_beyond) {
                     border.push((face, step));
                 }
@@ -635,7 +682,8 @@ impl<'v, 'g> Attempt<'v, 'g> {
             }
         };
         let wrong = |attempt: &Attempt, detail: &str| Err(attempt.stuck(Subject::Face(face.number()), String::from(detail)));
-        let outline = match &own.loops[..] {
+        let loops: Vec<&geom_api::Loop> = self.view.rings(face).into_iter().map(|ring| &own.loops[ring]).collect();
+        let outline = match loops[..] {
             [ring] => {
                 let steps = &ring.edges;
                 let kinds: Vec<u8> = steps.iter().map(kind).collect();
@@ -663,7 +711,7 @@ impl<'v, 'g> Attempt<'v, 'g> {
                     return wrong(self, "a face with two loops at the side doesn't lead from the source to the target");
                 }
             }
-            loops => return wrong(self, &format!("a face at the side has {} loops, and one or two are possible", loops.len())),
+            _ => return wrong(self, &format!("a face at the side has {} loops, and one or two are possible", loops.len())),
         };
         let pairs = match &outline {
             Outline::Corners([low, right, high, left]) => {
@@ -732,9 +780,9 @@ impl<'v, 'g> Attempt<'v, 'g> {
                 };
                 let is_free = |face: Id<Face>, ring: usize| self.view.ring(face, ring).iter().all(|step| !self.pairs.contains_key(&step.edge));
                 let taken: Vec<Id<Edge>> = self.pairs.values().map(|pair| pair.edges[1]).collect();
-                for ring in (0..self.rings(face)).filter(|&ring| is_free(face, ring)) {
+                for ring in self.view.rings(face).into_iter().filter(|&ring| is_free(face, ring)) {
                     for &other in &others {
-                        let free = (0..self.rings(other)).filter(|&ring| self.view.ring(other, ring).iter().all(|step| !taken.contains(&step.edge)));
+                        let free = self.view.rings(other).into_iter().filter(|&ring| self.view.ring(other, ring).iter().all(|step| !taken.contains(&step.edge)));
                         open.extend(free.map(|own| ((face, ring), (other, own))));
                     }
                 }
@@ -759,7 +807,7 @@ impl<'v, 'g> Attempt<'v, 'g> {
         }
         // Whole surfaces with no edge
         if let (true, &[face]) = (self.partners.is_empty(), self.source) {
-            if self.rings(self.target[0]) == 0 && self.rings(face) == 0 {
+            if self.view.rings(self.target[0]).is_empty() && self.view.rings(face).is_empty() {
                 self.partners.insert(face, self.target[0]);
             }
         }
@@ -781,7 +829,7 @@ impl<'v, 'g> Attempt<'v, 'g> {
         }
         self.partners.insert(face, other);
         let place = |edge: Id<Edge>, face: Id<Face>| {
-            let rings = (0..self.rings(face)).map(|ring| self.view.ring(face, ring));
+            let rings = self.view.rings(face).into_iter().map(|ring| self.view.ring(face, ring));
             rings.enumerate().find_map(|(_, steps)| Some((steps.iter().position(|step| step.edge == edge)?, steps)))
         };
         let (Some((from, one)), Some((to, two))) = (place(first.edges[0], face), place(first.edges[1], other)) else {
@@ -862,7 +910,7 @@ impl<'v, 'g> Attempt<'v, 'g> {
             let mut own = vec![start];
             rim_of.insert(start, count);
             while let Some(face) = own.pop() {
-                for step in (0..self.rings(face)).flat_map(|ring| self.view.ring(face, ring)) {
+                for step in self.view.steps(face) {
                     let other = self.view.across(step.edge, face).expect("the edge belongs to the body");
                     if self.has_role(other, |role| matches!(role, Role::Band(_))) && !rim_of.contains_key(&other) {
                         rim_of.insert(other, count);

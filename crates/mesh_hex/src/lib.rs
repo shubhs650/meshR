@@ -4,6 +4,7 @@ mod arc;
 mod columns;
 mod counts;
 mod faces;
+mod graft;
 mod layers;
 mod opposite;
 mod relax;
@@ -17,6 +18,7 @@ mod wall;
 mod wrap;
 
 pub use counts::{COUNTS_DISAGREE, VERTICES_DISAGREE};
+pub use graft::{Graft, OUTLINE_WITHOUT_ROOM};
 pub use layers::ENDS_DISAGREE;
 pub use opposite::Line;
 pub use sweep::{Band, Lack, NOT_SWEPT, Pair, Rim, Steps, Sweep, missing, sweep};
@@ -175,6 +177,9 @@ pub fn mesh(
     let own = bent.as_ref().map(|bent| &bent.0);
     let mut filled = layers::fill(geometry, &mut faces, sweeps, own)?;
     let mut skin = faces.skin;
+    for sweep in sweeps.iter().filter(|sweep| !sweep.grafts.is_empty()) {
+        graft::cap(&mut skin, &mut filled, sweep, &faces.caps, own)?;
+    }
     for sweep in sweeps.iter().filter(|sweep| sweep.is_wrapped) {
         wrap::wrap(&mut skin, &mut filled, sweep.body, own)?;
     }
