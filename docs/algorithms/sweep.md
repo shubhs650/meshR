@@ -8,7 +8,7 @@ to the other. A block, a cylinder wall, a dished head, the ring of a nozzle, a f
 Mapped and revolved bodies are cases of it. White and Tautges (2000) recognise such bodies by the angles at their edges and by faces with four corners,
 and this follows their idea.
 
-Where edges end at different heights around the sides, there are no such bands. [walls.md](walls.md) has what is done then.
+Where edges end at different heights around the sides, there are no such bands. [walls.md](walls.md) has what is done then. Outlines within a side, as of a round boss that stands on it, are left out at first, and [graft.md](graft.md) says how the mesh gets them.
 
 No method is known that fills every solid with hexahedra. A body that isn't of this kind has to be cut first, or gets tetrahedra.
 

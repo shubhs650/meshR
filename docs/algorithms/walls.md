@@ -76,7 +76,7 @@ that took one look from 3.5 s to less than 0.1 s.
 ## What it can't do
 
 - **Ends of several faces** whose edges reach the sides, unless each edge at the source has one edge above it all the way up.
-- **Edges that lie within a side**, like the circle where a round boss of a neighbour stands on it. No row or column can follow a circle. That needs a cut.
+- **Edges that lie within a side**, unless they are closed outlines of something that stands there, like a round boss: [graft.md](graft.md) has those. A line that ends within a side, or half a circle at its edge, needs a cut.
 - **Leaning rows.** Where edges end at different heights on opposite sides of the solid, layers lean. The strain tells of it, and the search then looks for more cuts.
 
 ## Sources

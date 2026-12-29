@@ -816,7 +816,8 @@ fn joints() -> usize {
     };
     let count = |mesh: &Mesh, shape: Shape| mesh.blocks().iter().filter(|block| block.shape() == shape).map(|block| block.len()).sum::<usize>();
     let mut elements = 0;
-    // The volumes are those of the shapes that the corpus states.
+    // The volumes are those of the shapes that the corpus states. Where a small block stands on a larger one, one end of the larger has two faces and the other has one: the outline is
+    // carried through it.
     for (file, volume) in [("pin_in_hole", 24000.0), ("touch_part_of_face", 9000.0)] {
         for lines in ["elements tet4", "elements hex8"] {
             let fault = refused(file, lines);
@@ -826,11 +827,6 @@ fn joints() -> usize {
             ("share\nelements tet10", 0), ("share bodies all\nelements hex20 wedge15", 0), ("share within 0.001\nelements hex8 wedge6 bodies 1\nelements tet4", 0),
             ("tie bodies 0 to bodies 1\nelements tet10", 1), ("tie bodies 1 to bodies 0\nelements hex20 wedge15 body 1\nelements tet10", 1),
         ] {
-            if (file, lines) == ("touch_part_of_face", "share bodies all\nelements hex20 wedge15") {
-                // One end of the larger block has two faces now, and the other end has one.
-                assert_eq!(refused(file, lines).reason, mesh_hex::NOT_SWEPT);
-                continue;
-            }
             let found = accepted(file, lines);
             let mesh = &found.made.mesh;
             assert!(mesh.ties.len() == ties && found.accepted.parts == 1, "{}, {}: {} ties, {} parts", file, lines, mesh.ties.len(), found.accepted.parts);
@@ -1044,7 +1040,7 @@ fn choices() -> usize {
     // Each file with the words of its steps, and how many of its solids get hexahedra in second order. No sweep fits an octahedron, so it gets rows in first order.
     let cases = [
         ("joined/can_in_courses", "unite merge-faces idealise-shells", 0), ("joined/post_on_floor", "idealise-shells idealise-beams link", 0), ("joined/can_on_ring", "idealise-shells link", 1),
-        ("joined/panel_of_plates", "unite idealise-shells", 0), ("joined/tower", "share cut cut cut", 4), ("joined/flanges", "share", 2), ("joined/round_pad", "share cut", 2),
+        ("joined/panel_of_plates", "unite idealise-shells", 0), ("joined/tower", "share", 4), ("joined/shifted", "share cut cut", 2), ("joined/flanges", "share", 2), ("joined/round_pad", "share", 2),
         ("polyhedra/octahedron", "", 0),
     ];
     let (mut elements, mut mostly) = (0, 0);

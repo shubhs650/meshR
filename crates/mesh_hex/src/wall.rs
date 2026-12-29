@@ -90,10 +90,11 @@ impl Quarters {
         let vertices: BTreeSet<Id<Vertex>> = view.faces().flat_map(|face| vertices_of(view, face)).collect();
         let needs: BTreeMap<Id<Face>, Option<i64>> = view.faces().map(|face| {
             let own = &topology.faces[face];
-            let is_fit = own.points.is_empty() && (1..=2).contains(&own.loops.len());
-            let count = (0..own.loops.len()).flat_map(|ring| view.ring(face, ring)).filter(|step| topology.edges[step.edge].ends.is_some()).count();
+            let loops = view.rings(face).len();
+            let is_fit = own.points.is_empty() && (1..=2).contains(&loops);
+            let count = view.steps(face).iter().filter(|step| topology.edges[step.edge].ends.is_some()).count();
             // Each corner takes one at least.
-            (face, Some(needed(count, own.loops.len())).filter(|&needs| is_fit && needs >= count as i64))
+            (face, Some(needed(count, loops)).filter(|&needs| is_fit && needs >= count as i64))
         }).collect();
         Quarters { vertices: vertices.len(), unfit: needs.values().filter(|own| own.is_none()).count(), sum: needs.values().flatten().sum(), needs }
     }
@@ -111,7 +112,7 @@ impl Quarters {
 
 fn vertices_of(view: &View, face: Id<Face>) -> Vec<Id<Vertex>> {
     let topology = view.geometry.topology();
-    (0..topology.faces[face].loops.len()).flat_map(|ring| view.ring(face, ring)).filter_map(|step| topology.edges[step.edge].ends).flatten().collect()
+    view.steps(face).iter().filter_map(|step| topology.edges[step.edge].ends).flatten().collect()
 }
 
 /// How many quarters the corners of a side need, so that its edges close after one turn, or after none around a face with two loops
@@ -136,8 +137,8 @@ pub fn walls(view: &View, quarters: &Quarters, source: &[Id<Face>], target: &[Id
     // How many quarters each loop needs
     let mut needs: Vec<i64> = Vec::new();
     for &face in &faces {
-        let own = &topology.faces[face];
-        for ring in 0..own.loops.len() {
+        let loops = view.rings(face);
+        for &ring in &loops {
             let steps: Side = view.ring(face, ring).iter().map(|step| (step.edge, step.is_forward)).collect();
             let angles = view.corners(face, ring);
             let mut before = Vec::new();
@@ -153,7 +154,7 @@ pub fn walls(view: &View, quarters: &Quarters, source: &[Id<Face>], target: &[Id
                     _ => return None,
                 });
             }
-            needs.push(needed(before.iter().flatten().count(), own.loops.len()));
+            needs.push(needed(before.iter().flatten().count(), loops.len()));
             rings.push(Ring { face, steps, corners: before });
         }
     }
@@ -174,7 +175,7 @@ fn rims(view: &View, source: &[Id<Face>], target: &[Id<Face>]) -> Option<BTreeMa
     let mut rims: BTreeMap<Id<Edge>, bool> = BTreeMap::new();
     let mut ends: BTreeMap<Id<Vertex>, usize> = BTreeMap::new();
     for (&face, is_source) in source.iter().map(|face| (face, true)).chain(target.iter().map(|face| (face, false))) {
-        for step in (0..topology.faces[face].loops.len()).flat_map(|ring| view.ring(face, ring)) {
+        for step in view.steps(face) {
             let other = view.across(step.edge, face)?;
             if if is_source { target } else { source }.contains(&other) {
                 return None;

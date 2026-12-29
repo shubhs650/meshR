@@ -307,6 +307,24 @@ fn strains() -> usize {
     5
 }
 
+/// Steps on one side and a circle on another one, to which the net of that side is fitted
+fn round_outline() -> usize {
+    let tiled = Tiled { name: "a circle on a side", size: [3.0; 3], sides: [tee([3.0, 3.0], [1.0, 1.0]), vec![], vec![], vec![]], disc: Some(1.0), ..Tiled::default() };
+    let model = tiled.model();
+    let mut count = 0;
+    for (size, order) in [(1.0, Order::First), (0.5, Order::Second), (0.31, Order::First)] {
+        let found = found(&tiled, size);
+        assert!(found.walls.len() == 1 && found.grafts.len() == 1, "{} walls and {} outlines", found.walls.len(), found.grafts.len());
+        let checked = mesh(tiled.name, &model, size, order);
+        let quality = &checked.accepted.solid.as_ref().expect("it has solid elements").quality;
+        assert!(quality.scaled_jacobian.value > 0.3, "{} with a size of {} has a scaled Jacobian of {}", tiled.name, size, quality.scaled_jacobian.value);
+        let measure = &checked.accepted.measures[0];
+        assert!((measure.of_mesh - 27.0).abs() < 1e-6, "{} has a volume of {}", tiled.name, measure.of_mesh);
+        count += 1;
+    }
+    count
+}
+
 /// What has no net, and why
 fn refused() -> usize {
     let l_shaped = vec![vec![[0.0, 0.0], [3.0, 0.0], [3.0, 1.0], [1.0, 1.0], [1.0, 3.0], [0.0, 3.0]], tile([[1.0, 3.0], [1.0, 3.0]])];
@@ -316,7 +334,6 @@ fn refused() -> usize {
         Tiled { name: "an edge across a side", size, sides: [halves, vec![], vec![], vec![]], ..Tiled::default() },
         // One of the sides would be a cap, so there are two of them.
         Tiled { name: "a side with an inner corner", size, sides: [l_shaped.clone(), l_shaped, vec![], vec![]], ..Tiled::default() },
-        Tiled { name: "a circle on a side", size, sides: [tee([3.0, 3.0], [1.0, 1.0]), vec![], vec![], vec![]], disc: Some(1.0), ..Tiled::default() },
     ];
     // Layers would have to turn by a right angle on the ledge around it, and again above it.
     let ledge = boxed("a ledge all around", &[[[0.0; 3], [4.0, 4.0, 1.0]], [[1.0, 1.0, 0.0], [3.0, 3.0, 3.0]]]);
@@ -369,5 +386,5 @@ fn copies() -> usize {
 }
 
 fn main() {
-    println!("walls: ok, {} meshes with all elements as worked out by hand, {} of other sizes, {} with holes, {} askew, {} with steps all around, {} strains, {} refused, {} merged, {} copies", numbers(), sizes(), holes(), askew(), all_around(), strains(), refused(), merged(), copies());
+    println!("walls: ok, {} meshes with all elements as worked out by hand, {} of other sizes, {} with holes, {} askew, {} with steps all around, {} with a circle on another side, {} strains, {} refused, {} merged, {} copies", numbers(), sizes(), holes(), askew(), all_around(), round_outline(), strains(), refused(), merged(), copies());
 }

@@ -15,7 +15,7 @@ pub type Columns = BTreeMap<u32, Vec<u32>>;
 pub fn columns(faces: &Faces, sweep: &Sweep) -> Result<Columns, Fault> {
     let mut columns = Columns::new();
     for wall in &sweep.walls {
-        let cells: Vec<Cell> = wall.bands.iter().flat_map(|band| &faces.cells[band.face.index()]).cloned().collect();
+        let cells: Vec<Cell> = wall.bands.iter().flat_map(|band| faces.net(band.face)).cloned().collect();
         let starts = wall.low.iter().flat_map(|step| faces.strung[step.0.index()].windows(2)).map(|pair| [pair[0], pair[1]]);
         let broken = || Fault::new(INTERNAL, Subject::Face(wall.bands[0].face.number()), String::from("the cells on the sides of its body aren't in columns"));
         climb(&cells, starts, &mut columns).ok_or_else(broken)?;

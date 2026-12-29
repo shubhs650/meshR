@@ -139,7 +139,7 @@ A later gate needs new ones.
 | Shapes of the corpus that each showed a fault, 22 to mesh and 15 to refuse, and a curve whose parameter runs unevenly, at six sizes | that it doesn't come back | `tools/rt test parts_test` |
 | The 36 vessel parts, cut and filled | the way from a file to a checked mesh | `tests/outside/mesh_files.py --hex --held-out` |
 | A closed vessel and a tapered shell as hexahedra under pressure | forces against membrane theory | `tests/outside/solve_files.py` |
-| 179 solids of the corpus | shapes of all kinds | `tests/corpus/run.py --hex` |
+| 206 solids of the corpus | shapes of all kinds | `tests/corpus/run.py --hex` |
 | Shapes made by code, and all solids of the corpus, with hexahedra in rows | that they fit with the wedges, pyramids and tetrahedra between them | `tools/rt test combine_test`, `tests/corpus/run.py --mostly` |
 
 **Mixed models and assemblies**, added in phase 5:
@@ -194,9 +194,9 @@ Nobody chose these files, so there is no list of what has to come out. A mesh is
 
 ## 10. The synthetic corpus
 
-`tests/corpus` holds 518 STEP files of our own with 1,520 jobs: shapes whose volume, area and connections are known by calculation, features to
+`tests/corpus` holds 528 STEP files of our own with 1,540 jobs: shapes whose volume, area and connections are known by calculation, features to
 remove, ways to write a file, and broken files. Unlike the sets above it is committed. `python3 tests/corpus/run.py` judges each result by what is known of
 the shape, and each file also turned, moved and with its entities in another order. `tests/corpus/README.md` has the families and what a mesh is judged by.
 
-It is for finding what fails, so it isn't part of `tools/rt gate`. `tests/corpus/open.json` lists the failures that are known, by the bug behind each. 192 of
+It is for finding what fails, so it isn't part of `tools/rt gate`. `tests/corpus/open.json` lists the failures that are known, by the bug behind each. 206 of
 its solids say how hexahedra could fill them, and `run.py --hex` asks for that.

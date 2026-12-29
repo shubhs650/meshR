@@ -21,6 +21,7 @@ for no more.
 | Flat or blind flange | at the raised face, if it has one | the same, without a hub |
 | Ring that turns around an axis, of any other section | through its axis, and swept around | one forged ring and one flange with a groove, no range |
 | Several things on one shell: base plates with ribs, blocks on both sides, nozzles near each other | each from the shell, which stays one piece with their outlines on both sides ([across.md](across.md)) | `ribs_on_shell`, `blocks_across`, `nozzles_near`, `nozzles_in_a_row` and `post_on_dome` of the corpus, no range |
+| Something on the side of a part that is swept another way: a boss on the rim of a flange with bolt holes, a pipe support or a lug on a block, a pipe between two blocks | from the part, which is swept past its outline ([graft.md](graft.md)) | no range; `boss_on_rim`, `ring_with_lugs`, `lug_on_block`, `pipe_on_block`, `blocks_with_pipe` and five more of the corpus |
 | Skirt on a head's knuckle | the skirt from the head, on a cone square to the head | head as above with wall 0.005 to 0.05, skirt 0.5 to 1.2 walls thick, base ring 0.05 to 0.2 wide |
 
 `tests/recipes_test.rs` draws parts from these ranges, often right at their ends, cuts them, and meshes them in both orders. Each mesh has to pass the

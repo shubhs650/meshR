@@ -15,9 +15,10 @@ use skin::{Quad, Segment, Skin, Spot, Triangle};
 use crate::arc::Arc;
 use crate::columns::{Columns, columns};
 use crate::counts::{Counts, Even, Rule, Rules, Wishes, count};
+use crate::graft::{self, Cap, Graft, Need, OUTLINE_WITHOUT_ROOM, TRIES};
 use crate::spread::{Spread, sides_of};
-use crate::sweep::{Pair, Sweep};
-use crate::turn::{Strand, Turn, turned};
+use crate::sweep::{Band, Pair, Sweep};
+use crate::turn::{CORNER, Strand, Turn, turned};
 
 /// Opposite sides of a source are only paired if none is longer than the other by more than this factor.
 const ALIKE: f64 = 2.0;
@@ -38,6 +39,10 @@ pub struct Faces {
     pub counts: Counts,
     /// For each sweep with walls, the nodes of these from the source up
     pub columns: Vec<Columns>,
+    /// The whole nets of faces with outlines, where the cells within these are still those of rows and columns
+    pub nets: BTreeMap<Id<Face>, Vec<Cell>>,
+    /// What the elements behind such an outline need
+    pub caps: Vec<Cap>,
 }
 
 /// Twice the wanted sizes
@@ -126,7 +131,7 @@ fn across(geometry: &dyn Geometry, face: Id<Face>, may_differ: bool) -> Option<(
         }
         Outline::Rings([one, other]) => {
             let is_even = one.len() == other.len() && are_alike(&one, &other);
-            let pairs = if is_even { turned(geometry, face, &one, &other, &|edge| Rc::new(Strand::new(geometry, edge))).ok() } else { None };
+            let pairs = if is_even { turned(geometry, face, &one, &other, CORNER, &|edge| Rc::new(Strand::new(geometry, edge))).ok() } else { None };
             pairs.map(|pairs| (pairs, Vec::new()))
         }
     }
@@ -205,10 +210,10 @@ fn widest(geometry: &dyn Geometry, sweeps: &[Sweep], links: &Links, leader: Id<F
 
 /// The sources that lead others, and how they are meshed. The largest face of each group leads, unless some body uses one as a band. A face with the tip of a
 /// cone comes before those without, since the cells have to have a node there. If the leader isn't mapped and some cell would get flat at a corner, the largest face leads
-/// after which that isn't so.
+/// after which that isn't so. What is within an outline gets its cells from there.
 fn leaders(geometry: &dyn Geometry, sweeps: &[Sweep], links: &Links) -> BTreeMap<Id<Face>, Method> {
-    let bands: BTreeSet<Id<Face>> = sweeps.iter().flat_map(Sweep::bands).map(|band| band.face).collect();
-    links.groups.iter().filter(|group| !group.iter().any(|face| bands.contains(face))).map(|group| {
+    let given: BTreeSet<Id<Face>> = sweeps.iter().flat_map(|sweep| sweep.bands().map(|band| band.face).chain(sweep.grafts.iter().flat_map(Graft::faces))).collect();
+    links.groups.iter().filter(|group| !group.iter().any(|face| given.contains(face))).map(|group| {
         let area = |face: Id<Face>| geometry.area(face).value;
         let tips = |face: Id<Face>| geometry.topology().faces[face].points.len();
         let is_above = |face: Id<Face>, best: Id<Face>| if tips(face) == tips(best) { area(face) > area(best) * (1.0 + 1e-9) } else { tips(face) > tips(best) };
@@ -236,8 +241,9 @@ pub fn nets(geometry: &dyn Geometry, sweeps: &[Sweep]) -> Vec<Id<Face>> {
     links.groups.iter().filter(|group| !group.iter().any(|face| others.contains(face))).flatten().copied().collect()
 }
 
+/// `needs` has what each outline within a side needs.
 fn counts_for(
-    geometry: &dyn Geometry, sizes: &dyn Sizes, sweeps: &[Sweep], methods: &BTreeMap<Id<Face>, Method>, through: usize, has_wedges: bool,
+    geometry: &dyn Geometry, sizes: &dyn Sizes, sweeps: &[Sweep], methods: &BTreeMap<Id<Face>, Method>, through: usize, has_wedges: bool, needs: &[Need],
 ) -> Result<Counts, Fault> {
     let topology = geometry.topology();
     let mut rules = Rules { through, ..Rules::default() };
@@ -263,7 +269,26 @@ fn counts_for(
             rules.multiples.extend(ring.edges.iter().map(|step| Rule { edge: step.edge, multiple, least }));
         }
     }
-    count(geometry, &Wishes::Sizes(sizes), sweeps, &rules)
+    for ((_, _, graft), need) in graft::all(sweeps).into_iter().zip(needs) {
+        rules.across.extend(graft.rings.iter().flat_map(|ring| &ring.1));
+        match graft::corners(geometry, graft.inside) {
+            Some([a, b, c, d]) => rules.evens.extend([(graft.inside, [a, c]), (graft.inside, [b, d])]),
+            None => {
+                let edges = &topology.faces[graft.inside].loops[0].edges;
+                let (multiple, least) = (graft::multiple(geometry, graft.inside), need.least.div_ceil(edges.len()));
+                rules.multiples.extend(edges.iter().map(|step| Rule { edge: step.edge, multiple, least }));
+            }
+        }
+    }
+    let counts = count(geometry, &Wishes::Sizes(sizes), sweeps, &rules)?;
+    if needs.is_empty() {
+        return Ok(counts);
+    }
+    // How close they have to be depends on the segments of the outlines.
+    rules.closer = graft::closer(geometry, sweeps, &counts, needs);
+    let mut counts = count(geometry, &Wishes::Sizes(sizes), sweeps, &rules)?;
+    graft::align(geometry, sweeps, &mut counts);
+    Ok(counts)
 }
 
 /// Two triangles cover about as much as a quadrilateral.
@@ -287,9 +312,21 @@ pub fn estimate(
 ) -> Result<f64, Fault> {
     let links = links(geometry, sweeps);
     let methods = leaders(geometry, sweeps, &links);
-    let counts = counts_for(geometry, sizes, sweeps, &methods, through, has_wedges)?;
+    let grafts = graft::all(sweeps);
+    let counts = counts_for(geometry, sizes, sweeps, &methods, through, has_wedges, &vec![Need::FIRST; grafts.len()])?;
+    // The cells within outlines, and the elements of the caps under them
+    let mut within: BTreeMap<Id<Face>, usize> = BTreeMap::new();
+    let mut caps: BTreeMap<(Id<Face>, usize), usize> = BTreeMap::new();
+    for (_, _, graft) in &grafts {
+        let (cells, under) = graft::numbers(geometry, sizes, sweeps, &counts, graft);
+        within.extend(cells);
+        caps.insert((graft.host, graft.ring), under);
+    }
     let long = |side: &Side| side.iter().map(|step| counts.segments(step.0)).sum::<usize>() as f64;
     let on_face = |face: Id<Face>| {
+        if let Some(&cells) = within.get(&face) {
+            return cells as f64;
+        }
         let free = PER_TRIANGLE * triangles[face.index()];
         // Quadrilaterals alone come from a net with half of the segments, whose triangles pair up to be cut in four. Without a node inside it has two
         // triangles less than segments, and four more for each hole.
@@ -324,7 +361,8 @@ pub fn estimate(
         let around = || sweep.rims.iter().filter_map(|rim| rim.steps.first()).flatten().map(|band| match &band.outline {
             Outline::Corners([low, ..]) | Outline::Rings([low, _]) => long(low),
         }).chain(sweep.walls.iter().map(|wall| long(&wall.low))).sum::<f64>();
-        layers as f64 * on_caps + if sweep.is_wrapped { 2.0 * on_caps + layers as f64 * around() } else { 0.0 }
+        let caps: usize = sweep.grafts.iter().map(|graft| caps[&(graft.host, graft.ring)]).sum();
+        caps as f64 + layers as f64 * on_caps + if sweep.is_wrapped { 2.0 * on_caps + layers as f64 * around() } else { 0.0 }
     }).sum())
 }
 
@@ -349,10 +387,24 @@ pub fn mesh(
     let topology = geometry.topology();
     let links = links(geometry, sweeps);
     let mut methods = leaders(geometry, sweeps, &links);
+    let mut needs = vec![Need::FIRST; graft::all(sweeps).len()];
+    let mut tries = 0;
     loop {
-        let counts = counts_for(geometry, sizes, sweeps, &methods, through, has_wedges)?;
+        let counts = counts_for(geometry, sizes, sweeps, &methods, through, has_wedges, &needs)?;
         let (skin, strung) = string(geometry, frame.clone(), &counts)?;
-        let mut faces = Faces { skin, strung, cells: vec![Vec::new(); topology.faces.len()], counts, columns: Vec::new() };
+        let mut faces = Faces { skin, strung, cells: vec![Vec::new(); topology.faces.len()], counts, columns: Vec::new(), nets: BTreeMap::new(), caps: Vec::new() };
+        if !needs.is_empty() {
+            let (by_edge, before) = (faces.by_edge(topology.edges.len()), needs.clone());
+            if !faces.add_grafts(geometry, sizes, sweeps, &by_edge, &mut needs)? {
+                tries += 1;
+                if tries > TRIES {
+                    let lacking = (0..needs.len()).find(|&number| needs[number] != before[number]).unwrap_or(0);
+                    let detail = String::from("the rows and columns of the side can't be fitted to this outline within it");
+                    return Err(Fault::new(OUTLINE_WITHOUT_ROOM, Subject::Face(graft::all(sweeps)[lacking].2.inside.number()), detail));
+                }
+                continue;
+            }
+        }
         faces.add_bands(geometry, sweeps)?;
         faces.columns = sweeps.iter().map(|sweep| columns(&faces, sweep)).collect::<Result<_, Fault>>()?;
         let by_edge = faces.by_edge(topology.edges.len());
@@ -462,33 +514,42 @@ impl Faces {
         by_edge
     }
 
-    fn node(&self, (edge, k): (Id<Edge>, usize)) -> u32 {
+    pub fn node(&self, (edge, k): (Id<Edge>, usize)) -> u32 {
         self.strung[edge.index()][k]
+    }
+
+    /// The rows and columns of cells of a face, also where an outline within it has others
+    pub fn net(&self, face: Id<Face>) -> &[Cell] {
+        self.nets.get(&face).unwrap_or(&self.cells[face.index()])
+    }
+
+    /// The net of a side of a sweep, by the nodes on its edges
+    pub fn net_of(&self, geometry: &dyn Geometry, (number, sweep): (usize, &Sweep), band: &Band) -> Result<mesh_surface::Net, Fault> {
+        match &band.outline {
+            Outline::Corners(sides) => {
+                let nodes = sides.each_ref().map(|side| self.counts.along(geometry, side, false).into_iter().map(|at| self.node(at)).collect::<Vec<u32>>());
+                mesh_surface::net_between_sides(geometry, &self.skin, band.face, nodes)
+            }
+            Outline::Rings([low, _]) => {
+                let low = self.counts.along(geometry, low, true);
+                let high: Vec<u32> = low.iter().map(|&(edge, k)| {
+                    let pair = sweep.rungs.iter().find(|pair| pair.edges[0] == edge).expect("both rings are paired");
+                    self.node((pair.edges[1], self.counts.across(pair, k)))
+                }).collect();
+                let low: Vec<u32> = low.into_iter().map(|at| self.node(at)).collect();
+                let rows = self.counts.rows(number, band.face);
+                Ok(mesh_surface::net_between_rings(geometry, &self.skin, band.face, [&low, &high], &rows))
+            }
+        }
     }
 
     fn add_bands(&mut self, geometry: &dyn Geometry, sweeps: &[Sweep]) -> Result<(), Fault> {
         for (number, sweep) in sweeps.iter().enumerate() {
             for band in sweep.bands() {
-                if !self.cells[band.face.index()].is_empty() {
-                    continue;
+                if self.cells[band.face.index()].is_empty() {
+                    let cells = self.net_of(geometry, (number, sweep), band)?.add(&mut self.skin, band.face)?;
+                    self.cells[band.face.index()] = cells.into_iter().map(|cell| cell.to_vec()).collect();
                 }
-                let cells = match &band.outline {
-                    Outline::Corners(sides) => {
-                        let nodes = sides.each_ref().map(|side| self.counts.along(geometry, side, false).into_iter().map(|at| self.node(at)).collect::<Vec<u32>>());
-                        mesh_surface::add_between_sides(geometry, &mut self.skin, band.face, nodes)?
-                    }
-                    Outline::Rings([low, _]) => {
-                        let low = self.counts.along(geometry, low, true);
-                        let high: Vec<u32> = low.iter().map(|&(edge, k)| {
-                            let pair = sweep.rungs.iter().find(|pair| pair.edges[0] == edge).expect("both rings are paired");
-                            self.node((pair.edges[1], self.counts.across(pair, k)))
-                        }).collect();
-                        let low: Vec<u32> = low.into_iter().map(|at| self.node(at)).collect();
-                        let rows = self.counts.rows(number, band.face);
-                        mesh_surface::add_between_rings(geometry, &mut self.skin, band.face, [&low, &high], &rows)?
-                    }
-                };
-                self.cells[band.face.index()] = cells.into_iter().map(|cell| cell.to_vec()).collect();
             }
         }
         Ok(())

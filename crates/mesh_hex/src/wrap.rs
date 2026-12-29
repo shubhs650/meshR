@@ -17,14 +17,14 @@ use crate::sweep::NOT_SWEPT;
 const THICK: f64 = 0.4;
 /// How much sides under the layer bend, as a part of those above them. If they followed the surface closely, the elements under a smooth edge would have no
 /// angle there either. Sides further in are straight.
-const BENT: f64 = 0.5;
+pub const BENT: f64 = 0.5;
 
-fn side(a: u32, b: u32) -> [u32; 2] {
+pub fn side(a: u32, b: u32) -> [u32; 2] {
     [a.min(b), a.max(b)]
 }
 
 /// The cells around an element, each counterclockwise as seen from inside
-fn cells(brick: &Brick) -> Vec<Cell> {
+pub fn cells(brick: &Brick) -> Vec<Cell> {
     let (low, high) = (&brick.low, &brick.high);
     let count = low.len();
     let mut cells = vec![low.clone(), high.iter().rev().copied().collect()];
@@ -33,7 +33,7 @@ fn cells(brick: &Brick) -> Vec<Cell> {
 }
 
 /// The sides of an element
-fn sides(brick: &Brick) -> impl Iterator<Item = [u32; 2]> {
+pub fn sides(brick: &Brick) -> impl Iterator<Item = [u32; 2]> {
     let count = brick.low.len();
     (0..count).flat_map(move |k| {
         let next = (k + 1) % count;

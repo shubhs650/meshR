@@ -1256,16 +1256,22 @@ fn cut_all(work: &mut Work, bodies: &[usize], judges: &[Judge], lacking: Lacking
         return Ok(Vec::new());
     }
     // Files often have edges on surfaces and vertices on curves that go straight on there. Nothing is across from them.
-    // What an earlier search has put across from others has to stay, also on other solids.
+    // What an earlier search has put across from others has to stay. Other solids stay as they are altogether, since what is left of them after their own cuts may need each of its faces.
     let [low, high] = work.model().bounds();
+    let is_ours = |draft: &Draft, faces: &[usize]| {
+        faces.iter().all(|face| bodies.iter().any(|&body| draft.bodies[body].shells.iter().flatten().any(|side| side.0 == *face)))
+    };
     let is_undrawn = |draft: &Draft, faces: [usize; 2]| {
+        if !is_ours(draft, &faces) {
+            return false;
+        }
         let [one, other] = faces.map(|face| draft.faces[face].loops.iter().flatten().map(|step| step.0).collect::<Vec<usize>>());
         !one.iter().any(|edge| other.contains(edge) && draft.edges[*edge].name.starts_with(ACROSS))
     };
     work.merge_faces_where(SAME * distance(low, high), &is_undrawn);
     let is_free = |draft: &Draft, edges: [usize; 2]| {
         let [one, other] = edges.map(|edge| draft.edges[edge].ends);
-        !one.iter().any(|end| other.contains(end) && draft.vertices[*end].name.starts_with(ACROSS))
+        is_ours(draft, &draft.faces_at(edges[0])) && !one.iter().any(|end| other.contains(end) && draft.vertices[*end].name.starts_with(ACROSS))
     };
     work.merge_edges_where(SMOOTH, &is_free);
     // Two arcs of one circle may be curves that are only near it, and turn more than that where they meet. Corners between straight edges stay.

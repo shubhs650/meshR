@@ -9,8 +9,9 @@ use geom_api::vector::{Vector, add, cross, dot, length, scale, sub, unit};
 use geom_api::{Body, Edge, EdgeUse, Face, Geometry};
 use mesh_surface::Side;
 
+use crate::graft::Graft;
 use crate::sweep::Pair;
-use crate::turn::{Missing, Strand, matched, turned};
+use crate::turn::{CORNER, Missing, Strand, matched, turned};
 
 /// At how many places of an edge its angle is looked at
 const PLACES: usize = 9;
@@ -47,6 +48,8 @@ pub struct View<'a> {
     pub body: Id<Body>,
     /// The faces of each shell
     pub shells: Vec<Vec<Id<Face>>>,
+    /// Outlines that are left out, with the faces within them
+    pub hidden: Vec<Graft>,
     /// By the number of the face: whether its normal points out of the body, if it is one of its faces
     outward: Vec<Option<bool>>,
     /// By the number of the edge
@@ -85,12 +88,12 @@ impl<'a> View<'a> {
             shells.push(faces);
         }
         let mut view = View {
-            geometry, body, shells, outward, beside: vec![None; topology.edges.len()],
+            geometry, body, shells, hidden: Vec::new(), outward, beside: vec![None; topology.edges.len()],
             strands: RefCell::default(), turned: RefCell::default(), matched: RefCell::default(), corners: RefCell::default(),
         };
         let mut uses: Vec<Vec<(Id<Face>, bool)>> = vec![Vec::new(); topology.edges.len()];
         for &face in view.shells.iter().flatten() {
-            for step in (0..topology.faces[face].loops.len()).flat_map(|ring| view.ring(face, ring)) {
+            for step in view.steps(face) {
                 uses[step.edge.index()].push((face, step.is_forward));
             }
         }
@@ -104,6 +107,22 @@ impl<'a> View<'a> {
             };
         }
         Some(view)
+    }
+
+    /// The same body as if some outlines and the faces within them weren't there
+    pub fn without(&self, grafts: Vec<Graft>) -> View<'a> {
+        let is_inside = |face: Id<Face>| grafts.iter().any(|graft| graft.faces().any(|own| own == face));
+        let mut view = View {
+            geometry: self.geometry, body: self.body, shells: self.shells.iter().map(|shell| shell.iter().copied().filter(|&face| !is_inside(face)).collect()).collect(),
+            hidden: Vec::new(), outward: self.outward.clone(), beside: self.beside.clone(), strands: RefCell::new(self.strands.borrow().clone()),
+            turned: RefCell::default(), matched: RefCell::default(), corners: RefCell::default(),
+        };
+        for face in grafts.iter().flat_map(Graft::faces) {
+            view.outward[face.index()] = None;
+            self.steps(face).iter().for_each(|step| view.beside[step.edge.index()] = None);
+        }
+        view.hidden = grafts;
+        view
     }
 
     /// An edge with its points
@@ -122,7 +141,7 @@ impl<'a> View<'a> {
         if let Some(known) = self.turned.borrow().get(&key) {
             return known.clone();
         }
-        let found = turned(self.geometry, face, low, high, &|edge| self.strand(edge));
+        let found = turned(self.geometry, face, low, high, CORNER, &|edge| self.strand(edge));
         self.turned.borrow_mut().insert(key, found.clone());
         found
     }
@@ -190,6 +209,17 @@ impl<'a> View<'a> {
         Some(if one.0 == from { other.0 } else { one.0 })
     }
 
+    /// The numbers of the loops of a face, without outlines that are left out
+    pub fn rings(&self, face: Id<Face>) -> Vec<usize> {
+        let is_hidden = |ring: usize| self.hidden.iter().any(|graft| (graft.host, graft.ring) == (face, ring));
+        (0..self.geometry.topology().faces[face].loops.len()).filter(|&ring| !is_hidden(ring)).collect()
+    }
+
+    /// The edges of all these loops
+    pub fn steps(&self, face: Id<Face>) -> Vec<EdgeUse> {
+        self.rings(face).into_iter().flat_map(|ring| self.ring(face, ring)).collect()
+    }
+
     /// A loop of a face with the face on its left, as seen from outside
     pub fn ring(&self, face: Id<Face>, ring: usize) -> Vec<EdgeUse> {
         let mut steps = self.geometry.topology().faces[face].loops[ring].edges.clone();
@@ -243,7 +273,7 @@ impl<'a> View<'a> {
             while next < own.len() {
                 let face = own[next];
                 next += 1;
-                for step in (0..self.geometry.topology().faces[face].loops.len()).flat_map(|ring| self.ring(face, ring)) {
+                for step in self.steps(face) {
                     let (Some(beside), Some(other)) = (self.beside(step.edge), self.across(step.edge, face)) else { continue };
                     if beside.angles.turn() < turn && group[other.index()] == usize::MAX {
                         group[other.index()] = groups.len();
@@ -259,8 +289,7 @@ impl<'a> View<'a> {
 
     /// Places on the edges of a face
     fn around(&self, face: Id<Face>) -> Vec<Vector> {
-        let steps = (0..self.geometry.topology().faces[face].loops.len()).flat_map(|ring| self.ring(face, ring));
-        steps.flat_map(|step| {
+        self.steps(face).into_iter().flat_map(|step| {
             let range = self.geometry.edge_range(step.edge);
             (0..PLACES).map(move |place| self.geometry.on_edge(step.edge, range.low + (range.high - range.low) * (place as f64 + 0.5) / PLACES as f64).point)
         }).collect()
@@ -288,7 +317,7 @@ impl<'a> View<'a> {
 
     /// The faces that a face goes on to smoothly
     fn going_on(&self, face: Id<Face>) -> Vec<Id<Face>> {
-        let steps = (0..self.geometry.topology().faces[face].loops.len()).flat_map(|ring| self.ring(face, ring));
+        let steps = self.steps(face).into_iter();
         steps.filter(|step| self.beside(step.edge).is_some_and(|beside| beside.angles.turn() <= 1.0)).filter_map(|step| self.across(step.edge, face)).collect()
     }
 

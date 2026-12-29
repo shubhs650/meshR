@@ -29,7 +29,7 @@ python3 tests/corpus/make.py --check                 whether the files are what 
 | pierced | nozzles from 0.05 to 0.9 of the pipe, leaning, beside the axis and tangential, cross holes; edges that lie on no simple curve |
 | rounded | boxes with all edges round, from a hair to nearly a ball |
 | vessels | heads, knuckles, flanges, bellows, closed vessels |
-| combined | tees, crosses, a manifold, lugs, and random bodies added to and cut from a block. The CAD kernel of Gmsh combined them, so these show how another program writes STEP |
+| combined | tees, crosses, a manifold, lugs, bosses and pipes on the sides of blocks and rings, and random bodies added to and cut from a block. The CAD kernel of Gmsh combined them, so these show how another program writes STEP |
 | thin | solids whose walls become shells: junctions, steps, pads, tubes, balls, cans with baffles |
 | frames | members with all profiles, a portal, a ladder, a rack |
 | sheets | 2D elements and shells on surfaces that belong to no solid, also a Moebius strip and one behind the axis |

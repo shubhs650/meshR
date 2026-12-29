@@ -15,7 +15,7 @@ use geom_shape::{Basic, Kind, Path, Place, Surface, Swept};
 use mesh_hex::{CORNERS_DISAGREE, Sweep, fit_together};
 use mesh_surface::Outline;
 use model_samples::{Bend, Maker, Side, X, Z, ball, cylinder, head_solid, plane, reversed, volume};
-use partition::{Lack, Judge, NO_CUTS, WORK, cut_corners, decompose};
+use partition::{Lack, Judge, NO_CUTS, WORK, cut_corners, cut_layers, decompose};
 use pipeline::{Filling, Order, Request, Steps};
 use prep::Work;
 use survey::Wishes;
@@ -225,6 +225,31 @@ fn neighbours() {
     decompose(&mut work, &bodies, &judge).unwrap_or_else(|fault| panic!("{}", fault));
     let now = work.model();
     assert!(now.topology().bodies.ids().all(|body| judge(now, body).is_ok()) && (volume(now) - volume(&model)).abs() < 1e-7 * volume(&model));
+}
+
+/// Two solids that are cut one after the other. Layers draw the foot of a lug on the lower side of its plate too, and the plate can only be swept as long as both parts of that side stay apart.
+/// The search for the other solid's cuts makes one face of parts that lie on one surface, but only there.
+fn one_by_one() {
+    let model = solid("one by one", &|maker| {
+        maker.boxes("plate", &[[[0.0; 3], [2.0, 1.0, 0.1]], [[0.8, 0.4, 0.0], [1.2, 0.6, 0.4]]]);
+        maker.boxes("other", &[[[5.0, 0.0, 0.0], [7.0, 1.0, 0.1]], [[5.8, 0.4, 0.0], [6.2, 0.6, 0.4]]]);
+    });
+    let faces = |work: &Work, name: &str| {
+        let topology = work.model().topology();
+        let own = |body: &Id<Body>| topology.bodies[*body].name.starts_with(name);
+        topology.bodies.ids().filter(own).flat_map(|body| &topology.bodies[body].shells).map(|&shell| topology.shells[shell].faces.len()).collect::<Vec<usize>>()
+    };
+    let mut work = Work::new(model, Vec::new());
+    cut_layers(&mut work, &[0], Z).unwrap_or_else(|fault| panic!("{}", fault));
+    let before = faces(&work, "plate");
+    // Four sides, and two parts of each of the others
+    assert_eq!(before.iter().sum::<usize>(), 8 + 6, "faces of the plate and its lug");
+    let other = work.model().topology().bodies.ids().position(|body| work.model().topology().bodies[body].name == "other").expect("it is there");
+    let judge = |model: &Model, body: Id<Body>| pipeline::strain(model, body, 0.1, Steps::Even);
+    decompose(&mut work, &[other], &judge).unwrap_or_else(|fault| panic!("{}", fault));
+    assert_eq!(faces(&work, "plate"), before, "the faces of the plate change when the other solid is cut");
+    let now = work.model();
+    assert!(faces(&work, "other").len() == 2 && now.topology().bodies.ids().all(|body| judge(now, body).is_ok()));
 }
 
 /// Two boxes with an inner corner between them: the first one lies, and the second one stands on its end
@@ -445,6 +470,7 @@ fn main() {
     few_pieces();
     vertices();
     neighbours();
+    one_by_one();
     spoiling();
     whole();
     sides();

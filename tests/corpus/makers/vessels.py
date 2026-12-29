@@ -220,6 +220,27 @@ def combined():
            [*(cylinder((x, y, -1), (0, 0, 22), 6) for x, y in sunk), *(cone((x, y, 12), (0, 0, 10), 6, 12.25) for x, y in sunk)], hex="swept")
     lugs = lambda r: [cylinder((0, y, 0), (0, 0, 14), r) for y in (-42, 42)]
     joined("cap_with_lugs", "a cap with two drilled lugs at its foot", [cylinder((0, 0, 0), (0, 0, 28), 34), *lugs(13)], [cylinder((0, 0, 0), (0, 0, 25), 28), *lugs(5)], hex="blocks")
+    # What stands on a side of a stack of layers leaves an outline there that no line of the stack follows.
+    block, hole = box((-30, -20, 0), (60, 40, 30)), cylinder((0, 0, 0), (0, 0, 30), 8)
+    joined("boss_on_block", "a round boss on the side of a block with a hole through it", [block, cylinder((-4, 0, 14), (0, 38, 0), 9)], [hole], hex="blocks")
+    joined("boss_near_edge", "the same half a millimetre from an edge", [block, cylinder((6, 0, 10.5), (0, 38, 0), 10)], [hole], hex="blocks")
+    joined("bosses_on_block", "bosses on three sides of a block, two of them beside each other",
+           [block, cylinder((-16, 0, 16), (0, 38, 0), 10), cylinder((12, 0, 13), (0, 34, 0), 8), cylinder((0, 4, 15), (45, 0, 0), 7), box((-10, -30, 8), (24, 15, 13))], [hole], hex="blocks")
+    # Three boxes that turn around one axis, each with two of its sides
+    high = 20 / math.sqrt(3)
+    side = lambda: box((-10, 5, 15 - high / 2), (20, 30, high))
+    joined("boss_hexagonal", "a boss with six sides on a block", [block, side(), *(side().turned((0, 1, 0), turn, (0, 0, 15)) for turn in (TAU / 6, TAU / 3))], [hole], hex="blocks")
+    joined("pipe_on_block", "a pipe that ends on the side of a block", [block, cylinder((2, 0, 15), (0, 42, 0), 11)], [hole, cylinder((2, 20, 15), (0, 30, 0), 7)], hex="blocks")
+    joined("duct_on_block", "a square pipe with a round bore that ends on the side of a block", [block, box((-11, 5, 4), (22, 35, 22))], [hole, cylinder((0, 20, 15), (0, 30, 0), 7)], hex="blocks")
+    joined("lug_on_block", "a plate with a round top and a hole on the side of a block", [block, box((-12, 5, 11), (24, 30, 8)), cylinder((0, 35, 11), (0, 0, 8), 12)], [hole, cylinder((0, 35, 5), (0, 0, 20), 5)], hex="blocks")
+    joined("blocks_with_pipe", "two blocks with a pipe between them", [block, box((-30, 45, 5), (60, 40, 30)), cylinder((3, 10, 17), (0, 50, 0), 10)],
+           [hole, cylinder((0, 65, 0), (0, 0, 40), 8), cylinder((3, 20, 17), (0, 25, 0), 6)], hex="blocks")
+    rim, bore = cylinder((0, 0, 0), (0, 0, 30), 60), cylinder((0, 0, 0), (0, 0, 30), 35)
+    around = lambda turn, reach: (reach * math.cos(turn), reach * math.sin(turn), 0.0)
+    joined("boss_on_rim", "a round boss on the rim of a flange", [rim, cylinder((*around(0.4, 40)[:2], 16), around(0.4, 40), 9)], [bore], hex="blocks")
+    joined("ring_with_lugs", "a ring with two bosses beside each other and a lug on its outside",
+           [cylinder((0, 0, 0), (0, 0, 40), 60), *(cylinder((*around(turn, 40)[:2], 20), around(turn, 34), 10) for turn in (0.4, 0.85)), box((-75, -12, 14), (30, 24, 10))],
+           [cylinder((0, 0, 0), (0, 0, 40), 44)], hex="blocks")
     joined("slot_in_rod", "a rod with a long pocket that ends in it", [cylinder((0, 0, 0), (0, 0, 200), 40)], long(20, 45, 12), hex="blocks")
     branches = lambda r: [cylinder((0, 0, 50 + 75 * k), (100, 0, 0), r) for k in range(5)]
     joined("manifold", "a header with five branches", [cylinder((0, 0, 0), (0, 0, 400), 40), *branches(20)], [cylinder((0, 0, 0), (0, 0, 400), 34), *branches(16)])

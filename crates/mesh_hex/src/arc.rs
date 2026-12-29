@@ -84,6 +84,10 @@ impl<'a> Arc<'a> {
         GAUSS.iter().map(|[at, weight]| weight * self.speed(middle + half * at)).sum::<f64>() * half
     }
 
+    pub fn edge(&self) -> Id<Edge> {
+        self.edge
+    }
+
     pub fn length(&self) -> f64 {
         self.table[self.table.len() - 1][1]
     }

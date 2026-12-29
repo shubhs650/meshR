@@ -233,7 +233,7 @@ fn climb(faces: &Faces, sweep: &Sweep, nodes: &[u32], columns: &mut [Vec<u32>]) 
             // Upper nodes with their columns. Neighbours find the same.
             let mut grown: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
             for band in bands {
-                let net = Net::new(&faces.cells[band.face.index()]);
+                let net = Net::new(faces.net(band.face));
                 let low = match &band.outline {
                     mesh_surface::Outline::Corners([low, ..]) | mesh_surface::Outline::Rings([low, _]) => low,
                 };
@@ -364,7 +364,8 @@ impl Fill<'_> {
         let (place, part) = if half % 2 == 0 {
             (at(layer), sums[layer] / whole)
         } else {
-            let middle = middles.map_or_else(|| between(at(layer), at(layer + 1), 0.5), |middles| middles.get(column[layer], column[layer + 1]));
+            // Across an outline within the side, there is no such cell on the surface.
+            let middle = middles.and_then(|middles| middles.find(column[layer], column[layer + 1])).unwrap_or_else(|| between(at(layer), at(layer + 1), 0.5));
             (middle, (sums[layer] + sums[layer + 1]) / 2.0 / whole)
         };
         let [x, y, z] = sub(place, between(low, high, part));
