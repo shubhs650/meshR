@@ -4,13 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use arena::Id;
-use fault::{Fault, INTERNAL, Subject};
+use fault::{Fault, Subject};
 use geom_api::Body;
 use geom_api::vector::{Vector, add, between, cross, distance, scale, sub, unit};
 use skin::{Middles, Skin, Spot};
 
 use crate::faces::Cell;
 use crate::layers::{Brick, Filled};
+use crate::sweep::NOT_SWEPT;
 
 /// How thick the layer is, in lengths of the shortest side around it
 const THICK: f64 = 0.4;
@@ -72,7 +73,7 @@ fn inward(skin: &Skin, around: &[Cell], sides: &BTreeSet<[u32; 2]>) -> Result<BT
         }
     }
     ways.into_iter().map(|(node, way)| {
-        let way = unit(way).ok_or_else(|| Fault::new(INTERNAL, Subject::Node(node), String::from("no way leads from here into the body")))?;
+        let way = unit(way).ok_or_else(|| Fault::new(NOT_SWEPT, Subject::Node(node), String::from("the surface folds here, and no layer fits under it")).at(skin.position(node)))?;
         Ok((node, scale(way, THICK * short[&node])))
     }).collect()
 }

@@ -368,6 +368,71 @@ pub fn no_sweeps() -> Vec<(&'static str, Model, &'static str)> {
         maker.lathe("plug", &[([0.0, 0.0], Bend::Straight), ([1.0, 0.0], Bend::Left([0.0, 0.0])), ([0.0, 1.0], Bend::Straight)], false);
         maker.body("dome", BodyKind::Solid, &[]);
     });
+    // A half of a bar lies on its flat side, which is in three strips. From the one in the middle a way leads up to the round side, but the two others
+    // are walls of it that go straight on from it. An element there would have an angle of 180 degrees. Along the bar, one end has an edge across it
+    // and the other has none.
+    add_one("half a bar on three strips", "180 degrees", &|maker| {
+        let (along, down) = ([0.0, 1.0, 0.0], [0.0, 0.0, -1.0]);
+        let (middle, top) = ([0.0; 3], [0.0, 0.0, 1.0]);
+        let across = [-1.0, -0.4, 0.4, 1.0].map(|x| [x, 0.0, 0.0]);
+        let far_off = |at: Vector| add(at, scaled(along, 2.0));
+        let back = |step: Step| (step.0, !step.1);
+        let rails = across.map(|at| maker.line(at, far_off(at)));
+        let near = [[across[0], across[1]], [across[1], middle], [middle, across[2]], [across[2], across[3]]].map(|[a, b]| maker.line(a, b));
+        let far = [0, 1, 2].map(|k| maker.line(far_off(across[k]), far_off(across[k + 1])));
+        let post = maker.line(middle, top);
+        let arcs = [maker.arc(middle, along, across[0], top), maker.arc(middle, along, top, across[3])];
+        let bow = maker.arc(far_off(middle), along, far_off(across[0]), far_off(across[3]));
+        maker.face("left strip", plane(middle, down), vec![vec![rails[0], far[0], back(rails[1]), back(near[0])]]);
+        maker.face("strip", plane(middle, down), vec![vec![rails[1], far[1], back(rails[2]), back(near[2]), back(near[1])]]);
+        maker.face("right strip", plane(middle, down), vec![vec![rails[2], far[2], back(rails[3]), back(near[3])]]);
+        maker.face("near left", plane(middle, scaled(along, -1.0)), vec![vec![near[0], near[1], post, back(arcs[0])]]);
+        maker.face("near right", plane(middle, scaled(along, -1.0)), vec![vec![near[2], near[3], back(arcs[1]), back(post)]]);
+        maker.face("far", plane(far_off(middle), along), vec![vec![bow, back(far[2]), back(far[1]), back(far[0])]]);
+        maker.face("round", cylinder(middle, along, 1.0), vec![vec![arcs[0], arcs[1], rails[3], back(bow), back(rails[0])]]);
+        maker.body("half", BodyKind::Solid, &[]);
+    });
     all
 }
 
+/// A round bar along y with two flat sides, 2 apart. The round ones between them go on to `turn` from the top and from the bottom, and their axes are `apart`. An edge across one end and none
+/// across the other keep it from being swept along itself.
+pub fn flat_bar(turn: f64, apart: f64, long: f64) -> Model {
+    let mut maker = Maker::default();
+    let along = [0.0, 1.0, 0.0];
+    let radius = 1.0 / turn.sin();
+    let high = 0.5 * apart + radius * turn.cos();
+    let axes = [0.5 * apart, -0.5 * apart].map(|z| [0.0, 0.0, z]);
+    let far_off = |at: Vector| add(at, scaled(along, long));
+    let back = |step: Step| (step.0, !step.1);
+    // From below on the left around by the right hand
+    let corners = [[-1.0, 0.0, -high], [-1.0, 0.0, high], [1.0, 0.0, high], [1.0, 0.0, -high]];
+    let [low, top] = [-0.5 * apart - radius, 0.5 * apart + radius].map(|z| [0.0, 0.0, z]);
+    let rails = corners.map(|at| maker.line(at, far_off(at)));
+    let near = [
+        maker.line(corners[0], corners[1]),
+        maker.arc(axes[0], along, corners[1], top),
+        maker.arc(axes[0], along, top, corners[2]),
+        maker.line(corners[2], corners[3]),
+        maker.arc(axes[1], along, corners[3], low),
+        maker.arc(axes[1], along, low, corners[0]),
+    ];
+    let post = maker.line(low, top);
+    let far = [
+        maker.line(far_off(corners[0]), far_off(corners[1])),
+        maker.arc(far_off(axes[0]), along, far_off(corners[1]), far_off(corners[2])),
+        maker.line(far_off(corners[2]), far_off(corners[3])),
+        maker.arc(far_off(axes[1]), along, far_off(corners[3]), far_off(corners[0])),
+    ];
+    let round = |axis: Vector| cylinder(axis, along, radius);
+    let front = || plane([0.0; 3], scaled(along, -1.0));
+    maker.face("left", plane(corners[0], [-1.0, 0.0, 0.0]), vec![vec![near[0], rails[1], back(far[0]), back(rails[0])]]);
+    maker.face("above", round(axes[0]), vec![vec![near[1], near[2], rails[2], back(far[1]), back(rails[1])]]);
+    maker.face("right", plane(corners[2], X), vec![vec![near[3], rails[3], back(far[2]), back(rails[2])]]);
+    maker.face("below", round(axes[1]), vec![vec![near[4], near[5], rails[0], back(far[3]), back(rails[3])]]);
+    maker.face("near left", front(), vec![vec![post, back(near[1]), back(near[0]), back(near[5])]]);
+    maker.face("near right", front(), vec![vec![back(post), back(near[4]), back(near[3]), back(near[2])]]);
+    maker.face("far", plane(far_off([0.0; 3]), along), vec![far.to_vec()]);
+    maker.body("bar", BodyKind::Solid, &[]);
+    maker.finished("a bar with flat sides")
+}

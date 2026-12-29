@@ -1,9 +1,10 @@
-//! crates: arena fault geom_api geom_analytic size_field mesh_core skin survey samples
+//! crates: arena fault geom_api geom_analytic size_field mesh_core skin survey samples geom_model model_samples virtual_topo
 //! build: release
 //! Sizes follow curvature, walls, gaps and what is asked for, and the estimate knows what a thin vessel costs.
 
 use geom_analytic::{Bolts, Model, Place};
-use geom_api::{Geometry, SurfacePoint};
+use arena::Id;
+use geom_api::{Edge, Geometry, SurfacePoint};
 use geom_api::vector::{add, distance, scale};
 use samples::shapes;
 use size_field::Sizes;
@@ -178,6 +179,23 @@ fn bends() {
     }
 }
 
+/// The search along an edge comes to an end even if its range is so short that adding a small part of it changes no number.
+fn short_edge() {
+    let mut draft = model_samples::boxed("block", &[[[0.0; 3], [4.0, 2.0, 1.0]]]).draft();
+    let range = draft.edges[0].path.range();
+    let middle = range.low + 0.75 * (range.high - range.low);
+    let (rest, _) = virtual_topo::split_edge(&mut draft, 0, middle, None).unwrap();
+    virtual_topo::split_edge(&mut draft, rest, middle + 1e-13, None).unwrap();
+    let model = draft.finish().unwrap().model;
+    let is_short = |edge: &Id<Edge>| { let range = model.edge_range(*edge); range.high - range.low < 1e-12 };
+    assert!(model.topology().edges.ids().filter(is_short).count() == 1);
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tell.send(survey(&model, &Wishes::new(1.0)).is_ok()));
+    let found = told.recv_timeout(std::time::Duration::from_secs(60));
+    // The two vertices are too near each other to be told apart, so there may be a reason in place of a result.
+    assert!(found.is_ok(), "a short edge takes forever");
+}
+
 fn wrong_wishes() -> usize {
     let model = tube(1.0, 1.1, 2.0);
     let good = Wishes::new(0.5);
@@ -208,6 +226,7 @@ fn main() {
     between_bodies();
     own_sizes();
     bends();
+    short_edge();
     let wrong = wrong_wishes();
     let turned = Place::along([3.0, -2.0, 1.0], [0.3, 0.5, 0.8], [1.0, 0.1, 0.0]).unwrap();
     let mut count = 0;

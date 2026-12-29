@@ -122,9 +122,14 @@ impl Work {
 
     /// Makes one face of neighbours that lie on one surface, up to the tolerance, such as the halves of a cylinder.
     pub fn merge_same_faces(&mut self, tolerance: f64) -> Vec<(usize, Fault)> {
+        self.merge_faces_where(tolerance, &|_, _| true)
+    }
+
+    /// The same only for pairs of faces that a rule allows
+    pub fn merge_faces_where(&mut self, tolerance: f64, is_allowed: &dyn Fn(&Draft, [usize; 2]) -> bool) -> Vec<(usize, Fault)> {
         let draft = self.model().draft();
         let is_between_same = |edge: &usize| {
-            matches!(&draft.faces_at(*edge)[..], &[one, other] if plan_face_merge(&draft, one, other, tolerance).is_ok())
+            matches!(&draft.faces_at(*edge)[..], &[one, other] if is_allowed(&draft, [one, other]) && plan_face_merge(&draft, one, other, tolerance).is_ok())
         };
         let edges: Vec<usize> = (0..draft.edges.len()).filter(is_between_same).collect();
         let mut failed = self.apply_each(&format!("merge faces on one surface up to {:.3e}", tolerance), &edges, &mut |draft, &edge| {
@@ -132,6 +137,10 @@ impl Work {
             let &[one, other] = &faces[..] else {
                 return Err(Fault::new(virtual_topo::NOT_JOINABLE, Subject::Edge(edge as u32), String::from("it isn't between two faces")));
             };
+            // By now they may be larger than they were.
+            if !is_allowed(draft, [one, other]) {
+                return Err(Fault::new(virtual_topo::NOT_JOINABLE, Subject::Edge(edge as u32), String::from("the two faces have to stay apart")));
+            }
             merge_faces(draft, one, other, tolerance).map(|(_, deviation)| deviation)
         });
         failed.retain(|(_, fault)| fault.reason != virtual_topo::NOT_JOINABLE);

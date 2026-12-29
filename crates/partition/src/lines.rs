@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use fault::{Fault, Subject};
 use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
 use geom_model::Draft;
-use geom_shape::{Path, Surface};
+use geom_shape::{Basic, Kind, Path, Surface};
 use virtual_topo::{Region, is_tip_or_pole};
 
 use crate::CUT_UNCLEAR;
@@ -37,12 +37,28 @@ pub struct Line {
 }
 
 /// All places of a surface on the outside of a solid
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Meeting {
     pub spots: Vec<Spot>,
     pub lines: Vec<Line>,
     /// Edges that lie in the surface
     pub within: Vec<usize>,
+}
+
+impl Meeting {
+    /// The same with other numbers for vertices, edges and faces
+    pub fn renumbered(&self, vertex: &dyn Fn(usize) -> usize, edge: &dyn Fn(usize) -> usize, face: &dyn Fn(usize) -> usize) -> Meeting {
+        let on = |on: On| match on {
+            On::Vertex(own) => On::Vertex(vertex(own)),
+            On::Edge(own) => On::Edge(edge(own)),
+            On::Face(own) => On::Face(face(own)),
+        };
+        Meeting {
+            spots: self.spots.iter().map(|spot| Spot { on: on(spot.on), at: spot.at }).collect(),
+            lines: self.lines.iter().map(|line| Line { face: face(line.face), ..line.clone() }).collect(),
+            within: self.within.iter().map(|&own| edge(own)).collect(),
+        }
+    }
 }
 
 /// A solid and what cuts it
@@ -443,6 +459,17 @@ impl<'a> Cutter<'a> {
 
     fn lines_on(&self, face: usize, all: &mut Meeting) -> Result<(), Fault> {
         let own = &self.draft.faces[face];
+        let is_mine = |spot: &Spot| match spot.on {
+            On::Edge(edge) => own.loops.iter().flatten().any(|step| step.0 == edge),
+            On::Vertex(vertex) => own.inner.contains(&vertex) || own.loops.iter().flatten().any(|step| self.draft.edges[step.0].ends.contains(&vertex)),
+            On::Face(other) => other == face,
+        };
+        // A plane that meets no edge of a flat face doesn't meet the face.
+        let is_plane = |surface: &Surface| matches!(surface, Surface::Basic(Basic { kind: Kind::Plane, .. }));
+        let is_met = || all.spots.iter().any(is_mine) || own.loops.iter().flatten().any(|step| all.within.contains(&step.0));
+        if is_plane(self.surface) && is_plane(&own.surface) && !is_met() {
+            return Ok(());
+        }
         let new;
         let region = match self.known {
             Some(known) => known.region,
@@ -466,11 +493,6 @@ impl<'a> Cutter<'a> {
                 all.spots.push(Spot { on: On::Face(face), at });
             }
         }
-        let is_mine = |spot: &Spot| match spot.on {
-            On::Edge(edge) => own.loops.iter().flatten().any(|step| step.0 == edge),
-            On::Vertex(vertex) => own.inner.contains(&vertex) || own.loops.iter().flatten().any(|step| self.draft.edges[step.0].ends.contains(&vertex)),
-            On::Face(other) => other == face,
-        };
         let goals: Vec<(usize, Vector)> = all.spots.iter().enumerate().filter(|(_, spot)| is_mine(spot)).map(|(number, spot)| (number, spot.at)).collect();
         let follow = Follow { surfaces: [self.surface, &own.surface], near: self.near, size: self.size, steps: if self.is_strict() { STEPS } else { FEW_STEPS } };
         let lost = |at: Vector| {
@@ -499,6 +521,9 @@ impl<'a> Cutter<'a> {
                 ended.extend(unit(scale(last, -1.0)).map(|back| (end, back)));
                 all.lines.push(Line { face, ends: Some([number, end]), path });
             }
+        }
+        if is_plane(self.surface) && is_plane(&own.surface) {
+            return self.is_followed(face, region, &goals, &all.lines[first..], &all.within);
         }
         // Lines that close within the face
         let within = own.loops.iter().flatten().filter(|step| all.within.contains(&step.0)).map(|step| &self.draft.edges[step.0].path);
@@ -543,6 +568,25 @@ impl<'a> Cutter<'a> {
             };
             known.push(Trail::new(&path));
             all.lines.push(Line { face, ends: None, path });
+        }
+        Ok(())
+    }
+
+    /// Two planes meet in one straight line, and every part of it on a face goes from one place on the face's edges to the next one. So each two that follow each other have
+    /// a line between them, or an edge, or nothing of the face.
+    fn is_followed(&self, face: usize, region: &Region, goals: &[(usize, Vector)], lines: &[Line], within: &[usize]) -> Result<(), Fault> {
+        let own = &self.draft.faces[face];
+        let Some(way) = goals.iter().map(|goal| sub(goal.1, goals[0].1)).max_by(|a, b| length(*a).total_cmp(&length(*b))) else { return Ok(()) };
+        let mut places: Vec<Vector> = goals.iter().map(|goal| goal.1).collect();
+        places.sort_by(|a, b| dot(*a, way).total_cmp(&dot(*b, way)));
+        let edges = own.loops.iter().flatten().filter(|step| within.contains(&step.0)).map(|step| &self.draft.edges[step.0].path);
+        let known: Vec<&Path> = edges.chain(lines.iter().map(|line| &line.path)).collect();
+        for pair in places.windows(2).filter(|pair| distance(pair[0], pair[1]) > 200.0 * self.near) {
+            let at = scale(add(pair[0], pair[1]), 0.5);
+            let is_known = || known.iter().any(|path| path.project(at).distance <= 100.0 * self.near);
+            if self.is_strict() && region.has(own.surface.project(at).uv) && !is_known() {
+                return Err(self.fault(Subject::Face(face as u32), format!("the line where the surface meets {} can't be followed further than here", own.name), at));
+            }
         }
         Ok(())
     }

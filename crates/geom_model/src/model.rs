@@ -78,13 +78,6 @@ impl Model {
         })));
         self.bounds = grown(all, 0.01 * diagonal(all));
     }
-
-    /// Whether a point of a face's surface is within its loops, up to the distance between edges and straight lines from sample to
-    /// sample
-    pub fn is_within(&self, face: Id<Face>, uv: [f64; 2]) -> bool {
-        let shape = &self.faces[face.index()];
-        shape.trace.contains(&shape.surface, uv)
-    }
 }
 
 impl Geometry for Model {
@@ -106,6 +99,11 @@ impl Geometry for Model {
 
     fn project_to_face(&self, face: Id<Face>, point: Vector) -> OnSurface {
         self.faces[face.index()].surface.project(point)
+    }
+
+    fn is_within(&self, face: Id<Face>, uv: [f64; 2]) -> bool {
+        let shape = &self.faces[face.index()];
+        shape.trace.contains(&shape.surface, uv)
     }
 
     /// Twice what the samples show, since they may miss the worst place, and what the vertices are off

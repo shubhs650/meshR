@@ -263,17 +263,24 @@ fn act(work: &mut Work, step: &Step, size: Option<Length>) -> Result<(String, Ve
     Ok((if changes.is_empty() { String::from("nothing to do") } else { changes.join("; ") }, left))
 }
 
+/// What a solid lacks that can't be swept without it, as the search for cuts wants to know it
+pub fn lacking(model: &Model, body: Id<Body>) -> Vec<partition::Lack> {
+    pipeline::lacking(model, body).into_iter().map(|lack| match lack {
+        pipeline::Lack::Vertices(list) => partition::Lack::Vertices(list.into_iter().map(|own| (own.edge, own.at)).collect()),
+        pipeline::Lack::Lines(list) => partition::Lack::Lines(list.into_iter().map(|own| partition::Line { edge: own.edge, faces: own.faces, places: own.places }).collect()),
+    }).collect()
+}
+
 /// Cuts solids so that the pieces can be swept with elements of a size. With `is_partly` that may leave some that can't, and what comes back tells of these.
 fn cut_corners(work: &mut Work, bodies: &[usize], size: f64, most: usize, is_partly: bool) -> Result<Option<Fault>, Fault> {
     // Sides with the same steps all around come first, since the layers between them are the better ones.
     let even = |model: &Model, body: Id<Body>| pipeline::strain(model, body, size, Steps::Even);
     let judge = |model: &Model, body: Id<Body>| pipeline::strain(model, body, size, Steps::Any);
     let names: Vec<String> = bodies.iter().map(|&body| work.model().topology().bodies[Id::new(body)].name.clone()).collect();
-    partition::cut_corners(work, bodies, &[&even, &judge], &|model, body| pipeline::lacking(model, body), most, is_partly)?;
+    partition::cut_corners(work, bodies, &[&even, &judge], &lacking, most, is_partly)?;
     let model = work.model();
     let all = model.topology();
-    let is_piece = |name: &str| names.iter().any(|own| name.strip_prefix(own.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
-    let pieces: Vec<Id<Body>> = all.bodies.ids().filter(|&body| all.bodies[body].kind == BodyKind::Solid && is_piece(&all.bodies[body].name)).collect();
+    let pieces: Vec<Id<Body>> = all.bodies.ids().filter(|&body| all.bodies[body].kind == BodyKind::Solid && names.iter().any(|name| auto::is_piece(&all.bodies[body].name, name))).collect();
     let volume = |bodies: &[Id<Body>]| -> f64 { bodies.iter().map(|&body| model.volume(body).value).sum() };
     let stuck: Vec<Id<Body>> = pieces.iter().copied().filter(|&body| judge(model, body).is_err()).collect();
     let Some(largest) = stuck.iter().copied().max_by(|&one, &other| volume(&[one]).total_cmp(&volume(&[other]))) else { return Ok(None) };

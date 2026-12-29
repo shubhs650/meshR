@@ -69,6 +69,9 @@ def all_joined():
     joined("pin", "a pin through a plate, longer than its hole", [prism([[(0, 0), (60, 0), (60, 40), (0, 40)], circle((30, 20), 8)], 10.0), prism([circle((30, 20), 8)], 24.0)], one="hex8 wedge6")
     joined("collar", "a collar on a pipe", [ring(18, 20, 0, 50), ring(20, 28, 15, 25)], one="hex8")
     joined("flanges", "two flanges with their faces on each other", [ring(15, 30, 0, 6), ring(12, 27, 6, 12)], one="hex8")
+    # From one outline to the other it is 55 degrees off a right angle, which is too much for a sweep between the two.
+    joined("blocks_on_both_sides", "a plate between two blocks that stand on different parts of it", [base, box((16, 12, 15), (18, 14, -15)), box((16, 12, 15), (6, 6, 10))],
+           meshed("share", "cut corners", "size 1/10", "elements hex20 wedge15", joined=1, ties=0))
     joined("tower", "four blocks on each other, each smaller than the one below", [box((40 - 8 * k, 40 - 8 * k, 10), (4 * k, 4 * k, 10 * k)) for k in range(4)])
 
     # What stands on something, and is a shell or a beam then

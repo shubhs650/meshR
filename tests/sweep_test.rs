@@ -146,6 +146,30 @@ fn sizes_pass(samples: &[SweepSample]) -> usize {
     count
 }
 
+/// From one round side of a long bar to the other one, around its middle. The way of the outline between them doesn't say how far what is inside of it goes, and some of it is put on the wrong
+/// side of the axis at first.
+fn round_sides_are_reached() -> usize {
+    let bars = [(1.0, 12.0), (1.05, 12.0), (0.9, 12.0), (1.0, 2.0)];
+    for (turn, long) in bars {
+        let model = model_samples::flat_bar(turn, 0.0, long);
+        for size in [0.15, 0.3] {
+            mesh(&format!("a bar with flat sides, {} long, round for {}", long, turn), &model, size, 1.0, Order::First, Filling::Hexes);
+        }
+    }
+    2 * bars.len()
+}
+
+/// A straight side that goes on smoothly into half a circle has a corner between them. An element across it has an angle that depends on its size.
+fn corners_across_elements() {
+    let model = model_samples::flat_bar(0.5 * std::f64::consts::PI, 1.0, 4.0);
+    let body = model.topology().bodies.ids().next().expect("a body");
+    // Both sides of an element are half its size over the radius off the way that they have in common, 1/2 * 0.4 / 1, so there are 169 degrees.
+    mesh("a bar with smooth sides", &model, 0.4, 1.0, Order::First, Filling::Hexes);
+    // Here there are 178.6.
+    let fault = sweep(&model, body, 0.05, Steps::Even).expect_err("elements would be flat");
+    assert!(fault.reason == NOT_SWEPT && fault.detail.contains("go straight on: 179 degrees"), "{}", fault);
+}
+
 fn main() {
     let samples = model_samples::sweeps();
     let count = the_way_is_found(&samples);
@@ -157,6 +181,8 @@ fn main() {
         let (count, [least, most]) = meshes_pass(&samples);
         println!("sweep: {} meshes pass, with {:.2} to {:.2} of the elements that were expected", count, least, most);
         println!("sweep: {} bodies with one fine end have about as many as expected", fine_ends(&samples));
+        println!("sweep: {} meshes go from one round side of a bar to the other", round_sides_are_reached());
+        corners_across_elements();
     }
     if is_wanted("changes") {
         println!("sweep: {} meshes of changed models pass", change_nothing(&samples));

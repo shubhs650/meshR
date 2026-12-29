@@ -1,10 +1,13 @@
 //! Carries out what the planner chooses in place of the word `auto`, as lines that a user could have written
 
+use std::collections::BTreeSet;
+
 use arena::Id;
 use checked::{Checked, Trouble};
 use fault::{Fault, Reason, Subject};
 use geom_api::vector::Vector;
-use geom_api::{Body, BodyKind, Geometry};
+use geom_api::{BodyKind, Face, Geometry};
+use geom_model::Model;
 use mesh_core::Entity;
 use meshcheck::Refusals;
 use mesh_mixed::LINK_TOO_COARSE;
@@ -125,6 +128,19 @@ fn expected(job: &Job, prepared: &Prepared, later: &[(Step, String)]) -> Result<
     Ok(ready(job, &last)?.plan(last.model())?.estimate)
 }
 
+/// Whether a solid can't be swept as it is without elements that lean too much. Cuts, or lines across from others, may be better then.
+fn is_stuck(model: &Model, body: usize, size: f64) -> bool {
+    [Steps::Even, Steps::Any].into_iter().all(|steps| !pipeline::strain(model, Id::new(body), size, steps).is_ok_and(|strain| strain <= 1.0))
+}
+
+/// Other bodies that have a face in common with some bodies
+fn beside(model: &Model, bodies: &[usize]) -> Vec<usize> {
+    let topology = model.topology();
+    let faces = |body: usize| topology.bodies[Id::new(body)].shells.iter().flat_map(|&shell| &topology.shells[shell].faces).map(|side| side.face);
+    let own: BTreeSet<Id<Face>> = bodies.iter().flat_map(|&body| faces(body)).collect();
+    (0..topology.bodies.len()).filter(|body| !bodies.contains(body) && faces(*body).any(|face| own.contains(&face))).collect()
+}
+
 /// Cuts the solids that the planner is to fill and that can't be swept, if that lets it use hexahedra: in second order those whose pieces can all be swept, and in first order also others,
 /// since hexahedra and tetrahedra can be in one solid there. A solid stays whole if its pieces don't fit together or need far more elements. `later` are the steps
 /// that make shells and beams of other solids afterwards.
@@ -134,15 +150,14 @@ pub fn cut(job: &Job, prepared: &mut Prepared, later: &[(Step, String)]) -> Resu
     let is_partly = job.order == Order::First;
     let put = |prepared: &mut Prepared, what: String, left: Vec<Fault>| prepared.done.push(Done { line: job.filled_at, what, left });
     let whole = named(job, &last)?;
-    let model = prepared.model();
-    let all = &model.topology().bodies;
-    let is_named = |body: Id<Body>| job.whole.contains(&all[body].name) || whole.as_ref().is_some_and(|whole| whole.contains(&all[body].name));
-    let is_solid = |body: Id<Body>| all[body].kind == BodyKind::Solid && !prepared.work.followed()[body.index()].iter().any(|one| prepared.idealised.contains(one));
-    // Cuts may be better than layers that lean a lot.
-    let is_stuck = |body: Id<Body>| {
-        pipeline::strain(model, body, size, Steps::Even).is_err() && !pipeline::strain(model, body, size, Steps::Any).is_ok_and(|strain| strain <= 1.0)
+    // Neither shells and beams to come nor solids that a line of the job names
+    let may_change = |prepared: &Prepared, body: usize| {
+        let own = &prepared.model().topology().bodies[Id::new(body)];
+        let is_named = job.whole.contains(&own.name) || whole.as_ref().is_some_and(|whole| whole.contains(&own.name));
+        own.kind == BodyKind::Solid && !is_named && !prepared.work.followed()[body].iter().any(|one| prepared.idealised.contains(one))
     };
-    let mut own: Vec<usize> = all.ids().filter(|&body| is_solid(body) && !is_named(body) && is_stuck(body)).map(|body| body.index()).collect();
+    let count = prepared.model().topology().bodies.len();
+    let mut own: Vec<usize> = (0..count).filter(|&body| may_change(prepared, body) && is_stuck(prepared.model(), body, size)).collect();
     if own.is_empty() {
         return Ok(());
     }
@@ -162,13 +177,35 @@ pub fn cut(job: &Job, prepared: &mut Prepared, later: &[(Step, String)]) -> Resu
     own.reverse();
     for body in own {
         let name = prepared.model().topology().bodies[Id::new(body)].name.clone();
-        let mut trial = Prepared { joints: prepared.joints.clone(), ..prepared.with(prepared.work.clone()) };
-        let count = trial.work.changes().len();
-        let done = cut_corners(&mut trial.work, &[body], size, most, is_partly).and_then(|left| {
-            let is_cut = trial.model().topology().bodies.len() > prepared.model().topology().bodies.len();
-            Ok(if is_cut { Some((left, expected(job, &trial, later)?)) } else { None })
-        });
-        let text = format!("`cut corners{} body {}`", if is_partly { " partly" } else { "" }, body);
+        let mut bodies = vec![body];
+        let (trial, found) = loop {
+            let mut trial = Prepared { joints: prepared.joints.clone(), ..prepared.with(prepared.work.clone()) };
+            let left = match cut_corners(&mut trial.work, &bodies, size, most, is_partly) {
+                Ok(left) => left,
+                Err(fault) => break (trial, Err(fault)),
+            };
+            // What is drawn on a face that two solids share is on both of them, and the other one may need it further on too.
+            let is_spoiled = |other: &usize| is_stuck(trial.model(), *other, size) && !is_stuck(prepared.model(), *other, size);
+            let spoiled: Vec<usize> = beside(prepared.model(), &bodies).into_iter().filter(is_spoiled).collect();
+            if spoiled.is_empty() {
+                // Vertices and lines across from others may be enough, without any cut.
+                let has_helped = left.is_none() || trial.model().topology().bodies.len() > prepared.model().topology().bodies.len();
+                // In second order tetrahedra in one piece mean tetrahedra in all, since pieces share faces. Then the solid is better off whole.
+                let (now, whole) = (&trial.model().topology().bodies, &prepared.model().topology().bodies);
+                let is_ours = |piece: &usize| bodies.iter().any(|&own| is_piece(&now[Id::new(*piece)].name, &whole[Id::new(own)].name));
+                let is_in_vain = !is_partly && (0..now.len()).filter(is_ours).any(|piece| is_stuck(trial.model(), piece, size));
+                break (trial, Ok(if has_helped && !is_in_vain { Some(left) } else { None }));
+            }
+            if !spoiled.iter().all(|&other| may_change(prepared, other)) {
+                break (trial, Ok(None));
+            }
+            bodies.extend(spoiled);
+        };
+        let count = prepared.work.changes().len();
+        let done = found.and_then(|found| found.map(|left| expected(job, &trial, later).map(|after| (left, after))).transpose());
+        bodies.sort();
+        let list: Vec<String> = bodies.iter().map(|body| body.to_string()).collect();
+        let text = format!("`cut corners{} {} {}`", if is_partly { " partly" } else { "" }, if bodies.len() == 1 { "body" } else { "bodies" }, list.join(" "));
         match done {
             Ok(None) => put(prepared, format!("{} stays whole, since no cut would help enough", name), Vec::new()),
             Ok(Some((left, after))) => {
@@ -180,8 +217,10 @@ pub fn cut(job: &Job, prepared: &mut Prepared, later: &[(Step, String)]) -> Resu
                     continue;
                 }
                 let what: Vec<String> = trial.work.changes()[count..].iter().map(|change| change.to_string()).collect();
+                let names: Vec<String> = bodies.iter().map(|&body| prepared.model().topology().bodies[Id::new(body)].name.clone()).collect();
+                let names = names.into_iter().filter(|name| !prepared.cut.iter().any(|own| is_piece(name, own))).collect::<Vec<_>>();
                 prepared.work = trial.work;
-                prepared.cut.push(name);
+                prepared.cut.extend(names);
                 before = Some(after);
                 put(prepared, format!("{}: {}", text, what.join("; ")), left.into_iter().collect());
             }
@@ -227,9 +266,9 @@ fn blunt(job: &Job, prepared: &Prepared, checked: &Checked, filled: &[Filled]) -
     })
 }
 
-/// Whether a body is a piece of the solid with that name
-fn is_piece(piece: &str, name: &str) -> bool {
-    piece.strip_prefix(name).is_some_and(|rest| rest.starts_with('/'))
+/// Whether a body is a piece of the solid with that name, or all of it
+pub fn is_piece(piece: &str, name: &str) -> bool {
+    piece.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// What the checker finds if a shell or a beam goes through a solid, or is inside of one

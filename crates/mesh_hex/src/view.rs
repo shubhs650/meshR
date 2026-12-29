@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use arena::Id;
-use geom_api::vector::{Vector, add, cross, dot, scale, sub, unit};
+use geom_api::vector::{Vector, add, cross, dot, length, scale, sub, unit};
 use geom_api::{Body, Edge, EdgeUse, Face, Geometry};
 use mesh_surface::Side;
 
@@ -64,6 +64,9 @@ pub struct View<'a> {
 
 /// A loop of a face, by its number
 pub type Ring = (Id<Face>, usize);
+
+/// How far from a corner the normal is looked at, as a part of the ranges of its edges
+const BESIDE: f64 = 0.05;
 
 impl<'a> View<'a> {
     /// None if an edge doesn't have two different faces, or a face is on both sides of the body.
@@ -135,7 +138,8 @@ impl<'a> View<'a> {
     }
 
     /// The angle that a face has before each edge of one of its loops, in degrees, with the loop as `ring` gives it. None before an edge that closes without a
-    /// vertex, and where an edge has no direction.
+    /// vertex, and where an edge has no direction. A surface may have another normal just where it ends and begins again, so whether the loop turns left or
+    /// right is decided by the normal a little way inside, between both edges.
     pub fn corners(&self, face: Id<Face>, ring: usize) -> Rc<Vec<Option<f64>>> {
         if let Some(known) = self.corners.borrow().get(&(face, ring)) {
             return known.clone();
@@ -149,9 +153,18 @@ impl<'a> View<'a> {
         };
         let angles = (0..steps.len()).map(|k| {
             self.geometry.topology().edges[steps[k].edge].ends?;
-            let ((at, before), (_, after)) = (end(&steps[(k + steps.len() - 1) % steps.len()], false)?, end(&steps[k], true)?);
-            let turn = dot(cross(before, after), self.normal(face, at)).atan2(dot(before, after)).to_degrees();
-            Some(180.0 - turn)
+            let last = &steps[(k + steps.len() - 1) % steps.len()];
+            let ((at, before), (_, after)) = (end(last, false)?, end(&steps[k], true)?);
+            let across = cross(before, after);
+            let near = |step: &EdgeUse, is_start: bool| {
+                let range = self.geometry.edge_range(step.edge);
+                let part = if step.is_forward == is_start { BESIDE } else { 1.0 - BESIDE };
+                self.geometry.on_edge(step.edge, range.low + part * (range.high - range.low)).point
+            };
+            let inside = add(near(last, false), sub(near(&steps[k], true), at));
+            let turns_left = dot(across, self.normal(face, inside)) > 0.0;
+            let turn = length(across).atan2(dot(before, after)).to_degrees();
+            Some(if turns_left { 180.0 - turn } else { 180.0 + turn })
         });
         let angles = Rc::new(angles.collect::<Vec<_>>());
         self.corners.borrow_mut().insert((face, ring), angles.clone());

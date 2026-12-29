@@ -95,6 +95,12 @@ pub trait Geometry: Sync {
     /// The nearest point of the face's surface, whose loops this ignores. A periodic parameter is in its range.
     fn project_to_face(&self, face: Id<Face>, point: Vector) -> OnSurface;
 
+    /// Whether a point of a face's surface is within its loops, up to the distance between edges and straight lines from sample to sample. A geometry that
+    /// doesn't look at the loops goes by the face's range.
+    fn is_within(&self, face: Id<Face>, uv: [f64; 2]) -> bool {
+        self.face_range(face).iter().zip(uv).all(|(range, own)| (range.low..=range.high).contains(&own))
+    }
+
     /// How far the edges and vertices of a face may be from its surface, beside rounding. Shapes that a file only gives nearly don't fit
     /// together better than that, and nodes on edges are off the surface as far.
     fn looseness(&self, _face: Id<Face>) -> f64 {

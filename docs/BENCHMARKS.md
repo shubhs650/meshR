@@ -194,7 +194,7 @@ Nobody chose these files, so there is no list of what has to come out. A mesh is
 
 ## 10. The synthetic corpus
 
-`tests/corpus` holds 511 STEP files of our own with 1,501 jobs: shapes whose volume, area and connections are known by calculation, features to
+`tests/corpus` holds 518 STEP files of our own with 1,520 jobs: shapes whose volume, area and connections are known by calculation, features to
 remove, ways to write a file, and broken files. Unlike the sets above it is committed. `python3 tests/corpus/run.py` judges each result by what is known of
 the shape, and each file also turned, moved and with its entities in another order. `tests/corpus/README.md` has the families and what a mesh is judged by.
 

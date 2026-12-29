@@ -44,7 +44,7 @@ impl Turn {
 }
 
 /// How far two vertices may be from being across from each other, as a part of the way between them
-const ASKEW: f64 = 0.35;
+pub(crate) const ASKEW: f64 = 0.35;
 
 /// A side that turns by more than this at a vertex has a corner there, in degrees, and no vertex on a straight side is like it.
 const CORNER: f64 = 30.0;

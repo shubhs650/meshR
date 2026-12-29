@@ -3,13 +3,14 @@
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Debug;
 use std::rc::Rc;
 
 use arena::Id;
 use assembly::tolerance_of;
 use fault::{Fault, Reason, Subject};
 use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
-use geom_api::{Body, BodyKind, Edge, Geometry};
+use geom_api::{Body, BodyKind, Edge, Face, Geometry};
 use geom_model::{Draft, Model};
 use geom_shape::{Basic, Curve, Kind, Path, Place, Surface};
 use prep::Work;
@@ -19,10 +20,12 @@ use crate::around::{Ring, cut_around, rings};
 use crate::beside::beside_holes;
 use crate::between::between;
 use crate::layers::{Lead, directions, layers};
-use crate::lines::{Cutter, middle};
+use crate::lines::{Cutter, Meeting, middle};
+use crate::opposite::{ACROSS, Drawn, draw_lines};
+use crate::pieces::cut_at;
 use crate::rims::rimmed;
 use crate::strip::{WIDE, across, beyond, cut_strips, rows, strips};
-use crate::{Cut, cut};
+use crate::Cut;
 
 /// No cuts were found that make all pieces simple.
 pub const NO_CUTS: Reason = Reason("no-cuts-found");
@@ -30,9 +33,25 @@ pub const NO_CUTS: Reason = Reason("no-cuts-found");
 /// Says of a solid how badly its elements would be shaped, where up to 1 is good enough, or why it can't be swept.
 pub type Judge<'a> = &'a dyn Fn(&Model, Id<Body>) -> Result<f64, Fault>;
 
-/// Says of a solid that can't be swept which vertices would help, as places on edges: one list for each way to sweep it, the most hopeful one first. A solid may lack more of
-/// them once it has these.
-pub type Lacking<'a> = &'a dyn Fn(&Model, Id<Body>) -> Vec<Vec<(Id<Edge>, Vector)>>;
+/// An edge that is missing on other faces, across from where it is
+#[derive(Clone, Debug)]
+pub struct Line {
+    pub edge: Id<Edge>,
+    pub faces: Vec<Id<Face>>,
+    /// Where it belongs there: places from its start to its end, or once around
+    pub places: Vec<Vector>,
+}
+
+/// What may keep a solid from being swept
+#[derive(Clone, Debug)]
+pub enum Lack {
+    /// Vertices, as places on edges
+    Vertices(Vec<(Id<Edge>, Vector)>),
+    Lines(Vec<Line>),
+}
+
+/// Says of a solid that can't be swept what would help: one of these for each way to sweep it, the most hopeful one first. A solid may lack more once it has these.
+pub type Lacking<'a> = &'a dyn Fn(&Model, Id<Body>) -> Vec<Lack>;
 
 /// An edge has an inner corner if there is more material around it than this, in degrees.
 pub(crate) const INNER: f64 = 205.0;
@@ -58,8 +77,8 @@ const WORTH: f64 = 0.05;
 /// Of two ways to cut a solid into pieces that can all be swept, the one with more pieces has to leave less than this part of the other one's volume with badly shaped elements.
 const GAIN: f64 = 0.5;
 
-/// How the names of vertices begin that were put across from others
-const ACROSS: &str = "across from a vertex, on ";
+/// A solid with lines across from others counts for half of one that is shaped badly if it has more strain than this, so that the search goes on to look for something better.
+const LINED: f64 = 0.6;
 
 /// The most cuts of a model
 const MOST: usize = 200;
@@ -302,7 +321,7 @@ fn path_size(path: &Path) -> f64 {
 }
 
 /// Whether another surface goes along paths on this one
-fn is_same(surface: &Surface, other: &Surface, paths: &[Path], near: f64) -> bool {
+pub(crate) fn is_same(surface: &Surface, other: &Surface, paths: &[Path], near: f64) -> bool {
     let normal = |surface: &Surface, at: Vector| unit(surface.at(surface.project(at).uv).normal);
     paths.iter().all(|path| path.points().into_iter().all(|at| {
         other.project(at).distance <= near && matches!((normal(surface, at), normal(other, at)), (Some(a), Some(b)) if dot(a, b).abs() > 0.999_999)
@@ -496,7 +515,7 @@ impl Judged {
 /// Something that is done to a solid, whoever judges what comes out
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
-    /// One of the search's `starts`
+    /// The number of a start. Those of the search come first.
     Start(usize),
     /// The number of the direction, and whether lines are led on
     Layers(usize, bool),
@@ -516,15 +535,90 @@ struct Outcome {
 struct Made {
     /// The numbers of the states that there were
     states: BTreeMap<Vec<Known>, usize>,
+    /// The numbers of starts that aren't the search's own, by their surface, and places on their paths and on those that they lead to
+    others: BTreeMap<(String, [Vec<[[u64; 3]; 4]>; 2]), usize>,
     /// By the state, the solid and the step
     outcomes: BTreeMap<(usize, usize, Step), Rc<Outcome>>,
     faces: usize,
-    /// Which of the `starts` can't cut a solid, whatever is beside it
+    /// Which starts can't cut a solid, whatever is beside it
     failed: BTreeSet<(Known, usize)>,
+    /// Where the surfaces of starts meet a solid, whatever is beside it
+    meetings: BTreeMap<(Known, usize), (Shape, Meeting)>,
+    /// What a solid lacks
+    lacking: BTreeMap<Known, (Shape, Vec<Wanted>)>,
 }
 
 /// The most faces of all drafts that are kept, which take about a kilobyte each
 const KEPT: usize = 100_000;
+
+/// What a solid lacks, by the numbers of the draft
+#[derive(Clone, Debug)]
+enum Wanted {
+    Vertices(Vec<(usize, Vector)>),
+    Lines(Vec<Drawn>),
+}
+
+impl Wanted {
+    fn renumbered(&self, edge: &dyn Fn(usize) -> usize, face: &dyn Fn(usize) -> usize) -> Wanted {
+        match self {
+            Wanted::Vertices(list) => Wanted::Vertices(list.iter().map(|&(own, at)| (edge(own), at)).collect()),
+            Wanted::Lines(list) => Wanted::Lines(list.iter().map(|line| Drawn { edge: edge(line.edge), faces: line.faces.iter().map(|&own| face(own)).collect(), places: line.places.clone() }).collect()),
+        }
+    }
+}
+
+/// The numbers in a draft of all that bounds a solid. The same solid may have others in another draft, and what is known of it is kept by the places in
+/// these lists.
+struct Numbers {
+    /// In the order of the solid
+    faces: Vec<usize>,
+    /// In the order of their numbers
+    edges: Vec<usize>,
+    vertices: Vec<usize>,
+}
+
+/// What these lists stand for: the loops of the faces, the ends of each edge with a place within it and its range, and the places of the vertices. Only if all are the same, bit by
+/// bit, is it the same solid in the same order. An edge may also be the same line with another range, and then what follows from it differs in its last bits.
+#[derive(Clone, PartialEq)]
+struct Shape {
+    faces: Vec<(Vec<Vec<(usize, bool)>>, Vec<usize>)>,
+    edges: Vec<([usize; 2], [u64; 3], [u64; 2])>,
+    vertices: Vec<[u64; 3]>,
+}
+
+fn place_in(numbers: &[usize], number: usize) -> usize {
+    numbers.iter().position(|&own| own == number).expect("it bounds the solid")
+}
+
+impl Numbers {
+    fn of(draft: &Draft, body: usize) -> Numbers {
+        let sorted = |mut list: Vec<usize>| {
+            list.sort_unstable();
+            list.dedup();
+            list
+        };
+        let faces: Vec<usize> = draft.bodies[body].shells.iter().flatten().map(|side| side.0).collect();
+        let edges = sorted(faces.iter().flat_map(|&face| draft.faces[face].loops.iter().flatten()).map(|step| step.0).collect());
+        let vertices = edges.iter().flat_map(|&edge| draft.edges[edge].ends).chain(faces.iter().flat_map(|&face| draft.faces[face].inner.iter().copied())).collect();
+        Numbers { faces, edges, vertices: sorted(vertices) }
+    }
+
+    fn shape(&self, draft: &Draft) -> Shape {
+        let place = |list: &[usize], number: usize| list.binary_search(&number).expect("it bounds the solid");
+        let bits = |point: Vector| point.map(f64::to_bits);
+        Shape {
+            faces: self.faces.iter().map(|&face| &draft.faces[face]).map(|own| {
+                let loops = own.loops.iter().map(|ring| ring.iter().map(|&(edge, is_forward)| (place(&self.edges, edge), is_forward)).collect()).collect();
+                (loops, own.inner.iter().map(|&vertex| place(&self.vertices, vertex)).collect())
+            }).collect(),
+            edges: self.edges.iter().map(|&edge| &draft.edges[edge]).map(|own| {
+                let (points, range) = (own.path.points(), own.path.range());
+                (own.ends.map(|end| place(&self.vertices, end)), bits(points[points.len() / 2]), [range.low, range.high].map(f64::to_bits))
+            }).collect(),
+            vertices: self.vertices.iter().map(|&vertex| bits(draft.vertices[vertex].point)).collect(),
+        }
+    }
+}
 
 /// What the search needs at each step
 struct Search<'a> {
@@ -533,15 +627,21 @@ struct Search<'a> {
     is_mine: &'a dyn Fn(&str) -> bool,
     judge: Judge<'a>,
     lacking: Lacking<'a>,
-    /// What was said of solids, since most stay the same after a cut
-    known: RefCell<BTreeMap<Known, Option<f64>>>,
+    /// What was said of solids, since most stay the same after a cut, and how many inner corners those have that can't be swept
+    known: RefCell<BTreeMap<Known, (Option<f64>, usize)>>,
     made: RefCell<Made>,
+    /// Whether lines across from others are looked for after each cut, and not only once no cut helps any more
+    is_lined: Cell<bool>,
+    /// Those that can't be swept with any vertices or lines
+    hopeless: RefCell<BTreeSet<Known>>,
     /// What is left of the work
     left: Cell<usize>,
     /// The same for edges around round ends, which have as much work of their own
     left_for_rims: Cell<usize>,
     /// What is this near is the same.
     tolerance: f64,
+    /// For tests: how often a meeting and what a solid lacks were taken from what is kept, and worked out again to compare
+    checks: Option<&'a Cell<[usize; 2]>>,
 }
 
 /// How many first cuts are gone on from, the best ones first, as long as some solid isn't good in the end
@@ -582,16 +682,26 @@ impl Search<'_> {
             let ends: Vec<[u64; 3]> = edges.iter().map(|&edge| all.draft.vertices[all.draft.edges[edge].ends[1]].point.map(f64::to_bits)).collect();
             let key = (own.name.clone(), volume.to_bits(), area.to_bits(), ends);
             let known = self.known.borrow().get(&key).copied();
-            let strain = known.unwrap_or_else(|| (self.judge)(&model, body).ok());
-            self.known.borrow_mut().insert(key.clone(), strain);
+            let (strain, corners) = known.unwrap_or_else(|| {
+                let strain = (self.judge)(&model, body).ok();
+                let is_inner = |edge: &&usize| angle_at(&all.draft, &sides, **edge).is_some_and(|found| found.0 >= INNER);
+                let own = (strain, if strain.is_none() { edges.iter().filter(is_inner).count() } else { 0 });
+                self.known.borrow_mut().insert(key.clone(), own);
+                own
+            });
             all.known.push(key);
             if strain.is_none_or(|strain| strain > 1.0) {
                 // Up to twice for what is worst
                 all.rest.volume += volume * strain.map_or(1.0, |strain| 2.0 - 1.0 / strain);
             }
+            // Lines from another end may make elements lean that would be straight between cuts.
+            let is_lined = || edges.iter().any(|&edge| all.draft.edges[edge].name.starts_with(ACROSS));
+            if strain.is_some_and(|strain| strain > LINED && strain <= 1.0) && is_lined() {
+                all.rest.volume += 0.5 * volume;
+            }
             if strain.is_none() {
                 all.rest.stuck += volume;
-                all.rest.corners += edges.into_iter().filter(|&edge| angle_at(&all.draft, &sides, edge).is_some_and(|found| found.0 >= INNER)).count();
+                all.rest.corners += corners;
             }
             all.strain.push(strain);
         }
@@ -607,7 +717,15 @@ impl Search<'_> {
         if let Some(known) = self.made.borrow().outcomes.get(&key) {
             return known.clone();
         }
-        let outcome = Rc::new(make());
+        let mut outcome = make();
+        // Whoever takes it again doesn't have to measure what is new once more.
+        for draft in &mut outcome.drafts {
+            let mut own = draft.clone();
+            if own.settle().is_ok() {
+                *draft = own;
+            }
+        }
+        let outcome = Rc::new(outcome);
         let made = &mut *self.made.borrow_mut();
         let faces: usize = outcome.drafts.iter().map(|draft| draft.faces.len()).sum();
         // What came out of a step that ran out of work isn't all.
@@ -623,9 +741,8 @@ impl Search<'_> {
     /// first, each with what it was.
     fn cuts(&self, now: &Judged, body: usize, starts: &[Start], most: usize) -> Vec<(Judged, String)> {
         let mut best: Vec<(Judged, String)> = Vec::new();
-        // Others are made for one step, and their numbers mean nothing after it.
         let is_own = starts.as_ptr() == self.starts.as_ptr();
-        for (number, start) in starts.iter().enumerate() {
+        for (place, start) in starts.iter().enumerate() {
             let Some(first) = now.draft.bodies[body].shells.iter().flatten().next() else { break };
             let cutter = Cutter::new(&now.draft, body, &now.draft.faces[first.0].surface);
             // A path is no further from its points than half the way between two of them.
@@ -660,16 +777,22 @@ impl Search<'_> {
             if self.left.get() == 0 {
                 break;
             }
+            // Others are made for one step, but may be the same as before.
+            let number = if is_own { Some(place) } else { self.number_of(start) };
             let make = || {
                 let mut draft = now.draft.clone();
                 let done = match &start.tool {
                     Tool::Ring(ring) => cut_around(&mut draft, body, ring, self.tolerance),
-                    Tool::Surface(surface) => cut(&mut draft, body, &Cut { surface: surface.clone(), edges, vertices, towards }),
+                    Tool::Surface(surface) => {
+                        let numbers = Numbers::of(&draft, body);
+                        self.meeting(&draft, body, &numbers, surface, number.map(|number| (now.known[body].clone(), number)))
+                            .and_then(|meeting| cut_at(&mut draft, body, &Cut { surface: surface.clone(), edges, vertices, towards }, &meeting))
+                    }
                     Tool::Strip => strips(&draft, body, &edges, &towards).and_then(|strips| cut_strips(&mut draft, body, &strips)),
                 };
                 Outcome { drafts: done.ok().map(|_| draft).into_iter().collect(), has_led: false }
             };
-            let made = if is_own {
+            let made = if let Some(number) = number {
                 let same = (now.known[body].clone(), number);
                 if self.made.borrow().failed.contains(&same) {
                     continue;
@@ -683,6 +806,8 @@ impl Search<'_> {
                 Rc::new(make())
             };
             let Some(next) = made.drafts.first().and_then(|draft| self.judged(draft.clone())) else { continue };
+            // A cut from one side of a wall leaves lines there that its other side needs too.
+            let next = if next.rest.volume > 0.0 && self.is_lined.get() { self.matched(&next, &now.known).map_or(next, |more| more.0) } else { next };
             if now.strain[body].is_some() && !(next.rest.is_less(&now.rest) && !next.is_worse(now)) {
                 continue;
             }
@@ -691,6 +816,75 @@ impl Search<'_> {
             best.truncate(most);
         }
         best
+    }
+
+    /// The number of a start that isn't one of the search's own, or none if it isn't sure to be the same as another one
+    fn number_of(&self, start: &Start) -> Option<usize> {
+        let Tool::Surface(Surface::Basic(surface)) = &start.tool else { return None };
+        let bits = |path: &Path| {
+            let range = path.range();
+            [0.0, 0.3, 0.7, 1.0].map(|part| path.point(range.low + part * (range.high - range.low)).map(f64::to_bits))
+        };
+        // Two numbers that differ are never written alike.
+        let key = (format!("{:?}", surface), [&start.paths, &start.towards].map(|paths| paths.iter().map(bits).collect()));
+        let made = &mut *self.made.borrow_mut();
+        let next = self.starts.len() + made.others.len();
+        Some(*made.others.entry(key).or_insert(next))
+    }
+
+    /// Where a surface meets a solid. That of a start with a number is only worked out once for each solid.
+    fn meeting(&self, draft: &Draft, body: usize, numbers: &Numbers, surface: &Surface, key: Option<(Known, usize)>) -> Result<Meeting, Fault> {
+        let shape = numbers.shape(draft);
+        if let Some((own, meeting)) = key.as_ref().and_then(|key| self.made.borrow().meetings.get(key).cloned()) {
+            if own == shape {
+                let kept = meeting.renumbered(&|vertex| numbers.vertices[vertex], &|edge| numbers.edges[edge], &|face| numbers.faces[face]);
+                self.check(0, &kept, || Cutter::new(draft, body, surface).meeting().ok());
+                return Ok(kept);
+            }
+        }
+        let meeting = Cutter::new(draft, body, surface).meeting()?;
+        if let Some(key) = key {
+            let own = meeting.renumbered(&|vertex| place_in(&numbers.vertices, vertex), &|edge| place_in(&numbers.edges, edge), &|face| place_in(&numbers.faces, face));
+            self.made.borrow_mut().meetings.insert(key, (shape, own));
+        }
+        Ok(meeting)
+    }
+
+    /// What a solid lacks, which is only asked once for each
+    fn wanted(&self, now: &Judged, body: usize) -> Vec<Wanted> {
+        let numbers = Numbers::of(&now.draft, body);
+        let shape = numbers.shape(&now.draft);
+        let known = self.made.borrow().lacking.get(&now.known[body]).cloned();
+        if let Some((_, lists)) = known.filter(|known| known.0 == shape) {
+            let kept = lists.iter().map(|wanted| wanted.renumbered(&|edge| numbers.edges[edge], &|face| numbers.faces[face])).collect();
+            self.check(1, &kept, || self.asked(now, body));
+            return kept;
+        }
+        let Some(lists) = self.asked(now, body) else { return Vec::new() };
+        let own = lists.iter().map(|wanted| wanted.renumbered(&|edge| place_in(&numbers.edges, edge), &|face| place_in(&numbers.faces, face))).collect();
+        self.made.borrow_mut().lacking.insert(now.known[body].clone(), (shape, own));
+        lists
+    }
+
+    fn asked(&self, now: &Judged, body: usize) -> Option<Vec<Wanted>> {
+        let finished = now.draft.clone().finish().ok()?;
+        let edge = |edge: Id<Edge>| finished.edges[edge.index()];
+        let face = |face: Id<Face>| finished.faces.iter().position(|own| *own == Some(face.index())).expect("each face of the model is one of the draft");
+        let line = |line: Line| Drawn { edge: edge(line.edge), faces: line.faces.into_iter().map(face).collect(), places: line.places };
+        Some((self.lacking)(&finished.model, Id::new(body)).into_iter().map(|list| match list {
+            Lack::Vertices(list) => Wanted::Vertices(list.into_iter().map(|(own, at)| (edge(own), at)).collect()),
+            Lack::Lines(list) => Wanted::Lines(list.into_iter().map(line).collect()),
+        }).collect())
+    }
+
+    /// In a test, whether what was kept is what comes out now
+    fn check<T: Debug>(&self, kind: usize, kept: &T, make: impl FnOnce() -> Option<T>) {
+        let Some(checks) = self.checks else { return };
+        let (kept, now) = (format!("{:?}", Some(kept)), format!("{:?}", make()));
+        assert!(kept == now, "what was kept is {}, and now it is {}", kept, now);
+        let mut counts = checks.get();
+        counts[kind] += 1;
+        checks.set(counts);
     }
 
     /// Vertices at places on edges, for a solid that lacks them. Those that it had may be on edges that are parted by now.
@@ -707,12 +901,16 @@ impl Search<'_> {
                 None => {
                     let on = own.iter().map(|&part| (part, draft.edges[part].path.project(at)));
                     let (part, on) = on.min_by(|a, b| a.1.distance.total_cmp(&b.1.distance))?;
+                    // Two faces may lack the same vertex on the edge between them.
+                    if draft.edges[part].ends.iter().any(|&end| distance(draft.vertices[end].point, on.point) <= 2.0 * self.tolerance) {
+                        continue;
+                    }
                     let (new, vertex) = split_edge(&mut draft, part, on.t, None).ok()?;
                     own.push(new);
                     vertex
                 }
             };
-            draft.vertices[vertex].name = format!("{}{}", ACROSS, draft.edges[edge].name);
+            draft.vertices[vertex].name = format!("{}a vertex, on {}", ACROSS, draft.edges[edge].name);
         }
         Some(draft)
     }
@@ -720,22 +918,27 @@ impl Search<'_> {
     /// One solid with the vertices that it lacks, if it can be swept with them. Its neighbours get them too, and of several choices the one is taken
     /// that leaves the most of them as they can be swept.
     fn completed(&self, now: &Judged, body: usize) -> Option<Judged> {
-        let choices = |now: &Judged| -> Vec<Vec<(usize, Vector)>> {
-            let Ok(finished) = now.draft.clone().finish() else { return Vec::new() };
-            let lists = (self.lacking)(&finished.model, Id::new(body));
-            lists.into_iter().map(|list| list.into_iter().map(|(edge, at)| (finished.edges[edge.index()], at)).collect()).collect()
-        };
+        // Vertices alone come first, since they leave the faces as they are.
+        let (vertices, lines): (Vec<Wanted>, Vec<Wanted>) = self.wanted(now, body).into_iter().partition(|wanted| matches!(wanted, Wanted::Vertices(_)));
         let mut best: Option<Judged> = None;
-        for first in choices(now).into_iter().take(TRIES) {
+        for first in vertices.into_iter().take(TRIES).chain(lines.into_iter().take(TRIES)) {
             let mut places = Some(first);
             let mut state = now.draft.clone();
+            let mut known = now.known.clone();
             for _ in 0..LOTS {
                 let Some(own) = places.take() else { break };
                 self.left.set(self.left.get().saturating_sub(now.draft.bodies[body].shells.iter().map(Vec::len).sum()));
                 if self.left.get() == 0 {
                     return best;
                 }
-                let Some(next) = self.with_vertices(&state, &own).and_then(|draft| self.judged(draft)) else { break };
+                let made = match &own {
+                    Wanted::Vertices(own) => self.with_vertices(&state, own),
+                    Wanted::Lines(own) => {
+                        let mut draft = state.clone();
+                        draw_lines(&mut draft, own, self.tolerance).map(|_| draft)
+                    }
+                };
+                let Some(next) = made.and_then(|draft| self.judged(draft)) else { break };
                 match next.strain[body] {
                     Some(strain) if strain <= 1.0 => {
                         if next.rest.stuck < now.rest.stuck {
@@ -746,10 +949,12 @@ impl Search<'_> {
                         }
                         break;
                     }
-                    Some(_) => break,
-                    None => {}
+                    // Outlines of both ends that aren't across from each other make the layers lean, until each end has those of the other.
+                    _ => {}
                 }
-                places = choices(&next).into_iter().next();
+                // Lines that end within a face divide nothing, and would be asked for again.
+                places = if next.known == known { None } else { self.wanted(&next, body).into_iter().next() };
+                known = next.known;
                 state = next.draft;
             }
         }
@@ -758,14 +963,19 @@ impl Search<'_> {
 
     /// Solids that can't be swept only because a vertex has none across from it get these, and so do those beside them, which lack them then. What was cut across a wall from one side
     /// ends in such vertices.
-    fn matched(&self, now: &Judged) -> Option<(Judged, String)> {
+    fn matched(&self, now: &Judged, others: &[Known]) -> Option<(Judged, String)> {
         let mut best: Option<Judged> = None;
         for body in 0..now.strain.len() {
             let from = best.as_ref().unwrap_or(now);
-            if from.strain[body].is_some() {
+            if from.strain[body].is_some_and(|strain| strain <= 1.0) || others.contains(&from.known[body]) || self.hopeless.borrow().contains(&from.known[body]) {
                 continue;
             }
-            let Some(mut next) = self.completed(from, body) else { continue };
+            let Some(mut next) = self.completed(from, body) else {
+                if self.left.get() > 0 {
+                    self.hopeless.borrow_mut().insert(from.known[body].clone());
+                }
+                continue;
+            };
             for _ in 0..REACH {
                 let Some(beside) = (0..next.strain.len()).find(|&other| next.strain[other].is_none() && from.strain[other].is_some()) else { break };
                 match self.completed(&next, beside) {
@@ -773,13 +983,20 @@ impl Search<'_> {
                     None => break,
                 }
             }
-            if next.rest.is_less(&from.rest) && next.rest.stuck < from.rest.stuck {
+            let is_enough = next.rest.stuck < from.rest.stuck || from.strain[body].is_some() && next.rest.stuck <= from.rest.stuck;
+            if next.rest.is_less(&from.rest) && is_enough {
                 best = Some(next);
             }
         }
         let best = best?;
-        let count = best.draft.vertices.len() - now.draft.vertices.len();
-        Some((best, format!("{} vertices across from others", count)))
+        let count = |list: &[String]| list.iter().filter(|name| name.starts_with(ACROSS)).count();
+        let names = |own: &Judged| (own.draft.vertices.iter().map(|vertex| vertex.name.clone()).collect::<Vec<_>>(), own.draft.edges.iter().map(|edge| edge.name.clone()).collect::<Vec<_>>());
+        let [old, new] = [now, &best].map(|own| names(own)).map(|(vertices, edges)| [count(&vertices), count(&edges)]);
+        let what = match [new[0].saturating_sub(old[0]), new[1].saturating_sub(old[1])] {
+            [vertices, 0] => format!("{} vertices across from others", vertices),
+            [_, lines] => format!("{} lines across from others", lines),
+        };
+        Some((best, what))
     }
 
     /// Solids that can be swept once a round end or a tip is a face of its own
@@ -883,21 +1100,35 @@ impl Search<'_> {
                     now = next;
                     done.push(what);
                 }
-                None if now.strain[body].is_none() => match self.matched(&now).or_else(|| self.rimmed(&now)) {
+                None => match self.matched(&now, &[]).or_else(|| if now.strain[body].is_none() { self.rimmed(&now) } else { None }) {
                     Some((next, what)) => {
                         now = next;
                         done.push(what);
                     }
-                    None => break,
+                    None if now.strain[body].is_none() => break,
+                    None => given_up.push(now.draft.bodies[body].name.clone()),
                 },
-                None => given_up.push(now.draft.bodies[body].name.clone()),
             }
         }
         (now, done)
     }
 
-    /// Looks for cuts of some solids in all ways that there are. Gives what was left before, and the best end with its cuts.
+    /// Looks for cuts of some solids, first with lines across from others after each cut. If elements are shaped badly in the end, or something is left, the cuts alone may do better.
     fn run(&self, draft: &Draft, bodies: &[usize], is_partly: bool) -> Result<(Rest, Judged, Vec<String>), Fault> {
+        let most = self.left.get();
+        self.is_lined.set(true);
+        let (before, now, done) = self.pass(draft, bodies, is_partly)?;
+        self.is_lined.set(false);
+        if now.rest.volume == 0.0 {
+            return Ok((before, now, done));
+        }
+        self.left.set(most);
+        let (_, other, cuts) = self.pass(draft, bodies, is_partly)?;
+        Ok(if is_better(&now, &other, is_partly) { (before, now, done) } else { (before, other, cuts) })
+    }
+
+    /// Looks for cuts of some solids in all ways that there are. Gives what was left before, and the best end with its cuts.
+    fn pass(&self, draft: &Draft, bodies: &[usize], is_partly: bool) -> Result<(Rest, Judged, Vec<String>), Fault> {
         let most = self.left.get();
         // All tries are measured roughly, and what comes out exactly.
         let first = || {
@@ -909,7 +1140,7 @@ impl Search<'_> {
         let mut has_all: Vec<String> = Vec::new();
         // Nothing has to be cut if vertices are enough.
         let is_done = |next: &(Judged, String)| next.0.rest.volume == 0.0;
-        if let Some((next, what)) = self.matched(&start).filter(is_done).or_else(|| self.rimmed(&start).filter(is_done)) {
+        if let Some((next, what)) = self.matched(&start, &[]).filter(is_done).or_else(|| self.rimmed(&start).filter(is_done)) {
             start = next;
             has_all.push(what);
         }
@@ -1006,6 +1237,18 @@ pub fn decompose(work: &mut Work, bodies: &[usize], judge: Judge) -> Result<Vec<
 /// The same, also with vertices that solids lack, and with a limit of its own for the work, usually `WORK`. Each of `judges` takes more solids than the one before, and only has a say if that one leaves some.
 /// With `is_partly` it goes as far as it can, with the cuts that leave the least that can't be swept, and does nothing if they let hardly anything be swept that couldn't be before.
 pub fn cut_corners(work: &mut Work, bodies: &[usize], judges: &[Judge], lacking: Lacking, most: usize, is_partly: bool) -> Result<Vec<String>, Fault> {
+    cut_all(work, bodies, judges, lacking, most, is_partly, None)
+}
+
+/// The same for tests. Whatever the search has kept is worked out again where it is taken, and it is a panic if that isn't the same. Also gives how often a surface's
+/// way through a solid was taken so, and what a solid lacks.
+pub fn cut_corners_twice(work: &mut Work, bodies: &[usize], judges: &[Judge], lacking: Lacking) -> (Result<Vec<String>, Fault>, [usize; 2]) {
+    let checks = Cell::new([0; 2]);
+    let done = cut_all(work, bodies, judges, lacking, WORK, false, Some(&checks));
+    (done, checks.get())
+}
+
+fn cut_all(work: &mut Work, bodies: &[usize], judges: &[Judge], lacking: Lacking, most: usize, is_partly: bool, checks: Option<&Cell<[usize; 2]>>) -> Result<Vec<String>, Fault> {
     let judge = *judges.last().expect("someone has to judge");
     let is_simple = |work: &Work, judge: Judge| bodies.iter().all(|&body| judge(work.model(), Id::new(body)).is_ok_and(|strain| strain <= 1.0));
     // Only the first judge is asked here. Another one may be content with steps on a side that are gone once its faces are one.
@@ -1013,9 +1256,13 @@ pub fn cut_corners(work: &mut Work, bodies: &[usize], judges: &[Judge], lacking:
         return Ok(Vec::new());
     }
     // Files often have edges on surfaces and vertices on curves that go straight on there. Nothing is across from them.
+    // What an earlier search has put across from others has to stay, also on other solids.
     let [low, high] = work.model().bounds();
-    work.merge_same_faces(SAME * distance(low, high));
-    // What an earlier search has put across from another vertex has to stay.
+    let is_undrawn = |draft: &Draft, faces: [usize; 2]| {
+        let [one, other] = faces.map(|face| draft.faces[face].loops.iter().flatten().map(|step| step.0).collect::<Vec<usize>>());
+        !one.iter().any(|edge| other.contains(edge) && draft.edges[*edge].name.starts_with(ACROSS))
+    };
+    work.merge_faces_where(SAME * distance(low, high), &is_undrawn);
     let is_free = |draft: &Draft, edges: [usize; 2]| {
         let [one, other] = edges.map(|edge| draft.edges[edge].ends);
         !one.iter().any(|end| other.contains(end) && draft.vertices[*end].name.starts_with(ACROSS))
@@ -1030,13 +1277,13 @@ pub fn cut_corners(work: &mut Work, bodies: &[usize], judges: &[Judge], lacking:
     let names: Vec<String> = bodies.iter().map(|&body| draft.bodies[body].name.clone()).collect();
     let is_mine = |name: &str| names.iter().any(|own| name.strip_prefix(own.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
     let tolerance = tolerance_of(work.model());
-    let mut search = Search { starts: starts(&draft, bodies), is_mine: &is_mine, judge: judges[0], lacking, known: RefCell::default(), made: RefCell::default(), left: Cell::new(most), left_for_rims: Cell::new(most), tolerance };
+    let mut search = Search { starts: starts(&draft, bodies), is_mine: &is_mine, judge: judges[0], lacking, known: RefCell::default(), made: RefCell::default(), hopeless: RefCell::default(), is_lined: Cell::new(false), left: Cell::new(most), left_for_rims: Cell::new(most), tolerance, checks };
     let (mut before, mut now, mut done) = search.run(&draft, bodies, is_partly)?;
     for &judge in &judges[1..] {
         if now.rest.stuck == 0.0 {
             break;
         }
-        search = Search { judge, known: RefCell::default(), left: Cell::new(most), left_for_rims: Cell::new(most), ..search };
+        search = Search { judge, known: RefCell::default(), hopeless: RefCell::default(), left: Cell::new(most), left_for_rims: Cell::new(most), ..search };
         // First from where the last one ended, and then all over again
         if let Some(start) = search.judged(now.draft.clone()) {
             (now, done) = search.go_on(start, done, &search.starts, false);

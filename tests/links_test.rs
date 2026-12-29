@@ -1,4 +1,4 @@
-//! crates: arena assembly checked fault geom_api geom_model geom_shape mesh_core model_samples pipeline
+//! crates: arena assembly checked fault geom_api geom_model geom_shape mesh_core model_samples pipeline virtual_topo
 //! build: release
 //! Shells and beams that end on other bodies
 
@@ -139,7 +139,8 @@ fn rows() -> usize {
     let sample = Standing { model, sections: vec![("plate", wall(0.08))], ..standing().swap_remove(0) };
     let plate = Id::new(sample.model.topology().faces.len() - 1);
     for order in [Order::First, Order::Second] {
-        for own in [0.31, 0.24, 0.19, 0.17, 0.14, 0.11, 0.07] {
+        // The last three are so fine that most nodes at the end hold none. Those at its corners are at the place of a node of the block.
+        for own in [0.31, 0.24, 0.19, 0.17, 0.14, 0.11, 0.07, 0.055, 0.045, 0.035] {
             let mut wish = Request { order, filling: Filling::Hexes, ..request(&sample, 0.16) };
             wish.wishes.faces = vec![(plate, own)];
             let what = format!("a plate with sides of {} on hexahedra of 0.16, {:?}", own, order);
@@ -148,6 +149,41 @@ fn rows() -> usize {
             count += 1;
         }
     }
+    count
+}
+
+/// A plate on a thick block that has vertices at the ends of the plate's edge, so that a node of each is in one place there whatever the sizes are
+fn corners() -> usize {
+    let mut draft = boxed("block", &[[[0.0; 3], [2.0, 1.0, 0.5]]]).draft();
+    for x in [0.0, 2.0] {
+        let point = [x, 0.4, 0.5];
+        let edge = (0..draft.edges.len()).find(|&edge| distance(draft.edges[edge].path.project(point).point, point) < 1e-9).expect("an edge of the block goes through each");
+        let t = draft.edges[edge].path.project(point).t;
+        virtual_topo::split_edge(&mut draft, edge, t, None).expect("the place is within the edge");
+    }
+    let block = draft.finish().expect("it is closed").model;
+    let model = together(&[block, flat("plate", &[[0.0, 0.4, 0.5], [2.0, 0.4, 0.5], [2.0, 0.4, 1.3], [0.0, 0.4, 1.3]])]);
+    let mut count = 0;
+    for thick in [0.08, 0.05] {
+        let sample = Standing { model: model.clone(), sections: vec![("plate", wall(thick))], ..standing().swap_remove(0) };
+        let plate = Id::new(sample.model.topology().faces.len() - 1);
+        for (order, filling) in [(Order::First, Filling::Hexes), (Order::Second, Filling::Hexes), (Order::First, Filling::Tets), (Order::Second, Filling::Tets)] {
+            for size in [0.08, 0.11, 0.16, 0.25, 0.4] {
+                for own in [0.04, 0.07, 0.11, 0.16, 0.25, 0.4] {
+                    let mut wish = Request { order, filling, ..request(&sample, size) };
+                    wish.wishes.faces = vec![(plate, own)];
+                    let what = format!("a plate of {} with sides of {} on {:?} of {}, {:?}", thick, own, filling, size, order);
+                    match mesh_checked(&sample.model, &wish) {
+                        Ok(_) => count += 1,
+                        // Too few nodes of the block for so many of the plate, or for one so thin
+                        Err(Trouble::Fault(fault)) if fault.reason == LINK_TOO_COARSE && (own < 0.5 * size || thick < 0.5 * size) => {}
+                        Err(trouble) => panic!("{}: {}", what, trouble),
+                    }
+                }
+            }
+        }
+    }
+    assert!(count > 200, "only {} of 240 can be linked", count);
     count
 }
 
@@ -242,5 +278,6 @@ fn main() {
     let ends = find();
     let (meshes, held) = mesh();
     let rows = rows();
-    println!("links: ok, {} ends, {} meshes in which {} nodes are held, and {} on rows of hexahedra", ends, meshes, held, rows);
+    let corners = corners();
+    println!("links: ok, {} ends, {} meshes in which {} nodes are held, {} on rows of hexahedra and {} with nodes in one place", ends, meshes, held, rows, corners);
 }

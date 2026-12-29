@@ -370,6 +370,11 @@ fn is_steady(mesh: &Mesh, holder: u32, normal: Vector, near: f64, nodes: impl It
     mean <= NOTHING * near || mean <= LEVER * spread
 }
 
+/// Whether a node is at the same place as the one that it follows. It has to go on following that one, since nothing else says that two nodes in one place belong together.
+fn is_on(mesh: &Mesh, holder: u32, node: u32) -> bool {
+    mesh.position(holder) == mesh.position(node)
+}
+
 /// The nodes of an end in their order along it, each with those on its sides
 fn along(sides: &[Vec<u32>]) -> (Vec<u32>, BTreeMap<u32, BTreeSet<u32>>) {
     let mut order = Vec::new();
@@ -412,7 +417,7 @@ fn steady(mesh: &Mesh, geometry: &dyn Geometry, face: Id<geom_api::Face>, sides:
         }
         let near: BTreeSet<u32> = beside[&holder].iter().flat_map(|node| beside[node].iter().chain([node])).copied().filter(|&node| node != holder).collect();
         let mut offers: Vec<(f64, u32, u32)> = near.iter().filter_map(|from| Some((*from, held.get(from)?))).filter(|(_, nodes)| nodes.len() > 1)
-            .flat_map(|(from, nodes)| nodes.iter().map(move |&node| (from, node))).map(|(from, node)| (away(holder, node), node, from)).collect();
+            .flat_map(|(from, nodes)| nodes.iter().map(move |&node| (from, node))).filter(|&(from, node)| !is_on(mesh, from, node)).map(|(from, node)| (away(holder, node), node, from)).collect();
         offers.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         // One that isn't steady and comes later can still take from the next itself.
         let may_give = |from: u32, node: u32| is_steady(from, &held[&from], Some(node), None) || !done.contains(&from) && !is_steady(from, &held[&from], None, None);
@@ -423,6 +428,9 @@ fn steady(mesh: &Mesh, geometry: &dyn Geometry, face: Id<geom_api::Face>, sides:
             continue;
         }
         // At the end of an edge nothing may be left to take. That does no harm beside a node that holds.
+        if own.iter().any(|&node| is_on(mesh, holder, node)) {
+            continue;
+        }
         if own.len() > 1 && beside[&holder].iter().any(|other| held.get(other).is_some_and(|nodes| is_steady(*other, nodes, None, None))) || !can_do_without(&beside, held, holder) {
             continue;
         }
@@ -481,7 +489,7 @@ fn fill(mesh: &Mesh, geometry: &dyn Geometry, print: &Print, ground: &Ground, si
 }
 
 /// A node can turn around a single one that follows it. So such a one follows a neighbour instead that has others, or gets another one from the nearest that has enough. If
-/// none has, all of them follow a node between two holders.
+/// none has, all of them follow a node between two holders, or the one of the two that has a node at its own place, since that stays there.
 fn gather(mesh: &Mesh, sides: &[Vec<u32>], held: &mut BTreeMap<u32, BTreeSet<u32>>) {
     let holders: BTreeSet<u32> = sides.iter().filter(|side| side.len() > 1).flatten().copied().collect();
     let count = |held: &BTreeMap<u32, BTreeSet<u32>>, node: u32| held.get(&node).map_or(0, |own| own.len());
@@ -495,21 +503,29 @@ fn gather(mesh: &Mesh, sides: &[Vec<u32>], held: &mut BTreeMap<u32, BTreeSet<u32
         let nearest = |all: Vec<u32>| all.into_iter().min_by(|&a, &b| away(a, holder).total_cmp(&away(b, holder)).then(a.cmp(&b)));
         let near = beside(holder);
         let next = nearest(near.iter().copied().filter(|&node| count(held, node) > 0).collect());
-        if let Some(next) = next.filter(|_| can_do_without(&around, held, holder)) {
+        let is_free = |holder: u32| !held.get(&holder).is_some_and(|own| own.iter().any(|&node| is_on(mesh, holder, node)));
+        if let Some(next) = next.filter(|_| is_free(holder) && can_do_without(&around, held, holder)) {
             let own = held.remove(&holder).unwrap_or_default();
             held.entry(next).or_default().extend(own);
             continue;
         }
         let further: Vec<u32> = near.iter().flat_map(|&node| beside(node)).filter(|&node| node != holder && count(held, node) > 0).collect();
         let rich = further.iter().copied().filter(|&node| count(held, node) > 2);
-        if let Some((from, node)) = rich.flat_map(|from| held[&from].iter().map(move |&node| (from, node))).min_by(|a, b| away(a.1, holder).total_cmp(&away(b.1, holder)).then(a.cmp(b))) {
+        let offers = rich.flat_map(|from| held[&from].iter().map(move |&node| (from, node))).filter(|&(from, node)| !is_on(mesh, from, node));
+        if let Some((from, node)) = offers.min_by(|a, b| away(a.1, holder).total_cmp(&away(b.1, holder)).then(a.cmp(b))) {
             held.entry(from).or_default().remove(&node);
             held.entry(holder).or_default().insert(node);
         } else if let Some(other) = nearest(further) {
             let Some(between) = near.iter().copied().find(|&node| beside(node).contains(&other)) else { continue };
-            for from in [holder, other] {
+            let all = match [holder, other].map(is_free) {
+                [true, true] => between,
+                [false, true] => holder,
+                [true, false] => other,
+                [false, false] => continue,
+            };
+            for from in [holder, other].into_iter().filter(|&from| from != all) {
                 let own = held.remove(&from).unwrap_or_default();
-                held.entry(between).or_default().extend(own);
+                held.entry(all).or_default().extend(own);
             }
         }
     }

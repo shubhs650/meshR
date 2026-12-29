@@ -85,6 +85,10 @@ solids that it tried to cut had 20,000 faces together. It gets as much again for
 resort. The count is the same on every machine, so a result never depends on the time. With plain faces that is several minutes at most. A cut through a
 B-spline surface with thousands of points takes seconds, so a model full of these can take much longer, and `meshr --time` puts an end to it.
 
+**What is kept.** After a cut most pieces are the same as before it, and the same surfaces are tried on them again. So the search keeps where each surface meets each piece, and what each piece lacks across from its
+vertices and lines. A piece is known by the cuts that led to it. Its faces, edges and vertices have other numbers in each draft, so what is kept speaks of the first face of the piece, or the third, and it is used only if the piece has the same edges on the same faces in the same order, with ends, middles and ranges that
+are the same to the last bit. Otherwise it is worked out again, so nothing but time depends on it. `parts_test` works everything out a second time, and compares. Two planes meet in one line at most, and that is not looked for: the line runs between places where the plane crosses the face's edges, and if two of these in a row have no line between them, the cut is refused.
+
 **Two judges.** All pieces should be swept with flat layers. If some can't be in the end, sides with steps at any height count too ([walls.md](walls.md)): the search goes on from where it ended, and if that isn't enough, it starts all over with this judge and the better end counts. Cuts, layers and edges
 around round ends don't depend on the judge, so what came out of them is kept for the second search. A cut that failed isn't tried on the same solid again.
 

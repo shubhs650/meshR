@@ -24,6 +24,11 @@ pub fn find(geometry: &dyn Geometry, rules: &Rules) -> Vec<Narrow> {
             let edge = step.edge;
             let range = geometry.edge_range(edge);
             let whole = range.high - range.low;
+            // The next place can't be told from this one on an edge that is hardly longer than nothing.
+            let far = range.low.abs().max(range.high.abs());
+            if far + whole / MOST <= far {
+                continue;
+            }
             let sizes: Vec<f64> = (0..=SAMPLES).map(|k| {
                 let at = geometry.on_edge(edge, range.low + whole * k as f64 / SAMPLES as f64);
                 let on = geometry.on_face(face, geometry.project_to_face(face, at.point).uv);

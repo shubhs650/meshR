@@ -276,10 +276,15 @@ fn holds(draft: &Draft, regions: &[(Region, &Surface, bool)], shell: &[(usize, b
 
 /// Cuts a solid of a draft, and gives the numbers of its pieces. The first one has the solid's own number.
 pub fn cut(draft: &mut Draft, body: usize, cut: &Cut) -> Result<Vec<usize>, Fault> {
+    let meeting = Cutter::new(draft, body, &cut.surface).meeting()?;
+    cut_at(draft, body, cut, &meeting)
+}
+
+/// The same if it is known where the surface meets the solid
+pub(crate) fn cut_at(draft: &mut Draft, body: usize, cut: &Cut, meeting: &Meeting) -> Result<Vec<usize>, Fault> {
     let name = draft.bodies[body].name.clone();
     let cutter = Cutter::new(draft, body, &cut.surface);
-    let meeting = cutter.meeting()?;
-    let (surface, parts) = new_faces(&cutter, &meeting, cut)?;
+    let (surface, parts) = new_faces(&cutter, meeting, cut)?;
     if parts.is_empty() {
         let detail = format!("the surface doesn't go through {}{}", name, if cut.is_everywhere() { "" } else { " from there" });
         return Err(Fault::new(NOTHING_TO_CUT, Subject::Body(body as u32), detail));
@@ -292,7 +297,7 @@ pub fn cut(draft: &mut Draft, body: usize, cut: &Cut) -> Result<Vec<usize>, Faul
     lines.sort();
     lines.dedup();
     let names = format!("cut of {}", name);
-    let edges = draw(draft, &meeting, &lines, &rings, &names)?;
+    let edges = draw(draft, meeting, &lines, &rings, &names)?;
     let mut on_faces: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     lines.iter().for_each(|line| on_faces.entry(meeting.lines[*line].face).or_default().push(edges[line]));
     let mut sides: Vec<(usize, bool)> = old.iter().copied().filter(|side| !on_faces.contains_key(&side.0)).collect();
