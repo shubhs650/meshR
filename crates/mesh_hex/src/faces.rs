@@ -6,12 +6,13 @@ use std::rc::Rc;
 use arena::Id;
 use fault::{Fault, INTERNAL, Subject};
 use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub, unit};
-use geom_api::{CurvePoint, Edge, EdgeUse, Face, Geometry, SurfacePoint, Vertex};
+use geom_api::{Body, CurvePoint, Edge, EdgeUse, Face, Geometry, SurfacePoint, Vertex};
 use mesh_core::Frame;
-use mesh_surface::{Outline, Side};
+use mesh_surface::{BEGINS, Begin, Outline, Side};
 use size_field::Sizes;
 use skin::{Quad, Segment, Skin, Spot, Triangle};
 
+use crate::Options;
 use crate::arc::Arc;
 use crate::columns::{Columns, columns};
 use crate::counts::{Counts, Even, Rule, Rules, Wishes, count};
@@ -43,6 +44,8 @@ pub struct Faces {
     pub nets: BTreeMap<Id<Face>, Vec<Cell>>,
     /// What the elements behind such an outline need
     pub caps: Vec<Cap>,
+    /// The faces whose cells are in rows from their boundary, with the bodies that get the same cells
+    pub free: Vec<(Id<Face>, BTreeSet<Id<Body>>)>,
 }
 
 /// Twice the wanted sizes
@@ -434,8 +437,9 @@ fn on_disc(geometry: &dyn Geometry, counts: &Counts, side: &Side, free: f64) -> 
 
 /// Meshes all edges and faces. `has_wedges` lets triangles stay on faces that can't be mapped. `triangles` is how many each face would have.
 pub fn mesh(
-    geometry: &dyn Geometry, sizes: &dyn Sizes, frame: Frame, sweeps: &[Sweep], through: usize, has_wedges: bool, triangles: &[f64],
+    geometry: &dyn Geometry, sizes: &dyn Sizes, frame: Frame, sweeps: &[Sweep], options: Options, triangles: &[f64], begins: &BTreeMap<Id<Face>, Begin>,
 ) -> Result<Faces, Fault> {
+    let Options { through, has_wedges, .. } = options;
     let topology = geometry.topology();
     let links = links(geometry, sweeps);
     let mut methods = leaders(geometry, sweeps, &links);
@@ -444,7 +448,7 @@ pub fn mesh(
     loop {
         let counts = counts_for(geometry, sizes, sweeps, &methods, through, has_wedges, &needs)?;
         let (skin, strung) = string(geometry, frame.clone(), &counts)?;
-        let mut faces = Faces { skin, strung, cells: vec![Vec::new(); topology.faces.len()], counts, columns: Vec::new(), nets: BTreeMap::new(), caps: Vec::new() };
+        let mut faces = Faces { skin, strung, cells: vec![Vec::new(); topology.faces.len()], counts, columns: Vec::new(), nets: BTreeMap::new(), caps: Vec::new(), free: Vec::new() };
         if !needs.is_empty() {
             let (by_edge, before) = (faces.by_edge(topology.edges.len()), needs.clone());
             if !faces.add_grafts(geometry, sizes, sweeps, &by_edge, &mut needs)? {
@@ -485,7 +489,9 @@ pub fn mesh(
             continue;
         }
         for (&face, _) in methods.iter().filter(|(_, method)| matches!(method, Method::Free)) {
-            faces.fill(geometry, sizes, face, &by_edge, has_wedges)?;
+            faces.fill(geometry, sizes, face, &by_edge, has_wedges, begins.get(&face).copied().unwrap_or(BEGINS[0]))?;
+            let group = links.groups.iter().find(|group| group.contains(&face)).expect("it leads one");
+            faces.free.push((face, group.iter().flat_map(|face| &links.near[face.index()]).map(|near| sweeps[near.1].body).collect()));
         }
         faces.follow(geometry, sweeps, &links, &by_edge)?;
         for face in topology.faces.ids() {
@@ -612,11 +618,11 @@ impl Faces {
     }
 
     /// Meshes a face that can't be mapped.
-    fn fill(&mut self, geometry: &dyn Geometry, sizes: &dyn Sizes, face: Id<Face>, by_edge: &[Vec<[u32; 2]>], has_wedges: bool) -> Result<(), Fault> {
+    fn fill(&mut self, geometry: &dyn Geometry, sizes: &dyn Sizes, face: Id<Face>, by_edge: &[Vec<[u32; 2]>], has_wedges: bool, begin: Begin) -> Result<(), Fault> {
         let (quads, triangles) = (self.skin.quads.len(), self.skin.triangles.len());
         if has_wedges {
             let sizes = Growing::new(geometry, sizes, &self.skin, face, by_edge);
-            mesh_surface::mesh_with_quads(geometry, &sizes, &mut self.skin, face, by_edge)?;
+            mesh_surface::mesh_with_quads(geometry, &sizes, &mut self.skin, face, by_edge, begin)?;
         } else {
             // Every second node
             let mut coarse = Skin::new(self.skin.frame.clone());
@@ -651,7 +657,7 @@ impl Faces {
             }
             let sizes = Twice(sizes);
             let sizes = Growing::new(geometry, &sizes, &coarse, face, &segments);
-            mesh_surface::mesh_with_quads(geometry, &sizes, &mut coarse, face, &segments)?;
+            mesh_surface::mesh_with_quads(geometry, &sizes, &mut coarse, face, &segments, begin)?;
             for node in numbers.len()..coarse.nodes.len() {
                 self.skin.nodes.push(coarse.nodes[node]);
                 self.skin.spots.push(coarse.spots[node]);

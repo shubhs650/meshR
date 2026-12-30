@@ -210,6 +210,26 @@ def ring_of_tube(major, minor, inner=None, cuts=1):
     return shape
 
 
+def ring_in_two(major, minor, section):
+    """A whole torus in an inner and an outer face, which meet at the highest and the lowest circle, each of these in two arcs. `section` is the curve that turns around the axis."""
+    shape = Shape(is_curved=True)
+    circles = []
+    for z in (minor, -minor):
+        ends = [shape.vertex((side * major, 0.0, z)) for side in (1, -1)]
+        circle = ("circle", (0.0, 0.0, z), Z, X, major)
+        circles.append([shape.edge(ends[0], ends[1], circle), shape.edge(ends[1], ends[0], circle)])
+    for is_outside in (True, False):
+        loops = []
+        for (one, other), is_high in zip(circles, (True, False)):
+            along = is_high != is_outside
+            loops.append([(one, True), (other, True)] if along else [(other, False), (one, False)])
+        shape.face(("turned", section, (0.0, 0.0, 0.0), Z), loops, True, name="outside" if is_outside else "inside")
+    shape.volume = 2 * math.pi ** 2 * major * minor ** 2
+    shape.area = 4 * math.pi ** 2 * major * minor
+    shape.shells = [[0, 1]]
+    return shape
+
+
 def polyhedron(points, faces, names=True):
     """Faces are lists of points, counterclockwise from outside, or lists of such lists, of which the others are holes"""
     shape = Shape()
@@ -359,6 +379,56 @@ def box(size, low=(0, 0, 0)):
     a, b, c = size
     shape = cells({(0, 0, 0)}, [0, a], [0, b], [0, c])
     return moved(shape, by=low) if any(low) else shape
+
+
+def corner_cut_off(size, cut, is_pointed):
+    """A box with three edges cut off that meet at a corner, in a small triangle or in a point"""
+    a, b, c = size
+    points = [(0, 0, 0), (a, 0, 0), (0, b, 0), (0, 0, c)]
+    points += [(0, b - cut, c), (0, b, c - cut), (a - cut, 0, c), (a, 0, c - cut), (a - cut, b, 0), (a, b - cut, 0)]
+    normals = [(-1, 0, 0), (0, -1, 0), (0, 0, -1), (1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 1, 1), (1, 0, 1), (1, 1, 0)]
+    if is_pointed:
+        half = cut / 2
+        points += [(a - half, b - half, c - half)]
+        # Where two cuts meet on a face
+        points += [(a, b - cut, c - cut), (a - cut, b, c - cut), (a - cut, b - cut, c)]
+    else:
+        points += [(a, b - cut, c - cut), (a - cut, b, c - cut), (a - cut, b - cut, c)]
+        normals.append((1, 1, 1))
+    return polyhedron(points, [around(points, normal) for normal in normals])
+
+
+def around(points, normal):
+    """The points of a convex solid that are the furthest along a direction, counterclockwise seen from there"""
+    far = max(dot(point, normal) for point in points)
+    own = [k for k, point in enumerate(points) if dot(point, normal) == far]
+    middle = [sum(points[k][axis] for k in own) / len(own) for axis in range(3)]
+    ahead = add(points[own[0]], middle, -1)
+    aside = cross(normal, ahead)
+    turn = lambda k: math.atan2(dot(add(points[k], middle, -1), aside) / math.sqrt(dot(aside, aside)), dot(add(points[k], middle, -1), ahead) / math.sqrt(dot(ahead, ahead)))
+    return sorted(own, key=turn)
+
+
+def chamfered_box(size, cut):
+    """A box whose edges are cut off, which leaves a small triangle at each corner"""
+    corners = [(i, j, k) for i in (0, 1) for j in (0, 1) for k in (0, 1)]
+    # Each corner has a point on each of the three faces that meet there.
+    points = [tuple(size[k] * corner[k] + (0 if k == axis else cut * (1 - 2 * corner[k])) for k in range(3)) for corner in corners for axis in range(3)]
+    number = lambda corner, axis: 3 * corners.index(tuple(corner)) + axis
+    faces = [[number(corner, axis) for axis in range(3)] for corner in corners]
+    for axis in range(3):
+        one, other = (axis + 1) % 3, (axis + 2) % 3
+        at = lambda **places: [places["own"] if k == axis else places["one"] if k == one else places["other"] for k in range(3)]
+        for a in (0, 1):
+            faces.append([number(at(own=a, one=i, other=j), axis) for i, j in ((0, 0), (1, 0), (1, 1), (0, 1))])
+            faces += [[number(at(own=k, one=a, other=b), side) for k, side in ((0, one), (1, one), (1, other), (0, other))] for b in (0, 1)]
+    middle = [x / 2 for x in size]
+
+    def outwards(face):
+        a, b, c = (points[k] for k in face[:3])
+        normal = cross(add(b, a, -1), add(c, a, -1))
+        return face if dot(normal, add(a, middle, -1)) > 0 else face[::-1]
+    return polyhedron(points, [outwards(face) for face in faces])
 
 
 def rounded_box(size, radius):

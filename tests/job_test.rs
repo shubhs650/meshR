@@ -1170,11 +1170,12 @@ fn cores_last() -> usize {
 
 /// What the planner chooses, and that the lines which it prints give the same mesh when they stand in the job
 fn choices() -> usize {
-    // Each file with the words of its steps, and how many of its solids get hexahedra in second order. No sweep fits an octahedron, so it gets rows in first order.
+    // Each file with the words of its steps, and how many of its solids get hexahedra in second order. No sweep fits an octahedron, and it is cut into blocks. Neither fits
+    // a rod with a wide hole across it, so that gets rows in first order.
     let cases = [
         ("joined/can_in_courses", "unite merge-faces idealise-shells", 0), ("joined/post_on_floor", "idealise-shells idealise-beams link", 0), ("joined/can_on_ring", "idealise-shells link", 1),
         ("joined/panel_of_plates", "unite idealise-shells", 0), ("joined/tower", "share", 4), ("joined/shifted", "share cut cut", 2), ("joined/flanges", "share", 2), ("joined/round_pad", "share", 2),
-        ("polyhedra/octahedron", "", 0),
+        ("polyhedra/octahedron", "cut", 16), ("pierced/rod_wide_hole", "", 0),
     ];
     let (mut elements, mut mostly) = (0, 0);
     for (file, steps, swept) in cases {
@@ -1351,11 +1352,12 @@ fn too_much() -> usize {
     };
     let mut elements = 0;
     // The whole box can be swept, with about 1.8e5 hexahedra. With a corner cut off, neither part can, and rows would be made of about 1.6e5 tetrahedra.
+    // Tetrahedra at the wanted size end with 8.5e4 elements and have up to 9.1e4 on the way.
     let corner = "cut plane 26 19 13 1 1.2 1.5\n";
     for (cut, limit, why) in [
-        ("", 90_000, "hexahedra would take about 1.8e5 elements, and the limit is 90000"),
+        ("", 95_000, "hexahedra would take about 1.8e5 elements, and the limit is 95000"),
         ("", 5_000_000, "hexahedra would take about 1.8e5 elements, and tetrahedra would be fewer"),
-        (corner, 90_000, "hexahedra in rows would be made of about 1.6e5 tetrahedra, and the limit is 90000"),
+        (corner, 95_000, "hexahedra in rows would be made of about 1.6e5 tetrahedra, and the limit is 95000"),
     ] {
         let of = |last: &str| made(&format!("size 1/8\nlimit {}\n{}elements {}", limit, cut, last)).unwrap_or_else(|trouble| panic!("{}{}: {}", cut, limit, trouble));
         let ((alone, _, _), (checked, first, changed)) = (of("tet4"), of("auto first-order"));
@@ -1367,7 +1369,7 @@ fn too_much() -> usize {
     // Who asks for them gets them.
     let (swept, _, _) = made("size 1/8\nelements hex8").unwrap_or_else(|trouble| panic!("{}", trouble));
     assert!(swept.made.mesh.element_count() > 150_000, "{} elements", swept.made.mesh.element_count());
-    let Err(Trouble::Fault(fault)) = made(&format!("size 1/8\nlimit 90000\n{}elements hex8 tet4", corner)) else { panic!("nobody asked for tetrahedra alone") };
+    let Err(Trouble::Fault(fault)) = made(&format!("size 1/8\nlimit 95000\n{}elements hex8 tet4", corner)) else { panic!("nobody asked for tetrahedra alone") };
     assert!(fault.reason == fault::TOO_MANY && fault.detail.contains("hexahedra are made of tetrahedra here"), "{}", fault);
     let Err(Trouble::Fault(fault)) = made("size 1/8\nlimit 60000\nelements hex8") else { panic!("nobody asked for tetrahedra") };
     assert!(fault.reason == fault::TOO_MANY, "{}", fault);

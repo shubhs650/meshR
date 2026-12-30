@@ -12,6 +12,7 @@ mod way;
 
 pub use even::{even, untangle, worths};
 pub use mapped::{Net, Outline, Side, alike, disc, map, map_disc, net_between_rings, net_between_sides, outline};
+pub use rows::{BEGINS, Begin};
 pub use start::{CREASED, LOOPS_CROSS, OPEN_FACE, TOO_LONG};
 pub use way::{PIECES, Start, Way};
 
@@ -72,7 +73,7 @@ fn cover(geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>
     if has_quads {
         return match mapped::net_on(geometry, sizes, skin, face, by_edge) {
             Some(net) => Ok(Cover::Net(net)),
-            None => with_quads(geometry, sizes, skin, face, by_edge).map(|(patch, cells)| Cover::Patch(patch, cells)),
+            None => with_quads(geometry, sizes, skin, face, by_edge, BEGINS[0]).map(|(patch, cells)| Cover::Patch(patch, cells)),
         };
     }
     let mut patch = refined(geometry, sizes, skin, face, by_edge, |patch| patch.refine(geometry, sizes))?;
@@ -114,16 +115,16 @@ fn refined(
 
 /// Covers one face with quadrilaterals, and with triangles only where none fit. `by_edge` has the segments of each edge along its parameter.
 pub fn mesh_with_quads(
-    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>],
+    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &mut Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>], begin: Begin,
 ) -> Result<(), Fault> {
-    let (patch, cells) = with_quads(geometry, sizes, skin, face, by_edge)?;
+    let (patch, cells) = with_quads(geometry, sizes, skin, face, by_edge, begin)?;
     add(skin, face, &patch, cells)
 }
 
 fn with_quads(
-    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>],
+    geometry: &dyn Geometry, sizes: &dyn Sizes, skin: &Skin, face: Id<Face>, by_edge: &[Vec<[u32; 2]>], begin: Begin,
 ) -> Result<(patch::Patch, pairs::Cells), Fault> {
-    let mut patch = refined(geometry, sizes, skin, face, by_edge, |patch| patch.refine_in_rows(geometry, sizes))?;
+    let mut patch = refined(geometry, sizes, skin, face, by_edge, |patch| patch.refine_in_rows(geometry, sizes, begin))?;
     let numbers: Vec<Option<u32>> = patch.nodes.iter().map(|node| node.number).collect();
     let cells = patch.pairs(&mapped::goes_on(geometry, skin, face, &numbers));
     patch.even_out(geometry, &cells);

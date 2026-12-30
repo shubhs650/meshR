@@ -1,4 +1,4 @@
-//! crates: section arena fault geom_api geom_model prep idealise partition pipeline io mesh_core survey meshcheck checked job
+//! crates: crew section arena fault geom_api geom_model prep idealise partition pipeline io mesh_core survey meshcheck checked job
 //! build: release
 //! Parts of the collection that once were broken, refused or never done, cut and meshed again. `tests/corpus/run.py` judges the
 //! whole collection by other means. This is what has to stay as it is in the few that each showed a fault of its own.
@@ -31,7 +31,7 @@ const fn part(file: &'static str, size: u32, pieces: usize, elements: [usize; 2]
     Part { file, size, pieces, elements, worst }
 }
 
-const PARTS: [Part; 45] = [
+const PARTS: [Part; 54] = [
     // 20 times 20 cubes, with tunnels in all three directions. Layers cut it, where a search from corner to corner found no end.
     part("polyhedra/sponge_2", 12, 60, [400, 400], [0.999, 0.999]),
     // Five ridges that turn by 54 degrees: layers follow the ridges, and the ends are no discs.
@@ -63,6 +63,8 @@ const PARTS: [Part; 45] = [
     part("pierced/nozzles_in_a_row", 12, 4, [1520, 1856], [0.61, 0.61]),
     // No edge says where to cut a ring. It takes a plane through its axis.
     part("turned/torus", 5, 2, [907, 1109], [0.76, 0.76]),
+    // Its edges go around in arcs, and its section is a spline.
+    part("turned/o_ring", 10, 2, [907, 1109], [0.76, 0.76]),
     part("turned/napkin_ring", 10, 2, [130, 158], [0.475, 0.475]),
     // Segments beside its narrow hole are 146 times shorter than those far from it, so its discs get no net, and the plan has to know that.
     part("turned/torus_fat", 10, 2, [39040, 47720], [0.63, 0.68]),
@@ -107,14 +109,26 @@ const PARTS: [Part; 45] = [
     part("pierced/branch_75_0_94", 12, 2, [353, 433], [0.475, 0.53]),
     // Nodes slide around its holes. That may cost a little of the volume, since most of the sheet is flat and loses nothing.
     part("prisms/tubesheet_61", 12, 1, [6810, 8360], [0.5, 0.63]),
+    // The first start of the rows on their sources gives 0.6 and 0.585, and another one these.
+    part("turned/plug_with_tip", 10, 3, [2420, 2960], [0.7, 0.7]),
+    part("combined/lug_on_pad", 12, 3, [317, 387], [0.62, 0.62]),
+    // A block at each corner, for solids that nothing can be swept through
+    part("polyhedra/tetrahedron", 10, 4, [240, 272], [0.7, 0.7]),
+    part("polyhedra/octahedron", 10, 16, [260, 316], [0.34, 0.3]),
+    part("pierced/two_cylinders_common", 10, 16, [560, 690], [0.55, 0.55]),
+    part("combined/eighth_of_ball", 10, 4, [187, 229], [0.73, 0.73]),
+    // The two roundings meet in an edge, where a layer around the whole block has corners of 0.22 and 0.08.
+    part("combined/round_edges_two", 10, 15, [655, 801], [0.51, 0.51]),
+    // Without the planes beside the triangles at its corners, layers around the whole block have a worst corner of 0.29.
+    part("combined/block_drilled_across", 12, 54, [2480, 3032], [0.41, 0.41]),
 ];
 
 /// Parts that can't be cut into sweeps, with what the reason says
-const REFUSED: [(&str, u32, &str, &str); 4] = [
+const REFUSED: [(&str, u32, &str, &str); 3] = [
     ("pierced/rod_wide_hole", 10, "no-cuts-found", "doesn't lead from the source to the target"),
-    ("polyhedra/tetrahedron", 10, "no-cuts-found", "the source and the target touch"),
     ("turned/cone_needle", 10, "no-cuts-found", "degrees across a tip here"),
-    ("polyhedra/octahedron", 10, "no-cuts-found", "between two others"),
+    // Five sides meet at each of its corners.
+    ("polyhedra/icosahedron", 10, "no-cuts-found", "between two others"),
 ];
 
 /// Faces that were hard to cover with triangles: the file, what the job says beside the geometry, and what the smallest angle has to reach
@@ -209,14 +223,17 @@ fn kept() {
 }
 
 fn main() {
+    crew::use_threads(crew::processors());
     endless();
     kept();
     evenly();
     let mut wrong = 0;
     let mut all = 0;
+    let orders = ["hex8", "hex20"];
+    let mut made = crew::map(orders.len() * PARTS.len(), &|k| meshed(PARTS[k / 2].file, PARTS[k / 2].size, orders[k % 2])).into_iter();
     for part in &PARTS {
-        for (order, elements) in ["hex8", "hex20"].iter().enumerate() {
-            let (pieces, estimate, accepted) = match meshed(part.file, part.size, elements) {
+        for (order, elements) in orders.iter().enumerate() {
+            let (pieces, estimate, accepted) = match made.next().expect("each part has both orders") {
                 Ok(made) => made,
                 Err(trouble) => {
                     println!("{} {}: {}", part.file, elements, trouble);
@@ -239,8 +256,9 @@ fn main() {
             all += accepted.elements;
         }
     }
-    for (file, size, reason, words) in REFUSED {
-        match meshed(file, size, "hex8") {
+    let refused = crew::map(REFUSED.len(), &|k| meshed(REFUSED[k].0, REFUSED[k].1, "hex8"));
+    for ((file, size, reason, words), made) in REFUSED.into_iter().zip(refused) {
+        match made {
             Err(Trouble::Fault(fault)) if fault.reason.0 == reason && fault.detail.contains(words) && fault.place.is_some() => {}
             Err(trouble) => {
                 println!("{}: {}", file, trouble);
@@ -252,8 +270,9 @@ fn main() {
             }
         }
     }
-    for (file, lines, reason, words) in FAULTS {
-        let said = match done(file, lines) {
+    let faults = crew::map(FAULTS.len(), &|k| done(FAULTS[k].0, FAULTS[k].1));
+    for ((file, lines, reason, words), made) in FAULTS.into_iter().zip(faults) {
+        let said = match made {
             Err(Trouble::Fault(fault)) if fault.reason.0 == reason && fault.detail.contains(words) && fault.place.is_some() => continue,
             Err(trouble) => trouble.to_string(),
             Ok((_, _, accepted)) => format!("meshed with {} elements", accepted.elements),

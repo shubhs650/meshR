@@ -10,7 +10,7 @@ import tempfile
 
 from case import Case, add, family, solid, tets
 from pierced import Tool, hole, nozzle, through_plane, through_sphere
-from shapes import turned
+from shapes import chamfered_box, turned
 from step import Z
 from volumes import Body, volume
 
@@ -341,6 +341,31 @@ def combined():
     block = part.box((0, 0, 0), (40, 30, 20))
     part.lines.append(f"e[]=Unique(Abs(Boundary{{Surface{{Abs(Boundary{{Volume{{{block}}};}})}};}}));Fillet{{{block}}}{{e[]}}{{5}}")
     kernel("fillets_of_kernel", "a box whose edges the kernel rounded", part, volume=30 * 20 * 10 + 10 * (600 + 200 + 300) + math.pi * 25 * 60 + 4 / 3 * math.pi * 125)
+    joined("eighth_of_ball", "three flat sides and a round one, which all have three edges", [ball((0, 0, 0), 20)], [box(at, (60, 60, 60)) for at in ((-60, -30, -30), (-30, -60, -30), (-30, -30, -60))], hex="blocks")
+    joined("quarter_of_ball", "two halves of a disc and a round side between them, which all have two edges", [ball((0, 0, 0), 20)], [box(at, (60, 60, 60)) for at in ((-30, -60, -30), (-30, -30, -60))], hex="blocks")
+    # By how much a rounding makes the block narrower, over its height, and the square of that
+    lost, squared = (1 - math.pi / 4) * 64, (5 / 3 - math.pi / 2) * 512
+
+    def block_with(name, about, edges, volume):
+        """A block with some edges rounded by 8, each named by the coordinates that are the same along it"""
+        part = Part()
+        block = part.box((0, 0, 0), (40, 30, 20))
+        for k, edge in enumerate(edges):
+            low, high = ([own if own is not None else end for own, end in zip(edge, size)] for size in ((0, 0, 0), (40, 30, 20)))
+            part.lines.append(f"e{k}[]=Curve In BoundingBox{{{','.join(str(x - 0.1) for x in low)},{','.join(str(x + 0.1) for x in high)}}};")
+        part.lines.append(f"Fillet{{{block}}}{{{','.join(f'e{k}[]' for k in range(len(edges)))}}}{{8}}")
+        kernel(name, about, part, volume=volume, hex="blocks")
+    block_with("round_corner", "three rounded edges that meet in a part of a ball", [(None, 0, 20), (0, None, 20), (0, 0, None)], 24000 - lost * (40 + 30 + 20 - 24) - 512 * (1 - math.pi / 6))
+    block_with("round_edges_two", "two rounded edges that meet at a sharp one", [(None, 0, 20), (0, None, 20)], 24000 - lost * (40 + 30) + squared)
+    block_with("round_edges_four", "all four edges of the top rounded, with sharp ones between them", [(None, 0, 20), (0, None, 20), (None, 30, 20), (40, None, 20)], 24000 - 2 * lost * (40 + 30) + 4 * squared)
+    part = Part()
+    block = part.box((0, 0, 0), (40, 30, 20))
+    # Each edge comes with one of the two sides beside it.
+    part.lines.append(f"Chamfer{{{block}}}{{{','.join(map(str, range(1, 13)))}}}{{1,1,1,1,2,2,2,2,3,3,4,4}}{{3}}")
+    block = part.cut(block, part.cylinder((20, 15, -1), (0, 0, 22), 6), part.cylinder((-1, 15, 10), (42, 0, 0), 3))
+    # What both holes have in common, by a sum around the narrow one, which is exact for a smooth function of an angle
+    both = sum(36 * math.cos(t) ** 2 * math.sqrt(36 - 9 * math.sin(t) ** 2) for t in (math.pi * k / 200 for k in range(200))) * math.pi / 200
+    kernel("block_drilled_across", "a block whose edges are cut off, with two holes that cross", part, volume=chamfered_box((40, 30, 20), 3).volume - math.pi * (36 * 20 + 9 * 40) + both, hex="blocks")
     part = Part()
     angle = part.join(part.box((0, 0, 0), (60, 40, 8)), part.box((0, 0, 0), (8, 40, 50)))
     angle = part.cut(angle, part.cylinder((40, 12, -1), (0, 0, 20), 4), part.cylinder((40, 28, -1), (0, 0, 20), 4), part.cylinder((-1, 20, 35), (20, 0, 0), 8))

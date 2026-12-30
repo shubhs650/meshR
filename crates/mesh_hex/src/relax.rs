@@ -724,35 +724,53 @@ pub fn open_face(geometry: &dyn Geometry, skin: &mut Skin, face: Id<Face>, cells
     Ok(())
 }
 
+/// The part of the corner's cube times the determinant that has to be left where one of them gains and the other one loses
+const TRADED: f64 = 0.95;
+
 /// How bad the elements at some nodes are
+#[derive(Clone)]
 pub struct Worst {
-    /// The least scaled Jacobian of a corner, as it is or with straight sides, or 0 if an element is turned over
-    corner: f64,
+    /// The least scaled Jacobian of a corner as it is and with straight sides, or 0 if an element is turned over
+    corners: [f64; 2],
     /// The least determinant within an element as a part of its mean one
     evenness: f64,
 }
 
 impl Worst {
-    /// `truth` has the middles of sides on the surface for elements of second order.
-    pub fn of(skin: &Skin, filled: &Filled, truth: Option<&Middles>, nodes: &BTreeSet<u32>) -> Worst {
+    /// `truth` has the middles of sides on the surface for elements of second order. Only some elements may count.
+    pub fn of(skin: &Skin, filled: &Filled, truth: Option<&Middles>, counts: &dyn Fn(&Brick) -> bool) -> Worst {
         let bends = truth.map_or_else(HashMap::new, |truth| bends(skin, filled, truth));
-        let bricks = filled.bricks.iter().map(|brick| [brick.low.clone(), brick.high.clone()]).filter(|brick| brick.iter().flatten().any(|node| nodes.contains(node)));
+        let bricks = filled.bricks.iter().filter(|brick| counts(brick)).map(|brick| [brick.low.clone(), brick.high.clone()]);
         let at = |node: u32| skin.position(node);
-        let mut worst = Worst { corner: f64::INFINITY, evenness: f64::INFINITY };
+        let mut worst = Worst { corners: [f64::INFINITY; 2], evenness: f64::INFINITY };
         for brick in bricks {
-            worst.corner = corners_twice(&brick, &bends, &at).iter().map(|corner| corner.scaled_jacobian(&at)).fold(worst.corner, f64::min);
+            for corner in corners_twice(&brick, &bends, &at) {
+                let own = &mut worst.corners[usize::from(corner.is_again)];
+                *own = own.min(corner.scaled_jacobian(&at));
+            }
             let evenness = evenness(&brick, &bends, &at);
             if evenness <= 0.0 {
-                worst.corner = worst.corner.min(0.0);
+                worst.corners[0] = worst.corners[0].min(0.0);
             }
             worst.evenness = worst.evenness.min(evenness);
         }
         worst
     }
 
-    /// Whether these are no worse than others. Determinants matter where they are small.
+    /// The worse one of both
+    pub fn corner(&self) -> f64 {
+        self.corners[0].min(self.corners[1])
+    }
+
+    /// Whether these are no worse than others. Corners come first. Determinants matter where they are small, and elsewhere they may lose about three times as much as the corners gain.
     pub fn is_as_good(&self, other: &Worst) -> bool {
-        self.corner >= other.corner - SAME && self.evenness >= other.evenness.min(UNEVEN) - SAME
+        let both = |own: &Worst| own.corner().max(0.0).powi(3) * own.evenness.max(0.0);
+        self.corner() >= other.corner() - SAME && self.evenness >= other.evenness.min(UNEVEN) - SAME && both(self) >= TRADED * both(other)
+    }
+
+    /// Whether these are better than others by an amount, and by no measure worse
+    pub fn is_better(&self, other: &Worst, by: f64) -> bool {
+        self.is_as_good(other) && self.corner() > other.corner() + by && self.corners.iter().zip(other.corners).all(|(own, other)| *own >= other - SAME)
     }
 }
 

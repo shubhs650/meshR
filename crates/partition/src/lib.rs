@@ -4,6 +4,7 @@
 mod around;
 mod beside;
 mod between;
+mod blocks;
 mod core;
 mod decompose;
 mod follow;

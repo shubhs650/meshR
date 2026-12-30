@@ -203,9 +203,7 @@ impl<'a> Cutter<'a> {
 
     /// How far a point is from the surface, and on its normal's side if positive
     pub fn away(&self, point: Vector) -> f64 {
-        let on = self.surface.project(point);
-        let normal = self.surface.at(on.uv).normal;
-        if dot(sub(point, on.point), normal) < 0.0 { -on.distance } else { on.distance }
+        self.surface.away(point).0
     }
 
     /// Whether an edge closes and nothing else needs the vertex where it starts
@@ -622,9 +620,7 @@ impl<'a> Cutter<'a> {
         let whole = depth.map(|depth| (START << depth) as f64);
         let at = |i: usize, j: usize| {
             let own = point(i as f64 / whole[0], j as f64 / whole[1]);
-            let on = self.surface.project(own.point);
-            let normal = self.surface.at(on.uv).normal;
-            let away = if dot(sub(own.point, on.point), normal) < 0.0 { -on.distance } else { on.distance };
+            let (away, normal) = self.surface.away(own.point);
             (own.point, away, length(sub(normal, scale(own.normal, dot(normal, own.normal)))))
         };
         let is_plain = [surface, self.surface].iter().all(|surface| matches!(surface, Surface::Basic(_) | Surface::Fan(_)));
@@ -641,7 +637,7 @@ impl<'a> Cutter<'a> {
                 let sides = [[0, 1], [1, 2]].map(|side| side.map(|k| around[k]));
                 for [a, b] in sides {
                     if (a.1 < 0.0) != (b.1 < 0.0) && a.1.abs().max(b.1.abs()) > 10.0 * self.near {
-                        found.extend(self.root(surface, a.0, b.0));
+                        found.extend(self.root(surface, [(a.0, a.1), (b.0, b.1)]));
                     }
                 }
                 if around.iter().all(|corner| (corner.1 < 0.0) == (around[0].1 < 0.0)) {
@@ -688,7 +684,7 @@ impl<'a> Cutter<'a> {
         for _ in 0..30 {
             // The way along the surface on which the distance falls the fastest
             let normal = unit(surface.at(surface.project(at).uv).normal)?;
-            let away = unit(self.surface.at(self.surface.project(at).uv).normal)?;
+            let away = unit(self.surface.away(at).1)?;
             let slope = sub(away, scale(normal, dot(away, normal)));
             // Surfaces that aren't about parallel go through each other, or meet farther away.
             if length(slope) > 0.3 {
@@ -716,18 +712,35 @@ impl<'a> Cutter<'a> {
         (far <= 4.0 * self.near).then_some(at)
     }
 
-    /// Between two near places of a surface, the one where it goes through the cutting surface
-    fn root(&self, surface: &Surface, a: Vector, b: Vector) -> Option<Vector> {
+    /// Between two near places of a surface on both sides of the cutting surface, the one where it goes through that. Each of the two comes with how far away it is.
+    fn root(&self, surface: &Surface, [a, b]: [(Vector, f64); 2]) -> Option<Vector> {
         let (mut low, mut high) = (a, b);
-        let sign = self.away(a) < 0.0;
-        for _ in 0..60 {
-            let half = surface.project(scale(add(low, high), 0.5)).point;
-            if distance(low, high) <= 0.1 * self.near {
+        // By the line through both ends. An end that stays counts half as much each time, so that the other one gets there too, and where that doesn't halve the way in three steps, the middle does.
+        let mut weights = [a.1.abs(), b.1.abs()];
+        let (mut last, mut long) = (None, distance(a.0, b.0));
+        for step in 1..=90 {
+            let is_slow = step % 3 == 0 && {
+                let before = std::mem::replace(&mut long, distance(low.0, high.0));
+                long > 0.5 * before
+            };
+            let part = if is_slow { 0.5 } else { weights[0] / (weights[0] + weights[1]) };
+            let place = surface.project(add(low.0, scale(sub(high.0, low.0), part))).point;
+            let at = (place, self.away(place));
+            if at.1.abs() <= 1e-3 * self.near {
+                return (distance(at.0, a.0) <= 2.0 * distance(a.0, b.0)).then_some(at.0);
+            }
+            let is_low = (at.1 < 0.0) == (a.1 < 0.0);
+            if is_low { low = at } else { high = at }
+            weights[usize::from(!is_low)] = at.1.abs();
+            if last == Some(is_low) {
+                weights[usize::from(is_low)] *= 0.5;
+            }
+            last = Some(is_low);
+            if distance(low.0, high.0) <= 0.1 * self.near {
                 break;
             }
-            if (self.away(half) < 0.0) == sign { low = half } else { high = half }
         }
-        let at = scale(add(low, high), 0.5);
-        (self.away(at).abs() <= self.near && length(sub(at, a)) <= 2.0 * distance(a, b)).then_some(at)
+        let at = scale(add(low.0, high.0), 0.5);
+        (self.away(at).abs() <= self.near && distance(at, a.0) <= 2.0 * distance(a.0, b.0)).then_some(at)
     }
 }

@@ -22,7 +22,7 @@ skin arena exact fault geom_api mesh_core
 mesh_line arena fault geom_api size_field skin
 mesh_surface crew arena exact fault geom_api size_field skin
 survey crew arena fault geom_api size_field mesh_core skin mesh_line mesh_surface
-mesh_hex arena exact fault geom_api size_field mesh_core skin mesh_line mesh_surface
+mesh_hex crew arena exact fault geom_api size_field mesh_core skin mesh_line mesh_surface
 mesh_tet arena exact fault geom_api size_field mesh_core skin
 mesh_mixed crew arena exact fault geom_api mesh_core skin
 optimise exact geom_api mesh_tet

@@ -27,14 +27,14 @@ python3 tests/outside/try_files.py               every step of preparation on ea
 python3 tests/outside/thin_files.py --held-out   vessels as shells and frames as beams, 2 min
 python3 tests/outside/solve_files.py --held-out  the same in CalculiX, against calculations by hand, 2 min
 python3 tests/outside/whole_files.py --held-out  whole vessels on supports, meshed by the planner and solved in CalculiX, 15 min and up to 11 GB
-python3 tests/outside/thread_files.py            the same bytes on one thread and on four, 10 min; --against PROGRAM compares with an older build
+python3 tests/outside/thread_files.py            the same bytes on one thread and on four, an hour with nothing beside it, since the planner takes up to 9 min for one of NIST's parts, and 10 are allowed; --against PROGRAM compares with an older build
 python3 tests/outside/damage_files.py            files damaged at random, which have to end with a result or a reason; --count and --seed, --kind step|mesh|job|native
 python3 tests/outside/abc_files.py               800 CAD files of ABC that nobody chose, after tests/outside/fetch_abc.py /opt/meshr-data/abc (needs 7zip), 1.5 h; --kind tet|hex|auto, --only ID...
 python3 tests/outside/facet_files.py ...         closed surfaces of triangles from Thingi10K, after tests/outside/fetch_thingi10k.py; its docstring has the options
 python3 tests/outside/compare_files.py --report FILE   Gmsh and meshR on the same STEP files, 3 h; --again FILE takes Gmsh's half from an earlier report, 16 min; --abc seen|held takes models of ABC
-python3 tests/corpus/run.py --hex --as drawn     its solids as hexahedra, 4 min; the 9 that it refuses aren't cut yet, and rounded_box_full with wedges is 0.15% off in volume
+python3 tests/corpus/run.py --hex --as drawn     its solids as hexahedra, 8 min; the 4 solids that it refuses can't be cut, and rounded_box_full with wedges is 0.17% off in volume
 python3 tests/corpus/run.py --mostly --as drawn  its solids with hexahedra in rows and other elements between them, 4 min; rounded_box_fine is refused, as it needs 1.7e8 elements
-python3 tests/corpus/run.py --auto --as drawn    its solids with every choice left to the planner, 25 min to an hour
+python3 tests/corpus/run.py --auto --as drawn    its solids with every choice left to the planner, 16 min to an hour
 python3 tests/corpus/run.py                      our own synthetic shapes, which need no fetching, 30 min; --only NAME... takes some of them
 ```
 

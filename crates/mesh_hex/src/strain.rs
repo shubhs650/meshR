@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use arena::Id;
 use geom_api::vector::{Vector, add, between, cross, distance, dot, length, scale, sub};
-use geom_api::{Edge, Face, Geometry, Vertex};
+use geom_api::{ACROSS, Edge, Face, Geometry, Vertex};
 use mesh_surface::Outline;
 
 use crate::arc::Arc;
@@ -23,6 +23,8 @@ const AROUND: f64 = 30.0;
 pub(crate) const PINCH: f64 = 2.2;
 /// or an edge inside its ends and a side, or two such edges, this many times. An outline that nearly touches a hole needs small elements, but good ones fit there.
 const CLOSE: f64 = 5.0;
+/// or if the ends have a corner of this many degrees at a line that was drawn inside of them, since the elements there are as narrow.
+const CORNER: f64 = 30.0;
 
 /// A face within an end of a long body that is so many degrees off a right angle with the ways up is doubted, since it nearly goes along them. Of
 /// trial meshes of shafts with a conical hole in each end, those with 70 degrees had scaled Jacobians of 0.33 and those with 75 of 0.29. With 90, as
@@ -98,6 +100,26 @@ pub fn slant_inside(view: &View, sweep: &Sweep) -> Result<f64, (Id<Edge>, f64)> 
         // The layer around it and what is inside share the angle.
         None => Ok(if sweep.is_wrapped { own / 2.0 } else { own }),
     }
+}
+
+/// The strain from narrow corners that the ends have at lines drawn inside of them, or 0 if there are none. Wider ones say nothing about how elements lean, and corners at
+/// lines that the geometry has itself are there whatever is cut.
+pub fn narrow_inside(view: &View, sweep: &Sweep) -> f64 {
+    let edges = &view.geometry.topology().edges;
+    let within: BTreeSet<Id<Edge>> = inside(view, sweep).iter().flat_map(|pair| pair.edges).filter(|&edge| edges[edge].name.starts_with(ACROSS)).collect();
+    let mut strain = 0.0f64;
+    for &face in sweep.caps.iter().flatten().filter(|_| !within.is_empty()) {
+        for ring in view.rings(face) {
+            let steps = view.ring(face, ring);
+            let is_inside = |k: usize| within.contains(&steps[k % steps.len()].edge);
+            for (k, angle) in view.corners(face, ring).iter().enumerate() {
+                if let Some(angle) = angle.filter(|&angle| angle < CORNER && (is_inside(k) || is_inside(k + steps.len() - 1))) {
+                    strain = strain.max(CORNER / angle.max(1.0));
+                }
+            }
+        }
+    }
+    strain
 }
 
 /// The edges inside the source with those across from them

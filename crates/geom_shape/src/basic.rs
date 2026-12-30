@@ -103,6 +103,33 @@ impl Basic {
         OnSurface { uv, point: at, distance: distance(at, point) }
     }
 
+    /// How far a point is from the surface, on its normal's side if positive, and the normal at the nearest place. The same as by `project` and `at`, without any angles.
+    pub fn away(&self, point: Vector) -> (f64, Vector) {
+        let [x, y, z] = self.place.local(point);
+        let around = (x * x + y * y).sqrt();
+        // By how much a point (r, z) is outside of a circle around the origin, and the way there
+        let from_centre = |r: f64, z: f64, radius: f64| {
+            let long = (r * r + z * z).sqrt();
+            (long - radius, if long > 0.0 { [r / long, z / long] } else { [1.0, 0.0] })
+        };
+        let (away, [out, up]) = match self.kind {
+            Kind::Plane => return (z, self.place.z),
+            Kind::Cylinder { radius } => (around - radius, [1.0, 0.0]),
+            Kind::Cone { radius, slope } => {
+                let size = (1.0 + slope * slope).sqrt();
+                let height = ((around - radius) * slope + z) / (size * size);
+                let away = (around - radius - slope * z) / size;
+                // Beyond the tip, the tip is nearest.
+                let away = if radius + slope * height < 0.0 { (around * around + (z + radius / slope).powi(2)).sqrt() * if away < 0.0 { -1.0 } else { 1.0 } } else { away };
+                (away, [1.0 / size, -slope / size])
+            }
+            Kind::Sphere { radius } => from_centre(around, z, radius),
+            Kind::Torus { major, minor } => from_centre(around - major, z, minor),
+        };
+        let [c, s] = if around > 0.0 { [x / around, y / around] } else { [1.0, 0.0] };
+        (away, self.place.direction([out * c, out * s, up]))
+    }
+
     /// The most that a step of 1 in u, and one in v, can move a point while v is in the range.
     pub fn stretch(&self, v: [f64; 2]) -> [f64; 2] {
         match self.kind {

@@ -127,7 +127,7 @@ pub fn fill(geometry: &dyn Geometry, request: &mut Request, is_auto: bool) -> Re
     let mut filled: Vec<Filled> = ways(geometry, &hopeful).into_iter().map(|way| {
         let is_doubtful = matches!(&way.what, Ok((_, strain)) if *strain > 1.0);
         let (filling, why) = match way.what {
-            Ok((what, strain)) if is_doubtful => (Filling::HexesAndWedges, format!("{}. It leans {:.1} times as far as is good without a doubt, so its elements are measured", what, strain)),
+            Ok((what, strain)) if is_doubtful => (Filling::HexesAndWedges, format!("{}. It leans {:.1} times as far as is good without a doubt, or has corners as narrow as that, so its elements are measured", what, strain)),
             Ok((what, _)) => (Filling::HexesAndWedges, what),
             Err(fault) => (rest, format!("it can't be swept: {}", fault)),
         };
@@ -221,7 +221,7 @@ pub fn fill_poor(geometry: &dyn Geometry, request: &mut Request, filled: &mut [F
     }
     let poor: Vec<(Id<Body>, f64)> = filled.iter().filter_map(|own| Some((own.body, *worst.get(&own.body.number())?))).filter(|own| own.1 < POOR).collect();
     for &(body, least) in &poor {
-        lower(geometry, request, filled, &[body], &format!("the hexahedra and wedges of a sweep lean too much: one has a scaled Jacobian of {:.2}, and {} is the least", least, POOR));
+        lower(geometry, request, filled, &[body], &format!("the hexahedra and wedges of a sweep lean too much or are too narrow: one has a scaled Jacobian of {:.2}, and {} is the least", least, POOR));
     }
     !poor.is_empty()
 }

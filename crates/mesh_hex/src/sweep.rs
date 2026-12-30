@@ -12,7 +12,7 @@ use mesh_surface::{Outline, Side};
 use crate::graft::{self, Graft};
 use crate::opposite::{Line, lines};
 use crate::rough::strain_of_walls;
-use crate::strain::{SLANT, slant_inside, strain};
+use crate::strain::{SLANT, narrow_inside, slant_inside, strain};
 use crate::turn::{Missing, Turn, beside};
 use crate::view::{Angles, Ring, View};
 use crate::wall::{Quarters, Wall, walls};
@@ -317,7 +317,7 @@ fn judged(view: &View, mut sweep: Sweep, [source, target]: [&[Id<Face>]; 2], siz
         let detail = format!("a side of the sweep has a corner here, where its edges go straight on: {:.0} degrees", angle);
         return Err(stuck(Fault::new(NOT_SWEPT, Subject::Vertex(vertex.number()), detail)));
     }
-    sweep.strain = sweep.strain.max(graft::strain(view, &sweep, size));
+    sweep.strain = sweep.strain.max(graft::strain(view, &sweep, size)).max(narrow_inside(view, &sweep));
     let steps = || sweep.rims.iter().map(|rim| rim.steps.len());
     let worth = Worth {
         strain: sweep.strain,
