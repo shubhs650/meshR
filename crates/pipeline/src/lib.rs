@@ -20,7 +20,7 @@ use mesh_core::{Entity, Frame, Group, MATERIAL, Mesh, Section};
 use mesh_tet::{Options, TOO_MANY};
 use survey::{Survey, Thinnest, Wishes};
 
-pub use bricks::{Way, lacking, strain, ways};
+pub use bricks::{Way, fits_together, lacking, strain, ways};
 pub use mesh_hex::{Lack, Steps};
 pub use clash::TOO_CLOSE;
 pub use mesh_mixed::{LINK_TOO_COARSE, Linked, Overlap, Parts, Point, Sprung, Tied};

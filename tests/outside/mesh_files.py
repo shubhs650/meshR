@@ -48,6 +48,7 @@ MEASURED = {
     "i05o_m5.step": 2266.72,  # 0.4 0.2
     "n04o_transition_prism.step": 11.33789,  # 0.06 0.03
     "i26o_gc_turbo_vol1.step": 1191189.35,  # 1 0.5
+    "v80_head_knuckle_nozzle.step": 22526047.7,  # 10 6
 }
 # The vessel parts that can't be cut into sweeps
 HEX_REFUSED = {
@@ -125,10 +126,10 @@ def volumes(todo, pool):
     def of(file):
         if truth(file):
             return truth(file), 1e-9
-        if file.parent.name == "vessels":
-            return made[file.stem]
         if file.name in MEASURED:
             return MEASURED[file.name], 1e-4
+        if file.parent.name == "vessels":
+            return made[file.stem]
         return known[str(file.relative_to(DATA))] or None, 1e-4
     return {file: of(file) for file in todo}
 

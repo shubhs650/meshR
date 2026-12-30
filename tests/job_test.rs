@@ -1074,8 +1074,8 @@ fn measured() -> usize {
     elements + checked.made.mesh.element_count()
 }
 
-/// A shaft drilled at its centres can be swept as it is, with 1,600 elements that lean too much. The planner would have cut it if that didn't lead to five times as many. Once these are measured, the cuts only have to need less than
-/// tetrahedra would. A line that says how to fill it leaves nothing to choose.
+/// A shaft drilled at its centres can be swept as it is, with 1,700 elements. The planner would cut it if that didn't lead to five times as many. In some sizes the elements lean too much. Once these are measured, the cuts only have to
+/// need less than tetrahedra would. A line that says how to fill it leaves nothing to choose.
 fn cut_after_all() -> usize {
     let text = std::fs::read("tests/corpus/parts/turned/center_drilled.step").expect("the tests run in the repository");
     let made = |job: &Job| {
@@ -1083,7 +1083,13 @@ fn cut_after_all() -> usize {
         let meshed = job::mesh_and_tell(job, &ready).unwrap_or_else(|trouble| panic!("tetrahedra always do: {}", trouble));
         (ready, meshed)
     };
-    let first = job("size 1/10\nelements auto");
+    let good = job("size 1/10\nelements auto");
+    let (ready, meshed) = made(&good);
+    let whole = &meshed.0;
+    let [count, worst] = [whole.made.mesh.element_count() as f64, whole.accepted.solid.as_ref().expect("a solid").quality.scaled_jacobian.value];
+    assert!(ready.cut.is_empty() && ready.spared == ["part"] && meshed.2.is_empty() && count < 1800.0 && worst > 0.35, "{} elements, and the worst has a scaled Jacobian of {}", count, worst);
+    assert!(job::another(&good, &ready, &Ok(meshed)).is_none(), "nothing has to change");
+    let first = job("size 1/12\nelements auto");
     let (ready, meshed) = made(&first);
     assert!(ready.cut.is_empty() && ready.spared == ["part"], "{:?} is cut, and {:?} isn't for the number of elements", ready.cut, ready.spared);
     let changed = &meshed.2;

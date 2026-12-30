@@ -15,7 +15,7 @@ use geom_shape::{Basic, Kind, Path, Place, Surface, Swept};
 use mesh_hex::{CORNERS_DISAGREE, Sweep, fit_together};
 use mesh_surface::Outline;
 use model_samples::{Bend, Maker, Side, X, Z, ball, cylinder, head_solid, plane, reversed, volume};
-use partition::{Lack, Judge, NO_CUTS, WORK, cut_corners, cut_layers, decompose};
+use partition::{Lack, Judge, NO_CUTS, WORK, cut_corners, cut_corners_to_fit, cut_layers, decompose};
 use pipeline::{Filling, Order, Request, Steps};
 use prep::Work;
 use survey::Wishes;
@@ -434,6 +434,25 @@ fn judges() {
     assert_eq!(sizes(&[&none, &beside]), [1.5, 2.0]);
     assert_eq!(sizes(&[&one_of_two, &beside]), [1.5, 2.0]);
     assert_eq!(sizes(&[&one_of_two, &across]), [0.5, 3.0]);
+
+    // Pieces that don't fit each other: the next judge has a say, and if he finds nothing better they are kept.
+    let either = |model: &Model, body: Id<Body>| beside(model, body).or_else(|_| across(model, body));
+    let fitting = |judges: &[Judge]| {
+        let mut work = angle(1.5);
+        let asked = Cell::new(0);
+        let fits = |model: &Model| {
+            asked.set(asked.get() + 1);
+            !model.topology().bodies.ids().any(|body| (model.volume(body).value.abs() - 2.0).abs() < 1e-6)
+        };
+        cut_corners_to_fit(&mut work, &[0], judges, &|_, _| Vec::new(), &fits, WORK, false).unwrap_or_else(|fault| panic!("judges, pieces that don't fit, and no cut: {}", fault));
+        let model = work.model();
+        let largest = model.topology().bodies.ids().map(|body| model.volume(body).value.abs()).fold(0.0, f64::max);
+        ((1e6 * largest).round() / 1e6, asked.get())
+    };
+    assert_eq!(sizes(&[&either]), [1.5, 2.0]);
+    assert!(fitting(&[&either]).0 == 2.0 && fitting(&[&either]).1 > 0);
+    assert_eq!(fitting(&[&either, &across]).0, 3.0);
+    assert_eq!(fitting(&[&either, &none]).0, 2.0);
 }
 
 /// The sorted volumes of the pieces that the search ends with, if a judge says these strains for these volumes and refuses all others

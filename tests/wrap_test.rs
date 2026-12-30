@@ -44,23 +44,23 @@ fn cases() -> Vec<Case> {
     // An edge with a radius r on a bar with radius R takes away what is between a square and a quarter of a circle, turned around.
     let rounded = |outer: f64, r: f64| 2.0 * PI * (r * r * (outer - r / 2.0) - (PI * r * r / 4.0 * (outer - r) + r * r * r / 3.0));
     vec![
-        case("ball", whole_ball("ball", [0.3, 0.2, 0.1], 1.0), 4.0 / 3.0 * PI, 2, 1, 0.25),
-        case("half ball", turned("half ball", &[([0.0, 0.0], Straight), ([1.0, 0.0], Left([0.0, 0.0])), ([0.0, 1.0], Straight)]), 2.0 / 3.0 * PI, 1, 1, 0.25),
+        case("ball", whole_ball("ball", [0.3, 0.2, 0.1], 1.0), 4.0 / 3.0 * PI, 2, 1, 0.55),
+        case("half ball", turned("half ball", &[([0.0, 0.0], Straight), ([1.0, 0.0], Left([0.0, 0.0])), ([0.0, 1.0], Straight)]), 2.0 / 3.0 * PI, 1, 1, 0.53),
         case(
             "capsule", turned("capsule", &[([0.0, -1.0], Left([0.0, 0.0])), ([1.0, 0.0], Straight), ([1.0, 2.0], Left([0.0, 2.0])), ([0.0, 3.0], Straight)]),
-            4.0 / 3.0 * PI + 2.0 * PI, 0, 1, 0.25,
+            4.0 / 3.0 * PI + 2.0 * PI, 0, 1, 0.5,
         ),
         case(
             "bar with a round edge", turned("bar", &[([0.0, 0.0], Straight), ([1.0, 0.0], Straight), ([1.0, 1.5], Left([0.6, 1.5])), ([0.6, 1.9], Straight), ([0.0, 1.9], Straight)]),
-            PI * 1.9 - rounded(1.0, 0.4), 0, 1, 0.25,
+            PI * 1.9 - rounded(1.0, 0.4), 0, 1, 0.58,
         ),
         // Its flat faces with the roundings around them are the ends.
         case(
             "box with round edges", rounded_box([2.0, 1.6, 1.2], 0.3).finished("box"),
-            2.0 * 1.6 * 1.2 - 4.0 * (1.4 + 1.0 + 0.6) * 0.09 * (1.0 - PI / 4.0) - 0.027 * (8.0 - 4.0 / 3.0 * PI), 0, 1, 0.2,
+            2.0 * 1.6 * 1.2 - 4.0 * (1.4 + 1.0 + 0.6) * 0.09 * (1.0 - PI / 4.0) - 0.027 * (8.0 - 4.0 / 3.0 * PI), 0, 1, 0.4,
         ),
-        case("cone", turned("cone", &[([0.0, 0.0], Straight), ([1.0, 0.0], Straight), ([0.0, 1.0], Straight)]), PI / 3.0, 1, 1, 0.2),
-        case("double cone", turned("double cone", &[([0.0, -1.25], Straight), ([1.0, 0.0], Straight), ([0.0, 1.25], Straight)]), 2.5 * PI / 3.0, 1, 1, 0.25),
+        case("cone", turned("cone", &[([0.0, 0.0], Straight), ([1.0, 0.0], Straight), ([0.0, 1.0], Straight)]), PI / 3.0, 1, 1, 0.34),
+        case("double cone", turned("double cone", &[([0.0, -1.25], Straight), ([1.0, 0.0], Straight), ([0.0, 1.25], Straight)]), 2.5 * PI / 3.0, 1, 1, 0.35),
         case("sharp cone", turned("cone", &[([0.0, 0.0], Straight), ([1.0, 0.0], Straight), ([0.0, 2.0], Straight)]), 2.0 * PI / 3.0, 1, 1, 0.15),
     ]
 }
@@ -119,7 +119,7 @@ fn round_solids() {
 
 /// In coarse meshes too, the ring around a tip has a multiple of 8 segments, and enough rings go over a dome.
 fn coarse() {
-    for (name, sizes, jacobian, volume) in [("cone", [0.45, 0.36, 0.24], 0.22, 3e-3), ("capsule", [0.7, 0.6, 0.5], 0.3, 1.2e-3)] {
+    for (name, sizes, jacobian, volume) in [("cone", [0.45, 0.36, 0.24], 0.33, 3e-3), ("capsule", [0.7, 0.6, 0.5], 0.48, 1.2e-3)] {
         let case = cases().into_iter().find(|case| case.name == name).expect("it is one of them");
         for size in sizes {
             let mut work = Work::new(case.model.clone(), Vec::new());

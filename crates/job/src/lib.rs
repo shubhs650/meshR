@@ -279,7 +279,7 @@ fn cut_corners(work: &mut Work, bodies: &[usize], size: f64, most: usize, is_par
     let even = |model: &Model, body: Id<Body>| pipeline::strain(model, body, size, Steps::Even);
     let judge = |model: &Model, body: Id<Body>| pipeline::strain(model, body, size, Steps::Any);
     let names: Vec<String> = bodies.iter().map(|&body| work.model().topology().bodies[Id::new(body)].name.clone()).collect();
-    partition::cut_corners(work, bodies, &[&even, &judge], &lacking, most, is_partly)?;
+    partition::cut_corners_to_fit(work, bodies, &[&even, &judge], &lacking, &|model| pipeline::fits_together(model, size), most, is_partly)?;
     let model = work.model();
     let all = model.topology();
     let pieces: Vec<Id<Body>> = all.bodies.ids().filter(|&body| all.bodies[body].kind == BodyKind::Solid && names.iter().any(|name| auto::is_piece(&all.bodies[body].name, name))).collect();

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use arena::Id;
 use fault::{Fault, Reason, Subject};
-use geom_api::vector::{Vector, distance, scale};
+use geom_api::vector::{Vector, distance, dot, scale, sub};
 use geom_api::{CurvePoint, Edge, Face, Geometry, SurfacePoint};
 use mesh_line::{Course, whole};
 use mesh_surface::{Outline, Side, Way};
@@ -177,21 +177,48 @@ impl Wishes<'_> {
 }
 
 /// The sizes along the layers of a sweep that goes around an axis. A narrow groove needs small elements across it, but not all around the axis, so they may be longer there
-/// than wide.
-struct Around<'a>(&'a dyn Sizes);
+/// than wide. Where the edge bounds a strip of an end, they can't be much longer than those across the strip.
+struct Around<'a> {
+    sizes: &'a dyn Sizes,
+    /// Pieces of the other sides of such strips, with the sizes there
+    others: &'a [([Vector; 2], f64)],
+}
+
+/// By how much sizes across a strip may differ, as a part of how wide it is
+const SPREAD: f64 = 0.5;
 
 /// How many times longer they may be
 const LONGER: f64 = 4.0;
 
 impl Sizes for Around<'_> {
     fn at(&self, point: Vector) -> f64 {
-        self.0.at(point)
+        self.sizes.at(point)
     }
 
     fn on_edge(&self, edge: Id<Edge>, at: &CurvePoint) -> f64 {
-        let own = self.0.on_edge(edge, at);
-        own.max((LONGER * own).min(self.0.along_edge(edge, at)))
+        let own = self.sizes.on_edge(edge, at);
+        let across = self.others.iter().map(|&(piece, size)| size + SPREAD * to_piece(at.point, piece)).fold(f64::INFINITY, f64::min);
+        own.max((LONGER * own).min(self.sizes.along_edge(edge, at)).min(across))
     }
+}
+
+/// How far a point is from a straight piece
+fn to_piece(point: Vector, [start, end]: [Vector; 2]) -> f64 {
+    let (way, there) = (sub(end, start), sub(point, start));
+    let part = if dot(way, way) > 0.0 { (dot(there, way) / dot(way, way)).clamp(0.0, 1.0) } else { 0.0 };
+    distance(there, scale(way, part))
+}
+
+/// The straight pieces between points on the edges of a loop, and the sizes there
+fn pieces_of(geometry: &dyn Geometry, sizes: &dyn Sizes, ring: &geom_api::Loop) -> Vec<([Vector; 2], f64)> {
+    let mut pieces = Vec::new();
+    for step in &ring.edges {
+        let range = geometry.edge_range(step.edge);
+        let at = |piece: usize| geometry.on_edge(step.edge, range.low + (range.high - range.low) * piece as f64 / PIECES as f64);
+        let points: Vec<(Vector, f64)> = (0..=PIECES).map(at).map(|at| (at.point, sizes.on_edge(step.edge, &at))).collect();
+        pieces.extend(points.windows(2).map(|pair| ([pair[0].0, pair[1].0], pair[0].1.min(pair[1].1))));
+    }
+    pieces
 }
 
 fn wish_of_edge(geometry: &dyn Geometry, sizes: &dyn Sizes, edge: Id<Edge>) -> Result<Wish, Fault> {
@@ -568,6 +595,17 @@ pub fn count(geometry: &dyn Geometry, wishes_from: &Wishes, sweeps: &[Sweep], ru
     for sweep in sweeps.iter().filter(|sweep| goes_around(geometry, sweep)) {
         around.extend(ups(sweep).map(|step| classes.first(step.0.index()).0));
     }
+    // What is across from such an edge on the end of another body
+    let mut across: BTreeMap<usize, Vec<([Vector; 2], f64)>> = BTreeMap::new();
+    let measured = if let Wishes::Sizes(sizes) = wishes_from { Some(sizes) } else { None };
+    for (face, sizes) in sweeps.iter().flat_map(|sweep| &sweep.caps).flatten().filter_map(|&face| Some((&topology.faces[face], measured?))) {
+        for (number, ring) in face.loops.iter().enumerate() {
+            for step in ring.edges.iter().filter(|step| around.contains(&classes.first(step.edge.index()).0)) {
+                let others = face.loops.iter().enumerate().filter(|other| other.0 != number);
+                across.entry(step.edge.index()).or_default().extend(others.flat_map(|other| pieces_of(geometry, *sizes, other.1)));
+            }
+        }
+    }
     let mut members: Vec<Vec<Member>> = vec![Vec::new(); wishes.len()];
     let mut least = vec![1usize; wishes.len()];
     for (item, wish) in wishes.into_iter().enumerate() {
@@ -580,7 +618,7 @@ pub fn count(geometry: &dyn Geometry, wishes_from: &Wishes, sweeps: &[Sweep], ru
                     least[first] = 3;
                 }
                 match wishes_from {
-                    Wishes::Sizes(sizes) if around.contains(&first) => wish_of_edge(geometry, &Around(*sizes), edge)?,
+                    Wishes::Sizes(sizes) if around.contains(&first) => wish_of_edge(geometry, &Around { sizes: *sizes, others: across.get(&item).map_or(&[], |pieces| pieces) }, edge)?,
                     _ => wishes_from.of_edge(geometry, edge)?,
                 }
             }
@@ -625,8 +663,8 @@ pub fn count(geometry: &dyn Geometry, wishes_from: &Wishes, sweeps: &[Sweep], ru
     let layers = fit(&mut counts, &wanted, &multiples, &ups, &evens, sweeps, rules.through)?;
     let mut parts: Vec<Vec<f64>> = joined.iter().zip(&counts).map(|(wish, &count)| if wish.is_empty() { Vec::new() } else { cut(wish, count) }).collect();
 
-    // An edge follows several that are across from it, and sides with one step follow those of the same body that have the most. A wall has its rows where its edges do, also if one of them leads
-    // all the way up.
+    // An edge follows several that are across from it, and sides with one step follow the first one of the same body that has the most. So a hole has its layers where the outside has them, and none lean in
+    // a thin wall between both.
     let mut leads: Vec<(usize, bool, &Ladder)> = Vec::new();
     for (_, [one, other]) in &balances {
         for (ladder, leader) in [(one, other), (other, one)] {
@@ -638,8 +676,9 @@ pub fn count(geometry: &dyn Geometry, wishes_from: &Wishes, sweeps: &[Sweep], ru
     for (number, ladder) in &ladders {
         let own = || ladders.iter().filter(|other| other.0 == *number).map(|other| &other.1);
         let most = own().map(|other| other.items.len()).max().unwrap_or(0);
-        if let (&[item], true) = (&ladder.items[..], most > 1 || !sweeps[*number].walls.is_empty()) {
-            leads.extend(own().find(|other| other.items.len() == most).filter(|leader| leader.items != ladder.items).map(|leader| (item, ladder.ways[0].0, leader)));
+        let leader = own().find(|other| other.items.len() == most).expect("it has a ladder itself");
+        if let (&[item], true) = (&ladder.items[..], leader.items != ladder.items) {
+            leads.push((item, ladder.ways[0].0, leader));
         }
     }
     follow(&classes, &leads, &mut parts);

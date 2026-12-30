@@ -61,6 +61,13 @@ inner corners. For the first cut the three best are gone on from.
 **Few pieces.** Once a solid can be swept, though some of its elements would be bad, more cuts can make things worse. Two rules hold them back. A cut of such a solid counts only if it leaves less volume with bad elements, and no new piece has more strain than the solid had. Between two ways to cut everything into pieces that can be
 swept, the one with more pieces has to leave less than half (`GAIN`) of the other one's volume with bad elements. Without them, a branch that leans by 60 degrees and is 0.8 times as wide as its pipe came out in 9 thin pieces with a least scaled Jacobian of 0.12. Now there are 2, and it is 0.36.
 
+**Small cuts first.** The cut that leaves the least may be a large one that leads nowhere. On a valve body, a hollow ball with three flanged pipes, it goes along the outside of the ball, and what it leaves between that and the bores can't be swept, whatever follows. If none of the
+three best first cuts leads to an end, the search takes small ones: of all cuts that free something, so that it can be swept, the one with the least new area for the volume that it frees to the power of 2/3, which has no unit. It does so again until no cut frees anything, and then goes on as always.
+The three flanges come off where the pipes end, and the rest can be swept from the ball's outside to its inside. The area alone would be a worse measure: it takes slices off the pipes too, and leaves slivers of a smaller valve that can't be swept.
+
+**Pieces that fit each other.** Two pieces that are swept past the face between them have to agree on its four corners, and each may be fine alone while they don't. So a search that has cut everything asks once more whether all solids of the model fit each other. If not, small cuts don't count, and
+sides with uneven steps get their turn. If that finds nothing else, the pieces stay, and the refusal names both of them and the face.
+
 **Layers.** What single cuts can't solve is cut into layers with the same lines on both ends ([layers.md](layers.md)): the whole solid, and also the pieces
 that are left over. The better of the two is gone on from. Layers come before the search if its first cut alone would take a twentieth of all the work.
 
