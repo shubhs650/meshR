@@ -17,6 +17,7 @@ use crate::sweep::Sweep;
 pub const ENDS_DISAGREE: Reason = Reason("ends-disagree");
 
 /// An element: the nodes of its lower end, turning counterclockwise as seen from the upper one, and those above them
+#[derive(Clone)]
 pub struct Brick {
     pub low: Cell,
     pub high: Cell,
@@ -129,6 +130,7 @@ fn matched(one: &Net, other: &Net, known: &mut BTreeMap<u32, u32>) -> bool {
 }
 
 /// All bodies filled, with the places of middle nodes inside if they are wanted
+#[derive(Clone)]
 pub struct Filled {
     pub bricks: Vec<Brick>,
     /// The middles of sides inside of bodies

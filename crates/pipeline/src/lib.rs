@@ -220,6 +220,11 @@ pub fn plan(geometry: &dyn Geometry, request: &Request) -> Result<Plan, Fault> {
     Ok(Plan { makeup: makeup(geometry), estimate: sized.estimate, on_the_way: sized.on_the_way, thinnest: sized.thinnest })
 }
 
+/// About how many hexahedra and wedges of a size solids get that can be swept, or infinitely many if that can't be known
+pub fn count(geometry: &dyn Geometry, size: f64) -> f64 {
+    plan(geometry, &Request { filling: Filling::HexesAndWedges, ..Request::new(size) }).map_or(f64::INFINITY, |plan| plan.estimate)
+}
+
 /// Meshes solids with tetrahedra or hexahedra, and sheets and wires with shells and beams. The same model and request give the same mesh.
 pub fn mesh(geometry: &dyn Geometry, request: &Request) -> Result<Made, Fault> {
     pieces::mesh(geometry, request).map_err(|fault| located(geometry, fault))

@@ -25,7 +25,7 @@ use geom_api::vector::distance;
 use geom_model::Model;
 use geom_shape::{Basic, Place, Surface};
 use mesh_core::{Entity, Group, Mesh};
-use pipeline::{Plan, Request, Steps, Tied};
+use pipeline::{Filling, Plan, Request, Steps, Tied};
 use planner::Filled;
 use prep::Work;
 use section::Section;
@@ -273,13 +273,20 @@ pub fn lacking(model: &Model, body: Id<Body>) -> Vec<partition::Lack> {
     }).collect()
 }
 
+/// The scaled Jacobian of the worst corner if solids are meshed with hexahedra and wedges of a size, or none if that can't be done
+fn worst(model: &Model, size: f64) -> Option<f64> {
+    let request = Request { filling: Filling::HexesAndWedges, ..Request::new(size) };
+    checked::mesh_checked(model, &request).ok()?.accepted.solid.map(|solid| solid.quality.scaled_jacobian.value)
+}
+
 /// Cuts solids so that the pieces can be swept with elements of a size. With `is_partly` that may leave some that can't, and what comes back tells of these.
 fn cut_corners(work: &mut Work, bodies: &[usize], size: f64, most: usize, is_partly: bool) -> Result<Option<Fault>, Fault> {
     // Sides with the same steps all around come first, since the layers between them are the better ones.
     let even = |model: &Model, body: Id<Body>| pipeline::strain(model, body, size, Steps::Even);
     let judge = |model: &Model, body: Id<Body>| pipeline::strain(model, body, size, Steps::Any);
     let names: Vec<String> = bodies.iter().map(|&body| work.model().topology().bodies[Id::new(body)].name.clone()).collect();
-    partition::cut_corners_to_fit(work, bodies, &[&even, &judge], &lacking, &|model| pipeline::fits_together(model, size), most, is_partly)?;
+    let together = partition::Together { fits: &|model| pipeline::fits_together(model, size), count: &|model| pipeline::count(model, size), worst: &|model| worst(model, size) };
+    partition::cut_corners_to_fit(work, bodies, &[&even, &judge], &lacking, together, most, is_partly)?;
     let model = work.model();
     let all = model.topology();
     let pieces: Vec<Id<Body>> = all.bodies.ids().filter(|&body| all.bodies[body].kind == BodyKind::Solid && names.iter().any(|name| auto::is_piece(&all.bodies[body].name, name))).collect();

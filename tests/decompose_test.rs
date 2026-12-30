@@ -15,7 +15,7 @@ use geom_shape::{Basic, Kind, Path, Place, Surface, Swept};
 use mesh_hex::{CORNERS_DISAGREE, Sweep, fit_together};
 use mesh_surface::Outline;
 use model_samples::{Bend, Maker, Side, X, Z, ball, cylinder, head_solid, plane, reversed, volume};
-use partition::{Lack, Judge, NO_CUTS, WORK, cut_corners, cut_corners_to_fit, cut_layers, decompose};
+use partition::{Lack, Judge, NO_CUTS, Together, WORK, cut_corners, cut_corners_to_fit, cut_layers, decompose};
 use pipeline::{Filling, Order, Request, Steps};
 use prep::Work;
 use survey::Wishes;
@@ -294,18 +294,17 @@ fn spoiling() {
 
 /// One cut leaves a small piece that can't be swept, and the other one two pieces that can, though badly. Only the second one ends with a mesh.
 fn whole() {
-    let judge = |model: &Model, body: Id<Body>| match model.volume(body).value.abs() {
-        size if model.topology().bodies.len() == 1 || size < 1.4 => Err(stuck(body)),
-        size if (size - 1.5).abs() < 0.1 || (size - 2.0).abs() < 0.1 => Ok(2.0),
-        _ => Ok(0.1),
-    };
-    for is_partly in [false, true] {
+    // What is left over may be filled otherwise if the job says so. Then a small rest is better than elements that lean a lot, but not than those that lean a little.
+    for (is_partly, strain, wanted) in [(false, 2.0, 1.5), (true, 2.0, 0.5), (true, 1.4, 1.5)] {
+        let judge = |model: &Model, body: Id<Body>| match model.volume(body).value.abs() {
+            size if model.topology().bodies.len() == 1 || size < 1.4 => Err(stuck(body)),
+            size if (size - 1.5).abs() < 0.1 || (size - 2.0).abs() < 0.1 => Ok(strain),
+            _ => Ok(0.1),
+        };
         let mut work = angle(1.5);
         let cuts = cut_corners(&mut work, &[0], &[&judge], &|_, _| Vec::new(), WORK, is_partly).unwrap_or_else(|fault| panic!("cuts that do were dropped: {}", fault));
         let model = work.model();
         let least = model.topology().bodies.ids().map(|body| model.volume(body).value.abs()).fold(f64::INFINITY, f64::min);
-        // What is left over may be filled otherwise if the job says so, and then a small rest is better.
-        let wanted = if is_partly { 0.5 } else { 1.5 };
         assert!(model.topology().bodies.len() == 2 && (least - wanted).abs() < 1e-9, "{} pieces, the least with {}, by {:?}", model.topology().bodies.len(), least, cuts);
     }
 }
@@ -444,7 +443,7 @@ fn judges() {
             asked.set(asked.get() + 1);
             !model.topology().bodies.ids().any(|body| (model.volume(body).value.abs() - 2.0).abs() < 1e-6)
         };
-        cut_corners_to_fit(&mut work, &[0], judges, &|_, _| Vec::new(), &fits, WORK, false).unwrap_or_else(|fault| panic!("judges, pieces that don't fit, and no cut: {}", fault));
+        cut_corners_to_fit(&mut work, &[0], judges, &|_, _| Vec::new(), Together { fits: &fits, count: &|_| 1.0, worst: &|_| None }, WORK, false).unwrap_or_else(|fault| panic!("judges, pieces that don't fit, and no cut: {}", fault));
         let model = work.model();
         let largest = model.topology().bodies.ids().map(|body| model.volume(body).value.abs()).fold(0.0, f64::max);
         ((1e6 * largest).round() / 1e6, asked.get())
@@ -457,20 +456,27 @@ fn judges() {
 
 /// The sorted volumes of the pieces that the search ends with, if a judge says these strains for these volumes and refuses all others
 fn ends_with(boxes: &[[Vector; 2]], known: &[(f64, f64)]) -> Vec<f64> {
+    ends_together(boxes, known, &|_| 1.0, &|_| None)
+}
+
+/// The same, if a number of pieces gets so many elements, and so good a worst corner
+fn ends_together(boxes: &[[Vector; 2]], known: &[(f64, f64)], count: &dyn Fn(usize) -> f64, worst: &dyn Fn(usize) -> Option<f64>) -> Vec<f64> {
+    let pieces = |model: &Model| model.topology().bodies.len();
     let judge = |model: &Model, body: Id<Body>| {
         let size = model.volume(body).value.abs();
         known.iter().find(|known| (size - known.0).abs() < 1e-6).map(|known| known.1).ok_or_else(|| stuck(body))
     };
     let mut work = Work::new(solid("steps", &|maker| maker.boxes("steps", boxes)), Vec::new());
-    cut_corners(&mut work, &[0], &[&judge], &|_, _| Vec::new(), WORK, false).unwrap_or_else(|fault| panic!("no cut for {:?}: {}", known, fault));
+    let together = Together { fits: &|_| true, count: &|model| count(pieces(model)), worst: &|model| worst(pieces(model)) };
+    cut_corners_to_fit(&mut work, &[0], &[&judge], &|_, _| Vec::new(), together, WORK, false).unwrap_or_else(|fault| panic!("no cut for {:?}: {}", known, fault));
     let model = work.model();
     let mut sizes: Vec<f64> = model.topology().bodies.ids().map(|body| (1e6 * model.volume(body).value.abs()).round() / 1e6).collect();
     sizes.sort_by(f64::total_cmp);
     sizes
 }
 
-/// Two rules about solids that can be swept, though some elements are bad. A cut that leaves a small piece with worse ones doesn't help. And one piece more has to be worth it: it has
-/// to leave less than half of what is bad.
+/// Rules about solids that can be swept, though some elements are bad. A cut that leaves a small piece with worse ones doesn't help. And one piece more has to be worth it: it has
+/// to leave less than half of what is bad, with no more than twice the elements. If bad ones are left, the ends of the search are meshed, and the best one counts.
 fn few_pieces() {
     let two = [[[0.0; 3], [3.0, 1.0, 1.0]], [[0.0; 3], [1.0, 1.0, 1.5]]];
     assert_eq!(ends_with(&two, &[(3.5, 2.0), (0.5, 2.5), (3.0, 0.1)]), [3.5]);
@@ -480,6 +486,27 @@ fn few_pieces() {
     let with = |high: f64, middle: f64| ends_with(&three, &[(1.1, 1.6), (4.8, 1.5), (3.1, high), (2.0, middle), (0.8, 0.1)]);
     assert_eq!(with(0.1, 1.5), [0.8, 2.0, 3.1]);
     assert_eq!(with(1.5, 0.1), [1.1, 4.8]);
+
+    // What is said of all pieces together: how many elements they get, and what their worst corner is once they are meshed. That counts where some may be bad.
+    let (two, three_of_them) = (vec![1.1, 4.8], vec![0.8, 2.0, 3.1]);
+    let good = [(1.1, 1.6), (4.8, 1.5), (3.1, 0.1), (2.0, 0.1), (0.8, 1.4)];
+    let few = |most: f64| move |pieces: usize| if pieces == 3 { most } else { 100.0 };
+    assert_eq!(ends_together(&three, &good, &few(190.0), &|_| None), three_of_them);
+    assert_eq!(ends_together(&three, &good, &few(210.0), &|_| None), two);
+    let doubtful = [(1.1, 1.6), (4.8, 1.5), (3.1, 1.5), (2.0, 0.1), (0.8, 0.1)];
+    let asked = Cell::new(0);
+    let shaped = |own: [Option<f64>; 2], count: &dyn Fn(usize) -> f64| ends_together(&three, &doubtful, count, &|pieces| {
+        asked.set(asked.get() + 1);
+        own[pieces - 2]
+    });
+    assert_eq!(shaped([Some(0.3), Some(0.36)], &few(190.0)), three_of_them);
+    assert_eq!(shaped([Some(0.3), Some(0.34)], &few(190.0)), two);
+    assert_eq!(shaped([None, Some(0.1)], &few(190.0)), three_of_them);
+    assert_eq!(shaped([Some(0.3), None], &few(190.0)), two);
+    assert!(asked.get() == 8, "both ends were to be meshed four times, and {} were", asked.get());
+    assert_eq!(shaped([Some(0.3), Some(0.9)], &few(210.0)), two);
+    assert_eq!(shaped([Some(0.3), Some(0.9)], &|_| 1.1e4), two);
+    assert!(asked.get() == 9, "only the first end was to be meshed once more, and {} were", asked.get() - 8);
 }
 
 fn main() {

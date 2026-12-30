@@ -1068,14 +1068,14 @@ fn measured() -> usize {
         assert!(count.abs_diff(about) * 10 < about && worst > 0.95 * least, "{} has {} elements, and the worst has a scaled Jacobian of {}", file, count, worst);
         elements += count;
     }
-    let (checked, _, changed) = made("pierced/rod_two_holes", "size 1/10");
+    let (checked, _, changed) = made("polyhedra/block_leaning", "size 1/10");
     let found = changed.iter().find_map(|own| own.why.split("one has a scaled Jacobian of ").nth(1)?.split(',').next()?.parse::<f64>().ok());
-    assert!(found.is_some_and(|found| found < 0.2) && changed.iter().all(|own| own.filling == Filling::Tets), "a rod with two holes gets {:?}", changed);
+    assert!(found.is_some_and(|found| found < 0.2) && changed.iter().all(|own| own.filling == Filling::Tets), "a block that leans gets {:?}", changed);
     elements + checked.made.mesh.element_count()
 }
 
-/// A shaft drilled at its centres can be swept as it is, with 1,700 elements. The planner would cut it if that didn't lead to five times as many. In some sizes the elements lean too much. Once these are measured, the cuts only have to
-/// need less than tetrahedra would. A line that says how to fill it leaves nothing to choose.
+/// A shaft drilled at its centres can be swept as it is, with 1,700 elements. The planner would cut it if that didn't lead to five times as many. If its elements turned out to lean too much, which no solid that we know still does after it was spared, the cuts would
+/// only have to need less than tetrahedra. So that is said of it here, in the words for a block in which it is true. A line that says how to fill it leaves nothing to choose.
 fn cut_after_all() -> usize {
     let text = std::fs::read("tests/corpus/parts/turned/center_drilled.step").expect("the tests run in the repository");
     let made = |job: &Job| {
@@ -1083,17 +1083,18 @@ fn cut_after_all() -> usize {
         let meshed = job::mesh_and_tell(job, &ready).unwrap_or_else(|trouble| panic!("tetrahedra always do: {}", trouble));
         (ready, meshed)
     };
-    let good = job("size 1/10\nelements auto");
-    let (ready, meshed) = made(&good);
+    let first = job("size 1/10\nelements auto");
+    let (ready, meshed) = made(&first);
     let whole = &meshed.0;
     let [count, worst] = [whole.made.mesh.element_count() as f64, whole.accepted.solid.as_ref().expect("a solid").quality.scaled_jacobian.value];
-    assert!(ready.cut.is_empty() && ready.spared == ["part"] && meshed.2.is_empty() && count < 1800.0 && worst > 0.35, "{} elements, and the worst has a scaled Jacobian of {}", count, worst);
-    assert!(job::another(&good, &ready, &Ok(meshed)).is_none(), "nothing has to change");
-    let first = job("size 1/12\nelements auto");
-    let (ready, meshed) = made(&first);
-    assert!(ready.cut.is_empty() && ready.spared == ["part"], "{:?} is cut, and {:?} isn't for the number of elements", ready.cut, ready.spared);
-    let changed = &meshed.2;
-    assert!(changed.len() == 1 && changed[0].is_poor() && changed[0].filling == Filling::Tets, "{:?}", changed);
+    assert!(ready.cut.is_empty() && ready.spared == ["part"] && meshed.2.is_empty() && count < 1800.0 && worst > 0.5, "{} elements, and the worst has a scaled Jacobian of {}", count, worst);
+    let meshed = Ok(meshed);
+    assert!(job::another(&first, &ready, &meshed).is_none(), "nothing has to change");
+    let block = std::fs::read("tests/corpus/parts/polyhedra/block_leaning.step").expect("the tests run in the repository");
+    let block = job::mesh_and_tell(&first, &prepare(&first, &block).unwrap_or_else(|fault| panic!("{}", fault))).unwrap_or_else(|trouble| panic!("tetrahedra always do: {}", trouble));
+    let mut poor = block.2.into_iter().find(|own| own.is_poor() && own.filling == Filling::Tets).expect("the sweep of the block leans too much");
+    poor.name = String::from("part");
+    let meshed = meshed.map(|(checked, filled, _)| (checked, filled, vec![poor])).unwrap_or_else(|trouble: Trouble| panic!("{}", trouble));
     let (second, what) = job::another(&first, &ready, &Ok(meshed)).expect("the cuts may be better");
     assert!(what.starts_with("another try with cuts through part") && second.poor == ["part"], "{}: {:?}", what, second.poor);
     let (ready, meshed) = made(&second);
@@ -1112,18 +1113,29 @@ fn cut_after_all() -> usize {
     count
 }
 
-/// Three of the four pieces of a leaning nozzle can be swept, but not beside the fourth one, whose tetrahedra would have to divide the sides that they share. So nothing is left of what the cuts were made for, and the solid is better off whole.
+/// Cuts are there for sweeps. If no piece keeps one, although most of them get hexahedra in rows and not tetrahedra, the solid is better off whole. No solid that we know still ends so, and it is said here of the pieces
+/// of a block with a boss, which keep all of theirs. With one that keeps it the cuts were of use.
 fn no_sweep_left() -> usize {
-    let text = std::fs::read("tests/corpus/parts/pierced/nozzle_leaning_0_95.step").expect("the tests run in the repository");
+    let text = std::fs::read("tests/corpus/parts/combined/boss_near_edge.step").expect("the tests run in the repository");
     let job = job("size 1/12\nelements auto first-order");
     let ready = prepare(&job, &text).unwrap_or_else(|fault| panic!("{}", fault));
-    let meshed = job::mesh_and_tell(&job, &ready).unwrap_or_else(|trouble| panic!("{}", trouble));
-    let (count, filled, changed) = (meshed.0.made.mesh.element_count(), &meshed.1, &meshed.2);
-    let swept = filled.iter().filter(|own| own.filling == Filling::HexesAndWedges).count();
-    let tets = changed.iter().filter(|own| own.filling == Filling::Tets).count();
-    assert!(ready.cut.len() == 1 && swept > 0 && changed.len() == filled.len() && tets < filled.len(), "a piece of the leaning nozzle keeps its sweep: take another part for this test: {:?}", changed);
-    let (next, what) = job::another(&job, &ready, &Ok(meshed)).expect("the cuts were of no use");
-    assert!(what.starts_with("another try without the cuts through part") && next.whole == ready.cut, "{}", what);
+    let (checked, filled, changed) = job::mesh_and_tell(&job, &ready).unwrap_or_else(|trouble| panic!("{}", trouble));
+    let count = checked.made.mesh.element_count();
+    assert!(ready.cut.len() == 1 && filled.len() > 2 && filled.iter().all(|own| own.filling == Filling::HexesAndWedges) && changed.is_empty(), "take another part for this test: {:?} {:?}", filled, changed);
+    let mut in_rows = filled.clone();
+    for own in in_rows.iter_mut() {
+        own.filling = Filling::Mostly;
+        own.why = String::from("it leans too much here");
+    }
+    let last = in_rows.pop().expect("a piece");
+    let all_but_one = Ok((checked, filled, in_rows));
+    assert!(job::another(&job, &ready, &all_but_one).is_none(), "a piece keeps its sweep");
+    let none = all_but_one.map(|(checked, filled, mut changed): (_, _, Vec<_>)| {
+        changed.push(last);
+        (checked, filled, changed)
+    });
+    let (next, what) = job::another(&job, &ready, &none).expect("the cuts were of no use");
+    assert!(what.starts_with(&format!("another try without the cuts through {}, ", ready.cut[0])) && what.contains("it leans too much here") && next.whole == ready.cut, "{}", what);
     count
 }
 
@@ -1420,12 +1432,12 @@ fn own_cuts() -> usize {
     assert!(share(&second) == 0.0);
     // Cuts leave pieces of this one that can be swept, but one of them comes out too badly and gets tetrahedra. In second order the others get them too, so another try leaves it whole.
     let once = job("size 1/10\nelements auto");
-    let (ready, meshed) = made("pierced/rod_two_holes", &once);
+    let (ready, meshed) = made("polyhedra/block_leaning_on_plate", &once);
     let (next, why) = job::another(&once, &ready, &Ok(meshed)).expect("the cuts were in vain");
     assert!(ready.cut.len() == 1 && why.contains("another try without the cuts") && why.contains("one has a scaled Jacobian of 0.1"), "{}", why);
-    let (ready, (same, _, changed)) = made("pierced/rod_two_holes", &next);
+    let (ready, (same, _, changed)) = made("polyhedra/block_leaning_on_plate", &next);
     assert!(ready.cut.is_empty() && changed.is_empty() && share(&same) == 0.0, "{:?}", changed);
-    let (ready, _) = made("pierced/rod_two_holes", &job("size 1/10\nelements auto first-order"));
+    let (ready, _) = made("polyhedra/block_leaning_on_plate", &job("size 1/10\nelements auto first-order"));
     assert!(ready.cut.len() == 1 && ready.done[0].left.is_empty(), "{}", ready.done[0].what);
     // A drilled block falls into pieces that can all be swept, in either order, and so does a round one with a head and a dome.
     for (file, least) in [("features/counterbore", 0.95), ("turned/mixed_two_faces", 0.85)] {
@@ -1476,21 +1488,22 @@ fn own_cuts() -> usize {
     let (ready, (all, _, _)) = made("combined/snowman", &job("size 1/20\nelements auto first-order"));
     let solid = all.accepted.solid.as_ref().unwrap();
     assert!(ready.cut.len() == 1 && solid.shapes[0].0 + solid.shapes[1].0 == 0 && solid.quality.scaled_jacobian.value > 0.25, "{:?}", solid.shapes);
-    // The search cuts this ball with a hole into halves that are swept around the hole. Few sides fit around it, and they are far too long at the outside of the ball.
-    for order in [Order::First, Order::Second] {
-        let ball = job(&format!("size 1/10\nelements auto{}", if order == Order::First { " first-order" } else { "" }));
-        let (ready, first) = made("pierced/ball_drilled", &ball);
-        let lost = |checked: &checked::Checked| {
-            let [of_mesh, of_geometry] = checked.accepted.measures.iter().filter(|own| own.kind == meshcheck::Kind::Body).fold([0.0; 2], |sum, own| [sum[0] + own.of_mesh, sum[1] + own.of_geometry]);
-            1.0 - of_mesh / of_geometry
-        };
-        let before = lost(&first.0);
-        let (again, what) = job::another(&ball, &ready, &Ok(first)).expect("the pieces lack far more than sides of 30 degrees explain");
-        assert!(ready.cut.len() == 1 && again.whole == ready.cut && what.contains("the pieces of part lack "), "{}", what);
-        let (ready, second) = made("pierced/ball_drilled", &again);
-        let after = lost(&second.0);
-        assert!(after < before / 3.0, "{:?}: {} of the volume without the cuts, and {} with them", order, after, before);
-        assert!(job::another(&again, &ready, &Ok(second)).is_none(), "it wasn't cut");
+    // The search cuts this ball with a hole into halves that are swept around the hole. Few sides fit around it, and they were far too long at the outside of the ball before nodes slid there.
+    // If pieces lack more of the volume than sides of the wanted size explain, which no solid that we know still does, the cuts are taken back. So that is said of them here.
+    for (order, least, allowed) in [(" first-order", 0.1, 0.137), ("", 0.001, 0.00187)] {
+        let ball = job(&format!("size 1/10\nelements auto{}", order));
+        let (ready, (mut checked, filled, changed)) = made("pierced/ball_drilled", &ball);
+        let of_solids = |own: &&mut meshcheck::Compared| own.kind == meshcheck::Kind::Body;
+        let [of_mesh, of_geometry] = checked.accepted.measures.iter_mut().filter(of_solids).fold([0.0; 2], |sum, own| [sum[0] + own.of_mesh, sum[1] + own.of_geometry]);
+        assert!(ready.cut.len() == 1 && 1.0 - of_mesh / of_geometry < least, "{} of the volume is lost", 1.0 - of_mesh / of_geometry);
+        for (lost, is_too_much) in [(0.95 * allowed, false), (1.05 * allowed, true)] {
+            checked.accepted.measures.iter_mut().filter(of_solids).for_each(|own| own.of_mesh = (1.0 - lost) * own.of_geometry);
+            let meshed = Ok((checked, filled.clone(), changed.clone()));
+            let another = job::another(&ball, &ready, &meshed);
+            assert!(another.is_some() == is_too_much, "{} of the volume is lost, and {} is allowed", lost, allowed);
+            assert!(another.is_none_or(|(again, what)| again.whole == ready.cut && what.contains("the pieces of part lack ")));
+            checked = meshed.map(|made| made.0).unwrap_or_else(|trouble: Trouble| panic!("{}", trouble));
+        }
     }
     // Cuts are taken back if more than a third of the solid ends with tetrahedra alone after them, and not for less.
     let drilled = job("size 1/12\nelements auto first-order");

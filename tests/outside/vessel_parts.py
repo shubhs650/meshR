@@ -959,6 +959,142 @@ def crossed_plates(radius, wall, length):
     return part, None
 
 
+def vortex_breaker(radius, wall):
+    """The bottom of a head with an outlet, and crossed plates in it that keep the liquid from turning"""
+    part = Part()
+    head = part.common(part.ball((0, 0, 0), radius + wall), part.box((-400, -400, -400), (800, 800, 400)))
+    whole = part.join(head, part.cylinder((0, 0, 0), (0, 0, 80), radius + wall), part.cylinder((0, 0, -480), (0, 0, 200), 60))
+    whole = part.cut(whole, part.ball((0, 0, 0), radius), part.cylinder((0, 0, 0), (0, 0, 80), radius), part.cylinder((0, 0, -480), (0, 0, 250), 50))
+    plates = [part.common(part.rotated(part.box((-90, -4, -330), (180, 8, 60)), a), part.ball((0, 0, 0), radius + wall / 2)) for a in (0, math.pi / 2)]
+    part.join(whole, *plates)
+    return part, None
+
+
+def jacket_nozzle(radius, wall, jacket, length):
+    """A shell in a jacket, and a nozzle that goes through both"""
+    part = Part()
+    shell = part.cut(part.cylinder((0, 0, 0), (0, 0, length), radius + wall), part.cylinder((0, 0, 0), (0, 0, length), radius))
+    outside = part.cut(part.cylinder((0, 0, 60), (0, 0, 380), jacket), part.cylinder((0, 0, 72), (0, 0, 356), jacket - 10))
+    whole = part.join(shell, outside, part.cylinder((radius, 0, 250), (180, 0, 0), 50))
+    part.cut(whole, part.cylinder((0, 0, 0), (0, 0, length), radius), part.cylinder((radius - 50, 0, 250), (400, 0, 0), 42))
+    return part, None
+
+
+def lens_clamp():
+    """Half of a clamp around two hubs, with lugs for bolts"""
+    part = Part()
+    ring = part.turned([(118, 0), (170, 0), (170, 70), (118, 70), (118, 55), (140, 48), (140, 22), (118, 15)])
+    half = part.common(ring, part.box((-300, 0, -10), (600, 300, 100)))
+    whole = part.join(half, part.box((150, 0, 10), (70, 30, 50)), part.box((-220, 0, 10), (70, 30, 50)))
+    part.cut(whole, part.cylinder((0, 0, 10), (0, 0, 50), 145), *[part.cylinder((x, -1, 35), (0, 40, 0), 12) for x in (195, -195)])
+    return part, None
+
+
+def y_strainer():
+    """A flanged pipe with a pocket that leans by 45 degrees and has a flange with holes"""
+    part = Part()
+    half = math.sqrt(0.5)
+    far = lambda long, start=0.0, aside=0.0, over=0.0: ((start * half + aside * half, over, -start * half + aside * half), (long * half, 0, -long * half))
+    whole = part.join(part.cylinder((-200, 0, 0), (400, 0, 0), 60), part.cylinder((-200, 0, 0), (20, 0, 0), 100), part.cylinder((180, 0, 0), (20, 0, 0), 100),
+                      part.cylinder(*far(330), 56), part.cylinder(*far(22, 310), 98))
+    holes = [part.cylinder(*far(50, 300, 80 * math.cos(a), 80 * math.sin(a)), 8) for a in around(6, 0.2)]
+    part.cut(whole, part.cylinder((-200, 0, 0), (400, 0, 0), 50), part.cylinder(*far(340), 46), *holes)
+    return part, None
+
+
+def partition_channel(radius, wall, length):
+    """An exchanger's channel with a nozzle, a flange with holes and a plate that parts it"""
+    part = Part()
+    axis = ((0, 0, 0), (0, 0, length))
+    outside = part.join(part.cylinder(*axis, radius + wall), part.cylinder((0, 0, 0), (0, 0, 30), radius + 70), part.cylinder((0, 0, 150), (300, 0, 0), 55))
+    shell = part.cut(outside, part.cylinder(*axis, radius), part.cylinder((0, 0, 150), (310, 0, 0), 47))
+    whole = part.join(shell, part.box((-6, -radius - wall / 2, 0), (12, 2 * radius + wall, length)))
+    part.cut(whole, *[part.cylinder(((radius + 42) * math.cos(a), (radius + 42) * math.sin(a), -1), (0, 0, 40), 10) for a in around(12, math.pi / 12)])
+    return part, None
+
+
+def skirt_vents(radius, wall):
+    """A skirt on a head, with a row of vents right below the joint"""
+    part = Part()
+    head = part.common(part.ball((0, 0, 0), radius + wall), part.box((-500, -500, -500), (1000, 1000, 500)))
+    whole = part.join(head, part.cylinder((0, 0, 0), (0, 0, 150), radius + wall), part.cylinder((0, 0, -500), (0, 0, 460), radius + wall))
+    whole = part.cut(whole, part.ball((0, 0, 0), radius), part.cylinder((0, 0, 0), (0, 0, 150), radius))
+    inside = part.cut(part.cylinder((0, 0, -500), (0, 0, 460), radius + 1), part.ball((0, 0, 0), radius + wall))
+    part.cut(whole, inside, *[part.rotated(part.cylinder((radius - 60, 0, -160), (140, 0, 0), 25), a) for a in around(6)])
+    return part, None
+
+
+def thick_tee():
+    """A tee with thick walls whose branch is narrower than the run"""
+    part = Part()
+    whole = part.join(part.cylinder((-250, 0, 0), (500, 0, 0), 100), part.cylinder((0, 0, 0), (0, 0, 230), 80))
+    part.cut(whole, part.cylinder((-250, 0, 0), (500, 0, 0), 75), part.cylinder((0, 0, 0), (0, 0, 240), 58))
+    return part, None
+
+
+def cluster_cover():
+    """A cover with bolt holes, three nozzles close together and a small one between them"""
+    part = Part()
+    at = lambda radius, a, z: (radius * math.cos(a), radius * math.sin(a), z)
+    whole = part.join(part.cylinder((0, 0, 0), (0, 0, 30), 220), *[part.cylinder(at(95, a, 20), (0, 0, 130), 38) for a in around(3)], part.cylinder((0, 0, 20), (0, 0, 60), 30))
+    part.cut(whole, *[part.cylinder(at(95, a, -1), (0, 0, 160), 31) for a in around(3)], part.cylinder((0, 0, -1), (0, 0, 100), 20),
+             *[part.cylinder(at(195, a, -1), (0, 0, 40), 11) for a in around(12)])
+    return part, None
+
+
+def quick_door():
+    """The flange of a door that opens quickly: a ring with six lugs inside and a groove behind them"""
+    part = Part()
+    ring = part.turned([(230, 0), (300, 0), (300, 120), (200, 120), (200, 85), (230, 85)])
+    part.cut(ring, *[part.rotated(part.box((150, -55, 80), (78, 110, 50)), a) for a in around(6)])
+    return part, None
+
+
+def ring_leg(radius, wall):
+    """A ring beam with a hollow section around a shell, with four openings for legs"""
+    part = Part()
+    rings = [part.cylinder((0, 0, z), (0, 0, 12), radius + 90) for z in (200, 300)]
+    outside = part.cut(part.cylinder((0, 0, 200), (0, 0, 112), radius + 82), part.cylinder((0, 0, 200), (0, 0, 112), radius + 72))
+    whole = part.join(part.cylinder((0, 0, 0), (0, 0, 500), radius + wall), *rings, outside)
+    part.cut(whole, part.cylinder((0, 0, 0), (0, 0, 500), radius), *[part.rotated(part.box((radius + 60, -40, 230), (60, 80, 50)), a) for a in around(4)])
+    return part, None
+
+
+def double_wall(radius):
+    """Two shells that eight stay pipes hold together"""
+    part = Part()
+    axis = ((0, 0, 0), (0, 0, 300))
+    shells = [part.cut(part.cylinder(*axis, inner + 10), part.cylinder(*axis, inner)) for inner in (radius, radius + 70)]
+    stays = [part.cut(part.rotated(part.cylinder((radius - 10, 0, 150), (110, 0, 0), 22), a), part.cylinder(*axis, radius + 5)) for a in around(8)]
+    part.cut(part.join(*shells, *stays), *[part.rotated(part.cylinder((radius - 60, 0, 150), (200, 0, 0), 15), a) for a in around(8)])
+    return part, None
+
+
+def inclined_head_nozzle(radius, wall):
+    """A nozzle that leans on a head, with a pad around it"""
+    part = Part()
+    way = (math.sin(math.radians(25)), 0, math.cos(math.radians(25)))
+    far = lambda start, long: ((150 + start * way[0], 0, start * way[2]), (long * way[0], 0, long * way[2]))
+    head = part.common(part.join(part.ball((0, 0, 0), radius + wall), part.cylinder((0, 0, -100), (0, 0, 100), radius + wall)), part.box((-900, -900, -100), (1800, 1800, 1000)))
+    pad = part.common(part.ball((0, 0, 0), radius + 2 * wall), part.cylinder(*far(250, 500), 120))
+    whole = part.join(head, pad, part.cylinder(*far(300, 330), 68))
+    part.cut(whole, part.ball((0, 0, 0), radius), part.cylinder((0, 0, -100), (0, 0, 100), radius), part.cylinder(*far(200, 500), 58))
+    return part, None
+
+
+def jacket_branch(lean, branch, gap, radius=60, length=400):
+    """Two pipes, one in the other, with rings at their ends, and a branch on the outer one that leans"""
+    part = Part()
+    inner = radius - 8 - gap
+    way = (math.cos(lean), 0, math.sin(lean))
+    low = (0, 0, length / 2 - 60)
+    axis = ((0, 0, 0), (0, 0, length))
+    whole = part.join(part.cylinder(*axis, radius), part.cylinder(low, [260 * x for x in way], branch))
+    room = part.join(part.cylinder((0, 0, 12), (0, 0, length - 24), radius - 8), part.cylinder(low, [312 * x for x in way], branch - 6))
+    part.cut(whole, part.cut(room, part.cylinder(*axis, inner)), part.cylinder(*axis, inner - 8))
+    return part, None
+
+
 D = math.radians
 PARTS = {
     "v01_shell": lambda: shell(500, 10, 1500),
@@ -1047,6 +1183,23 @@ PARTS = {
     "v80_head_knuckle_nozzle": lambda: knuckle_nozzle(500, 14),
     "v81_valve_body": valve_body,
     "v82_welded_tee_plate": lambda: crossed_plates(350, 10, 400),
+    "v83_vortex_breaker": lambda: vortex_breaker(300, 10),
+    "v84_jacket_nozzle": lambda: jacket_nozzle(300, 12, 360, 500),
+    "v85_apex_cone": lambda: round_part([(40, -120), (50, -120), (50, 0), (260, 360), (330, 360), (330, 390), (250, 390), (250, 365), (40, 12)], (12, 295, 12, 360, 390)),
+    "v86_lens_clamp": lens_clamp,
+    "v87_y_strainer": y_strainer,
+    "v88_partition_channel": lambda: partition_channel(200, 10, 260),
+    "v89_skirt_vents": lambda: skirt_vents(400, 12),
+    "v90_thick_tee": thick_tee,
+    "v91_cluster_cover": cluster_cover,
+    "v92_quick_door": quick_door,
+    "v93_ring_leg": lambda: ring_leg(300, 10),
+    "v94_lap_joint": lambda: round_part([(100, 0), (145, 0), (145, 10), (122, 10), ("arc", (122, 22)), (110, 22), (110, 160), (100, 160)]),
+    "v95_double_wall": lambda: double_wall(250),
+    "v96_inclined_head_nozzle": lambda: inclined_head_nozzle(500, 14),
+    "v97_jacket_branch": lambda: jacket_branch(D(45), 36, 10),
+    "v98_jacket_branch_small": lambda: jacket_branch(D(45), 30, 14),
+    "v99_jacket_branch_steep": lambda: jacket_branch(D(60), 40, 8),
 }
 # Nobody may tune the code to these. They are run at a phase's gate and not in between.
 HELD_OUT = {"v08_nozzle_hillside", "v12_cone_knuckle", "v16_head_nozzle", "v17_manway",

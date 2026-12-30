@@ -59,6 +59,17 @@ Where the rows have ends, as in half a model, the lines there have to lie on a f
 From each row of edges with inner corners, as long as it gets, and from each single edge of rows with ends. Closed rows are compared with all loops of faces, and others with what is between the vertices nearest to their ends on the faces there. The nearest one for which all of the above holds is taken, if its lines are no longer than a quarter of
 the first row. If all edges of both rows are straight lines or circles, the surfaces in [cut.md](cut.md) do. Whoever asks for it by `cut from` may cut between those as well, and across walls of any width.
 
+## Straight down through the wall of one of the two
+
+Where a branch leans, the lines from the edge outside to the one inside lean with it. At the sharp side they run along in the wall of the pipe, and at the blunt side both ends are close together. A welder would cut straight through the wall of the pipe there, wherever the branch ends inside. So a second kind of cut takes only one row
+of edges, and one of the two faces that meet at it. The other row doesn't exist before: it is drawn on the other side of the wall. Code: `crates/partition/src/square.rs`.
+
+1. **Which face.** Each surface that goes along at one side of the whole row, as the pipe's outside or the branch's. If the material has 270 degrees all along the row, within 20, there is nothing to gain: the other surface goes on through the wall at a right angle, and [cut.md](cut.md) cuts along that.
+2. **Where it comes out.** From 25 places on each edge, against the normal of that surface to the nearest face there. The way has to be the shortest one to that face too, to 5 degrees, so both sides of the wall are parallel or nearly so, and no longer than a strip may be.
+3. **Away from what is there.** The bore of the branch cuts the inside of the pipe too, and beside it the place below an edge may lie over the hole, or on its rim. Each place is moved away from the rim until it is half of the wall's width inside, by `(d + r + sqrt((d - r)^2 + (r / 2)^2)) / 2` for a place that was `d` inside, with `r` for the
+   half of the width. So whatever is farther in hardly moves, and the row has no kink where that begins.
+4. **The row over there** is the curve through these places on the face. Then the lines, the surfaces between both rows and the cut are those from above.
+
 ## Which side is meshed first
 
 Both sides of a wall get the same cells ([sweep.md](sweep.md)). Where one side has a right corner and the other goes straight on, a cell that fits the corner has 180 degrees on the other side. So the side that is meshed first matters: with the same outside and walls of 5 and 6, the least scaled Jacobian was 0.09 from the outside
