@@ -110,7 +110,7 @@ Middle nodes of second-order elements come the same way, from the true middles o
 bend as much as its faces.
 
 **Moving nodes inside.** Where layers run into a side at a small angle, or around a groove, elements may fold or be bad. Around each corner whose scaled
-Jacobian is below 0.3, the nodes inside of the body move, up to four elements further. Nodes on faces stay.
+Jacobian is below 0.3, the nodes inside of the body move, up to four elements further. Nodes on faces stay at first.
 
 They move together, by the method of Garanzha, Kaporin, Kudryavtseva, Protais, Ray and Sokolov (2021). Moving one after another, which was our first version, gets stuck:
 in a groove a whole row has to give way before anything gets better. Each corner of an element has a map from the shape that it should have, with matrix J, and the
@@ -124,12 +124,31 @@ from which the worst corner comes out no better are dropped. Fu, Liu and Guo (20
 
 - **The shape that a corner should have** is square. For the triangles of wedges that is as good as 60 degrees: the sum over the three
   corners is least for equal sides either way. Its sides are as long as
-  they are now, so layers in a thin wall stay thin. (Making them as long as those across from them changed nothing in 32 random parts, and the pulley got a bit worse.)
+  they are now, so layers in a thin wall stay thin. One without any length, as between two nodes at the same place, gets a hundredth of the longest one beside it. (Making them as long as those across from them changed nothing in 32 random parts, and the pulley got a bit worse.)
 - **Second order:** sides bend towards their middle nodes, and it is the directions at their ends that count.
 - Each round goes downhill by the method of Broyden, Fletcher, Goldfarb and Shanno with a memory of 8 steps (Nocedal 1980), up to 40 steps.
 - If the worst corner isn't better afterwards, nothing is moved.
-- **Between corners.** A hexahedron can be turned over in its middle or halfway along an edge while its eight corners are all right. So the determinant of the elements that moved is looked at in 5 places in each direction. Where it isn't positive, what it depends on halfway along each edge counts like a corner
-  from then on: the edge itself, and one of the two other sides from each of its ends. Those are the terms of the determinant's middle coefficient there in Bernstein form.
+- **Places that are far from each other**, so that no node moves for both, are taken one by one. One that can't get better doesn't keep the others from it.
+- Where nothing is turned over at first, there is no softness at all. That takes two fifths of the time, and the shapes are as good.
+- **Between corners.** An element can be turned over in its middle or halfway along an edge while its corners are all right. So the determinant of the elements that moved is looked at in 5 places in each direction, with bent sides if there are any. Where it isn't positive, that place counts like a corner from then
+  on: its three sides are the sums of the element's sides with what each counts there. In a wedge it counts once from each corner of the triangle. This is done up to 5 times, since an element may give way to the next place.
+
+**Moving nodes on faces and edges.** Where a branch leans, or something stands close to the edge of a side, nodes on one edge aren't across from those on the next one, and no place of the nodes inside mends that. So afterwards, around corners that are still
+below 0.5, nodes on faces and edges move as well, together with those inside and of all bodies that meet there. Those at vertices stay. Ruiz-Gironés, Roca and Sarrate (2016) let nodes slide on the CAD model in this way, in the parameters of its curves and surfaces and one node after the other.
+
+- **Where they may go.** For one round, a node on a face moves in the plane that touches the face there, and one on an edge along the line that touches the edge. So the same method serves, with the part of each change that is left in that plane or line. Then all go back to the nearest places on their faces and
+  edges, the planes are taken anew, and the next round begins, up to 8 times. It ends when a round is worth less than 0.01.
+- **What counts** is the corner that is worst after the nodes went back. If it isn't better, the round is dropped. If it is as good as before, which is so where the solid itself has a sharp corner, the sum with the power 8 decides.
+- **How close the mesh stays to the surface.** A straight side lies off a face or an edge that bends, by an amount that grows with the square of its length. Uneven sides around an arc lie off it by more in the mean than equal ones: a double cone lacked twice as much of its volume, and an egg
+  0.136% for 0.107%. So the areas between sides and the surface are summed up for each solid, with all its pieces if it was cut but without the faces between these, and may grow by a twentieth in all. Between an arc of the angle a and its chord there is about a/12 of the
+  square of the chord, and a³/960 between the arc and a parabola through its middle. A side whose middle gave way ([curved-tets.md](curved-tets.md)) by a part of its bend counts with the same part of the first area as well. Up to 8e-5 of the sum of all squares doesn't matter, which is what equal arcs of 25 degrees have in second order: a tube sheet with narrow walls between its holes is far below, and needs that room. A round that goes too far is
+  halved, up to three times. Where an element is turned over at first, there is no such limit. And if the worst corner isn't better by 0.01 in the end, as with the sharp tips of that cone, all nodes of the place stay: those on the surface are where the sizes
+  want them.
+- **Second order:** a corner counts twice here, with the directions at the ends of its sides and with straight sides, since what reads the mesh judges by either. Neither the worst of the first nor the worst of the second may get worse. With the first alone, a plate with dimples had 0.44 by these and 0.34 by
+  the straight ones, where it had 0.31 and 0.47 before. In a thin curved layer elements with straight sides can't be right, so a corner that is turned over with straight sides counts only with bent ones.
+- The middles on the surface are chosen anew afterwards. If the worse one of the two worst corners has got worse by that, or an element would fold, all nodes go back.
+- Corners say nothing of the middle of a bent side that comes close to the side across from it. So in second order a round, also one that only moves nodes inside, is halved as well where the least determinant within an element falls below a tenth of the element's mean one and gets worse. In a
+  tube sheet with arcs of 60 degrees around its holes it had fallen from 0.11 to 0.03, while the worst corner stayed the same.
 
 In the pulley of the collection, whose round groove takes half of the height, the least determinant of a quadratic element rose from below 0 to 0.60 of the mean.
 
@@ -179,6 +198,7 @@ counts where the size asks for less.
 - M. S. Floater, *Parametrization and smooth approximation of surface triangulations*, Computer Aided Geometric Design 14 (1997), 231-250.
   [doi:10.1016/S0167-8396(96)00031-3](https://doi.org/10.1016/S0167-8396%2896%2900031-3)
 - X.-M. Fu, Y. Liu, B. Guo, *Computing Locally Injective Mappings by Advanced MIPS*, ACM Transactions on Graphics 34 (2015): an energy that "penalizes the maximal distortion significantly". Only the abstract was read.
+- E. Ruiz-Gironés, X. Roca, J. Sarrate, *High-order mesh curving by distortion minimization with boundary nodes free to slide on a 3D CAD representation*, Computer-Aided Design 72 (2016), 52-64, [UPC](https://upcommons.upc.edu/handle/2117/86072). Only the abstract was read.
 - V. Garanzha, I. Kaporin, L. Kudryavtseva, F. Protais, N. Ray, D. Sokolov, *Foldover-free maps in 50 lines of code*, ACM Transactions on Graphics 40 (2021),
   [arXiv:2102.03069](https://arxiv.org/abs/2102.03069). The formulas were read, and the code wasn't.
 - J. Nocedal, *Updating quasi-Newton matrices with limited storage*, Mathematics of Computation 35 (1980), 773-782,

@@ -43,7 +43,7 @@ corner and go on along one of its two faces, or square to a flat one [1]. The su
 - the plane, cylinder or cone that is square to one of them there, like the one around a nozzle's pipe,
 - the plane in which the edge lies, if it bends, as where a pipe meets another one at 90 degrees,
 - the cone to a circle around the same axis, so that a cut can end at the edge of a pad,
-- the surface of straight lines from an edge that isn't plain to the one across the wall ([cut-from.md](cut-from.md)),
+- the surface of straight lines from an edge that isn't plain to the one across the wall, or from such an edge straight down through the wall ([cut-from.md](cut-from.md)),
 
 and, for a ring that has no end to start a sweep from, planes through its axis. A circle on the outside of a wall that was an inner corner before a cut is
 still a place to cut from, because the inside of the wall needs an edge across from it.
@@ -58,8 +58,9 @@ may need an edge around it ([wrap.md](wrap.md)).
 solid that isn't, tries all surfaces, and keeps the cut that leaves the least: first the volume of what can't be swept or only badly, then the number of
 inner corners. For the first cut the three best are gone on from.
 
-**Few pieces.** Once a solid can be swept, though some of its elements would be bad, more cuts can make things worse. Two rules hold them back. A cut of such a solid counts only if it leaves less volume with bad elements, and no new piece has more strain than the solid had. Between two ways to cut everything into pieces that can be
+**Few pieces.** Once a solid can be swept, though some of its elements would be bad, more cuts can make things worse. Two rules hold them back. A cut of such a solid counts only if it leaves less volume with bad elements, and the worst new piece has at least 5% less strain (`LESS`) than the solid had. Between two ways to cut everything into pieces that can be
 swept, the one with more pieces has to leave less than half (`GAIN`) of the other one's volume with bad elements. Without them, a branch that leans by 60 degrees and is 0.8 times as wide as its pipe came out in 9 thin pieces with a least scaled Jacobian of 0.12. Now there are 2, and it is 0.36.
+The one with fewer pieces is also taken if the other one leads to more than twice as many elements (`MANY`), by the estimate that a plan gives: a branch at 45 degrees, 0.7 times as wide as its pipe, had 5 pieces with 5,209 elements and 0.36, where 2 pieces have 691 and 0.55.
 
 **Small cuts first.** The cut that leaves the least may be a large one that leads nowhere. On a valve body, a hollow ball with three flanged pipes, it goes along the outside of the ball, and what it leaves between that and the bores can't be swept, whatever follows. If none of the
 three best first cuts leads to an end, the search takes small ones: of all cuts that free something, so that it can be swept, the one with the least new area for the volume that it frees to the power of 2/3, which has no unit. It does so again until no cut frees anything, and then goes on as always.
@@ -67,6 +68,10 @@ The three flanges come off where the pipes end, and the rest can be swept from t
 
 **Pieces that fit each other.** Two pieces that are swept past the face between them have to agree on its four corners, and each may be fine alone while they don't. So a search that has cut everything asks once more whether all solids of the model fit each other. If not, small cuts don't count, and
 sides with uneven steps get their turn. If that finds nothing else, the pieces stay, and the refusal names both of them and the face.
+
+**Measured, not guessed.** The strain says nothing of what sliding nodes ([sweep.md](sweep.md)) can still mend. Of two wide branches, one has a strain of 1.24 when it is cut from edge to edge and 1.13 when it is cut straight through the wall, and scaled Jacobians of 0.46 and 0.37. So if elements may be bad in the
+end that the search chose, it is meshed, and so are up to three others at which the search ended with pieces that can all be swept, those with the least volume with bad elements first. The checker measures them, and another end is taken if its worst corner is better by 0.05, or if the mesher refuses the chosen one. That
+isn't done for more than 10,000 elements, and not with ends that lead to twice as many as the chosen one. The solids are meshed alone for this, with hexahedra and wedges of first order.
 
 **Layers.** What single cuts can't solve is cut into layers with the same lines on both ends ([layers.md](layers.md)): the whole solid, and also the pieces
 that are left over. The better of the two is gone on from. Layers come before the search if its first cut alone would take a twentieth of all the work.
@@ -101,7 +106,7 @@ around round ends don't depend on the judge, so what came out of them is kept fo
 
 The result is refused as a whole, with the edge that is left, if a piece can't be swept. If the search ran out of work, the refusal says so.
 
-**Partly.** `cut corners partly` keeps the best result that the search found even if some pieces can't be swept, for elements that need no sweep ([combine.md](combine.md)). If that frees less than a twentieth of the
+**Partly.** `cut corners partly` keeps the best result that the search found even if some pieces can't be swept, for elements that need no sweep ([combine.md](combine.md)). An end where everything can be swept is still better than one that leaves a small piece, unless its layers lean by more than 1.5 times what is good without a doubt (`DOUBTFUL`). If that frees less than a twentieth of the
 volume that couldn't be swept before, nothing is cut. The planner uses it too, with a tenth of the work ([planner.md](planner.md)).
 
 ## What can go wrong

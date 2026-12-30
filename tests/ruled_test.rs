@@ -151,9 +151,11 @@ struct Tee {
     /// How wide the nozzle is, as a part of the pipe
     part: f64,
     tilt: f64,
-    elements: usize,
-    /// The least scaled Jacobian, about 95% of what it was when this was written
-    worst: f64,
+    /// With the cut along straight lines: the elements, and the least scaled Jacobian, about 95% of what it was when this was written
+    ruled: (usize, f64),
+    /// What the search finds, and the same for it. A nozzle that leans gets better elements from cuts square to a wall.
+    cuts: &'static [&'static str],
+    found: (usize, f64),
 }
 
 fn tee(&Tee { part, tilt, .. }: &Tee) -> Model {
@@ -164,10 +166,10 @@ fn tee(&Tee { part, tilt, .. }: &Tee) -> Model {
 fn tees() {
     let mut wrong = 0;
     let all = [
-        Tee { part: 0.86, tilt: 0.0, elements: 1075, worst: 0.5 },
-        Tee { part: 0.97, tilt: 0.0, elements: 1196, worst: 0.48 },
-        Tee { part: 0.9, tilt: 30.0, elements: 1346, worst: 0.35 },
-        Tee { part: 0.95, tilt: 45.0, elements: 1746, worst: 0.22 },
+        Tee { part: 0.86, tilt: 0.0, ruled: (1075, 0.5), cuts: &["along straight lines"], found: (1075, 0.5) },
+        Tee { part: 0.97, tilt: 0.0, ruled: (1196, 0.48), cuts: &["along straight lines"], found: (1196, 0.48) },
+        Tee { part: 0.9, tilt: 30.0, ruled: (1346, 0.35), cuts: &["square to outside"], found: (1346, 0.35) },
+        Tee { part: 0.95, tilt: 45.0, ruled: (1746, 0.22), cuts: &["square to outside", "square to neck"], found: (1943, 0.36) },
     ];
     for own in &all {
         let what = format!("a nozzle of {} that leans by {}", own.part, own.tilt);
@@ -189,19 +191,23 @@ fn tees() {
         let tube = PI * own.part * own.part * (1.0 - 0.81) * (1.0 + 1.5 * own.tilt.to_radians().tan());
         assert!(least > tube && least < 1.8 * tube, "{}: the nozzle has {}, and its straight part {}", what, least, tube);
 
-        // The search finds the same cut.
+        let ruled = work;
+
         let judge = |model: &Model, body: Id<Body>| pipeline::strain(model, body, 0.2, Steps::Even);
         let mut work = Work::new(model.clone(), Vec::new());
         let cuts = decompose(&mut work, &[0], &judge).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
-        assert!(cuts.len() == 1 && cuts[0].starts_with("along straight lines"), "{}: {:?}", what, cuts);
-        for order in [Order::First, Order::Second] {
-            let request = Request { order, filling: Filling::Hexes, ..Request::with(Wishes::new(0.2)) };
-            let checked = mesh_checked(work.model(), &request).unwrap_or_else(|trouble| panic!("{}: {}", what, trouble));
-            let count = checked.made.mesh.element_count();
-            let least = checked.accepted.solid.expect("it is solid").quality.scaled_jacobian.value;
-            if count.abs_diff(own.elements) * 10 > own.elements || least < own.worst {
-                println!("{} {:?}: {} elements, scaled Jacobians from {:.3}", what, order, count, least);
-                wrong += 1;
+        let is_known = cuts.len() == own.cuts.len() && cuts.iter().zip(own.cuts).all(|(cut, known)| cut.starts_with(known));
+        assert!(is_known, "{}: {:?}", what, cuts);
+        for (model, (elements, worst)) in [(ruled.model(), own.ruled), (work.model(), own.found)] {
+            for order in [Order::First, Order::Second] {
+                let request = Request { order, filling: Filling::Hexes, ..Request::with(Wishes::new(0.2)) };
+                let checked = mesh_checked(model, &request).unwrap_or_else(|trouble| panic!("{}: {}", what, trouble));
+                let count = checked.made.mesh.element_count();
+                let least = checked.accepted.solid.expect("it is solid").quality.scaled_jacobian.value;
+                if count.abs_diff(elements) * 10 > elements || least < worst {
+                    println!("{} {:?}: {} elements in place of {}, scaled Jacobians from {:.3}", what, order, count, elements, least);
+                    wrong += 1;
+                }
             }
         }
     }

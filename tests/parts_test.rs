@@ -31,39 +31,39 @@ const fn part(file: &'static str, size: u32, pieces: usize, elements: [usize; 2]
     Part { file, size, pieces, elements, worst }
 }
 
-const PARTS: [Part; 36] = [
+const PARTS: [Part; 45] = [
     // 20 times 20 cubes, with tunnels in all three directions. Layers cut it, where a search from corner to corner found no end.
     part("polyhedra/sponge_2", 12, 60, [400, 400], [0.999, 0.999]),
     // Five ridges that turn by 54 degrees: layers follow the ridges, and the ends are no discs.
     part("freeform/star_column", 10, 1, [8937, 10923], [0.66, 0.66]),
     // A steep move of the hole from one end to the other
-    part("pierced/plate_slanted_hole", 10, 1, [1462, 1786], [0.24, 0.24]),
+    part("pierced/plate_slanted_hole", 10, 1, [1462, 1786], [0.26, 0.29]),
     // A groove that only inner nodes can give way to
-    part("turned/pulley", 10, 4, [5976, 7304], [0.25, 0.12]),
+    part("turned/pulley", 10, 4, [5976, 7304], [0.42, 0.4]),
     // Two equal pipes meet in halves of ellipses. One cut goes from those outside to those inside, where the planes of both take two and make three pieces.
     part("combined/tee_equal", 12, 2, [247, 301], [0.46, 0.46]),
     // The cut from the edge outside to the one inside is a strip that goes around half a pipe. Places across it were once looked for at its other end.
     part("combined/tee_half", 20, 2, [219, 267], [0.54, 0.54]),
     // Only one of the two edges between the pipes has corners. Where that is the one outside, elements get flat unless the inside is meshed first.
     part("combined/tee_one_bore", 12, 2, [781, 955], [0.27, 0.27]),
-    part("combined/tee_one_outside", 12, 2, [1712, 2092], [0.25, 0.25]),
+    part("combined/tee_one_outside", 12, 2, [1712, 2092], [0.295, 0.295]),
     part("combined/tee_one_bore_half", 12, 2, [678, 828], [0.277, 0.277]),
     // The inside is no good net here, and meshed first it would take many more elements.
-    part("combined/tee_half_leaning", 12, 2, [214, 262], [0.336, 0.336]),
+    part("combined/tee_half_leaning", 12, 2, [214, 262], [0.425, 0.425]),
     // The neck comes off along the shell, and its outline goes on through the wall. A cut across the wall gives worse elements here, since its row outside has other corners than the one inside.
     part("combined/hand_hole_half", 12, 2, [380, 464], [0.68, 0.68]),
     // With the outline of the base plate on the inside of the shell, the shell stays in one piece.
     part("combined/ribs_on_shell", 12, 3, [437, 533], [0.64, 0.64]),
     part("combined/ribs_on_shell_half", 12, 3, [214, 262], [0.5, 0.5]),
-    // Lines from outside to inside would leave 8 pieces here, with worse elements where they lean. So the search is done again without them.
-    part("combined/nozzles_near", 12, 10, [414, 506], [0.53, 0.53]),
+    // Each nozzle comes off by a cut square to the shell. Other cuts gave 10 pieces, worse elements and ten times the search.
+    part("combined/nozzles_near", 12, 3, [396, 484], [0.64, 0.64]),
     // Straight across the wall, the outline of this nozzle would nearly touch the bore, which leans, so it follows that. A cut across the wall gives 0.54.
     part("pierced/nozzle_leaning_30", 12, 2, [526, 644], [0.62, 0.62]),
     // Three outlines on the inside of one pipe, where cuts leave 12 pieces and a corner of 0.44
     part("pierced/nozzles_in_a_row", 12, 4, [1520, 1856], [0.61, 0.61]),
     // No edge says where to cut a ring. It takes a plane through its axis.
     part("turned/torus", 5, 2, [907, 1109], [0.76, 0.76]),
-    part("turned/napkin_ring", 10, 2, [130, 158], [0.38, 0.38]),
+    part("turned/napkin_ring", 10, 2, [130, 158], [0.475, 0.475]),
     // Segments beside its narrow hole are 146 times shorter than those far from it, so its discs get no net, and the plan has to know that.
     part("turned/torus_fat", 10, 2, [39040, 47720], [0.63, 0.68]),
     // Only the inside of a face bends, not its edges.
@@ -75,7 +75,7 @@ const PARTS: [Part; 36] = [
     // The hole in it needs a block with flat sides, and so does a long pocket that ends within a rod.
     part("pierced/rod_cross_hole", 10, 5, [1388, 1696], [0.56, 0.56]),
     // This one leans and misses the bar's axis.
-    part("pierced/rod_leaning_hole", 10, 5, [2136, 2610], [0.43, 0.43]),
+    part("pierced/rod_leaning_hole", 10, 5, [2136, 2610], [0.475, 0.435]),
     part("combined/slot_in_rod", 10, 8, [2065, 2523], [0.54, 0.54]),
     // A blind bore needs a core and halves, and the wings beside it need planes that part them from it. Without fillets at the wings other cuts will do.
     part("combined/socket_filleted", 20, 7, [4660, 5696], [0.41, 0.41]),
@@ -85,6 +85,13 @@ const PARTS: [Part; 36] = [
     part("combined/valve_with_bolts", 12, 4, [3218, 3932], [0.555, 0.555]),
     // The wall beside the hole is thin, and layers at other heights on its two sides would lean there.
     part("prisms/hole_at_edge_1000", 10, 1, [788, 964], [0.67, 0.67]),
+    // The boss is close to the edge of the block, and what lies between leans, inside and on the faces. Nodes on faces and edges have to slide there.
+    part("combined/boss_near_edge", 12, 6, [1061, 1297], [0.465, 0.465]),
+    part("combined/boss_on_block", 12, 6, [974, 1192], [0.525, 0.495]),
+    // Beside a wall a thousandth as thick as the ring, no node lies across from another one before they slide.
+    part("prisms/washer_eccentric_2000", 10, 1, [153, 187], [0.31, 0.31]),
+    // In second order the worst corner is at the bottom of a wave, on a face.
+    part("freeform/waves", 10, 1, [1190, 1456], [0.71, 0.71]),
     // Where the round dimples come near each other, the segments around each have to be as short as those across.
     part("turned/plate_with_dimples", 10, 13, [3636, 4444], [0.45, 0.45]),
     // It has two faces, which meet at its only edge. An edge around its top makes three of them, and a layer goes around it.
@@ -93,6 +100,13 @@ const PARTS: [Part; 36] = [
     part("turned/ball_on_rod", 20, 3, [5306, 6486], [0.65, 0.65]),
     // Two nodes of its curve had the same place, where the curve's parameter suddenly runs 97 times as fast.
     part("prisms/strip_uneven", 120, 1, [2527, 3089], [0.93, 0.93]),
+    // Branches that lean and are nearly as wide as their pipe: each needs cuts straight down through the wall of one of the two. Cuts that lean with the branch gave 5 pieces with up to 7,000 elements, of which the worst had 0.1 to 0.25.
+    part("pierced/branch_30_0_6", 12, 3, [823, 1007], [0.43, 0.43]),
+    part("pierced/branch_45_0_7", 12, 3, [563, 689], [0.49, 0.49]),
+    part("pierced/branch_60_0_7", 12, 2, [412, 504], [0.595, 0.595]),
+    part("pierced/branch_75_0_94", 12, 2, [353, 433], [0.475, 0.53]),
+    // Nodes slide around its holes. That may cost a little of the volume, since most of the sheet is flat and loses nothing.
+    part("prisms/tubesheet_61", 12, 1, [6810, 8360], [0.5, 0.63]),
 ];
 
 /// Parts that can't be cut into sweeps, with what the reason says
@@ -279,6 +293,26 @@ fn main() {
     let (_, _, accepted) = done("prisms/tubesheet_61", narrow).unwrap_or_else(|trouble| panic!("a sheet with close holes: {}", trouble));
     let least = accepted.solid.expect("it has solids").quality.evenness.expect("they bend").value;
     assert!(least > 0.03, "a sheet with close holes: least determinant {}", least);
+    // Nodes slide around the pulley's groove, and the middles that are chosen anew afterwards make the worst bent corner 0.38 where it had 0.44. So they have to go back.
+    let (_, _, accepted) = meshed("turned/pulley", 10, "hex20").unwrap_or_else(|trouble| panic!("a pulley: {}", trouble));
+    let least = accepted.solid.expect("it has solids").quality.evenness.expect("they bend").value;
+    assert!(least > 0.56, "a pulley: least determinant {}", least);
+    // Halfway along this shaft both rims of the wall in its holes are at the same places, since the number of layers is even. A side without a length can't keep that.
+    let (_, _, accepted) = done("turned/center_drilled", "size 1/12\nelements hex8").unwrap_or_else(|trouble| panic!("a drilled shaft: {}", trouble));
+    let worst = accepted.solid.expect("it has solids").quality.scaled_jacobian.value;
+    assert!(worst > 0.44, "a drilled shaft: worst {}", worst);
+    // The tips of a double cone are the worst corners, and nothing mends them. If nodes slide all the same, sides around the cone get uneven, and the mesh lacks 0.23% of the volume.
+    let (_, _, accepted) = meshed("turned/cone_double", 10, "hex20").unwrap_or_else(|trouble| panic!("a double cone: {}", trouble));
+    let volume = &accepted.measures[0];
+    assert!(volume.of_mesh / volume.of_geometry > 0.9985, "a double cone: a volume of {} and not {}", volume.of_mesh, volume.of_geometry);
+    // On an egg nodes that slide do make it better, from 0.5. But sides of 30 degrees explain 0.13% of the volume, and uneven ones lack more.
+    let (_, _, accepted) = meshed("turned/egg", 10, "hex20").unwrap_or_else(|trouble| panic!("an egg: {}", trouble));
+    let (volume, worst) = (&accepted.measures[0], accepted.solid.as_ref().expect("it has solids").quality.scaled_jacobian.value);
+    assert!(volume.of_mesh / volume.of_geometry > 0.99875 && worst > 0.55, "an egg: a volume of {} and not {}, worst {}", volume.of_mesh, volume.of_geometry, worst);
+    // At the sharp tips of this one the middles of sides give way. Nodes that slide there make corners of 0.21 out of 0.09, but with 0.96% too much volume.
+    let (_, _, accepted) = meshed("prisms/cusps", 10, "hex20 wedge15").unwrap_or_else(|trouble| panic!("two tips: {}", trouble));
+    let volume = &accepted.measures[0];
+    assert!((volume.of_mesh / volume.of_geometry - 1.0).abs() < 1e-3, "two tips: a volume of {} and not {}", volume.of_mesh, volume.of_geometry);
     // Triangles across a whole knuckle would leave middle nodes off it, and the volume 0.24% too large.
     let (_, _, accepted) = done("vessels/head_flat", "size 1/12\nelements tet10").unwrap_or_else(|trouble| panic!("a flat head: {}", trouble));
     let volume = &accepted.measures[0];

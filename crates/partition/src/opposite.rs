@@ -63,13 +63,13 @@ fn onto(path: &Path, surface: &Surface, places: &[Vector], tolerance: f64) -> Op
         let on = Path::new(Curve::Onto(Box::new(Onto { curve: path.curve().clone(), surface: surface.clone() })), limits, range.period.is_some());
         on.plain(near).or_else(|| on.spline(near))
     };
-    let straight = nearest(path, 1e-3 * tolerance)?;
-    let is_there = |(k, at): (usize, &Vector)| {
+    let is_there = |straight: &Path, (k, at): (usize, &Vector)| {
         let is_end = range.period.is_none() && (k == 0 || k + 1 == places.len());
         let there = if is_end { straight.point(if k == 0 { straight.range().low } else { straight.range().high }) } else { straight.project(*at).point };
         distance(there, *at) <= 0.5 * tolerance
     };
-    if places.iter().enumerate().all(is_there) { Some(straight) } else { nearest(&through(places, range.period.is_some())?, 0.1 * tolerance) }
+    let straight = nearest(path, 1e-3 * tolerance).filter(|straight| places.iter().enumerate().all(|place| is_there(straight, place)));
+    straight.or_else(|| nearest(&through(places, range.period.is_some())?, 0.1 * tolerance))
 }
 
 /// The faces of a list that are on one surface and have a line on them. None if it goes over to another one.

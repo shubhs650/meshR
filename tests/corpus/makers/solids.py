@@ -163,6 +163,13 @@ def polyhedra():
     solid("frustum", "a pyramid without its tip", polyhedron(
         [(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0), (3, 3, 8), (7, 3, 8), (7, 7, 8), (3, 7, 8)],
         [[3, 2, 1, 0], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]), hex="mapped")
+    base, over = [(0, 0), (10, 0), (17, 7), (7, 7)], (21, 9)
+    leaning = [(x, y, 0) for x, y in base] + [(x + over[0], y + over[1], 5) for x, y in base]
+    sides = [[4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]
+    solid("block_leaning", "six flat sides, and the top is far off to a side: whatever fills it has poor corners", polyhedron(leaning, [[3, 2, 1, 0], *sides]), hex="mapped")
+    plate = [(x, y, z) for z in (0, -8) for x, y in ((-8, -8), (25, -8), (25, 15), (-8, 15))]
+    solid("block_leaning_on_plate", "the same block on a plate, from which one cut parts it", polyhedron(
+        leaning + plate, [*sides, [[8, 9, 10, 11], [3, 2, 1, 0]], [15, 14, 13, 12], [12, 13, 9, 8], [13, 14, 10, 9], [14, 15, 11, 10], [15, 12, 8, 11]]), hex="blocks")
     solid("prism_of_three", "a wedge element as a part", prism([[(0, 0), (10, 0), (0, 10)]], 20.0), hex="swept")
     for degrees in (30, 50, 58):
         solid(f"twisted_{degrees}", f"Schönhardt's polyhedron, turned by {degrees} degrees: no mesh of it can do without a point inside",
@@ -462,6 +469,10 @@ def pierced_walls():
     tee("nozzle_0_98", "a nozzle that is 1 narrower than its pipe on each side", 50, 5, 49, 4.9, 110, long=220)
     tee("nozzle_leaning_0_9", "a wide nozzle that leans by 30 degrees", 50, 5, 45, 4.5, 170, long=320, lean=30)
     tee("nozzle_leaning_0_95", "a wide nozzle that leans by 45 degrees", 50, 5, 47.5, 4.75, 220, long=420, lean=45)
+    # As thick as a sixth of the radius, where cuts from edge to edge lie flat in the pipe's wall or lead nowhere
+    for angle, part, out, long in ((30, 0.6, 340, 700), (45, 0.7, 230, 500), (45, 0.8, 230, 500), (60, 0.7, 180, 400), (75, 0.94, 160, 360)):
+        name = f"branch_{angle}_{str(part).replace('.', '_')}"
+        tee(name, f"a branch at {angle} degrees to its pipe, {part} times as wide", 60, 10, 60 * part, 10 * part, out, long=long, lean=90 - angle)
     tee("nozzle_aside_wide", "a wide nozzle beside the axis, which nearly touches the pipe's side", 50, 5, 35, 3.5, 100, aside=8)
     tee("nozzle_thin_0_95", "a wide nozzle, with walls of a fortieth of the radius", 100, 2.5, 95, 2.4, 190)
     tee("nozzle_tangential", "a nozzle whose outside nearly touches the pipe's side", 50, 5, 12.4, 5.1, 80, aside=37.5)

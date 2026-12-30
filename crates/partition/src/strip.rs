@@ -145,7 +145,7 @@ impl Row {
         on.min_by(|a, b| a.1.total_cmp(&b.1)).expect("a row has edges")
     }
 
-    fn long(&self, draft: &Draft) -> f64 {
+    pub(crate) fn long(&self, draft: &Draft) -> f64 {
         let own = |edge: usize| draft.edges[edge].path.points().windows(2).map(|pair| distance(pair[0], pair[1])).sum::<f64>();
         self.steps.iter().map(|step| own(step.0)).sum()
     }

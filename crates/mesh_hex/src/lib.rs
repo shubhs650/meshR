@@ -37,6 +37,7 @@ use size_field::Sizes;
 use skin::{Middles, Skin, Spot};
 
 use layers::Brick;
+use relax::Worst;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
@@ -172,8 +173,8 @@ pub fn mesh(
     bend: &dyn Fn(&Skin, &Middles) -> Result<Bent, Fault>,
 ) -> Result<Swept, Fault> {
     let mut faces = faces::mesh(geometry, sizes, frame, sweeps, options.through, options.has_wedges, triangles)?;
-    let truth = faces.skin.middles(geometry)?;
-    let bent = if options.is_second_order { Some(alike(&faces.skin, sweeps, &truth, bend(&faces.skin, &truth)?)) } else { None };
+    let mut truth = faces.skin.middles(geometry)?;
+    let mut bent = if options.is_second_order { Some(alike(&faces.skin, sweeps, &truth, bend(&faces.skin, &truth)?)) } else { None };
     let own = bent.as_ref().map(|bent| &bent.0);
     let mut filled = layers::fill(geometry, &mut faces, sweeps, own)?;
     let mut skin = faces.skin;
@@ -183,7 +184,27 @@ pub fn mesh(
     for sweep in sweeps.iter().filter(|sweep| sweep.is_wrapped) {
         wrap::wrap(&mut skin, &mut filled, sweep.body, own)?;
     }
-    relax::relax(&mut skin, &mut filled, own)?;
+    relax::relax(geometry, &mut skin, &mut filled, bent.as_ref(), false)?;
+    let still = options.is_second_order.then(|| (skin.clone(), filled.clone()));
+    let moved = relax::relax(geometry, &mut skin, &mut filled, bent.as_ref(), true)?;
+    if !moved.is_empty() {
+        // Nodes on the surface have new places, so the middles there are others too, and only with these it shows whether elements of second order are better.
+        let after = skin.middles(geometry)?;
+        if let Some(before) = still {
+            let given = bend(&skin, &after).map(|given| alike(&skin, sweeps, &after, given)).ok();
+            let is_kept = given.as_ref().is_some_and(|given| {
+                Worst::of(&skin, &filled, Some(&given.0), &moved).is_as_good(&Worst::of(&before.0, &before.1, own, &moved))
+            });
+            if is_kept {
+                (truth, bent) = (after, given);
+            } else {
+                (skin, filled) = before;
+            }
+        } else {
+            truth = after;
+        }
+    }
+    let own = bent.as_ref().map(|bent| &bent.0);
 
     let topology = geometry.topology();
     let mut mesh = Mesh::new(skin.frame.clone());
