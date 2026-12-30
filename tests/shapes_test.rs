@@ -488,6 +488,24 @@ fn nearest(random: &mut Random) -> f64 {
     worst
 }
 
+/// How far away a place is on the normal's side, and that normal, come out the same without angles as from the nearest point.
+fn away(random: &mut Random) {
+    for (name, surface, _) in surfaces(random) {
+        for _ in 0..200 {
+            let point = random.vector(5.0);
+            let on = surface.project(point);
+            let normal = surface.at(on.uv).normal;
+            let (off, way) = surface.away(point);
+            assert!((off.abs() - on.distance).abs() < 1e-9 * (1.0 + on.distance), "{}: {} away and not {}", name, off, on.distance);
+            // Next to the surface neither its side nor its normal is certain, and at a tip there is no normal.
+            if on.distance > 1e-6 && length(normal) > 0.5 && dot(sub(point, on.point), normal).abs() > 0.9 * on.distance {
+                assert!(off * dot(sub(point, on.point), normal) > 0.0, "{}: the wrong side of it, {} away", name, off);
+                is_near(name, way, normal, 1e-6);
+            }
+        }
+    }
+}
+
 /// The same surfaces in two forms
 fn twins(random: &mut Random) {
     for slope in [0.5, -0.8] {
@@ -558,6 +576,7 @@ fn main() {
     known_splines(&mut random);
     derivatives(&mut random);
     twins(&mut random);
+    away(&mut random);
     raised(&mut random);
     plain(&mut random);
     splined(&mut random);

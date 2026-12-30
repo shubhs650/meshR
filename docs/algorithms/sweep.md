@@ -146,9 +146,19 @@ below 0.5, nodes on faces and edges move as well, together with those inside and
   want them.
 - **Second order:** a corner counts twice here, with the directions at the ends of its sides and with straight sides, since what reads the mesh judges by either. Neither the worst of the first nor the worst of the second may get worse. With the first alone, a plate with dimples had 0.44 by these and 0.34 by
   the straight ones, where it had 0.31 and 0.47 before. In a thin curved layer elements with straight sides can't be right, so a corner that is turned over with straight sides counts only with bent ones.
-- The middles on the surface are chosen anew afterwards. If the worse one of the two worst corners has got worse by that, or an element would fold, all nodes go back.
+- The middles on the surface are chosen anew afterwards. If the worse one of the two worst corners has got worse by that, or an element would fold, all nodes go back. They do so too if the least determinant within an element has got worse by much more than the worst corner has got better:
+  the third power of the corner times the determinant has to keep 95% of what it was. Without that a pulley's determinant fell from 0.59 to 0.47 for a corner of 0.44 in place of 0.42.
 - Corners say nothing of the middle of a bent side that comes close to the side across from it. So in second order a round, also one that only moves nodes inside, is halved as well where the least determinant within an element falls below a tenth of the element's mean one and gets worse. In a
   tube sheet with arcs of 60 degrees around its holes it had fallen from 0.11 to 0.03, while the worst corner stayed the same.
+
+**Several patterns.** Where a source gets its cells in rows ([quad-mesh.md](quad-mesh.md), 2), these depend on where the rows begin, by chance as it seems: of 86 solids of our own whose worst corner is below 0.7, another start gives 26 a better one by 0.01 to 0.16. What the cells are like on the source says too little of it, since
+the target has other angles, the layers lean, and nodes slide afterwards. So the bodies are filled as a whole, up to four times, and their worst corners decide:
+
+1. All sources get the first start. If no corner of the bodies behind such a source is below 0.7, that is the mesh.
+2. The sources of other bodies get the second start, which begins 3/5 further along the boundary and goes the other way around. If the worst corner of all these bodies stays the same, their shape makes it, and the first mesh is kept. That is so for half of them.
+3. The third and fourth start are the first one backwards and the second one forwards. Each source gets the start with the best worst corner in the bodies that it leads to, if that is better by 0.01, no determinant within an element is worse where it matters, and there aren't more than a tenth more elements: their size was asked for. If that differs between sources, the bodies are filled once more.
+
+Meshes with more than 50,000 elements are made once.
 
 In the pulley of the collection, whose round groove takes half of the height, the least determinant of a quadratic element rose from below 0 to 0.60 of the mean.
 

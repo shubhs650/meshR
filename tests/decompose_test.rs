@@ -2,7 +2,7 @@
 //! build: release
 //! How badly shaped the elements of a sweep would be, by hand, and cuts for solids with inner corners, whose pieces are meshed.
 
-use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::collections::BTreeSet;
 
 use arena::Id;
@@ -317,9 +317,9 @@ fn many_balls() {
         counts.resize(31, 1);
         maker.shells("bubbles", &counts, &hollows);
     });
-    let count = Cell::new(0);
+    let count = AtomicUsize::new(0);
     let judge = |_: &Model, body: Id<Body>| {
-        count.set(count.get() + 1);
+        count.fetch_add(1, Ordering::SeqCst);
         Err(stuck(body))
     };
     let faces = model.topology().faces.len();
@@ -327,7 +327,50 @@ fn many_balls() {
     let fault = cut_corners(&mut Work::new(model, Vec::new()), &[0], &[&judge], &|_, _| Vec::new(), most, false).err();
     assert!(fault.as_ref().is_some_and(|fault| fault.reason == NO_CUTS), "{:?}", fault);
     // 40 tries are allowed. Without a limit 109 solids would be looked at, since edges can be drawn around 14 of the balls: the planes through the others touch what is beside them.
-    assert!((15..45).contains(&count.get()), "{} solids were looked at", count.get());
+    assert!((15..45).contains(&count.load(Ordering::SeqCst)), "{} solids were looked at", count.load(Ordering::SeqCst));
+}
+
+/// Bent bars with slanted ends, far from each other, are cut with as much work as one of them needs. If they had one search together, the first ones would take all of it.
+fn far_apart() {
+    let model = solid("bars", &|maker| {
+        for k in 0..5 {
+            let at = [3.0 * k as f64, 0.0];
+            let outline = [[0.0, 0.0], [1.0, 0.5], [2.0, 0.0], [2.3, 1.0], [1.0, 1.5], [-0.3, 1.0]].map(|[x, y]| [x + at[0], y, 0.0]);
+            maker.prism_between(&outline.map(Side::Straight), [0.0, 1.0]);
+            maker.body(&format!("bar {}", k), BodyKind::Solid, &[]);
+        }
+    });
+    // It needs one cut, though it could be swept as it is. No layers part it, since each of its sides looks another way.
+    let judge = |model: &Model, body: Id<Body>| if model.volume(body).value > 2.4 { Err(stuck(body)) } else { Ok(0.0) };
+    let cuts = |bodies: &[usize], most: usize| cut_corners(&mut Work::new(model.clone(), Vec::new()), bodies, &[&judge], &|_, _| Vec::new(), most, false);
+    let least = (0..100).map(|k| 8 * k).find(|&most| cuts(&[2], most).is_ok()).expect("one cut is enough");
+    assert!(least > 0, "{:?}", cuts(&[2], 0));
+    let done = cuts(&[0, 1, 2, 3, 4], least).unwrap_or_else(|fault| panic!("{}", fault));
+    assert!(done.len() == 5, "{:?}", done);
+}
+
+/// Stairs of three steps. Whichever cut comes first, a corner of two squares remains that nothing helps. Layers leave more at first, but one cut more is enough then.
+fn dead_end() {
+    let model = solid("stairs", &|maker| {
+        let outline = [[0.0, 0.0], [5.0, 0.0], [5.0, 1.0], [4.0, 1.0], [4.0, 2.0], [1.0, 2.0], [1.0, 7.0], [0.0, 7.0]].map(|[x, y]| [x, y, 0.0]);
+        maker.prism_between(&outline.map(Side::Straight), [0.0, 1.0]);
+        maker.body("stairs", BodyKind::Solid, &[]);
+    });
+    // What can be swept, from where to where along both axes, with its volume. The one with 7 is the whole without the column on the left.
+    let good = [[0.0, 1.0, 2.0, 7.0, 5.0], [0.0, 4.0, 1.0, 2.0, 4.0], [4.0, 5.0, 0.0, 1.0, 1.0], [0.0, 4.0, 0.0, 1.0, 4.0], [1.0, 4.0, 0.0, 2.0, 6.0], [1.0, 5.0, 0.0, 2.0, 7.0]];
+    let judge = |model: &Model, body: Id<Body>| {
+        let topology = model.topology();
+        let faces = topology.bodies[body].shells.iter().flat_map(|&shell| &topology.shells[shell].faces);
+        let edges = faces.flat_map(|side| &topology.faces[side.face].loops).flat_map(|ring| &ring.edges);
+        let points: Vec<Vector> = edges.map(|step| model.on_edge(step.edge, model.edge_range(step.edge).low).point).collect();
+        let end = |axis: usize, sign: f64| sign * points.iter().map(|point| sign * point[axis]).fold(f64::INFINITY, f64::min);
+        let own = [end(0, 1.0), end(0, -1.0), end(1, 1.0), end(1, -1.0), model.volume(body).value];
+        let is_good = good.iter().any(|good| own.iter().zip(good).all(|(own, good)| (own - good).abs() < 1e-6));
+        if is_good { Ok(0.0) } else { Err(stuck(body)) }
+    };
+    let mut work = Work::new(model, Vec::new());
+    let done = cut_corners(&mut work, &[0], &[&judge], &|_, _| Vec::new(), WORK, false).unwrap_or_else(|fault| panic!("{}", fault));
+    assert!(done[0].contains("in layers") && work.model().topology().bodies.len() == 4, "{:?}", done);
 }
 
 /// Two pieces are swept past the face between them. It has to have the same four sides for both, from whichever each one starts.
@@ -438,15 +481,15 @@ fn judges() {
     let either = |model: &Model, body: Id<Body>| beside(model, body).or_else(|_| across(model, body));
     let fitting = |judges: &[Judge]| {
         let mut work = angle(1.5);
-        let asked = Cell::new(0);
+        let asked = AtomicUsize::new(0);
         let fits = |model: &Model| {
-            asked.set(asked.get() + 1);
+            asked.fetch_add(1, Ordering::SeqCst);
             !model.topology().bodies.ids().any(|body| (model.volume(body).value.abs() - 2.0).abs() < 1e-6)
         };
         cut_corners_to_fit(&mut work, &[0], judges, &|_, _| Vec::new(), Together { fits: &fits, count: &|_| 1.0, worst: &|_| None }, WORK, false).unwrap_or_else(|fault| panic!("judges, pieces that don't fit, and no cut: {}", fault));
         let model = work.model();
         let largest = model.topology().bodies.ids().map(|body| model.volume(body).value.abs()).fold(0.0, f64::max);
-        ((1e6 * largest).round() / 1e6, asked.get())
+        ((1e6 * largest).round() / 1e6, asked.load(Ordering::SeqCst))
     };
     assert_eq!(sizes(&[&either]), [1.5, 2.0]);
     assert!(fitting(&[&either]).0 == 2.0 && fitting(&[&either]).1 > 0);
@@ -460,7 +503,7 @@ fn ends_with(boxes: &[[Vector; 2]], known: &[(f64, f64)]) -> Vec<f64> {
 }
 
 /// The same, if a number of pieces gets so many elements, and so good a worst corner
-fn ends_together(boxes: &[[Vector; 2]], known: &[(f64, f64)], count: &dyn Fn(usize) -> f64, worst: &dyn Fn(usize) -> Option<f64>) -> Vec<f64> {
+fn ends_together(boxes: &[[Vector; 2]], known: &[(f64, f64)], count: &(dyn Fn(usize) -> f64 + Sync), worst: &(dyn Fn(usize) -> Option<f64> + Sync)) -> Vec<f64> {
     let pieces = |model: &Model| model.topology().bodies.len();
     let judge = |model: &Model, body: Id<Body>| {
         let size = model.volume(body).value.abs();
@@ -494,19 +537,19 @@ fn few_pieces() {
     assert_eq!(ends_together(&three, &good, &few(190.0), &|_| None), three_of_them);
     assert_eq!(ends_together(&three, &good, &few(210.0), &|_| None), two);
     let doubtful = [(1.1, 1.6), (4.8, 1.5), (3.1, 1.5), (2.0, 0.1), (0.8, 0.1)];
-    let asked = Cell::new(0);
-    let shaped = |own: [Option<f64>; 2], count: &dyn Fn(usize) -> f64| ends_together(&three, &doubtful, count, &|pieces| {
-        asked.set(asked.get() + 1);
+    let asked = AtomicUsize::new(0);
+    let shaped = |own: [Option<f64>; 2], count: &(dyn Fn(usize) -> f64 + Sync)| ends_together(&three, &doubtful, count, &|pieces| {
+        asked.fetch_add(1, Ordering::SeqCst);
         own[pieces - 2]
     });
     assert_eq!(shaped([Some(0.3), Some(0.36)], &few(190.0)), three_of_them);
     assert_eq!(shaped([Some(0.3), Some(0.34)], &few(190.0)), two);
     assert_eq!(shaped([None, Some(0.1)], &few(190.0)), three_of_them);
     assert_eq!(shaped([Some(0.3), None], &few(190.0)), two);
-    assert!(asked.get() == 8, "both ends were to be meshed four times, and {} were", asked.get());
+    assert!(asked.load(Ordering::SeqCst) == 8, "both ends were to be meshed four times, and {} were", asked.load(Ordering::SeqCst));
     assert_eq!(shaped([Some(0.3), Some(0.9)], &few(210.0)), two);
     assert_eq!(shaped([Some(0.3), Some(0.9)], &|_| 1.1e4), two);
-    assert!(asked.get() == 9, "only the first end was to be meshed once more, and {} were", asked.get() - 8);
+    assert!(asked.load(Ordering::SeqCst) == 9, "only the first end was to be meshed once more, and {} were", asked.load(Ordering::SeqCst) - 8);
 }
 
 fn main() {
@@ -521,6 +564,8 @@ fn main() {
     whole();
     sides();
     many_balls();
+    far_apart();
+    dead_end();
     ways_out();
     let mut cases: Vec<Case> = Vec::new();
     let mut add = |name: &'static str, model: Model, size: f64, pieces: usize, elements: usize, worst: f64| cases.push(Case { name, model, size, pieces, elements, worst });
@@ -603,18 +648,20 @@ fn main() {
         }
     }
     assert!(wrong == 0, "{} meshes have changed", wrong);
-    // Four faces that all meet each other, so that no two of them can be ends, and no inner corner to cut from
-    let (name, corners) = ("four corners", [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.3, 0.9, 0.0], [0.4, 0.3, 0.8]]);
-    let four = solid(name, &|maker| {
-        for face in [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]] {
-            maker.flat("side", &face.map(|k: usize| corners[k]), Vec::new());
+    // Five sides meet at its tip and are beside each other all around, so that no two of them can be ends. There is no inner corner to cut from, and blocks need three or four sides at each corner.
+    let name = "a pyramid with five sides";
+    let around = |k: usize| [(1.3 * k as f64).cos(), (1.3 * k as f64).sin(), 0.0];
+    let five = solid(name, &|maker| {
+        maker.flat("base", &[4, 3, 2, 1, 0].map(around), Vec::new());
+        for k in 0..5 {
+            maker.flat("side", &[around(k), around((k + 1) % 5), [0.1, 0.2, 0.8]], Vec::new());
         }
         maker.body(name, BodyKind::Solid, &[]);
     });
-    let before = volume(&four);
-    let mut work = Work::new(four, Vec::new());
+    let before = volume(&five);
+    let mut work = Work::new(five, Vec::new());
     let fault = decompose(&mut work, &[0], &|model, body| pipeline::strain(model, body, 0.1, Steps::Even)).err().unwrap_or_else(|| panic!("{} was cut", name));
-    assert!(fault.reason == NO_CUTS && fault.place.is_some() && fault.detail.contains("the source and the target touch"), "{}", fault);
+    assert!(fault.reason == NO_CUTS && fault.place.is_some() && fault.detail.contains("a face at the side has 1 and 2 edges below and above"), "{}", fault);
     assert!(work.model().topology().bodies.len() == 1 && volume(work.model()) == before, "a refusal leaves the model as it was");
     println!("decompose: ok, {} solids are cut into {} pieces with {} elements", cases.len(), cases.iter().map(|case| case.pieces).sum::<usize>(), elements);
 }

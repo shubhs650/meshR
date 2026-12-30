@@ -257,9 +257,47 @@ fn flat_angles() {
     }
 }
 
+/// A narrow plate on a block whose outline ends at a flat angle in a corner of the plate. This angle is there whatever one does, so the line is carried across, and the worst
+/// elements are as narrow as it is.
+fn narrow() {
+    for angle in [16.0f64, 28.0] {
+        let what = format!("an outline that ends at {} degrees", angle);
+        let off = 0.5 / angle.to_radians().tan();
+        let below = alone("block", &|maker| {
+            maker.prism_between(&[[0.0; 3], [4.0 - off, 0.0, 0.0], [4.0, 0.5, 0.0], [0.0, 0.5, 0.0]].map(Side::Straight), [-1.0, 0.0]);
+            maker.body("block", geom_api::BodyKind::Solid, &[]);
+        });
+        let model = together(&[boxed("plate", &[[[0.0; 3], [4.0, 0.5, 1.0]]]), below]);
+        let mut work = Work::new(model.clone(), Vec::new());
+        share(&mut work, &[0, 1], tolerance_of(&model)).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+        let judge = |model: &Model, body: Id<Body>| pipeline::strain(model, body, 0.3, Steps::Even);
+        let done = cut_corners(&mut work, &[0, 1], &[&judge], &job::lacking, WORK, false).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+        assert!(done == ["1 lines across from others"], "{}: {:?}", what, done);
+        let strain = judge(work.model(), Id::new(0)).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+        assert!((strain - 30.0 / angle).abs() < 1e-6, "{}: a strain of {}", what, strain);
+        let request = Request { order: Order::First, filling: Filling::Hexes, ..Request::with(Wishes::new(0.3)) };
+        let checked = mesh_checked(work.model(), &request).unwrap_or_else(|trouble| panic!("{}: {}", what, trouble));
+        let least = checked.accepted.solid.expect("it is solid").quality.scaled_jacobian.value;
+        assert!(least > 0.95 * angle.to_radians().sin(), "{}: scaled Jacobians from {:.3}", what, least);
+        // Between two such blocks both ends have the outline, and nothing is drawn. No cut could do without these corners, so they aren't held against the plate.
+        let blocks = [("below", -1.0), ("above", 1.0)].map(|(name, low)| alone(name, &|maker| {
+            maker.prism_between(&[[0.0; 3], [4.0 - off, 0.0, 0.0], [4.0, 0.5, 0.0], [0.0, 0.5, 0.0]].map(Side::Straight), [low, low + 1.0]);
+            maker.body(name, geom_api::BodyKind::Solid, &[]);
+        }));
+        let [below, above] = blocks;
+        let model = together(&[boxed("plate", &[[[0.0; 3], [4.0, 0.5, 1.0]]]), below, above]);
+        let mut work = Work::new(model.clone(), Vec::new());
+        share(&mut work, &[0, 1, 2], tolerance_of(&model)).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+        let done = cut_corners(&mut work, &[0, 1, 2], &[&judge], &job::lacking, WORK, false).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+        let strain = judge(work.model(), Id::new(0)).unwrap_or_else(|fault| panic!("{}: {}", what, fault));
+        assert!(done.is_empty() && strain <= 1.0, "{} on both sides: {:?}, and a strain of {}", what, done, strain);
+    }
+}
+
 fn main() {
     single();
     flat_angles();
+    narrow();
     same_place();
     one_after_the_other();
     let (mut elements, mut count) = (0, 0);

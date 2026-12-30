@@ -64,6 +64,9 @@ pub struct EdgeUse {
     pub is_forward: bool,
 }
 
+/// How the names of vertices and edges begin that the engine drew across from others. Those of a file are named by their numbers there.
+pub const ACROSS: &str = "across from ";
+
 #[derive(Clone, Debug)]
 pub struct Edge {
     pub name: String,

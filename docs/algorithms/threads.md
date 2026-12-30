@@ -22,6 +22,8 @@ threads at work than allowed. Which list gets how many depends on time, and noth
 | Gaps between the edges of a face, and sizes along edges (`survey`) | a face or an edge | the list of sources |
 | How thick the material is behind the surface (`survey`) | 64 triangles of the rough skin | the list of samples, and their sums |
 | Triangles and quadrilaterals on faces (`mesh_surface`) | a face | numbers of its new nodes |
+| Whole fillings with rows that begin elsewhere (`mesh_hex`) | a start | which one is kept for each source |
+| Cuts of a solid, and what each of them leaves (`partition`) | a start, and then a piece that is new | what is kept, and which cut is the best |
 | Determinants, quality, and pairs of facets that may touch (`meshcheck`) | 1,024 elements or facets | volumes, the least and the largest values, and refusals |
 
 `meshcheck` uses nothing of the engine but `exact`, so it has its own few lines for this.

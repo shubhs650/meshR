@@ -82,24 +82,31 @@ same axis, the plane halfway is one to try. These come after the layers, and the
 
 **Which end of the search counts.** A cut that leaves the smallest volume that can't be swept or only badly is gone on from. In the end another thing comes first: if hexahedra have to fill everything, an end where every piece can be swept, though some badly, is better than one
 where a small piece can't. With `hex8 tet4` the small piece gets tetrahedra, and the smallest volume counts to the end.
+If everything else ends with something left, the search goes on once more, from layers of the whole solid. They had left more than the best cuts did, but those may be a dead end. A test has stairs of three steps where that is so, and on `00008601` of ABC nothing else helps.
 
 **Holes across round bars.** A pin with a hole across it has no flat side where layers along the hole could end. Four planes make one: two along the bar and two square to it, each halfway between the hole and the bar's side, but from 0.5 to 0.87 of its radius from its axis. The block
 between them is swept along the hole, from one part of the round side to the other, with corners of 120 to 150 degrees there. What is left is a bar again, or the part of one beside a plane, and is swept along the bar. The hole may lean by up to 45 degrees. One that comes closer than those planes, or one of
 two holes whose blocks overlap, stays as it is or ends in elements that the checker refuses.
 
-**Rings as a last resort.** If a piece still can't be swept in the end, and all its edges close, it is halved by a plane through its axis. Its halves are
+**Rings as a last resort.** If a piece still can't be swept in the end, and all its edges close or go around one axis in arcs, it is halved by a plane through its axis. Its halves are
 swept around, whatever their section looks like, as with the foot of a forged skirt ring. That comes last because a section that is meshed freely is less
 regular than layers through a wall. The ends of the halves then lie on the faces of the solids beside it, so one of these that can't be swept any more is tried
 with the same plane first. For this last part the search gets its work once more.
 
+**Blocks after that.** A piece that has no direction to be swept in, such as a tetrahedron where three chamfers meet, isn't helped by one more cut. It gets a block at each of its corners ([blocks.md](blocks.md)), and planes at the edges of small faces at a corner
+of the solid make such pieces out of a block whose edges are all rounded or chamfered.
+
 **Work.** Tries are measured roughly, by areas and volumes to a few digits, and only the result exactly. The search stops after 200 cuts, or when the
 solids that it tried to cut had 20,000 faces together. It gets as much again for each of the parts after the first: layers, planes between features, and the last
-resort. The count is the same on every machine, so a result never depends on the time. With plain faces that is several minutes at most. A cut through a
+resort. Solids that share no face don't matter to each other, so each group of joined ones has a search of its own, with as much work as if it were alone. The count is the same on every machine, so a result never depends on the time. With plain faces that is several minutes at most. A cut through a
 B-spline surface with thousands of points takes seconds, so a model full of these can take much longer, and `meshr --time` puts an end to it.
 
 **What is kept.** After a cut most pieces are the same as before it, and the same surfaces are tried on them again. So the search keeps where each surface meets each piece, and what each piece lacks across from its
 vertices and lines. A piece is known by the cuts that led to it. Its faces, edges and vertices have other numbers in each draft, so what is kept speaks of the first face of the piece, or the third, and it is used only if the piece has the same edges on the same faces in the same order, with ends, middles and ranges that
 are the same to the last bit. Otherwise it is worked out again, so nothing but time depends on it. `parts_test` works everything out a second time, and compares. Two planes meet in one line at most, and that is not looked for: the line runs between places where the plane crosses the face's edges, and if two of these in a row have no line between them, the cut is refused.
+
+**Several tries at once.** Which starts cut a solid is asked for 32 of them at a time (`LOT`), and threads share four lists: which edges each start cuts from, the cuts themselves with what comes out measured, the pieces that nobody has judged yet, and in the end the meshes of the best ends. What is kept only changes between these
+lists, on one thread and in the order of the starts, and a piece that several tries lead to is judged as the first of them has it. So the cuts are the same for any number of threads, and the same as one thread found by trying one start after the other. What pieces lack across from their vertices is still asked one after the other.
 
 **Two judges.** All pieces should be swept with flat layers. If some can't be in the end, sides with steps at any height count too ([walls.md](walls.md)): the search goes on from where it ended, and if that isn't enough, it starts all over with this judge and the better end counts. Cuts, layers and edges
 around round ends don't depend on the judge, so what came out of them is kept for the second search. A cut that failed isn't tried on the same solid again.

@@ -572,6 +572,16 @@ impl Sample {
 }
 
 impl Surface {
+    /// A place on the axis that the surface turns around, whose z is the way of that axis
+    pub fn axis(&self) -> Option<&Place> {
+        match self {
+            Surface::Basic(Basic { kind: Kind::Plane, .. }) => None,
+            Surface::Basic(basic) => Some(&basic.place),
+            Surface::Turned(turned) => Some(&turned.place),
+            _ => None,
+        }
+    }
+
     pub fn at(&self, uv: [f64; 2]) -> SurfacePoint {
         match self {
             Surface::Basic(basic) => basic.at(uv),
@@ -594,6 +604,16 @@ impl Surface {
         };
         let at = self.at(uv).point;
         OnSurface { uv, point: at, distance: distance(at, point) }
+    }
+
+    /// How far a point is from the surface, on its normal's side if positive, and the normal at the nearest place
+    pub fn away(&self, point: Vector) -> (f64, Vector) {
+        if let Surface::Basic(basic) = self {
+            return basic.away(point);
+        }
+        let on = self.project(point);
+        let normal = self.at(on.uv).normal;
+        (if dot(sub(point, on.point), normal) < 0.0 { -on.distance } else { on.distance }, normal)
     }
 
     /// The nearest point to one that is about `close` away from the surface, near parameters that are known. This is much faster for a

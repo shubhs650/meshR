@@ -16,6 +16,19 @@ const ROOM: f64 = 0.7;
 /// A triangle needs another node if the radius of its circle is larger than this part of the wanted size. Half a square has 0.707.
 const HOLE: f64 = 1.05;
 
+/// Where rows begin on the boundary. They meet elsewhere then, and leave other cells where they do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Begin {
+    /// The part of the nodes on the boundary that come last
+    pub from: f64,
+    /// Whether nodes take their turns the other way around
+    pub is_back: bool,
+}
+
+/// The ones to try. The first is the usual one, and the second one differs the most from it.
+pub const BEGINS: [Begin; 4] =
+    [Begin { from: 0.0, is_back: false }, Begin { from: 0.6, is_back: true }, Begin { from: 0.0, is_back: true }, Begin { from: 0.6, is_back: false }];
+
 const X: Vector = [1.0, 0.0, 0.0];
 const Y: Vector = [0.0, 1.0, 0.0];
 
@@ -57,10 +70,16 @@ impl Patch {
     }
 
     /// Adds nodes in rows until the triangles have the wanted sizes.
-    pub fn refine_in_rows(&mut self, geometry: &dyn Geometry, sizes: &dyn Sizes) -> Result<(), Fault> {
+    pub fn refine_in_rows(&mut self, geometry: &dyn Geometry, sizes: &dyn Sizes, begin: Begin) -> Result<(), Fault> {
         self.prepare(geometry, sizes)?;
         let mut ways = self.first_ways();
-        let mut queue: VecDeque<u32> = (0..self.nodes.len() as u32).filter(|&node| ways[node as usize].is_some()).collect();
+        let mut first: Vec<u32> = (0..self.nodes.len() as u32).filter(|&node| ways[node as usize].is_some()).collect();
+        let later = (begin.from * first.len() as f64) as usize;
+        first.rotate_left(later);
+        if begin.is_back {
+            first.reverse();
+        }
+        let mut queue = VecDeque::from(first);
         let (mut open, mut ring) = (Vec::new(), Vec::new());
         loop {
             self.go_on(geometry, sizes, &mut ways, &mut queue, &mut open, &mut ring)?;

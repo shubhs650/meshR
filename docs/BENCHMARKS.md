@@ -197,9 +197,9 @@ Nobody chose these files, so there is no list of what has to come out. A mesh is
 
 ## 10. The synthetic corpus
 
-`tests/corpus` holds 554 STEP files of our own with 1,592 jobs: shapes whose volume, area and connections are known by calculation, features to
+`tests/corpus` holds 564 STEP files of our own with 1,612 jobs: shapes whose volume, area and connections are known by calculation, features to
 remove, ways to write a file, and broken files. Unlike the sets above it is committed. `python3 tests/corpus/run.py` judges each result by what is known of
 the shape, and each file also turned, moved and with its entities in another order. `tests/corpus/README.md` has the families and what a mesh is judged by.
 
-It is for finding what fails, so it isn't part of `tools/rt gate`. `tests/corpus/open.json` lists the failures that are known, by the bug behind each. 222 of
+It is for finding what fails, so it isn't part of `tools/rt gate`. `tests/corpus/open.json` lists the failures that are known, by the bug behind each. 236 of
 its solids say how hexahedra could fill them, and `run.py --hex` asks for that.

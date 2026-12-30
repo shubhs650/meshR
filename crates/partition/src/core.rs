@@ -78,7 +78,7 @@ impl Axis {
 }
 
 /// The circle of which an edge is a part
-fn circle(path: &Path) -> Option<(Place, f64)> {
+pub(crate) fn circle(path: &Path) -> Option<(Place, f64)> {
     let range = path.range();
     let size = distance_along(path).max(range.high - range.low).min(length(sub(path.point(range.low), path.point(0.5 * (range.low + range.high)))));
     match path.plain(1e-6 * size)?.curve() {

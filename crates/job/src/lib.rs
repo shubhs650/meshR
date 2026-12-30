@@ -390,7 +390,7 @@ pub fn ready(job: &Job, prepared: &Prepared) -> Result<Ready, Fault> {
     let (mut filled, mut plan) = if has_choice { planner::fill(prepared.model(), &mut request, job.is_auto)? } else { (Vec::new(), None) };
     let poor: Vec<Id<Body>> = filled.iter().filter(|own| job.poor.contains(&own.name)).map(|own| own.body).collect();
     if !poor.is_empty() {
-        planner::lower(prepared.model(), &mut request, &mut filled, &poor, "its hexahedra were measured in an earlier try, and lean too much");
+        planner::lower(prepared.model(), &mut request, &mut filled, &poor, "its hexahedra were measured in an earlier try, and lean too much or are too narrow");
         plan = None;
     }
     Ok(Ready { request, filled, plan })

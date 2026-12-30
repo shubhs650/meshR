@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use assembly::draw_on;
+use geom_api::ACROSS;
 use geom_api::vector::{Vector, add, cross, distance, dot, length, scale, sub};
 use geom_model::{Draft, DraftEdge, DraftVertex};
 use geom_shape::{Curve, Onto, Path, SplineCurve, Surface};
@@ -10,10 +11,7 @@ use virtual_topo::Region;
 
 use crate::decompose::is_same;
 
-/// How the names of vertices and edges begin that were put across from others
-pub(crate) const ACROSS: &str = "across from ";
-
-/// The least angle that a face may have in a corner at a line that was drawn, in degrees
+/// The least angle that a face may have in a corner at a line that was drawn, in degrees, unless a face at the line that it comes from has one like it
 const NARROW: f64 = 30.0;
 
 /// An edge of a draft to be drawn on some faces
@@ -56,7 +54,7 @@ fn through(places: &[Vector], is_closed: bool) -> Option<Path> {
 }
 
 /// The points of a surface that are nearest to those of a path, if these are the places where it belongs, and otherwise a curve through the places
-fn onto(path: &Path, surface: &Surface, places: &[Vector], tolerance: f64) -> Option<Path> {
+pub(crate) fn onto(path: &Path, surface: &Surface, places: &[Vector], tolerance: f64) -> Option<Path> {
     let range = path.range();
     let nearest = |path: &Path, near: f64| {
         let limits = [path.range().low, path.range().high];
@@ -97,6 +95,11 @@ pub(crate) fn draw_lines(draft: &mut Draft, lines: &[Drawn], tolerance: f64) -> 
         }).collect();
         lines.iter().map(|line| below(draft, &regions, line, tolerance)).collect::<Option<_>>()?
     };
+    // What lies beside the solid may have such a corner, and then no line can do without it.
+    let is_line = |edge: usize| lines.iter().any(|line| line.edge == edge);
+    let rings = (0..draft.faces.len()).flat_map(|face| draft.faces[face].loops.iter().map(move |ring| (face, ring)));
+    let known = rings.filter(|(_, ring)| ring.iter().any(|step| is_line(step.0))).map(|(face, ring)| narrowest(draft, face, ring, &is_line));
+    let least = NARROW.min(known.fold(f64::INFINITY, f64::min) - 1.0);
     let mut vertices: BTreeMap<usize, usize> = BTreeMap::new();
     let mut groups: Vec<(Vec<usize>, Vec<usize>)> = Vec::new();
     for (line, faces) in lines.iter().zip(targets) {
@@ -127,15 +130,16 @@ pub(crate) fn draw_lines(draft: &mut Draft, lines: &[Drawn], tolerance: f64) -> 
         draw_on(draft, &faces, &lines, tolerance).ok()?;
         // Lines that cross others at a flat angle, or nearly touch them, leave no room for elements.
         let parts = faces.into_iter().chain(old..draft.faces.len());
-        if parts.flat_map(|face| draft.faces[face].loops.iter().map(move |ring| (face, ring))).any(|(face, ring)| is_narrow(draft, face, ring)) {
+        let is_new = |edge: usize| draft.edges[edge].name.starts_with(ACROSS);
+        if parts.flat_map(|face| draft.faces[face].loops.iter().map(move |ring| (face, ring))).any(|(face, ring)| narrowest(draft, face, ring, &is_new) < least) {
             return None;
         }
     }
     Some(())
 }
 
-/// Whether a loop of a face has a narrow corner at a line that was drawn
-fn is_narrow(draft: &Draft, face: usize, ring: &[(usize, bool)]) -> bool {
+/// The narrowest corner of a loop of a face at some edges, in degrees
+fn narrowest(draft: &Draft, face: usize, ring: &[(usize, bool)], counts: &dyn Fn(usize) -> bool) -> f64 {
     let surface = &draft.faces[face].surface;
     // Which way a loop goes at an end of one of its edges
     let way = |(edge, is_forward): (usize, bool), is_start: bool| {
@@ -144,13 +148,14 @@ fn is_narrow(draft: &Draft, face: usize, ring: &[(usize, bool)]) -> bool {
         let on = path.at(if is_forward == is_start { range.low } else { range.high });
         (on.point, scale(on.first, if is_forward { 1.0 } else { -1.0 }))
     };
-    (0..ring.len()).any(|k| {
+    let corners = (0..ring.len()).filter_map(|k| {
         let [one, other] = [ring[(k + ring.len() - 1) % ring.len()], ring[k]];
-        if ring.len() == 1 || ![one.0, other.0].iter().any(|&edge| draft.edges[edge].name.starts_with(ACROSS)) {
-            return false;
+        if ring.len() == 1 || !counts(one.0) && !counts(other.0) {
+            return None;
         }
         let ((at, before), (_, after)) = (way(one, false), way(other, true));
         let normal = surface.at(surface.project(at).uv).normal;
-        180.0 - dot(cross(before, after), normal).atan2(dot(before, after) * length(normal)).to_degrees() < NARROW
-    })
+        Some(180.0 - dot(cross(before, after), normal).atan2(dot(before, after) * length(normal)).to_degrees())
+    });
+    corners.fold(f64::INFINITY, f64::min)
 }

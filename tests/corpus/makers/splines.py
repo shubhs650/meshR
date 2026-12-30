@@ -206,6 +206,13 @@ def tube(outer, counts, inner=None, seams=True):
     return shape.close()
 
 
+def rational_circle(centre, axis, x, radius):
+    y = (axis[1] * x[2] - axis[2] * x[1], axis[2] * x[0] - axis[0] * x[2], axis[0] * x[1] - axis[1] * x[0])
+    around = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1), (1, 0)]
+    points = [tuple(c + radius * (a * p + b * q) for c, p, q in zip(centre, x, y)) for a, b in around]
+    return ("spline", 2, points, [0.0] * 3 + [1.0] * 2 + [2.0] * 2 + [3.0] * 2 + [4.0] * 3, [1.0 if k % 2 == 0 else math.sqrt(0.5) for k in range(9)])
+
+
 def rational_ball(radius):
     """A ball as one rational B-spline surface of degree 2, as programs write it that know no spheres. Its poles are edges of the net without length."""
     w = math.sqrt(0.5)

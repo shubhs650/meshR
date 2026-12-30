@@ -8,7 +8,7 @@ from pierced import Tool, hole, nozzle, through_cylinder, through_sphere
 from rings import Segment, circle, rounded
 from shapes import box, cells, polyhedron, prism, ring_of_tube, rounded_box, turned
 from solids import grid
-from splines import rational_ball
+from splines import rational_ball, rational_circle
 from step import X, Z, Shape, Style, assembled, moved, rotation, written
 
 TAU = 2 * math.pi
@@ -240,13 +240,6 @@ def rewritten(shape, how):
             if edge.curve[0] == "circle" and edge.ends[0] == edge.ends[1]:
                 edge.curve = rational_circle(*edge.curve[1:])
     return shape
-
-
-def rational_circle(centre, axis, x, radius):
-    y = (axis[1] * x[2] - axis[2] * x[1], axis[2] * x[0] - axis[0] * x[2], axis[0] * x[1] - axis[1] * x[0])
-    around = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1), (1, 0)]
-    points = [tuple(c + radius * (a * p + b * q) for c, p, q in zip(centre, x, y)) for a, b in around]
-    return ("spline", 2, points, [0.0] * 3 + [1.0] * 2 + [2.0] * 2 + [3.0] * 2 + [4.0] * 3, [1.0 if k % 2 == 0 else math.sqrt(0.5) for k in range(9)])
 
 
 def sample(cuts=1):

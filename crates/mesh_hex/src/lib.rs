@@ -32,11 +32,11 @@ use fault::{Fault, INTERNAL, Reason, Subject};
 use geom_api::vector::{Vector, between, distance};
 use geom_api::{Body, Edge, Face, Geometry};
 use mesh_core::{Corner, Entity, Facet, Frame, Mesh, Region, Section, Segment, Shape};
-use mesh_surface::Outline;
+use mesh_surface::{BEGINS, Begin, Outline};
 use size_field::Sizes;
 use skin::{Middles, Skin, Spot};
 
-use layers::Brick;
+use layers::{Brick, Filled};
 use relax::Worst;
 
 #[derive(Clone, Copy, Debug)]
@@ -166,44 +166,136 @@ fn alike(skin: &Skin, sweeps: &[Sweep], truth: &Middles, bent: Bent) -> Bent {
     (middles, far.into_iter().collect(), evenness)
 }
 
+/// A corner this good isn't worth another try.
+const GOOD: f64 = 0.7;
+/// By how much a worst corner has to get better for another start of the rows
+const BETTER: f64 = 0.01;
+/// Corners that differ by less are the same.
+const SAME: f64 = 2e-3;
+/// How many times as many elements another start may give, since their size was asked for
+const MORE: f64 = 1.1;
+/// Larger meshes are made once.
+const LARGE: usize = 50_000;
+
+/// All elements, before they have numbers
+struct Stage {
+    skin: Skin,
+    filled: Filled,
+    /// The middles on the true surface, and those that are used
+    truth: Middles,
+    bent: Option<Bent>,
+    /// The faces with cells in rows from their boundary, and the bodies that get the same cells
+    free: Vec<(Id<Face>, BTreeSet<Id<Body>>)>,
+}
+
+impl Stage {
+    fn worst(&self, bodies: &BTreeSet<Id<Body>>) -> Worst {
+        Worst::of(&self.skin, &self.filled, self.bent.as_ref().map(|bent| &bent.0), &|brick| bodies.contains(&brick.body))
+    }
+}
+
+/// Everything that `mesh` needs
+struct Work<'a> {
+    geometry: &'a dyn Geometry,
+    sizes: &'a dyn Sizes,
+    frame: Frame,
+    sweeps: &'a [Sweep],
+    options: Options,
+    triangles: &'a [f64],
+    bend: &'a (dyn Fn(&Skin, &Middles) -> Result<Bent, Fault> + Sync),
+}
+
+impl Work<'_> {
+    /// Fills all bodies, with rows that begin where `begins` says for some faces.
+    fn stage(&self, begins: &BTreeMap<Id<Face>, Begin>) -> Result<Stage, Fault> {
+        let Work { geometry, sizes, sweeps, options, triangles, bend, .. } = *self;
+        let mut faces = faces::mesh(geometry, sizes, self.frame.clone(), sweeps, options, triangles, begins)?;
+        let mut truth = faces.skin.middles(geometry)?;
+        let mut bent = if options.is_second_order { Some(alike(&faces.skin, sweeps, &truth, bend(&faces.skin, &truth)?)) } else { None };
+        let own = bent.as_ref().map(|bent| &bent.0);
+        let mut filled = layers::fill(geometry, &mut faces, sweeps, own)?;
+        let mut skin = faces.skin;
+        for sweep in sweeps.iter().filter(|sweep| !sweep.grafts.is_empty()) {
+            graft::cap(&mut skin, &mut filled, sweep, &faces.caps, own)?;
+        }
+        for sweep in sweeps.iter().filter(|sweep| sweep.is_wrapped) {
+            wrap::wrap(&mut skin, &mut filled, sweep.body, own)?;
+        }
+        relax::relax(geometry, &mut skin, &mut filled, bent.as_ref(), false)?;
+        let still = options.is_second_order.then(|| (skin.clone(), filled.clone()));
+        let moved = relax::relax(geometry, &mut skin, &mut filled, bent.as_ref(), true)?;
+        if !moved.is_empty() {
+            // Nodes on the surface have new places, so the middles there are others too, and only with these it shows whether elements of second order are better.
+            let after = skin.middles(geometry)?;
+            if let Some(before) = still {
+                let given = bend(&skin, &after).map(|given| alike(&skin, sweeps, &after, given)).ok();
+                let is_near = |brick: &Brick| brick.low.iter().chain(&brick.high).any(|node| moved.contains(node));
+                let is_kept = given.as_ref().is_some_and(|given| {
+                    Worst::of(&skin, &filled, Some(&given.0), &is_near).is_as_good(&Worst::of(&before.0, &before.1, own, &is_near))
+                });
+                if is_kept {
+                    (truth, bent) = (after, given);
+                } else {
+                    (skin, filled) = before;
+                }
+            } else {
+                truth = after;
+            }
+        }
+        Ok(Stage { skin, filled, truth, bent, free: faces.free })
+    }
+
+    /// The same with rows that begin elsewhere on faces where that makes the worst corner of the elements behind them better
+    fn best(&self) -> Result<Stage, Fault> {
+        let first = self.stage(&BTreeMap::new())?;
+        if first.filled.bricks.len() > LARGE {
+            return Ok(first);
+        }
+        let open: Vec<(Id<Face>, &BTreeSet<Id<Body>>, Worst)> = first.free.iter().map(|(face, bodies)| (*face, bodies, first.worst(bodies))).filter(|open| open.2.corner() < GOOD).collect();
+        if open.is_empty() {
+            return Ok(first);
+        }
+        let is_small = |stage: &Stage| stage.filled.bricks.len() as f64 <= MORE * first.filled.bricks.len() as f64;
+        let stage = |k: usize| self.stage(&open.iter().map(|&(face, _, _)| (face, BEGINS[k])).collect()).ok();
+        let second = stage(1);
+        // Where the worst corner stays the same with the rows elsewhere, the shape of the body makes it, and the other starts don't help either.
+        let depends = |stage: &Stage| open.iter().any(|(_, bodies, own)| (stage.worst(bodies).corner() - own.corner()).abs() > SAME);
+        let is_in_vain = second.as_ref().is_some_and(|second| !depends(second));
+        if is_in_vain {
+            return Ok(first);
+        }
+        let others: Vec<Option<Stage>> = std::iter::once(second).chain(crew::map(BEGINS.len() - 2, &|k| stage(k + 2))).map(|stage| stage.filter(is_small)).collect();
+        // Faces of other bodies hardly matter, so each one gets its own.
+        let numbers: Vec<Option<usize>> = open.iter().map(|(_, bodies, own)| {
+            let mut best = (None, own.clone());
+            for (k, other) in others.iter().enumerate() {
+                let worst = other.as_ref().map(|other| other.worst(bodies));
+                if let Some(worst) = worst.filter(|worst| worst.is_better(&best.1, BETTER)) {
+                    best = (Some(k), worst);
+                }
+            }
+            best.0
+        }).collect();
+        let is_alike = numbers.iter().all(|&number| number == numbers[0]);
+        let mixed = match numbers[0] {
+            None if is_alike => return Ok(first),
+            Some(k) if is_alike => others.into_iter().nth(k).flatten(),
+            _ => self.stage(&open.iter().zip(&numbers).filter_map(|(open, number)| Some((open.0, BEGINS[(*number)? + 1]))).collect()).ok(),
+        };
+        // Bodies side by side have nodes in common, so all of them count in the end.
+        let all: BTreeSet<Id<Body>> = open.iter().flat_map(|open| open.1).copied().collect();
+        let is_kept = mixed.as_ref().is_some_and(|mixed| is_small(mixed) && mixed.worst(&all).is_as_good(&first.worst(&all)));
+        Ok(mixed.filter(|_| is_kept).unwrap_or(first))
+    }
+}
+
 /// Fills all bodies with hexahedra along the given ways. The nodes of faces that two bodies share are the same. `triangles` is how many each face
 /// would have. `bend` chooses the middle nodes on the surface from the true ones, for elements of second order.
 pub fn mesh(
     geometry: &dyn Geometry, sizes: &dyn Sizes, frame: Frame, sweeps: &[Sweep], options: Options, triangles: &[f64],
-    bend: &dyn Fn(&Skin, &Middles) -> Result<Bent, Fault>,
+    bend: &(dyn Fn(&Skin, &Middles) -> Result<Bent, Fault> + Sync),
 ) -> Result<Swept, Fault> {
-    let mut faces = faces::mesh(geometry, sizes, frame, sweeps, options.through, options.has_wedges, triangles)?;
-    let mut truth = faces.skin.middles(geometry)?;
-    let mut bent = if options.is_second_order { Some(alike(&faces.skin, sweeps, &truth, bend(&faces.skin, &truth)?)) } else { None };
-    let own = bent.as_ref().map(|bent| &bent.0);
-    let mut filled = layers::fill(geometry, &mut faces, sweeps, own)?;
-    let mut skin = faces.skin;
-    for sweep in sweeps.iter().filter(|sweep| !sweep.grafts.is_empty()) {
-        graft::cap(&mut skin, &mut filled, sweep, &faces.caps, own)?;
-    }
-    for sweep in sweeps.iter().filter(|sweep| sweep.is_wrapped) {
-        wrap::wrap(&mut skin, &mut filled, sweep.body, own)?;
-    }
-    relax::relax(geometry, &mut skin, &mut filled, bent.as_ref(), false)?;
-    let still = options.is_second_order.then(|| (skin.clone(), filled.clone()));
-    let moved = relax::relax(geometry, &mut skin, &mut filled, bent.as_ref(), true)?;
-    if !moved.is_empty() {
-        // Nodes on the surface have new places, so the middles there are others too, and only with these it shows whether elements of second order are better.
-        let after = skin.middles(geometry)?;
-        if let Some(before) = still {
-            let given = bend(&skin, &after).map(|given| alike(&skin, sweeps, &after, given)).ok();
-            let is_kept = given.as_ref().is_some_and(|given| {
-                Worst::of(&skin, &filled, Some(&given.0), &moved).is_as_good(&Worst::of(&before.0, &before.1, own, &moved))
-            });
-            if is_kept {
-                (truth, bent) = (after, given);
-            } else {
-                (skin, filled) = before;
-            }
-        } else {
-            truth = after;
-        }
-    }
+    let Stage { skin, filled, truth, bent, .. } = Work { geometry, sizes, frame, sweeps, options, triangles, bend }.best()?;
     let own = bent.as_ref().map(|bent| &bent.0);
 
     let topology = geometry.topology();

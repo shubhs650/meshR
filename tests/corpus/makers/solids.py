@@ -7,8 +7,8 @@ import random
 from case import either, family, many, meshed, solid, tets
 from pierced import Tool, blind, dimple, flared, hole, nozzle, through_cone, through_cylinder, through_plane, through_sphere
 from rings import Segment, circle, ellipse, rounded
-from shapes import box, cells, hull, polyhedron, prism, ring_of_tube, rounded_box, turned
-from splines import curve_through, rational_ball, solid_net, spline_box, tube
+from shapes import box, cells, chamfered_box, corner_cut_off, hull, polyhedron, prism, ring_in_two, ring_of_tube, rounded_box, turned
+from splines import curve_through, rational_ball, rational_circle, solid_net, spline_box, tube
 from step import X, Y, Z, Shape
 
 TAU = 2 * math.pi
@@ -152,6 +152,9 @@ def polyhedra():
     eight = [(10, 0, 0), (0, 10, 0), (0, 0, 10), (-10, 0, 0), (0, -10, 0), (0, 0, -10)]
     octahedron = [[0, 1, 2], [1, 3, 2], [3, 4, 2], [4, 0, 2], [1, 0, 5], [3, 1, 5], [4, 3, 5], [0, 4, 5]]
     solid("octahedron", "regular", polyhedron(eight, octahedron), hex="blocks")
+    solid("chamfered_block", "a block whose edges are cut off, with a triangle at each corner", chamfered_box((40, 30, 20), 5), hex="blocks")
+    solid("chamfered_corner", "three edges cut off that meet in a triangle", corner_cut_off((40, 30, 20), 8, False), hex="blocks")
+    solid("mitred_corner", "three edges cut off that meet in a point", corner_cut_off((40, 30, 20), 8, True), hex="blocks")
     solid("star_of_eight", "a pyramid on each face of an octahedron", polyhedron(*spiked(eight, octahedron, 2.0)))
     solid("star_of_needles", "sharp spikes on an octahedron, ten times as high as it", polyhedron(*spiked(eight, octahedron, 30.0)), sizes=("1/10",))
     solid("star_hollow", "an octahedron whose faces are pushed inwards", polyhedron(*spiked(eight, octahedron, 0.4)))
@@ -334,6 +337,8 @@ def turned_shapes():
     solid("torus_slender", "a ring a hundred times as wide as thick", ring_of_tube(100, 1), hex="swept")
     solid("torus_hollow", "a ring made of tube", ring_of_tube(20, 5, 4), hex="swept")
     solid("torus_no_seam", "a ring whose surface has no edge at all in the file", ring_of_tube(20, 5, cuts=0), hex="swept")
+    solid("o_ring", "a ring whose section is a spline, in an inner and an outer face with edges that go around it in two arcs each",
+          ring_in_two(20, 5, rational_circle((20, 0, 0), (0, -1, 0), X, 5)), hex="swept")
     solid("capsule", "a cylinder between two half spheres", turned([[(0, -10), ("arc", (0, 0), 1), (10, 0), (10, 30), ("arc", (0, 30), 1), (0, 40)]]), hex="blocks")
     solid("egg", "a sphere drawn long", turned([[(0, -20), ("ellipse", (0, 0), (10, 20), 0.0, 1), (0, 20)]]), hex="blocks")
     solid("disc_elliptic", "a sphere pressed flat, with a sharp bend all around", turned([[(0, -2), ("ellipse", (0, 0), (30, 2), 0.0, 1), (0, 2)]]))

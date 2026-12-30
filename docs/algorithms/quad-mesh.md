@@ -33,6 +33,7 @@ who place nodes so that each has neighbours in four directions, triangulate them
 2. **Rows.** Nodes wait in a queue, in the order in which they came. Each offers four places at the wanted size along its direction and across it, on the surface. A
    place is taken if no other node is within 0.7 of the size and no boundary within 0.35. The new node gets the direction of the old one, turned into
    its tangent plane, and joins the queue. So rows grow from the whole boundary at the same speed, and meet in the middle.
+   Which node of the boundary comes first decides how they meet, and no start is best for all faces. `Begin` says where the queue begins and which way around it goes. Meshes of shells take the first one, and sweeps try four ([sweep.md](sweep.md)).
 3. **Without a boundary**, as on a ball, or where rows left a hole, the largest triangle gets a node at the wanted distance from one of its
    corners, and rows go on from there.
 4. **Pairs.** Each pair of triangles at a side makes a quadrilateral. The best ones are taken first, as long as both triangles are free.

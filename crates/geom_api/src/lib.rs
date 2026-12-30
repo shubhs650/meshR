@@ -20,5 +20,5 @@ mod view;
 
 pub use geometry::{CurvePoint, Extent, Geometry, OnCurve, OnSurface, Range, SurfacePoint, Where, is_tip};
 pub use places::{located, place_of};
-pub use topology::{Body, BodyKind, Edge, EdgeUse, Face, FaceUse, Loop, NORMALS_DISAGREE, OPEN_SHELL, Shell, Topology, Vertex};
+pub use topology::{ACROSS, Body, BodyKind, Edge, EdgeUse, Face, FaceUse, Loop, NORMALS_DISAGREE, OPEN_SHELL, Shell, Topology, Vertex};
 pub use view::View;

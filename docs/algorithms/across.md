@@ -58,7 +58,8 @@ If the places where it belongs are the nearest ones, the line is made of the poi
 
 All new lines of a surface then divide its faces, by the same steps that carry lines through layers ([layers.md](layers.md)): lines that cross others get a vertex there, and what lies on an edge or at a vertex within the tolerance becomes that. Where the outline
 of a boss goes over the edge between a shell and its head, that edge is missing on the other side too, so it is drawn first and the outline in the next round. A line that still goes over to another surface isn't drawn, and that way to sweep is left out. So is one where
-a face gets a corner of less than 30 degrees at a new line, since elements there would be flat.
+a face gets a corner of less than 30 degrees at a new line, since elements there would be flat. Where the line that it comes from already makes such a corner, as
+the outline of a neighbour that ends at a flat angle, the new one may have it too: no other way does without it. Such a sweep has a strain of 30 degrees over that corner, so the search still looks for cuts that leave better elements. A narrow corner at a line that nobody drew doesn't count, since no cut takes it away.
 
 ## Who gets them
 

@@ -35,6 +35,7 @@ One page for each, with the method, how it fails and its sources. All code is ou
 | Outlines within a side, such as that of a round boss | [graft.md](algorithms/graft.md) | `crates/mesh_hex/src/graft.rs` | Shepherd, Mitchell and others 1999; Mitchell and Tautges 1995 |
 | Cores along the axes of what is turned | [core.md](algorithms/core.md) | `crates/partition/src/core.rs` | Guide of Abaqus; ECCOMAS 2018, abstract |
 | A layer around round ends and round edges | [wrap.md](algorithms/wrap.md) | `crates/mesh_hex/src/wrap.rs`, `crates/partition/src/rims.rs` | Mitchell and Tautges 1995; Merkley, Ernst, Shepherd and Borden 2008 |
+| A block at each corner of a solid that has no direction to be swept in | [blocks.md](algorithms/blocks.md) | `crates/partition/src/blocks.rs` | Li, McKeag and Armstrong 1995; Coons 1967 |
 | Solids in the same place: one loses the common part, or each has its own mesh | [overlap.md](algorithms/overlap.md) | `crates/partition/src/overlap.rs`, `crates/mesh_mixed/src/overlaps.rs` | Laidlaw, Trumbore and Hughes 1986 |
 | Checking meshes with solids in the same place | [overlap-check.md](algorithms/overlap-check.md) | `crates/meshcheck/src/overlaps.rs` | our own |
 | Hexahedra in rows, and other elements between them | [combine.md](algorithms/combine.md) | `crates/combine` | Carrier Baudouin et al. 2014; Pellerin et al. 2018; Meshkat and Talmor 2000 |
