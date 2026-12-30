@@ -59,10 +59,12 @@ No open set was found for this geometry. Build about 30 to 50 parametric parts:
 - [x] Skirts
 - [x] Flanges with bolt holes
 
-`tests/outside/vessel_parts.py` makes 46 parts, `v01` to `v46`. 16 were added for phase 4: stiffening rings, a tapered shell, a reducer, a tube sheet, an exchanger's
+`tests/outside/vessel_parts.py` makes 82 parts, `v01` to `v82`. 16 were added for phase 4: stiffening rings, a tapered shell, a reducer, a tube sheet, an exchanger's
 channel, a welded and a forged nozzle, a head with two nozzles, an elbow with a flange, a flat end, a jacket, a bracket, two close nozzles, a slip-on flange, a trunnion and a thick cylinder.
 Ten more for phase 6: a half ball on a thicker shell, a dished cover in a bolted ring, a flange with a ring groove, a flared expansion joint, a mitred bend, a lifting lug, a hand hole, a baffle, a
 forged ring for a skirt and a nozzle that stands square on a head.
+Another 36 came after the last gate, to see how far cuts without help get on parts that they weren't made for: anchor chairs, a half pipe, an air cooler's header, legs, a lug on a pad, a davit's socket, a saddle, a
+branch at 45 degrees, a pad for studs, trunnions, a cone between shells whose axes don't meet, a valve's body and others. Each fault that they showed was mended, so they aren't unseen any more.
 **Held back** until a gate: `v08`, `v12`, `v16` and `v17` in phase 2, `v23`, `v26`, `v29`, `v32` and `v35` in phase 4, and `v37` to `v46` in phase 6. A later gate needs new ones.
 
 **Checks:** use exact volumes for simple parts. For the rest, solve internal pressure and compare membrane stress away from joints with hand calculations. This tests the mesh and the solver together.
@@ -137,7 +139,7 @@ A later gate needs new ones.
 | Solids whose sides have steps, holes or terraces, most with elements worked out by hand | walls of many faces as one net | `tools/rt test walls_test`, `tests/corpus/run.py --only walls/` |
 | Random shells, heads, nozzles, flanges and skirts within and outside of the ranges of `recipes.md` | recipes | `tools/rt test recipes_test` |
 | Shapes of the corpus that each showed a fault, 22 to mesh and 15 to refuse, and a curve whose parameter runs unevenly, at six sizes | that it doesn't come back | `tools/rt test parts_test` |
-| The 36 vessel parts, cut and filled | the way from a file to a checked mesh | `tests/outside/mesh_files.py --hex --held-out` |
+| The 82 vessel parts, cut and filled | the way from a file to a checked mesh | `tests/outside/mesh_files.py --hex --held-out` |
 | A closed vessel and a tapered shell as hexahedra under pressure | forces against membrane theory | `tests/outside/solve_files.py` |
 | 222 solids of the corpus | shapes of all kinds | `tests/corpus/run.py --hex` |
 | Shapes made by code, and all solids of the corpus, with hexahedra in rows | that they fit with the wedges, pyramids and tetrahedra between them | `tools/rt test combine_test`, `tests/corpus/run.py --mostly` |
@@ -194,7 +196,7 @@ Nobody chose these files, so there is no list of what has to come out. A mesh is
 
 ## 10. The synthetic corpus
 
-`tests/corpus` holds 541 STEP files of our own with 1,566 jobs: shapes whose volume, area and connections are known by calculation, features to
+`tests/corpus` holds 547 STEP files of our own with 1,578 jobs: shapes whose volume, area and connections are known by calculation, features to
 remove, ways to write a file, and broken files. Unlike the sets above it is committed. `python3 tests/corpus/run.py` judges each result by what is known of
 the shape, and each file also turned, moved and with its entities in another order. `tests/corpus/README.md` has the families and what a mesh is judged by.
 

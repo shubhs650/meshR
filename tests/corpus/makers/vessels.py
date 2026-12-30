@@ -252,6 +252,43 @@ def combined():
                       [cylinder((0, 0, -1), (0, 0, 20), 8.75), cone((0, 0, 0), (0, 0, 1.5), 10.25, 8.75), cone((0, 0, 16.5), (0, 0, 1.5), 8.75, 10.25)]), hex="blocks")
     joined("hex_bolt", "a bolt with six sides on its head", *hexagonal(30, [cylinder((0, 0, 0), (0, 0, 12.5 - 4 * slope), 18), cone((0, 0, 12.5 - 4 * slope), (0, 0, 4 * slope), 18, 14),
                                                                                     cylinder((0, 0, -58), (0, 0, 58), 10), cone((0, 0, -60), (0, 0, 2), 8, 10)], []), hex="blocks")
+    # The blind end of the bore needs a core and halves around it, and the wings with their holes need a plane on each side of it.
+    winged = [cylinder((0, 0, 0), (0, 0, 38), 13), box((-32, 5, 0), (64, 8, 38))]
+    drilled = [cylinder((x, 0, 19), (0, 20, 0), 3.5) for x in (-23, 23)]
+    joined("socket_round", "a socket with wings on a wall, whose bore ends in half a ball", winged, [*drilled, cylinder((0, 0, 12), (0, 0, 30), 9), ball((0, 0, 12), 9)], hex="blocks")
+    joined("socket_chamfered", "the same with a flat end and a chamfer around it", winged, [*drilled, cylinder((0, 0, 7), (0, 0, 35), 9), cone((0, 0, 4), (0, 0, 3), 6, 9)], hex="blocks")
+    def filleted(name, about, outer, fillet, low, thick, wide=30.0, high=26.0, bore=9.5, inner=6.5, bottom=3.0, drill=1.3):
+        """Such a socket with a round corner at the bottom of its bore, and fillets between it and the side of its wings at the height `low`"""
+        part = Part()
+        # The middle of a fillet, and where it touches the socket
+        x, y = math.sqrt((outer + fillet) ** 2 - (low - fillet) ** 2), low - fillet
+        near, foot = math.sqrt(outer ** 2 - low ** 2) - 1, y * outer / (outer + fillet)
+        fillets = [part.cut(part.box((min(side * near, side * x), foot, 0), (x - near, low + 1 - foot, high)), part.cylinder((side * x, y, 0), (0, 0, high), fillet)) for side in (1, -1)]
+        body = part.join(part.cylinder((0, 0, 0), (0, 0, high), outer), part.box((-wide, low, 0), (2 * wide, thick, high)), *fillets)
+        corner = bore - inner
+        pit = part.turned([(0, bottom), (inner, bottom), ("arc", (inner, bottom + corner)), (bore, bottom + corner), (bore, high + 4), (0, high + 4)])
+        part.cut(body, pit, *(part.cylinder((side * 21, 0, high / 2), (0, 20, 0), drill) for side in (1, -1)))
+        # Half of a circle's chord, added up from one height to another
+        chords = lambda r, start, end: sum(sign * (h * math.sqrt(r * r - h * h) + r * r * math.asin(h / r)) / 2 for h, sign in ((end, 1), (start, -1)))
+        outline = 2 * (chords(outer, -outer, foot) + x * (low - foot) - chords(fillet, foot - y, low - y) + wide * thick + chords(outer, low + thick, outer))
+        round_part = math.pi * (inner ** 2 * corner + inner * math.pi * corner ** 2 / 2 + corner ** 3 * 2 / 3)
+        volume = outline * high - round_part - math.pi * bore ** 2 * (high - bottom - corner) - 2 * math.pi * drill ** 2 * thick
+        kernel(name, about, part, volume=volume, hex="blocks")
+    filleted("socket_filleted", "the same with fillets at the wings and in the bore", 13.0, 3.0, 9.0, 3.5)
+    filleted("socket_with_plate", "a socket through the middle of a plate, with fillets on one side", 13.0, 3.0, 6.5, 4.0)
+    def valve(name, about, bolts):
+        """A hollow ball between two flanged pipes, and a neck with a flange. All pipes cross within the ball, so each of them adds only what is outside of it."""
+        part = Part()
+        ends = [part.cylinder((x, 0, 0), (6, 0, 0), 27) for x in (-50, 44)]
+        body = part.join(part.cylinder((-50, 0, 0), (100, 0, 0), 16), part.ball((0, 0, 0), 26), part.cylinder((0, 0, 0), (0, 0, 44), 17), part.cylinder((0, 0, 38), (0, 0, 6), 30), *ends)
+        holes = [part.cylinder((23.5 * math.cos(a), 23.5 * math.sin(a), 36), (0, 0, 10), 2.5) for a in (math.pi / 8 + k * math.pi / 4 for k in range(bolts))]
+        part.cut(body, part.cylinder((-50, 0, 0), (100, 0, 0), 11.5), part.ball((0, 0, 0), 19), part.cylinder((0, 0, 0), (0, 0, 46), 12.5), *holes)
+        beyond = lambda r, far, own: math.pi * r * r * far - 2 * math.pi / 3 * (own ** 3 - (own ** 2 - r * r) ** 1.5)
+        whole = lambda own, run, neck: 4 * math.pi / 3 * own ** 3 + 2 * beyond(run, 50, own) + beyond(neck, 44, own)
+        rims = math.pi * 6 * (2 * (27 ** 2 - 16 ** 2) + 30 ** 2 - 17 ** 2 - bolts * 2.5 ** 2)
+        kernel(name, about, part, volume=whole(26, 16, 17) - whole(19, 11.5, 12.5) + rims, hex="blocks")
+    valve("valve", "a hollow ball between two flanged pipes, with a flanged neck", 0)
+    valve("valve_with_bolts", "the same with bolt holes in the flange of its neck", 8)
     joined("slot_in_rod", "a rod with a long pocket that ends in it", [cylinder((0, 0, 0), (0, 0, 200), 40)], long(20, 45, 12), hex="blocks")
     branches = lambda r: [cylinder((0, 0, 50 + 75 * k), (100, 0, 0), r) for k in range(5)]
     joined("manifold", "a header with five branches", [cylinder((0, 0, 0), (0, 0, 400), 40), *branches(20)], [cylinder((0, 0, 0), (0, 0, 400), 34), *branches(16)])

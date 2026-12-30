@@ -45,6 +45,14 @@ pub fn strain(geometry: &dyn Geometry, body: Id<Body>, size: f64, steps: Steps) 
     mesh_hex::sweep(geometry, body, size, steps).map(|sweep| sweep.strain).map_err(|fault| located(geometry, fault))
 }
 
+/// Whether all solids that can be swept can be meshed together: two of them may want the corners of the face between them at different vertices.
+pub fn fits_together(geometry: &dyn Geometry, size: f64) -> bool {
+    let topology = geometry.topology();
+    let solids = topology.bodies.ids().filter(|&body| topology.bodies[body].kind == BodyKind::Solid);
+    let sweeps: Vec<Sweep> = solids.filter_map(|body| mesh_hex::sweep(geometry, body, size, Steps::Any).ok()).collect();
+    mesh_hex::fit_together(geometry, &sweeps).is_ok()
+}
+
 /// What a solid lacks that can't be swept without it: one for each way to sweep it that lacks nothing else as far as it is known, the most hopeful one first
 pub fn lacking(geometry: &dyn Geometry, body: Id<Body>) -> Vec<Lack> {
     mesh_hex::missing(geometry, body)

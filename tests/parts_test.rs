@@ -31,7 +31,7 @@ const fn part(file: &'static str, size: u32, pieces: usize, elements: [usize; 2]
     Part { file, size, pieces, elements, worst }
 }
 
-const PARTS: [Part; 30] = [
+const PARTS: [Part; 36] = [
     // 20 times 20 cubes, with tunnels in all three directions. Layers cut it, where a search from corner to corner found no end.
     part("polyhedra/sponge_2", 12, 60, [400, 400], [0.999, 0.999]),
     // Five ridges that turn by 54 degrees: layers follow the ridges, and the ends are no discs.
@@ -77,6 +77,16 @@ const PARTS: [Part; 30] = [
     // This one leans and misses the bar's axis.
     part("pierced/rod_leaning_hole", 10, 5, [2136, 2610], [0.43, 0.43]),
     part("combined/slot_in_rod", 10, 8, [2065, 2523], [0.54, 0.54]),
+    // A blind bore needs a core and halves, and the wings beside it need planes that part them from it. Without fillets at the wings other cuts will do.
+    part("combined/socket_filleted", 20, 7, [4660, 5696], [0.41, 0.41]),
+    part("combined/socket_with_plate", 20, 7, [4714, 5762], [0.41, 0.41]),
+    // The cut that leaves the least goes along the ball and leads nowhere. The flanges have to come off first, by the smallest cuts for what they free.
+    part("combined/valve", 12, 4, [469, 573], [0.49, 0.49]),
+    part("combined/valve_with_bolts", 12, 4, [3218, 3932], [0.555, 0.555]),
+    // The wall beside the hole is thin, and layers at other heights on its two sides would lean there.
+    part("prisms/hole_at_edge_1000", 10, 1, [788, 964], [0.67, 0.67]),
+    // Where the round dimples come near each other, the segments around each have to be as short as those across.
+    part("turned/plate_with_dimples", 10, 13, [3636, 4444], [0.45, 0.45]),
     // It has two faces, which meet at its only edge. An edge around its top makes three of them, and a layer goes around it.
     part("turned/ball_half", 10, 1, [270, 330], [0.44, 0.48]),
     // The rod goes on through the ball as a core.
@@ -258,7 +268,7 @@ fn main() {
     let necked = "size 1/20\ncut plane 0 0 19.364916731037084  0 0 1\nelements hex8";
     let (pieces, _, accepted) = done("turned/ball_on_rod", necked).unwrap_or_else(|trouble| panic!("a ball cut off its rod: {}", trouble));
     let worst = accepted.solid.expect("it has solids").quality.scaled_jacobian.value;
-    assert!(pieces == 2 && (3060..3740).contains(&accepted.elements) && worst > 0.18, "a ball cut off its rod: {} pieces, {} elements, worst {}", pieces, accepted.elements, worst);
+    assert!(pieces == 2 && (3060..3740).contains(&accepted.elements) && worst > 0.38, "a ball cut off its rod: {} pieces, {} elements, worst {}", pieces, accepted.elements, worst);
     // Layers far thinner than the arch of a ring's edge is high: sides a layer away from it have to bend as it does.
     let layered = "size 1/1\nthrough 200\nturn 60\nelements hex20";
     let (_, _, accepted) = done("turned/bearing_ring", layered).unwrap_or_else(|trouble| panic!("a ring of thin layers: {}", trouble));

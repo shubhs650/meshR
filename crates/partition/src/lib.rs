@@ -20,7 +20,7 @@ mod strip;
 use fault::Reason;
 use geom_shape::Surface;
 
-pub use decompose::{Judge, Lack, Lacking, Line, NO_CUTS, WORK, cut_corners, cut_corners_twice, decompose};
+pub use decompose::{Fits, Judge, Lack, Lacking, Line, NO_CUTS, WORK, cut_corners, cut_corners_to_fit, cut_corners_twice, decompose};
 pub use layers::cut_layers;
 pub use overlap::{NOTHING_OVERLAPS, OVERLAP_UNCLEAR, keep_overlaps, part_overlaps};
 pub use pieces::cut;

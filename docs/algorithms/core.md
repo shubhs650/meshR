@@ -37,7 +37,8 @@ In the search for cuts ([cut.md](cut.md)):
    So is a solid that one cut parts into pieces which lean less than half as much as a core and its halves would: a short pin in the middle of a wide disc is cut off, as halves of the disc would have layers that are 20 times as thick at the rim as at the core;
 2. after the cuts at inner corners, if they leave something and cores along everything that is turned leave nothing. They don't come first here, since a pin on a plate needs one cut and not four;
 3. when layers and planes between crossing features have left something as well, for a piece that no other cut helps, nor lines across from others;
-4. if even that leaves something: what turns around an axis comes out first, and the rest is cut as always.
+4. if even that leaves something: what turns around an axis comes out first, and the rest is cut as always. If that leaves something too, the rest gets planes between its features first ([cut.md](cut.md)). A socket with wings and a blind, rounded bottom needs both: the bottom gets a core and halves, and a plane on
+   each side parts the wings with their holes from it. Without the core those planes end at the rounded corner of the bottom, and without the planes the wings stay.
 
 Walls that are thinner than a fifth of their radius get a core only in steps 3 and 4. A head on a skirt would have ten times the elements with a core that layers through its wall need.
 

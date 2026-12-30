@@ -63,6 +63,10 @@ within it. Across a knot where a spline's parameter suddenly runs faster, the ru
 - Between source and target there are at least as many layers as the job says.
 - If all edges that lead up the sides are parts of circles around one axis, the layers go around that axis. A narrow groove needs small elements across it but not around, so they may be four times as long there as the sizes around them say, if the rule for the
   edge itself and its bend allow it.
+  Where such an edge bounds a strip of an end of another body, the lengths on both sides may differ by half of how wide the strip is there. Before that was so, a circle around the bore of a
+  socket got 11 segments and the wall 1 mm outside it 26, and the elements between had a scaled Jacobian of 0.10.
+- All sides of a body have the same number of layers, but each edge that leads up wants its own heights. The first side with the most steps decides, and those with one step follow it. So a hole has its layers where the outside has them.
+  When each kept its own heights, elements leaned in the thin wall between a hole and the outside: near its ends the hole wanted short layers, as the wall is narrow there, and the corners of the block didn't. `hole_at_edge_1000` had a scaled Jacobian of 0.14 and has 0.71 now, with as many elements.
 
 This is the problem that Mitchell (2000) solves with integer programs. Here every count only ever grows, and stops at the first one that fits. If none
 does, as when a side would need more segments than itself, the model is refused.
@@ -112,7 +116,11 @@ They move together, by the method of Garanzha, Kaporin, Kudryavtseva, Protais, R
 in a groove a whole row has to give way before anything gets better. Each corner of an element has a map from the shape that it should have, with matrix J, and the
 sum over all corners of `|J|^2 / det(J)^(2/3)` is made least. It is 3 for the right shape and has no end where the corner gets flat, so no node goes there. As elements are
 folded at first, the determinant D is replaced by `(D + sqrt(D^2 + e^2)) / 2`, which stays above 0. The softness e shrinks by their rule from round to round, until
-all determinants are positive and nothing gets better.
+all determinants are positive and nothing gets better. Their rule takes the progress of a round from two sums with the same softness, that before the round and that after it. Once nothing is turned over, e shrinks to a half at least and not to nine tenths: that takes
+two thirds of the time and gave the same shapes on 180 copies of blocks. There are up to 40 rounds, and up to 200 as long as something is turned over, since e falls slowly then.
+
+That sum can be least with one bad corner among many good ones. So in the end what each corner counts is taken to the powers 2, 4 and 8, one after the other, and the sum of these is made least, where a corner of the right shape still pulls as before. The worst corners count more and more in it. Places
+from which the worst corner comes out no better are dropped. Fu, Liu and Guo (2015) changed the energy of maps to the same end.
 
 - **The shape that a corner should have** is square. For the triangles of wedges that is as good as 60 degrees: the sum over the three
   corners is least for equal sides either way. Its sides are as long as
@@ -120,6 +128,8 @@ all determinants are positive and nothing gets better.
 - **Second order:** sides bend towards their middle nodes, and it is the directions at their ends that count.
 - Each round goes downhill by the method of Broyden, Fletcher, Goldfarb and Shanno with a memory of 8 steps (Nocedal 1980), up to 40 steps.
 - If the worst corner isn't better afterwards, nothing is moved.
+- **Between corners.** A hexahedron can be turned over in its middle or halfway along an edge while its eight corners are all right. So the determinant of the elements that moved is looked at in 5 places in each direction. Where it isn't positive, what it depends on halfway along each edge counts like a corner
+  from then on: the edge itself, and one of the two other sides from each of its ends. Those are the terms of the determinant's middle coefficient there in Bernstein form.
 
 In the pulley of the collection, whose round groove takes half of the height, the least determinant of a quadratic element rose from below 0 to 0.60 of the mean.
 
@@ -168,6 +178,7 @@ counts where the size asks for less.
 - W. T. Tutte, *How to draw a graph*, Proceedings of the London Mathematical Society 13 (1963), 743-767. [doi:10.1112/plms/s3-13.1.743](https://doi.org/10.1112/plms/s3-13.1.743)
 - M. S. Floater, *Parametrization and smooth approximation of surface triangulations*, Computer Aided Geometric Design 14 (1997), 231-250.
   [doi:10.1016/S0167-8396(96)00031-3](https://doi.org/10.1016/S0167-8396%2896%2900031-3)
+- X.-M. Fu, Y. Liu, B. Guo, *Computing Locally Injective Mappings by Advanced MIPS*, ACM Transactions on Graphics 34 (2015): an energy that "penalizes the maximal distortion significantly". Only the abstract was read.
 - V. Garanzha, I. Kaporin, L. Kudryavtseva, F. Protais, N. Ray, D. Sokolov, *Foldover-free maps in 50 lines of code*, ACM Transactions on Graphics 40 (2021),
   [arXiv:2102.03069](https://arxiv.org/abs/2102.03069). The formulas were read, and the code wasn't.
 - J. Nocedal, *Updating quasi-Newton matrices with limited storage*, Mathematics of Computation 35 (1980), 773-782,
